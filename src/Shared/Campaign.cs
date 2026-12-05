@@ -68,6 +68,10 @@ namespace TS2MP.Shared
 
         public static bool IsBackpackCount(string k) { return k.Length > 5 && k.StartsWith("Item_", StringComparison.Ordinal) && AllDigits(k, 5); }
 
+        // W7 (WP5): GameManager.SelectJail writes ItemJail0..29 (hardcore confiscation of the ARRESTED player's own items;
+        // JailItems.LoadItems re-creates them in the jail scene). Player 1's confiscated items never reach the Player-2 sandbox.
+        public static bool IsJailSlot(string k) { return k.Length > 8 && k.StartsWith("ItemJail", StringComparison.Ordinal) && AllDigits(k, 8); }
+
         static bool AllDigits(string k, int from)
         {
             if (k.Length - from < 1 || k.Length - from > 9) return false;
@@ -79,7 +83,7 @@ namespace TS2MP.Shared
         {
             if (string.IsNullOrEmpty(key)) return CampaignKeyClass.World;
             if (key.StartsWith(ModPrefix, StringComparison.Ordinal)) return CampaignKeyClass.ModHost;
-            if (P1Exact.Contains(key) || IsBackpackCount(key)) return CampaignKeyClass.PlayerOwnP1;
+            if (P1Exact.Contains(key) || IsBackpackCount(key) || IsJailSlot(key)) return CampaignKeyClass.PlayerOwnP1;
             if (key == "TrunkItem") return CampaignKeyClass.HostStorage;
             for (int i = 0; i < StoragePrefixes.Length; i++) if (key.StartsWith(StoragePrefixes[i], StringComparison.Ordinal)) return CampaignKeyClass.HostStorage;
             if (PositionExact.Contains(key)) return CampaignKeyClass.Position;

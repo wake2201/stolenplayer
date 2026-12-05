@@ -492,7 +492,7 @@ static class W3Tests
     {
         var s = new PlayerSnapshot { Slot = 2, Seq = 9, TimeMs = 100, SceneHash = 4, Pos = new Vec3(1, 2, 3), Yaw = 90, Flags = MoveFlags.Present | MoveFlags.Crouching, Pitch = -35, Gear = GearFlags.Torch | GearFlags.Carrying, Held = 102, CarryItem = 301 };
         var w = new NetDataWriter(); PlayerStateCodec.Write(w, s);
-        Expect(w.Length == PlayerStateCodec.WireSize && w.Length == 34, "34 bytes");
+        Expect(w.Length == PlayerStateCodec.WireSize && w.Length == 36, "36 bytes (W7: + life + lean)");
         var r = new NetDataReader(w.CopyData()); r.GetByte(); PlayerSnapshot d;
         Expect(PlayerStateCodec.TryRead(r, out d) && d.Pitch == -35 && d.Gear == (GearFlags.Torch | GearFlags.Carrying) && d.Held == 102 && d.CarryItem == 301 && d.Has(MoveFlags.Crouching), "gear round trip");
         var raw = w.CopyData(); raw[30] = 0xFF; r = new NetDataReader(raw); r.GetByte(); PlayerStateCodec.TryRead(r, out d);

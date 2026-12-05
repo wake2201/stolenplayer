@@ -218,6 +218,49 @@ namespace TS2MP.Plugin
             _anim[_sit].speed = 1f;
         }
 
+        // ---- W7 lean (visual only): the original first-person lean (HeadTilt: head 0.5 m sideways + 8 deg roll) has no clip on
+        // the associate model, so the measured lean rolls the spine chain about the avatar's forward axis after the Animation
+        // pose (LateUpdate). The root, its position and every collider-free transform above the hips stay untouched. A bone the
+        // current clip does not animate keeps the rotation we wrote last frame -> the base pose is remembered (no accumulation).
+        Transform[] _spine; Quaternion[] _spineBase, _spineWritten; bool _spineResolved; float _lean;
+        static readonly string[] SpineBones = { "mixamorig:Spine", "mixamorig:Spine1", "mixamorig:Spine2" };
+
+        public float Lean { get { return _lean; } }
+
+        public void ApplyLean(float target, float dt)
+        {
+            if (_go == null) return;
+            if (!_spineResolved) ResolveSpine();
+            if (_spine == null) return;
+            _lean = LeanRules.Smooth(_lean, target, dt);
+            float perBone = LeanRules.SpineRoll(_lean) / _spine.Length;
+            Vector3 fwd = _go.transform.forward;
+            for (int i = 0; i < _spine.Length; i++)
+            {
+                var b = _spine[i];
+                var cur = b.localRotation;
+                if (_spineWritten[i] != cur) _spineBase[i] = cur;   // the Animation wrote this bone this frame
+                if (perBone == 0f) { b.localRotation = _spineBase[i]; _spineWritten[i] = _spineBase[i]; continue; }
+                // world roll about the avatar's forward axis, converted into the bone's parent space
+                var parentRot = b.parent != null ? b.parent.rotation : Quaternion.identity;
+                var worldBase = parentRot * _spineBase[i];
+                var worldLeaned = Quaternion.AngleAxis(perBone, fwd) * worldBase;
+                var local = Quaternion.Inverse(parentRot) * worldLeaned;
+                b.localRotation = local; _spineWritten[i] = local;
+            }
+        }
+
+        void ResolveSpine()
+        {
+            _spineResolved = true;
+            var found = new List<Transform>(3);
+            var all = _go.GetComponentsInChildren<Transform>(true);
+            foreach (var n in SpineBones) foreach (var t in all) if (t.name == n) { found.Add(t); break; }
+            if (found.Count == 0) return;
+            _spine = found.ToArray(); _spineBase = new Quaternion[_spine.Length]; _spineWritten = new Quaternion[_spine.Length];
+            for (int i = 0; i < _spine.Length; i++) { _spineBase[i] = _spine[i].localRotation; _spineWritten[i] = _spineBase[i]; }
+        }
+
         public string CurrentClip { get { return _current ?? "-"; } }
 
         public void Destroy()

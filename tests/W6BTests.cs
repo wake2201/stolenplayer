@@ -68,10 +68,10 @@ static class W6BTests
     static void Wire()
     {
         int size; var foot = RoundTrip(Body(1, 1, new Vec3(1, 2, 3)), out size);
-        Expect(size == PlayerStateCodec.WireSize && !foot.Has(MoveFlags.Drone), "on foot: unchanged 34 B");
+        Expect(size == PlayerStateCodec.WireSize && !foot.Has(MoveFlags.Drone), "on foot: base snapshot (W7: 36 B)");
         var p = Pilot(1, 2, new Vec3(10, 0, 10), new Vec3(30, 12, 40), new Vec3(10, 0, 10));
         var d = RoundTrip(p, out size);
-        Expect(size == PlayerStateCodec.WireSize + PlayerStateCodec.DroneBlockSize, "piloting: 34 + 18 B");
+        Expect(size == PlayerStateCodec.WireSize + PlayerStateCodec.DroneBlockSize, "piloting: base + 18 B");
         Expect(d.Has(MoveFlags.Drone) && d.DroneItem == 89 && Vec3.Distance(d.DronePos, p.DronePos) < 1e-4 && Math.Abs(d.DroneYaw - 45f) < 0.01f && d.DronePitch == 10 && d.DroneRoll == -5, "drone pose exact");
         Expect(Vec3.Distance(d.Pos, new Vec3(10, 0, 10)) < 1e-4, "Pos = the standing body");
         var w = new NetDataWriter(); PlayerStateCodec.Write(w, p);
@@ -406,10 +406,10 @@ static class W6BTests
 
     static void Versions()
     {
-        Expect(PlayerStateCodec.WireSize == 34, "on-foot snapshot size unchanged");
+        Expect(PlayerStateCodec.WireSize == 36, "on-foot snapshot size (W7: 34 + life + lean = 36 B)");
         foreach (var k in new[] { ObjectKind.Door, ObjectKind.Lockpick, ObjectKind.LockedWindow, ObjectKind.Breakable, ObjectKind.ParcelLocker }) Expect(ObjectStateRules.SupportedKind(k), k + " still shared");
         Expect(!ObjectStateRules.SupportedKind(ObjectKind.SecurityPanel), "security panels not shared (not in scope)");
-        Expect(ProtocolInfo.ProtocolVersion == 41 && ProtocolInfo.ModVersion == "0.31.0", "protocol 38 / mod 0.27.0");
+        Expect(ProtocolInfo.ProtocolVersion == 42 && ProtocolInfo.ModVersion == "0.32.0", "protocol 38 / mod 0.27.0");
     }
 
     // ---------------------------------------------------------------- helpers

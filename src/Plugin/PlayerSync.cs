@@ -73,6 +73,9 @@ namespace TS2MP.Plugin
         Vec3 _latchedFeet, _lastDronePos; float _latchedYaw; bool _haveLatched, _localDrone;
         readonly SnapshotBuffer _droneBuffer = new SnapshotBuffer { TeleportDistance = 30f };
         RemoteDrone _drone; sbyte _droneRoll; ushort _remoteDroneItem; long _droneSent, _droneRecv;
+        // W7: measured original lean (HeadTilt head offset while PlayerScript.leaning) + remote lean presentation
+        Type _headTiltT; Component _headTilt; Func<object, bool> _leaning; Func<object, Transform> _headT; Func<object, Vector3> _headNormal; bool _leanWarned;
+        float _leanTarget; long _leanChanges; sbyte _lastLeanSent;
 
         public PlayerSync(SessionNode node, InstanceLog log, SyncSettings cfg)
         {
@@ -110,6 +113,12 @@ namespace TS2MP.Plugin
             _torch = Fast.Getter<bool>(_psType, "torch"); _carrying = Fast.Getter<bool>(_psType, "isCarrying"); _held = Fast.Getter<int>(_psType, "currentItem");
             _carryItem = Fast.Getter<object>(_psType, "CarryItem"); _pickT = AccessTools.TypeByName("Pickupable"); _pickItemId = Fast.Getter<int>(_pickT, "item_ID");
             if (_torch == null || _carrying == null || _held == null || _carryItem == null || _pickItemId == null) _log.Warn("SYNC gear fields not found (held tool / carry / flashlight presentation degraded)");
+            _headTiltT = AccessTools.TypeByName("HeadTilt"); _leaning = Fast.Getter<bool>(_psType, "leaning");
+            _headT = Fast.Getter<Transform>(_headTiltT, "headT"); _headNormal = Fast.Getter<Vector3>(_headTiltT, "position_normal");
+            if (_headTiltT == null || _leaning == null || _headT == null || _headNormal == null) _log.Warn("SYNC lean fields not found (HeadTilt.headT / position_normal / PlayerScript.leaning): lean not replicated");
+            _headTiltT = AccessTools.TypeByName("HeadTilt"); _leaning = Fast.Getter<bool>(_psType, "leaning");
+            _headT = _headTiltT != null ? Fast.Getter<Transform>(_headTiltT, "headT") : null; _headNormal = _headTiltT != null ? Fast.Getter<Vector3>(_headTiltT, "position_normal") : null;
+            if (_headTiltT == null || _leaning == null || _headT == null || _headNormal == null) _log.Warn("SYNC lean fields not found (HeadTilt.headT / position_normal / PlayerScript.leaning): lean not replicated");
             _psItems2 = Fast.Getter<object>(_psType, "item_IDs2"); _itemAmount = Fast.Getter<int>(AccessTools.TypeByName("ItemID"), "item_amount");
             try
             {
@@ -160,6 +169,8 @@ namespace TS2MP.Plugin
                 {
                     _cc = _fCC != null ? _fCC.GetValue(_ps) as CharacterController : null;
                     _pmb = _fPMB != null ? _fPMB.GetValue(_ps) as Component : null;
+                    _headTilt = _headTiltT != null ? _ps.GetComponentInChildren(_headTiltT, true) : null;
+                    if (_headTilt == null && _headTiltT != null && !_leanWarned) { _leanWarned = true; _log.Warn("SYNC HeadTilt not found under the local player: lean not replicated"); }
                     ReadRefSpeeds();
                     _log.Info("LOCAL_PLAYER found '" + _ps.name + "' scene=" + _ps.gameObject.scene.name + " cc=" + (_cc != null) + " pmb=" + (_pmb != null)
                         + " speeds walk/run/crouch=" + _walkRef + "/" + _runRef + "/" + _crouchRef);
@@ -249,6 +260,8 @@ namespace TS2MP.Plugin
                 s.Yaw = yaw;
                 s.Flags = flags;
                 ReadGear(ref s, cam);
+                s.Life = DeathSync.LocalDown ? LifeFlags.Down : LifeFlags.None;
+                s.Lean = ReadLean(flags);
                 // W6B: while the original DroneManager flies the drone, PS.transform rides the drone (DroneManager.Update
                 // playerAttach): send the standing body (joystick_character / feet latched before the flight) + the drone pose.
                 Transform dT, bT; int did;
@@ -315,12 +328,51 @@ namespace TS2MP.Plugin
             catch { }
         }
 
+        // W7: the ACTUAL original lean (HeadTilt moves its head transform to x = -peaking/2 while PlayerScript.leaning toward a
+        // clear side). Read at the send rate only; ordinary strafing never sets PlayerScript.leaning (Update IL_1f42: not moving).
+        sbyte ReadLean(MoveFlags flags)
+        {
+            if (_leaning == null || _headTilt == null || (flags & (MoveFlags.InVehicle | MoveFlags.Hidden | MoveFlags.Drone)) != 0) return 0;
+            try
+            {
+                var head = _headT(_headTilt);
+                float lean = head != null ? LeanRules.FromHead(_leaning(_ps), head.localPosition.x, _headNormal(_headTilt).x) : 0f;
+                sbyte q = LeanRules.Quantize(lean);
+                if ((q == 0) != (_lastLeanSent == 0)) _leanChanges++;
+                _lastLeanSent = q;
+                return q;
+            }
+            catch { return 0; }
+        }
+
+        // W7: the teammate as seen from here (latest snapshot, not the delayed render sample) for the respawn decision.
+        public TeammateView Teammate()
+        {
+            var v = new TeammateView { Connected = _node.IsConnected };
+            PlayerSnapshot n;
+            if (!_buffer.TryNewest(out n)) return v;
+            v.HasData = true; v.AgeSeconds = Now - _lastRecvAt;
+            v.Present = _remotePresent && (_remoteFlags & MoveFlags.Present) != 0;
+            v.SameScene = _localPresent && _remoteSceneHash == _sceneHash;
+            v.Down = (n.Life & LifeFlags.Down) != 0;
+            v.InVehicle = (n.Flags & MoveFlags.InVehicle) != 0; v.Hiding = (n.Flags & MoveFlags.Hidden) != 0; v.Drone = (n.Flags & MoveFlags.Drone) != 0;
+            v.Feet = n.Pos;
+            RemoteSample s; if (_buffer.TrySample(Now, out s)) v.Speed = s.HorizontalSpeed;
+            return v;
+        }
+
+        public bool RemoteDown { get { PlayerSnapshot n; return _buffer.TryNewest(out n) && (n.Life & LifeFlags.Down) != 0 && Now - _lastRecvAt < 3.0; } }
+        public long LeanChanges { get { return _leanChanges; } }
+
         static void AttackPostfix() { unchecked { _attacks++; } }
 
         // W3.1: procedural arm pose of the remote avatar (after the legacy Animation evaluated this frame).
         public void LateUpdate()
         {
-            if (_gear == null || _avatar == null || !_avatar.Visible) return;
+            if (_avatar == null || !_avatar.Visible) return;
+            // W7: spine roll after the legacy Animation evaluated (visual only; the arm pose below follows the rolled chest)
+            if (!_avatar.IsFallback) { try { _avatar.ApplyLean(_seatFrame >= Time.frameCount - 1 ? 0f : _leanTarget, Time.unscaledDeltaTime); } catch (Exception ex) { _log.Error("AVATAR lean pose failed (lean presentation off)", ex); _leanTarget = 0f; } }
+            if (_gear == null) return;
             try { _gear.LateFrame(Time.deltaTime); } catch (Exception ex) { _log.Error("AVATAR_GEAR arm pose failed (disabled)", ex); _gear = null; }
         }
 
@@ -415,6 +467,7 @@ namespace TS2MP.Plugin
             if (view != RemoteView.Visible)
             {
                 _visibleConditionsSince = -1;
+                _leanTarget = 0f;   // W7: seated / hidden / drone / other scene / disconnected -> neutral
                 // M4.2.2: in a car, VehicleSync (runs after this) poses the avatar in the driver seat every frame it finds
                 // the car presented here; without a pose in the previous frame the avatar is hidden (as before M4.2.2).
                 if (view == RemoteView.InVehicle && _avatar != null && _seatFrame >= Time.frameCount - 1) return;
@@ -437,6 +490,7 @@ namespace TS2MP.Plugin
             {
                 _avatar.Apply(sample, Time.unscaledDeltaTime, _cfg.YawOffset, _walkRef, _runRef, _crouchRef);
                 _avatar.SetVisible(true);
+                _leanTarget = LeanRules.Target(sample.Lean, sample.Flags, now - _lastRecvAt < 1.0);
                 if (_gear != null && !_avatar.IsFallback) { try { _gear.Apply(_avatar.Root, sample, _ps); } catch (Exception ex) { _log.Error("AVATAR_GEAR presentation failed (disabled)", ex); _gear = null; } }
             }
         }

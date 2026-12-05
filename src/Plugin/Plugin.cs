@@ -10,6 +10,11 @@ using HarmonyLib;
 using TS2MP.Shared;
 using UnityEngine;
 
+// W7: the DLL file version / product version carry the same mod version as BepInPlugin and PLUGIN_INIT (one source).
+[assembly: System.Reflection.AssemblyVersion(ProtocolInfo.ModVersion + ".0")]
+[assembly: System.Reflection.AssemblyFileVersion(ProtocolInfo.ModVersion + ".0")]
+[assembly: System.Reflection.AssemblyInformationalVersion(ProtocolInfo.ModVersion)]
+
 namespace TS2MP.Plugin
 {
     [BepInPlugin(Guid, "TS2 Multiplayer", ProtocolInfo.ModVersion)]
@@ -341,7 +346,7 @@ namespace TS2MP.Plugin
             catch (Exception ex) { log.Error("PARCEL init failed (shared parcel codes disabled)", ex); _parcels = null; }
             try { _story = new StorySync(node, log, _world); if (!_story.Ready) { _story.Dispose(); _story = null; } else _story.Players = _sync; }
             catch (Exception ex) { log.Error("STORY init failed (shared story disabled)", ex); _story = null; }
-            try { _death = new DeathSync(node, log, _world); if (!_death.Ready) { _death.Dispose(); _death = null; } }
+            try { _death = new DeathSync(node, log, _world, _sync, _vehicles); if (!_death.Ready) { _death.Dispose(); _death = null; } }
             catch (Exception ex) { log.Error("DEATH init failed (multiplayer respawn NOT installed)", ex); _death = null; }
             try { _wallet = new WalletSync(node, log, _world); }
             catch (Exception ex) { log.Error("WALLET init failed (shared money disabled)", ex); _wallet = null; }

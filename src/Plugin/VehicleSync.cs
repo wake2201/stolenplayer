@@ -51,7 +51,7 @@ namespace TS2MP.Plugin
 
         // ---- compiled accessors ----
         Func<object, UnityEngine.Object> _gmVM, _gmPS, _psVehicle, _gmCar, _gmTownSel, _psTownSel, _psSave, _psWarn, _psCC;
-        Func<object, GameObject[]> _gmLeave;
+        Func<object, GameObject[]> _gmLeave; Func<object, UnityEngine.Object> _gmHideoutPlayer;   // W7: GameManager.SpawnHideoutPlayer
         Func<object, Transform> _carTrunk;
         Func<object, bool> _gmLoaded, _sitting, _engine, _isPlayerCar, _psChase, _psInVehicle;
         Func<object, int> _carNr, _gmDay, _gmWeek;
@@ -260,7 +260,7 @@ namespace TS2MP.Plugin
                 _setGmTrunk = Fast.Setter<Transform>(gm, "trunkTransform");
                 _gmTownSel = Fast.Getter<UnityEngine.Object>(gm, "TownSelectObj");
                 _gmLoaded = Fast.Getter<bool>(gm, "loadedMap");
-                _gmLeave = Fast.Getter<GameObject[]>(gm, "leavePoints");
+                _gmLeave = Fast.Getter<GameObject[]>(gm, "leavePoints"); _gmHideoutPlayer = Fast.Getter<UnityEngine.Object>(gm, "SpawnHideoutPlayer");
                 _gmDay = Fast.Getter<int>(gm, "currentDayInt");
                 _gmWeek = Fast.Getter<int>(gm, "currentWeek");
                 _psVehicle = Fast.Getter<UnityEngine.Object>(ps, "current_vehicle");
@@ -3050,6 +3050,44 @@ namespace TS2MP.Plugin
             if (psc == null) return false;
             Place(psc.transform, _psCC(ps) as CharacterController, feet, ps);
             return true;
+        }
+
+        // ---- W7 in-place respawn (DeathSync): the arrival safety test (ground normal >= 0.7 and not on a car, within 4 m height
+        // of the anchor, free 1.8 m capsule, >= 1.2 m from the other player, no traffic within 6 m) plus exclusion points (the
+        // spawned police of the respawning player's own Police_Manager). One call per candidate, only during a respawn.
+        internal bool RespawnSpot(Vector3 candidate, Vector3 anchor, IList<Vec3> exclude, float excludeRadius, out Vector3 feet)
+        {
+            feet = candidate;
+            var gm = _world.GameManagerObject; var ps = gm != null ? _gmPS(gm) as Component : null;
+            if (ps == null) return false;
+            Vector3 rf; bool rin; float rs;
+            Vector3? avoid = TryGetRemoteHere(out rf, out rin, out rs) ? rf : (Vector3?)null;
+            if (!IsSafe(candidate, anchor, ps.transform, avoid, null, out feet)) return false;
+            return !RespawnRules.NearAny(new Vec3(feet.x, feet.y, feet.z), exclude, excludeRadius);
+        }
+
+        // The original regional spawn of the CURRENT scene: the nearest original leave point (Madison / Hillville) or the
+        // hideout player spawn (GameManager.SpawnHideoutPlayer, where GameManager.Start places the player in the hideout).
+        internal Vector3? RegionSpawnPoint(Vector3 near)
+        {
+            var lp = SpawnLeavePoint(near);
+            if (lp.HasValue) return lp;
+            var gm = _world.GameManagerObject;
+            if (gm == null || _world.LocalRegion != 0 || _gmHideoutPlayer == null) return null;
+            var t = _gmHideoutPlayer(gm) as Transform;
+            return t != null ? t.position : (Vector3?)null;
+        }
+
+        // Leave a seat before an in-place respawn: passenger seat -> the established passenger exit (seat released at the
+        // host); driver seat -> the original CarController.ExitCarImmidiately (ExitRunningCar). Returns what was done.
+        internal string ReleaseSeatForRespawn(UnityEngine.Object ps)
+        {
+            if (_ride != null) { ForceExitRide("respawn", true); return "passenger seat released"; }
+            if (ps == null || !_psInVehicle(ps)) return null;
+            var car = _psVehicle != null ? _psVehicle(ps) : null;
+            if (car == null) return "in vehicle (no current_vehicle)";
+            _exitNow(car);
+            return "driver seat left (original ExitCarImmidiately)";
         }
 
         // The other player's feet when it is in this region and its snapshots are live.

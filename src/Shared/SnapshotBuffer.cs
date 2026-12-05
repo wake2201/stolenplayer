@@ -18,6 +18,8 @@ namespace TS2MP.Shared
         public byte Held;             // W3: PlayerScript.currentItem
         public ushort CarryItem;      // W3: item_ID + 1 of the carried heavy object
         public byte Swing;            // W3.1: attack counter (one remote swing per change)
+        public float Lean;            // W7: -1..1, +1 = full left lean (interpolated)
+        public LifeFlags Life;        // W7: caught / dead (caught screen open)
     }
 
     public sealed class SnapshotBuffer
@@ -101,6 +103,8 @@ namespace TS2MP.Shared
                 if (IsJump(a, b)) { Fill(ref result, b.S, b.S.Pos, b.S.Yaw, 0f, true); return true; }
                 float t = (float)((rt - a.T) / (b.T - a.T));
                 Fill(ref result, t < 0.5f ? a.S : b.S, Vec3.Lerp(a.S.Pos, b.S.Pos, t), LerpAngle(a.S.Yaw, b.S.Yaw, t), Speed(a, b), false);
+                float la = LeanRules.Dequantize(a.S.Lean), lb = LeanRules.Dequantize(b.S.Lean);
+                result.Lean = la + (lb - la) * t;   // W7: lean interpolated like the position
                 return true;
             }
             return false;
@@ -108,6 +112,8 @@ namespace TS2MP.Shared
 
         bool IsJump(Entry a, Entry b)
         {
+            // W7: a respawn (Down -> alive) is a placement, never a walk: snap even when the new spot is close.
+            if ((a.S.Life & LifeFlags.Down) != 0 && (b.S.Life & LifeFlags.Down) == 0) return true;
             return (b.T - a.T) > MaxGap || Vec3.Distance(a.S.Pos, b.S.Pos) > TeleportDistance;
         }
 
@@ -121,6 +127,14 @@ namespace TS2MP.Shared
         {
             r.Pos = pos; r.Yaw = yaw; r.HorizontalSpeed = speed; r.Flags = flagsFrom.Flags; r.Snapped = snapped;
             r.Pitch = flagsFrom.Pitch; r.Gear = flagsFrom.Gear; r.Held = flagsFrom.Held; r.CarryItem = flagsFrom.CarryItem; r.Swing = flagsFrom.Swing;
+            r.Lean = LeanRules.Dequantize(flagsFrom.Lean); r.Life = flagsFrom.Life;
+        }
+
+        // W7: the newest buffered snapshot (life state / respawn decisions use the latest report, not the delayed render time).
+        public bool TryNewest(out PlayerSnapshot s)
+        {
+            if (_entries.Count == 0) { s = default(PlayerSnapshot); return false; }
+            s = _entries[_entries.Count - 1].S; return true;
         }
 
         // Shortest-path angle interpolation in degrees, result in [0,360).

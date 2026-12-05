@@ -73,7 +73,8 @@ namespace TS2MP.Shared
     }
 
     // One movement snapshot. Wire size: 1 type + 1 slot + 4 seq + 4 time + 4 scene + 12 pos + 2 yaw + 1 flags
-    // + 1 pitch + 1 gear + 1 held + 2 carry item = 34 bytes (W3; 29 bytes before protocol 17).
+    // + 1 pitch + 1 gear + 1 held + 2 carry item + 1 life + 1 lean = 36 bytes (W7, protocol 42; 34 bytes W3..protocol 41,
+    // 29 bytes before protocol 17).
     public struct PlayerSnapshot
     {
         public byte Slot;        // 1 = host, 2 = client
@@ -88,6 +89,8 @@ namespace TS2MP.Shared
         public byte Swing;       // W3.1: attack counter 0..15 (shares the gear byte on the wire)
         public byte Held;        // W3: PlayerScript.currentItem (0 = empty hands)
         public ushort CarryItem; // W3: item_ID + 1 of the carried heavy object (0 = none / unknown)
+        public LifeFlags Life;   // W7: Down = caught / dead (the original caught screen / taze is active on the sender)
+        public sbyte Lean;       // W7: measured original head lean -100..100 (+ = left), LeanRules
         // W6B drone block (only on the wire while Flags has Drone): the original drone item id and its world pose.
         public ushort DroneItem; public Vec3 DronePos; public float DroneYaw; public sbyte DronePitch, DroneRoll;
 
@@ -96,7 +99,7 @@ namespace TS2MP.Shared
 
     public static class PlayerStateCodec
     {
-        public const int WireSize = 34;
+        public const int WireSize = 36;
         public const int DroneBlockSize = 18;   // W6B: 2 item + 12 pos + 2 yaw + 1 pitch + 1 roll, only when Flags has Drone
 
         public static void Write(NetDataWriter w, PlayerSnapshot s)
@@ -110,6 +113,7 @@ namespace TS2MP.Shared
             w.Put(QuantizeYaw(s.Yaw));
             w.Put((byte)s.Flags);
             w.Put(s.Pitch); w.Put((byte)(((byte)s.Gear & 0x0F) | ((s.Swing & 0x0F) << 4))); w.Put(s.Held); w.Put(s.CarryItem);
+            w.Put((byte)s.Life); w.Put(s.Lean);
             if (s.Has(MoveFlags.Drone))
             {
                 w.Put(s.DroneItem); w.Put(s.DronePos.X); w.Put(s.DronePos.Y); w.Put(s.DronePos.Z);
@@ -130,6 +134,7 @@ namespace TS2MP.Shared
             s.Yaw = DequantizeYaw(r.GetUShort());
             s.Flags = (MoveFlags)r.GetByte();
             s.Pitch = r.GetSByte(); byte g = r.GetByte(); s.Gear = (GearFlags)(g & 7); s.Swing = (byte)(g >> 4); s.Held = r.GetByte(); s.CarryItem = r.GetUShort();
+            s.Life = (LifeFlags)(r.GetByte() & 1); s.Lean = r.GetSByte(); if (s.Lean < -100 || s.Lean > 100) s.Lean = 0;
             if (s.Has(MoveFlags.Drone))
             {
                 if (r.AvailableBytes < DroneBlockSize) return false;

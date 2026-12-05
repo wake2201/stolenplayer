@@ -145,7 +145,9 @@ static class NetAuthTests
                 var t = code.Substring(0, i) + ch + code.Substring(i + 1);
                 if (JoinAuth.Normalize(t) == null) caught++;
             }
-        Expect(caught >= total - 3, "typos detected: " + caught + "/" + total);
+        // W7 (WP10): misses ~ Poisson(775/1024 = 0.76). "<= 3" failed ~0.75 % of runs (random code: the 0.31.0 flake);
+        // "<= 8" fails with p ~ 1e-8 while a broken checksum (no detection) would still miss ~all 775.
+        Expect(caught >= total - 8, "typos detected: " + caught + "/" + total);
         Expect(JoinAuth.Normalize(code.Substring(1)) == null && JoinAuth.Normalize(code + "0") == null && JoinAuth.Normalize("") == null
             && JoinAuth.Normalize(null) == null && JoinAuth.Normalize(code.Substring(0, 24) + "U") == null, "wrong length / alphabet refused");
         var k1 = JoinAuth.DeriveKey(code);

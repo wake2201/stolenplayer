@@ -87,39 +87,46 @@ namespace TS2MP.Shared
         public const string OriginalLabelKey = "load_checkpoint";
     }
 
-    // Host story publish right after one of ITS OWN scene loads (respawn, jail, travel). The original reads the saved `Story`
-    // key; an advance that happened between the transition's save and the scene unload (LoadWait waits 0.35 s) is not in
+    // Host story publish right after one of ITS OWN scene loads (respawn fallback, jail, travel). The original reads the saved
+    // `Story` key; an advance that happened between the transition's save and the scene unload (LoadWait waits 0.35 s) is not in
     // that save, so the fresh StoryManager starts one step lower and the original usually re-advances a moment later
-    // (0.30.0 client log 21:37:05-09: 20 -> 19 -> 20 during a host travel). The lower index is held back for a short window
-    // instead of being published; it is published if it is still lower afterwards (the host's own state stays authoritative:
-    // this is never a merge of two players' saves and never a max() rule).
-    public enum StoryLoadDecision : byte { Publish = 0, Hold = 1 }
+    // (0.30.0 client log 21:37:05-09: 20 -> 19 -> 20 during a host travel).
+    // W7.1: during a session every original path that loads a scene SAVES FIRST and checkpoint reloads are refused, so a
+    // fresh StoryManager below the committed index is ALWAYS stale initialization, never a valid original transition: it is
+    // never published, not even after a timeout. The window only gives the original's own re-advance time (it re-grants that
+    // advance's effects, which the reload lost); afterwards the host's StoryManager is restored to the committed stage through
+    // the original scene-load story path (Restore, StorySync.RestoreCommitted). A lower index observed LATER in a scene (not the
+    // first value after the load) is a live original change and published as before. Never a max() of two players' indices.
+    public enum StoryLoadDecision : byte { Publish = 0, Hold = 1, Restore = 2 }
 
     public static class StoryLoadRule
     {
         public const double Window = 5.0;
+        // local == saved < committed proves the save-ordering gap: the original re-advance is expected -> longer wait.
+        public const double GapWindow = 30.0;
 
         public static StoryLoadDecision Decide(int local, bool hasCommitted, int committed, double boundAt, double now)
         {
-            return Decide(local, hasCommitted, committed, boundAt, now, -1);
+            return Decide(local, hasCommitted, committed, boundAt, now, -1, true);
         }
 
-        // W7 (WP8): the cause is known instead of guessed. savedAtTransition = the `Story` value the host's LAST original
-        // SaveGameNewSystem wrote (read back from SPrefs in its postfix; -1 unknown). The new scene reads exactly that value, so
-        // local == saved < committed proves the save-ordering gap (an advance committed after the transition save): held for
-        // the longer GapWindow while the original re-advances. Any other lower index is unexplained -> the short Window.
-        public const double GapWindow = 30.0;
+        public static StoryLoadDecision Decide(int local, bool hasCommitted, int committed, double boundAt, double now, int savedAtTransition)
+        {
+            return Decide(local, hasCommitted, committed, boundAt, now, savedAtTransition, true);
+        }
 
+        // savedAtTransition = the `Story` value the host's LAST original SaveGameNewSystem wrote (read back in its postfix;
+        // -1 unknown). firstAfterLoad = nothing was published since this StoryManager was bound (the value comes from the load).
         public static bool IsSaveGap(int local, int committed, int savedAtTransition)
         {
             return savedAtTransition >= 0 && local == savedAtTransition && committed > savedAtTransition;
         }
 
-        public static StoryLoadDecision Decide(int local, bool hasCommitted, int committed, double boundAt, double now, int savedAtTransition)
+        public static StoryLoadDecision Decide(int local, bool hasCommitted, int committed, double boundAt, double now, int savedAtTransition, bool firstAfterLoad)
         {
-            if (!hasCommitted || local >= committed) return StoryLoadDecision.Publish;
+            if (!hasCommitted || local >= committed || !firstAfterLoad) return StoryLoadDecision.Publish;
             double w = IsSaveGap(local, committed, savedAtTransition) ? GapWindow : Window;
-            return now - boundAt < w ? StoryLoadDecision.Hold : StoryLoadDecision.Publish;
+            return now - boundAt < w ? StoryLoadDecision.Hold : StoryLoadDecision.Restore;
         }
     }
 

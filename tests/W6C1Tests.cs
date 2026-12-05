@@ -207,7 +207,7 @@ static class W6C1Tests
         Expect(StoryLoadRule.Decide(S15, true, S16, 100, 100.1) == StoryLoadDecision.Hold, "lower right after the load: held");
         Expect(StoryLoadRule.Decide(S15, true, S16, 100, 104.9) == StoryLoadDecision.Hold, "still within 5 s: held");
         Expect(StoryLoadRule.Decide(S16, true, S16, 100, 101) == StoryLoadDecision.Publish, "back at the committed index: publish path (unchanged record)");
-        Expect(StoryLoadRule.Decide(S15, true, S16, 100, 105.1) == StoryLoadDecision.Publish, "still lower after 5 s: published (host state stays authoritative)");
+        Expect(StoryLoadRule.Decide(S15, true, S16, 100, 105.1) == StoryLoadDecision.Restore, "still lower after 5 s: W7.1 restores the committed stage (never published)");
         Expect(StoryLoadRule.Decide(S15, false, -1, 100, 100) == StoryLoadDecision.Publish && StoryLoadRule.Decide(S16 + 1, true, S16, 100, 100) == StoryLoadDecision.Publish, "no committed record / higher: publish");
         // published sequence of the race with the rule (host StorySync loop)
         var published = new List<int>(); int committed = S16; double bound = 0;
@@ -256,7 +256,7 @@ static class W6C1Tests
             "diagnostic events");
         Expect(Between(d, "public void Update()", "public string Stats").Contains("if (!_ep.Open) return;"), "per frame: early return when no caught screen (event-driven)");
         var ss = Src("Plugin", "StorySync.cs");
-        Expect(ss.Contains("StoryLoadRule.Decide(local, _bindCommitted >= 0, _bindCommitted, _boundAt, Now, _savedForBind) == StoryLoadDecision.Hold") && ss.Contains("_boundAt = Now; _bindCommitted = CommittedIndex();"), "host story hold after its own scene load");
+        Expect(ss.Contains("StoryLoadRule.Decide(local, _bindCommitted >= 0, _bindCommitted, _boundAt, Now, _savedForBind, _lastLocal == int.MinValue)") && ss.Contains("decision == StoryLoadDecision.Hold") && ss.Contains("_boundAt = Now; _bindCommitted = CommittedIndex();"), "host story hold after its own scene load");
         Expect(!Between(ss, "if (_host)", "double now = Now;").Contains("Math.Max"), "no max() story rule");
         var hs = Src("Plugin", "HeavySync.cs"); var hc = Src("Plugin", "HeavyCargoSync.cs");
         Expect(hs.Contains("internal string IdentityText") && hc.Contains("internal string IdentityText"), "heavy / cargo identity diagnostics");
@@ -271,7 +271,7 @@ static class W6C1Tests
         Expect(d.Contains("_h.UnpatchSelf()") && d.Contains("if (ReferenceEquals(_inst, this)) _inst = null;"), "single-player after the session: patches removed");
         Expect(!th.Contains("\"GotCaught\"") && !th.Contains("\"LoadCheckpoint\"") && th.Contains("\"LoadMenu\""), "TravelHooks no longer patches GotCaught / LoadCheckpoint");
         Expect(!th.Contains("\"SelectJail\""), "SelectJail stays out of the travel menu hooks");
-        Expect(ProtocolInfo.ProtocolVersion == 42 && ProtocolInfo.ModVersion == "0.32.0", "current protocol / mod (W7: 42 / 0.32.0; both PCs: version check)");
+        Expect(ProtocolInfo.ProtocolVersion == 42 && ProtocolInfo.ModVersion == "0.32.1", "current protocol / mod (W7: 42 / 0.32.0; both PCs: version check)");
     }
 
     // ---------------------------------------------------------------- helpers

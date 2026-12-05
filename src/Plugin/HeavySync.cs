@@ -110,7 +110,7 @@ namespace TS2MP.Plugin
 
         long _p1Leases, _p2Requests, _p2Granted, _p2Refused, _grantAborted, _drops, _settles, _moves, _releases, _removes, _hidden, _placed, _restored, _dropRefused, _depositBlocked, _associateBlocked, _forcedEnds, _lost;
         long _loadsSent, _loadsDone, _loadsRefused, _cargoPicks;
-        double _costMaxMs, _nextStats;
+        double _costMaxMs, _nextStats, _nextBlip;   // W7: marker carrier revalidation (4 Hz, only while a marker follows)
         static double Now { get { return Time.realtimeSinceStartup; } }
         bool Live { get { return _node.IsConnected && _world.Synced; } }
         byte Me { get { return _world.LocalSlot; } }
@@ -549,6 +549,7 @@ namespace TS2MP.Plugin
                 _req = null;
             }
             Refresh();
+            if (now >= _nextBlip && MissionMarkers.FollowingCount > 0) { _nextBlip = now + 0.25; MissionMarkers.Revalidate(RemoteGear.CurrentAvatar); }
             if (!_host && !Live) return;                                        // presentation frozen while offline; Dispose restores
             int region = _world.LocalRegion;
             if (_motions.Count > 0) MotionFrame(now);
@@ -586,7 +587,7 @@ namespace TS2MP.Plugin
             foreach (var s in _sims.Values)
                 SendTxn(HeavyOp.Release, s.Ns, s.Hash, s.Lease, default(Vector3), Quaternion.identity, "scene reloaded (object gone with it)");
             _sims.Clear(); _objs.Clear(); _objNs = Regions.None; _remoteCarryGo = null; _remoteCarryItem = -1; _remoteCarryHash = 0; _dirty = true;
-            _motions.Clear(); _records.Clear(); _filter.Clear();
+            _motions.Clear(); _records.Clear(); _filter.Clear(); MissionMarkers.ResetScene();
         }
 
         // Present every record of the local region; objects that lost their record go back to their scene pose. false = retry.

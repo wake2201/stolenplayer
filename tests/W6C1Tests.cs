@@ -26,7 +26,7 @@ static class W6C1Tests
         Run("09 host story after its own scene load: lower index held 5 s, re-advance never published, still lower -> published, no max() merge", StoryHold);
         Run("10 repeated death / respawn cycles + both players near-simultaneously: story / items / revision consistent", Cycles);
         Run("11 Unity glue: DeathSync hooks, LoadCheckpoint never runs on the caught screen in a session, SelectHideout transition, label key, fail closed", Glue);
-        Run("12 single-player unchanged + regressions + versions: hooks only in a session, TravelHooks no longer patches GotCaught / LoadCheckpoint, protocol 41 / mod 0.31.0", Regressions);
+        Run("12 single-player unchanged + regressions + versions: hooks only in a session, TravelHooks no longer patches GotCaught / LoadCheckpoint, current protocol / mod", Regressions);
         Console.WriteLine(_failed == 0 ? "W6C1 TESTS PASSED (" + _passed + ")" : "W6C1 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         return _failed == 0 ? 0 : 1;
     }
@@ -243,7 +243,7 @@ static class W6C1Tests
         Expect(d.Contains("AccessTools.Method(gm, \"GotCaught\", new[] { typeof(int) })") && d.Contains("AccessTools.Method(gm, \"LoadCheckpoint\", Type.EmptyTypes)")
             && d.Contains("AccessTools.Method(gm, \"LoadProfile\", new[] { typeof(int) })") && d.Contains("AccessTools.Method(gm, \"SelectJail\", Type.EmptyTypes)")
             && d.Contains("AccessTools.Method(gm, \"SelectHideout\", Type.EmptyTypes)") && d.Contains("\"LoadMenu\""), "hooks on the verified original methods");
-        string lc = Between(d, "bool OnLoadCheckpoint(object gm)", "// ---- jail / quit ----");
+        string lc = Between(d, "bool OnLoadCheckpoint(object gm)", "// ---- W7 in-place respawn ----");
         Expect(!lc.Contains("return true"), "the LoadCheckpoint handler never lets the original run during a session");
         Expect(lc.Contains("_selectHideout.Invoke(gm, null);") && lc.Contains("started = _gmDisableSound(gm);") && lc.Contains("co.SetActive(false)") && lc.Contains("_ep.Failed();") && lc.Contains("co.SetActive(true)"),
             "Respawn = original SelectHideout, started check (LoadWait disablesound), failure restores the screen");
@@ -256,7 +256,7 @@ static class W6C1Tests
             "diagnostic events");
         Expect(Between(d, "public void Update()", "public string Stats").Contains("if (!_ep.Open) return;"), "per frame: early return when no caught screen (event-driven)");
         var ss = Src("Plugin", "StorySync.cs");
-        Expect(ss.Contains("StoryLoadRule.Decide(local, _bindCommitted >= 0, _bindCommitted, _boundAt, Now) == StoryLoadDecision.Hold") && ss.Contains("_boundAt = Now; _bindCommitted = CommittedIndex();"), "host story hold after its own scene load");
+        Expect(ss.Contains("StoryLoadRule.Decide(local, _bindCommitted >= 0, _bindCommitted, _boundAt, Now, _savedForBind) == StoryLoadDecision.Hold") && ss.Contains("_boundAt = Now; _bindCommitted = CommittedIndex();"), "host story hold after its own scene load");
         Expect(!Between(ss, "if (_host)", "double now = Now;").Contains("Math.Max"), "no max() story rule");
         var hs = Src("Plugin", "HeavySync.cs"); var hc = Src("Plugin", "HeavyCargoSync.cs");
         Expect(hs.Contains("internal string IdentityText") && hc.Contains("internal string IdentityText"), "heavy / cargo identity diagnostics");
@@ -266,12 +266,12 @@ static class W6C1Tests
     static void Regressions()
     {
         var pl = Src("Plugin", "Plugin.cs"); var th = Src("Plugin", "TravelHooks.cs"); var d = Src("Plugin", "DeathSync.cs");
-        Expect(pl.Contains("_death = new DeathSync(node, log, _world)") && pl.Contains("Release(ref _death, \"DEATH\")") && pl.Contains("_death.Update()"), "built / updated / released with the session systems");
+        Expect(pl.Contains("_death = new DeathSync(node, log, _world") && pl.Contains("Release(ref _death, \"DEATH\")") && pl.Contains("_death.Update()"), "built / updated / released with the session systems");
         Expect(Between(pl, "void BuildSystems(SessionNode node)", "internal void DetachSession").Contains("new DeathSync("), "constructed only in BuildSystems (session)");
         Expect(d.Contains("_h.UnpatchSelf()") && d.Contains("if (ReferenceEquals(_inst, this)) _inst = null;"), "single-player after the session: patches removed");
         Expect(!th.Contains("\"GotCaught\"") && !th.Contains("\"LoadCheckpoint\"") && th.Contains("\"LoadMenu\""), "TravelHooks no longer patches GotCaught / LoadCheckpoint");
         Expect(!th.Contains("\"SelectJail\""), "SelectJail stays out of the travel menu hooks");
-        Expect(ProtocolInfo.ProtocolVersion == 41 && ProtocolInfo.ModVersion == "0.31.0", "protocol 41 (no wire change) / mod 0.31.0 (both PCs: version check)");
+        Expect(ProtocolInfo.ProtocolVersion == 42 && ProtocolInfo.ModVersion == "0.32.0", "current protocol / mod (W7: 42 / 0.32.0; both PCs: version check)");
     }
 
     // ---------------------------------------------------------------- helpers

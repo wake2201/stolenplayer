@@ -101,8 +101,25 @@ namespace TS2MP.Shared
 
         public static StoryLoadDecision Decide(int local, bool hasCommitted, int committed, double boundAt, double now)
         {
+            return Decide(local, hasCommitted, committed, boundAt, now, -1);
+        }
+
+        // W7 (WP8): the cause is known instead of guessed. savedAtTransition = the `Story` value the host's LAST original
+        // SaveGameNewSystem wrote (read back from SPrefs in its postfix; -1 unknown). The new scene reads exactly that value, so
+        // local == saved < committed proves the save-ordering gap (an advance committed after the transition save): held for
+        // the longer GapWindow while the original re-advances. Any other lower index is unexplained -> the short Window.
+        public const double GapWindow = 30.0;
+
+        public static bool IsSaveGap(int local, int committed, int savedAtTransition)
+        {
+            return savedAtTransition >= 0 && local == savedAtTransition && committed > savedAtTransition;
+        }
+
+        public static StoryLoadDecision Decide(int local, bool hasCommitted, int committed, double boundAt, double now, int savedAtTransition)
+        {
             if (!hasCommitted || local >= committed) return StoryLoadDecision.Publish;
-            return now - boundAt < Window ? StoryLoadDecision.Hold : StoryLoadDecision.Publish;
+            double w = IsSaveGap(local, committed, savedAtTransition) ? GapWindow : Window;
+            return now - boundAt < w ? StoryLoadDecision.Hold : StoryLoadDecision.Publish;
         }
     }
 

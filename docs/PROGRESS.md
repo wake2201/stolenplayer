@@ -1,5 +1,35 @@
 ﻿# PROGRESS
 
+## W7.1 — W7 integration review & requirement compliance — **BUILT — READY FOR MANUAL TWO-PC QA**, 2026-12-06
+Mod **0.32.1, protocol 42** (no wire change; equal mod versions required: both PCs 0.32.1). Manual QA: `docs/TESTING.md` §60 (rows 15, 17, 20, 21 updated / new).
+
+### Corrections
+- **No cross-region hideout fallback:** respawn anchors now include every original leave point of the current region (nearest first, max 6; `VehicleSync.RegionSpawnPoints`) before this scene's first placement; budget 400 candidates. If nothing validates outside the hideout, the caught screen stays open (`_ep.Failed()`, `RESPAWN failure … NOT moved to another region`): retry Continue / Go to Jail / Quit. The original `SelectHideout` is used only when the player already is in the hideout (`RespawnRules.HideoutFallbackAllowed`). Stationary teammate car = first anchor (`TeammateVehicle`); moving car -> checkpoints / regional spawns.
+- **Story:** a story index below the committed one right after the host's own scene load is never published (no timeout acceptance). During a session every original scene load saves first and checkpoint reloads are refused, so such an index is stale initialization. After the window (proven save-gap 30 s, otherwise 5 s) the host restores the committed stage with the original `BeginStory` path (`StorySync.RestoreCommitted`: `story`, `InitiateStory`, `SaveStory`, stage key must match; otherwise held + warned). A lower index later in a scene is the original's live change and published as before. No max().
+
+### Review evidence (IL, 1.27c)
+- `PlayerScript.CheckIfCanSave`: only side effect `door_blockade_checker.Pulse()` inside the `is_in_vehicle` branch; DeathSync never calls it while seated -> pure field reads (exception if `currentStoryScript` is null is caught).
+- Police: `CopCar.DriveAway` -> `One_Police_Less` (stars -1) -> `End_Chase`, which returns at `if (!PS.isPoliceChase)` (cleared first): no `CheckPoliceEscaped`, no ESCAPE_COPS / GTA, no autosave. Police are simulated per PC (not replicated): the other player's game is untouched.
+- Heavy drop: `DropCarried` = `GetTazed` IL_000b..0051 without the push; `HeavySync.DropPostfix` -> `StartMoving` commits it (tracked, one record); time restored before the drop.
+- NetAuth: check characters are a 10-bit SHA-256 typo check (UX); security = 115-bit CSPRNG secret + HMAC challenge-response (wrong code / replay / rate-limit cases unchanged). The tolerance change only affects the statistical test.
+
+### Work packages (status)
+| WP | Result | Evidence | Remaining |
+|---|---|---|---|
+| 1 in-place respawn | IMPLEMENTED BUT UNVERIFIED | W7 10, 16; IL above | in-game feel, HUD / camera restore (§60 1-2, 7) |
+| 2 regional placement | IMPLEMENTED BUT UNVERIFIED | W7 2-5, 15 | real spot validation in tight interiors (§60 3-5, 17, 20) |
+| 3 life state / both caught | IMPLEMENTED BUT UNVERIFIED | W7 1, 5, 8 | §60 6, 16 |
+| 4 mission integrity | IMPLEMENTED BUT UNVERIFIED | W7 16 (respawn path writes no registry / story / heavy / cargo state; drop via original DropHeavy), H1 06/15, H2, W6B2, W6B3, W6C1 05-08 | mandatory box run §60 9 |
+| 5 jail | IMPLEMENTED BUT UNVERIFIED; P2 hardcore jail list across rejoin UNSUPPORTED | W7 9 | §60 11, 21 (P2Inventory v4 would exceed the 1024 B registry value at 150 items; not changed) |
+| 6 lean | IMPLEMENTED BUT UNVERIFIED | W7 6-8, 11 | look in game (§60 13) |
+| 7 markers | IMPLEMENTED BUT UNVERIFIED | W7 14 | §60 14 |
+| 8 story | IMPLEMENTED BUT UNVERIFIED | W7 13, 17; W6C1 09 | §60 15 |
+| 9 reconnect | REVIEWED: death episode is per local GameManager (independent of the link); life / lean from live snapshots (stale -> neutral); heavy leases of a disconnected player released by the host (H1 06, 15), abandoned pickup requests released; cargo host registry (H2); markers parked while the avatar is gone (W7 14); client re-follows the committed story on rejoin (W6A) | §60 16 |
+| 10 performance / tests | DONE offline | 51 suites, NetAuth flake fixed | FPS in game |
+
+Tests: `tools/build.ps1 -Test` **ALL 51 SUITES PASSED** (W7 17/17, W6C1 12/12), plugin 0 warnings (pre-existing launcher CS0414 only), DLL 0.32.1.0 / 0.32.1, release `build/release/TS2-Multiplayer-0.32.1.zip` SHA-256 `f6335e5d…65c8`. Offline only - no in-game run.
+Performance delta vs 0.32.0: respawn search bound 240 -> 400 candidates (event-only, ms logged); story restore event-only; no per-frame or network change.
+
 ## W7 — Cooperative respawn, campaign integrity & stability (consolidated) — **BUILT — READY FOR MANUAL TWO-PC QA**, 2026-12-06
 Mod **0.32.0, protocol 42** (player snapshot 34 -> 36 B: life + lean). Both PCs need 0.32.0. Manual QA: `docs/TESTING.md` §60 (one consolidated checklist). Game used for read-only IL inspection: `D:\Thief Simulator 2` (v1.27c files; user-declared install, not deployed to, no save touched).
 
@@ -24,7 +54,7 @@ Mod **0.32.0, protocol 42** (player snapshot 34 -> 36 B: life + lean). Both PCs 
 | Lean replication | IMPLEMENTED BUT UNVERIFIED (Mixamo spine bone names from the existing avatar rig mapping; missing bones -> lean presentation off; look not verified in game) |
 | Marker carrier revalidation, story save-gap hold | IMPLEMENTED BUT UNVERIFIED |
 | P2 hardcore jail items across rejoin | INCOMPLETE (documented limitation) |
-| Respawn when no in-scene spot validates | DESIGN COMPROMISE: original hideout transition (W6C.1) |
+| Respawn when no in-scene spot validates | SUPERSEDED by W7.1: caught screen stays open outside the hideout (no cross-region move) |
 
 ### C. Performance
 Per frame: `DeathSync.Update` a few field reads; one original `CheckIfCanSave` call every 0.5 s (realtime) while alive on foot; `HeavySync` marker check only while a marker follows (4 Hz). Respawn search: event-only, <= 240 candidates, ms logged on `RESPAWN begin`. Network: +2 B per snapshot (+40 B/s per direction at 20 Hz). GC: per-frame none (preallocated lists); respawn allocates small lists once. FPS: not measured (PENDING MANUAL QA).

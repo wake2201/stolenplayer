@@ -151,7 +151,7 @@ Setup: both instances need plugin **0.3.1** (older builds are refused with `Prot
 
 Known/expected: shared calendar, rent and bank interest advance only from the host's clock (see PROGRESS "Known limitations"). Send back both `plugin.log` files and the times you noted in rows 6, 10, 12, 14.
 
-## 60. W7 checklist — cooperative respawn, lean, markers, story, jail (release `TS2-Multiplayer-0.32.0.zip` on BOTH PCs, protocol 42)
+## 60. W7 checklist — cooperative respawn, lean, markers, story, jail (release `TS2-Multiplayer-0.32.1.zip` on BOTH PCs, protocol 42)
 One consolidated two-PC pass. Grep tags: `RESPAWN begin`, `RESPAWN … state restored`, `RESPAWN complete`, `RESPAWN fallback`, `RESPAWN failure`, `original placement of this scene recorded`, `JAIL begin`, `JAIL complete`, `CHECKPOINT_LOAD`, `STORY host scene load`, `save-ordering gap`, `BLIP … carrier avatar`, `DEATH_STATS` (in place / fallback / checkpoints), `BLIP_STATS … retargeted`, `AVATAR lean`.
 Settings: autosave on (vanilla). Every `RESPAWN begin` line names the anchor (`Teammate`, `TeammateVehicle`, `Checkpoint`, `RegionSpawn`, `SceneStart`), the teammate state, candidates tested and the ms spent.
 
@@ -171,11 +171,13 @@ Settings: autosave on (vanilla). Every `RESPAWN begin` line names the anchor (`T
 | 12 | Pause menu "Load save?" / slot load during the session | Refused (`CHECKPOINT_LOAD … refused`), nothing happens | NOT TESTED |
 | 13 | Lean: P1 holds RMB + A, then RMB + D, standing still, next to a wall on one side | P2 sees P1's upper body lean left / right smoothly and only toward open sides; neutral when released, in a car, hiding, on the drone, after respawn, after P1 leaves / rejoins | NOT TESTED |
 | 14 | P2 carries a story box (marker follows P2's avatar on P1's minimap); P2 respawns / changes scene / disconnects / rejoins | Marker parked off while P2's avatar is not shown, follows P2 again once shown; never stuck at an old place. Log `BLIP … carrier avatar …` | NOT TESTED |
-| 15 | Host travels right after a story advance (box into the car, then travel) | No story decrease on P2; host log `STORY host scene load … save-ordering gap` then `back at` | NOT TESTED |
+| 15 | Host travels right after a story advance (box into the car, then travel) | No story decrease on P2 at any time. Host log `STORY host scene load … save-ordering gap` then `back at` (original re-advance) - or, if the original does not re-advance within the window, `restored to the committed stage via the original BeginStory path`; never `published` for the lower index | NOT TESTED |
 | 16 | P2 reconnect during P1's caught screen; P1 respawns; P2 rejoins | P2 sees P1 alive at the respawn place; same story / box / cargo | NOT TESTED |
-| 17 | No safe spot found (rare) | `RESPAWN fallback … -> original SelectHideout` (hideout, W6C.1 behaviour) | NOT TESTED |
+| 17 | No safe spot found (rare; e.g. both crowded by police in a tight interior) | Outside the hideout: player NOT moved to another region; `RESPAWN failure … NOT moved to another region … caught screen stays open`; click Continue again later, or Go to Jail / Quit work. Inside the hideout only: `RESPAWN fallback … SelectHideout` (same region). `DEATH_STATS … no-spot retries` | NOT TESTED |
 | 18 | End the session (F8), single-player: get caught | Original "Load checkpoint" behaviour, no `RESPAWN` / lean / life lines | NOT TESTED |
 | 19 | Regression: vehicles, drone, cameras, calls, wallet, inventories, save isolation | Unchanged | NOT TESTED |
+| 20 | Teammate dead / disconnected and no own checkpoint yet (just arrived in Madison, caught at once) | Respawn at one of the original Madison leave points (`RegionSpawn`) or this scene's first placement (`SceneStart`) - still Madison | NOT TESTED |
+| 21 | P2 hardcore: arrested, confiscated items appear in P2's jail; P2 stays connected and takes them back before bail | Original behaviour. Known limitation: if P2 disconnects / rejoins between the arrest and taking them back, P2's confiscated items are gone (P2's jail list is not part of the host-owned P2 record) | NOT TESTED |
 
 Performance to note: FPS both PCs in Madison before / after (no new per-frame cost expected beyond one CheckIfCanSave call per 0.5 s); `RESPAWN begin … ms`; `DEATH_STATS`; snapshot traffic 36 B x 20 Hz (+40 B/s per direction).
 

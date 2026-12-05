@@ -151,6 +151,34 @@ Setup: both instances need plugin **0.3.1** (older builds are refused with `Prot
 
 Known/expected: shared calendar, rent and bank interest advance only from the host's clock (see PROGRESS "Known limitations"). Send back both `plugin.log` files and the times you noted in rows 6, 10, 12, 14.
 
+## 60. W7 checklist — cooperative respawn, lean, markers, story, jail (release `TS2-Multiplayer-0.32.0.zip` on BOTH PCs, protocol 42)
+One consolidated two-PC pass. Grep tags: `RESPAWN begin`, `RESPAWN … state restored`, `RESPAWN complete`, `RESPAWN fallback`, `RESPAWN failure`, `original placement of this scene recorded`, `JAIL begin`, `JAIL complete`, `CHECKPOINT_LOAD`, `STORY host scene load`, `save-ordering gap`, `BLIP … carrier avatar`, `DEATH_STATS` (in place / fallback / checkpoints), `BLIP_STATS … retargeted`, `AVATAR lean`.
+Settings: autosave on (vanilla). Every `RESPAWN begin` line names the anchor (`Teammate`, `TeammateVehicle`, `Checkpoint`, `RegionSpawn`, `SceneStart`), the teammate state, candidates tested and the ms spent.
+
+| # | Steps | Expected evidence | Result |
+|---|---|---|---|
+| 1 | Both in Madison on foot, ~50 m apart. **P1** gets caught by police, clicks "Continue" | NO loading screen. P1 stands 1.6-3.4 m beside P2 with full control (move, look, interact, inventory, flashlight, tools, camera normal, HUD back, sound normal). Police chase UI ends, policemen walk back to their cars; no "escaped" achievement / story escape. P1 log `RESPAWN begin P1 … Teammate (teammate Available …)`, `state restored`, `RESPAWN complete`. P2 sees P1 appear (snap, no slide across the map) | NOT TESTED |
+| 2 | Row 1 with roles swapped (**P2** caught) | Same on P2; P1 unaffected | NOT TESTED |
+| 3 | P1 in Madison, P2 in the hideout. P1 caught -> "Continue" | P1 stays in Madison at its own latest safe position (where it last stood unseen, no chase) - NOT the hideout, NOT P2's region. Log `… Checkpoint (teammate OtherScene …)` | NOT TESTED |
+| 4 | P2 disconnected (or still loading). P1 caught -> "Continue" | Respawn at P1's own checkpoint / Madison spawn (`teammate Disconnected` / `NoData`) | NOT TESTED |
+| 5 | P2 drives the Ranger (moving). P1 caught -> "Continue" | Own checkpoint (`teammate MovingVehicle`). Repeat with the Ranger stopped: P1 beside the car, never inside (`TeammateVehicle`) | NOT TESTED |
+| 6 | Both caught at about the same time, both "Continue" | Each at its own checkpoint (`teammate Down`); never on top of each other; no duplicates | NOT TESTED |
+| 7 | Die from bleeding (shot) and from gas, then "Continue" | Full health (blood overlay gone), control back; same placement rules | NOT TESTED |
+| 8 | Caught while carrying a heavy object (TV / box) | Object lies at the capture point, still tracked (P2 sees it there, one minimap marker); can be picked up again | NOT TESTED |
+| 9 | **Mandatory box scenario**: story15, P2 takes the box at House 104, loads it into the Ranger; P1 caught, "Continue" near P2 | House 104 box stays absent on both; cargo record kept (`cargo …` in before/after); drive to the hideout, unpack exactly once, ONE package claimed once; story continues to 16 (no story going down on either PC) | NOT TESTED |
+| 10 | Caught while seated as driver / passenger (if the game allows it) | Original exit first, placement ~1 s later beside a valid spot (`placement deferred 1.0 s`) | NOT TESTED |
+| 11 | "Go to jail" (normal, then hardcore if available) for P1, then P2 | Original jail scene for that player only; crowbar removed, bail paid once (money -bail once in the host record for P2), alerts cleared; other player keeps playing. Hardcore P2: P1's confiscated items never appear in P2's jail (`ItemJail*` not sent to P2) | NOT TESTED |
+| 12 | Pause menu "Load save?" / slot load during the session | Refused (`CHECKPOINT_LOAD … refused`), nothing happens | NOT TESTED |
+| 13 | Lean: P1 holds RMB + A, then RMB + D, standing still, next to a wall on one side | P2 sees P1's upper body lean left / right smoothly and only toward open sides; neutral when released, in a car, hiding, on the drone, after respawn, after P1 leaves / rejoins | NOT TESTED |
+| 14 | P2 carries a story box (marker follows P2's avatar on P1's minimap); P2 respawns / changes scene / disconnects / rejoins | Marker parked off while P2's avatar is not shown, follows P2 again once shown; never stuck at an old place. Log `BLIP … carrier avatar …` | NOT TESTED |
+| 15 | Host travels right after a story advance (box into the car, then travel) | No story decrease on P2; host log `STORY host scene load … save-ordering gap` then `back at` | NOT TESTED |
+| 16 | P2 reconnect during P1's caught screen; P1 respawns; P2 rejoins | P2 sees P1 alive at the respawn place; same story / box / cargo | NOT TESTED |
+| 17 | No safe spot found (rare) | `RESPAWN fallback … -> original SelectHideout` (hideout, W6C.1 behaviour) | NOT TESTED |
+| 18 | End the session (F8), single-player: get caught | Original "Load checkpoint" behaviour, no `RESPAWN` / lean / life lines | NOT TESTED |
+| 19 | Regression: vehicles, drone, cameras, calls, wallet, inventories, save isolation | Unchanged | NOT TESTED |
+
+Performance to note: FPS both PCs in Madison before / after (no new per-frame cost expected beyond one CheckIfCanSave call per 0.5 s); `RESPAWN begin … ms`; `DEATH_STATS`; snapshot traffic 36 B x 20 Hz (+40 B/s per direction).
+
 ## 59. W6C.1 checklist — death / arrest without world rollback (release `TS2-Multiplayer-0.31.0.zip` on BOTH PCs, protocol 41)
 Grep tags: `CAUGHT P`, `DEATH P`, `DEATH_SCREEN`, `RESPAWN begin`, `RESPAWN complete`, `RESPAWN failure`, `JAIL begin`, `JAIL complete`, `CHECKPOINT_LOAD`, `STORY host scene load`, `STORY host story back at`, `DEATH_STATS`.
 Each `before:` / `after:` line carries `story <committed>`, `worldRev`, `heavy …` and `cargo …` identities.

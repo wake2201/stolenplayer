@@ -40,6 +40,7 @@ Favor original game systems and animation/assets rather than recreations. Do not
 - For Codex review requests: default to **read-only review** with concrete findings, severity, affected files/lines, evidence, and minimal proposed fixes. Never rewrite code during review unless explicitly authorized.
 - Do not initiate background Codex jobs unless the user explicitly authorizes them. Wait for completion before any overlapping edits.
 - The user/architect approves each new milestone. **One milestone = one implementation prompt = one final report.** Do not start the next milestone without approval.
+- **Consolidated milestones (since W7):** a prompt may authorize several work packages at once. Then implement them sequentially without stopping between packages, one descriptive local commit per package, one consolidated release and one final report with one consolidated two-PC QA checklist. Never push; status after offline success is READY FOR MANUAL QA.
 
 ## Evidence-first development
 - Identify the **actual installed game build**, runtime (Mono/IL2CPP), assembly versions, mod loader, save paths, and compatibility before designing hooks. Earlier internet examples are not proof of compatibility.

@@ -1,5 +1,37 @@
 ﻿# PROGRESS
 
+## W7 — Cooperative respawn, campaign integrity & stability (consolidated) — **BUILT — READY FOR MANUAL TWO-PC QA**, 2026-12-06
+Mod **0.32.0, protocol 42** (player snapshot 34 -> 36 B: life + lean). Both PCs need 0.32.0. Manual QA: `docs/TESTING.md` §60 (one consolidated checklist). Game used for read-only IL inspection: `D:\Thief Simulator 2` (v1.27c files; user-declared install, not deployed to, no save touched).
+
+### A. Work packages
+- **WP1 in-place respawn:** caught-screen "Continue" in a session no longer loads a scene. `DeathSync.RespawnInPlace` -> `Restore` undoes exactly what `GotCaught` / `GetTazed` / `CollapseFromGas` set (values remembered in the `GotCaught` prefix), original `Heal`, original `DropHeavy` of a carried object, personal pursuit ended with `isPoliceChase = false` first (so `End_Chase` returns at its own guard: no escape achievement / story escape / autosave) and the original call-off (`SendBackToCar` / `DriveAway`). Seat released through the original exit. The W6C.1 hideout transition remains only as the fallback.
+- **WP2 placement:** `RespawnRules` (Rule A teammate alive + same scene + not in a moving car; Rule B/C own checkpoints in this region newest first, then original regional spawn, then this scene's original placement; never another region). Checkpoints are recorded only where the original `CheckIfCanSave` allows a save (grounded, on foot). <= 240 physics-validated candidates (`IsSafe`, 1.2 m player gap, 15 m police clearance with a relaxed second pass). Vanilla checkpoint research: the last running-car exit IS a vanilla autosave checkpoint (`ExitRunningCar` -> `tryToSave`); the ring covers it without reading the disk save.
+- **WP3 life state:** `LifeFlags.Down` on the snapshot; teammate view for the respawn rules (stale > 1.5 s, other scene, down, hiding, drone, moving car); both caught -> each uses its own checkpoints, slot-rotated candidates; Down -> alive snaps the remote avatar (never slides across the map); host keeps processing transactions while caught (Update is not timeScale-bound, W6C.1 case 08).
+- **WP4 integrity:** no reload, no save, no story / box / cargo / contents rollback by construction on the success path; fallback = W6C.1 save-first transition. Box scenario covered by W6B.2/W6B.3/W6C1 models + §60 row 9 (manual).
+- **WP5 jail:** original `SelectJail` unchanged for the affected player; `ItemJail0..29` classified `PlayerOwnP1` (P1's confiscation never reaches P2's sandbox). P2's own hardcore confiscation across a rejoin stays INCOMPLETE (needs a P2Inventory v4 field; not changed).
+- **WP6 lean:** sender measures the original `HeadTilt` head offset (blocked sides + original lerp included), -100..100; receiver interpolates, smooths, spine roll on the avatar (visual only); neutral in car / hiding / drone / stale / not present.
+- **WP7 markers:** markers following the remote carrier are revalidated (4 Hz while any follows): parked off when the avatar is hidden / destroyed, retargeted when recreated, cleared on scene change.
+- **WP8 story:** host remembers the `Story` value of its last original save; a lower index after its scene load that equals that value is a proven save-ordering gap (held up to 30 s); unexplained lower values keep the 5 s window.
+- **WP9 reconnect:** life / lean derive from live snapshots (stale -> neutral / not down); `LocalDown` cleared on dispose; reconnect during a caught screen covered by §60 row 16.
+- **WP10:** NetAuthTests 02 flake root cause: Poisson(0.76) misses vs "<= 3" bound (~0.75 % failure per run) -> "<= 8" (p ~ 1e-8). Version consistency: DLL assembly / file / informational version = `ProtocolInfo.ModVersion`.
+
+### B. Status
+| Subsystem | Status |
+|---|---|
+| In-place respawn (state restore, pursuit end, placement rules) | IMPLEMENTED BUT UNVERIFIED (PENDING MANUAL QA) |
+| Region-aware checkpoints / spawn validation | IMPLEMENTED BUT UNVERIFIED |
+| Life state, both caught, avatar snap | IMPLEMENTED BUT UNVERIFIED |
+| Lean replication | IMPLEMENTED BUT UNVERIFIED (Mixamo spine bone names from the existing avatar rig mapping; missing bones -> lean presentation off; look not verified in game) |
+| Marker carrier revalidation, story save-gap hold | IMPLEMENTED BUT UNVERIFIED |
+| P2 hardcore jail items across rejoin | INCOMPLETE (documented limitation) |
+| Respawn when no in-scene spot validates | DESIGN COMPROMISE: original hideout transition (W6C.1) |
+
+### C. Performance
+Per frame: `DeathSync.Update` a few field reads; one original `CheckIfCanSave` call every 0.5 s (realtime) while alive on foot; `HeavySync` marker check only while a marker follows (4 Hz). Respawn search: event-only, <= 240 candidates, ms logged on `RESPAWN begin`. Network: +2 B per snapshot (+40 B/s per direction at 20 Hz). GC: per-frame none (preallocated lists); respawn allocates small lists once. FPS: not measured (PENDING MANUAL QA).
+
+### D. Tests
+`tools/build.ps1 -Test`: plugin 0 warnings (the only warning is the pre-existing launcher CS0414), **ALL 51 SUITES PASSED** (new W7 14/14; W6C1 12/12 with assertions updated for the superseded hideout-only respawn; snapshot-size / protocol pins updated in W3, W6B, V161 and the version pins), release `build/release/TS2-Multiplayer-0.32.0.zip` (SHA-256 `dc263391…8a52`), DLL file / product version 0.32.0.0 / 0.32.0. Offline only - no in-game run.
+
 ## W6C.1 — Multiplayer-safe death / arrest without world rollback — **BUILT — PENDING MANUAL TWO-PC QA**, 2026-11-21
 Mod **0.31.0, protocol 41** (no wire change; the handshake requires equal mod versions, so both PCs need 0.31.0). Manual QA: `docs/TESTING.md` §59.
 

@@ -59,7 +59,7 @@ namespace TS2MP.Plugin
         readonly DeathEpisode _ep = new DeathEpisode();
         UnityEngine.Object _epGm; int _epLoc = -1;
         readonly List<Component> _relabelled = new List<Component>(2);
-        long _deaths, _respawns, _inPlace, _fallbacks, _jails, _quits, _refusedLoads, _failures, _dupClicks, _cpTests;
+        long _deaths, _respawns, _inPlace, _fallbacks, _jails, _quits, _refusedLoads, _failures, _dupClicks, _cpTests, _retries;
         const double ChoiceTimeout = 60;
         static double Now { get { return Time.realtimeSinceStartup; } }
         public bool Ready { get { return _ok; } }
@@ -69,8 +69,8 @@ namespace TS2MP.Plugin
         // W7 safe checkpoints of the local player in the current scene (GameManager instance = scene identity)
         readonly CheckpointRing _ring = new CheckpointRing();
         double _nextCp; int _ringScene;
-        readonly List<Vec3> _cps = new List<Vec3>(CheckpointRing.Capacity), _cand = new List<Vec3>(32), _police = new List<Vec3>(16);
-        readonly List<RespawnAnchor> _anchors = new List<RespawnAnchor>(12);
+        readonly List<Vec3> _cps = new List<Vec3>(CheckpointRing.Capacity), _cand = new List<Vec3>(32), _police = new List<Vec3>(16), _spawns = new List<Vec3>(8);
+        readonly List<RespawnAnchor> _anchors = new List<RespawnAnchor>(20);
         // W7 deferred placement after leaving a car seat (the original exit finishes over ~0.6 s)
         bool _placePending; Vector3 _placeFeet; double _placeAt; string _placeWhat;
 
@@ -299,7 +299,17 @@ namespace TS2MP.Plugin
                 catch (Exception ex) { why = "exception " + ex.GetType().Name + ": " + ex.Message; _log.Error("RESPAWN in-place failed", ex); }
             }
             else why = "in-place bridge unavailable";
-            // Fallback (W6C.1): the original hideout transition saves the live state first, so nothing rolls back.
+            int region = _world.LocalRegion;
+            if (!RespawnRules.HideoutFallbackAllowed(region))
+            {
+                // W7.1: never a cross-region move. The caught screen stays open: Continue again (the teammate may have moved,
+                // police may have left), Go to Jail or Quit to menu - all original paths.
+                _failures++; _retries++; _ep.Failed();
+                if (co != null && !co.activeSelf) co.SetActive(true);
+                _log.Warn("RESPAWN failure " + Slot + ": " + why + " -> NOT moved to another region (" + Regions.Name(region) + " kept); caught screen stays open: retry Continue, Go to Jail or Quit | " + Diag());
+                return false;
+            }
+            // Fallback (W6C.1), only inside the hideout itself: the original hideout transition saves the live state first.
             _fallbacks++;
             _log.Warn("RESPAWN fallback " + Slot + ": " + why + " -> original SelectHideout transition (live state saved first, hideout spawn) | before: " + Diag());
             bool started = false;
@@ -324,15 +334,14 @@ namespace TS2MP.Plugin
             why = null;
             var ps = _gmPS(gm); var psc = ps as Component;
             if (psc == null) { why = "no local PlayerScript"; return false; }
-            if (_psInJail(ps)) { why = "player is in jail (original jail scene)"; return false; }
             if (_placePending) { why = "a placement is already pending"; return false; }
             var t0 = Stopwatch.GetTimestamp();
             var here = psc.transform.position;
             var mate = _players.Teammate();
             var mateState = RespawnRules.Teammate(mate);
-            var spawn = _vehicles.RegionSpawnPoint(here);
+            _vehicles.RegionSpawnPoints(here, _spawns);
             _ring.NewestFirst(_ringScene, _cps);
-            RespawnRules.Anchors(mate, _cps, spawn.HasValue, spawn.HasValue ? new Vec3(spawn.Value.x, spawn.Value.y, spawn.Value.z) : default(Vec3), _ring.HasSceneStart, _ring.SceneStart, _anchors);
+            RespawnRules.Anchors(mate, _cps, _spawns, _ring.HasSceneStart, _ring.SceneStart, _anchors);
             CollectPolice(ps);
             Vector3 feet = Vector3.zero; RespawnAnchor used = default(RespawnAnchor); int tested = 0; bool found = false, policeRelaxed = false;
             for (int pass = 0; pass < 2 && !found; pass++)
@@ -568,7 +577,7 @@ namespace TS2MP.Plugin
             catch { }
         }
 
-        public string Stats { get { return "DEATH_STATS deaths " + _deaths + " respawns " + _respawns + " (in place " + _inPlace + ", fallback " + _fallbacks + ") jails " + _jails + " quits " + _quits + " refusedLoads " + _refusedLoads + " failures " + _failures + " dupClicks " + _dupClicks + " dupEvents " + _ep.Duplicates + " checkpoints " + _ring.Recorded + "/" + _cpTests + " tests"; } }
+        public string Stats { get { return "DEATH_STATS deaths " + _deaths + " respawns " + _respawns + " (in place " + _inPlace + ", fallback " + _fallbacks + ", no-spot retries " + _retries + ") jails " + _jails + " quits " + _quits + " refusedLoads " + _refusedLoads + " failures " + _failures + " dupClicks " + _dupClicks + " dupEvents " + _ep.Duplicates + " checkpoints " + _ring.Recorded + "/" + _cpTests + " tests"; } }
 
         public void Dispose()
         {

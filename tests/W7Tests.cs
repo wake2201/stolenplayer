@@ -24,9 +24,12 @@ static class W7Tests
         Run("09 jail slots: ItemJail0..29 are the arrested player's own (never in the Player-2 sandbox), other keys unchanged", JailSlots);
         Run("10 Unity glue: in-place respawn before the hideout fallback, no checkpoint reload, no End_Chase, pursuit guard order, heal, drop", Glue);
         Run("11 lean / life glue + avatar: sender reads the original HeadTilt, remote spine roll visual only, neutral resets", LeanGlue);
-        Run("12 performance + versions: candidate budget, 36 B at 20 Hz, protocol 42 / mod 0.32.0", Perf);
+        Run("12 performance + versions: candidate budget, 36 B at 20 Hz, protocol 42 / mod 0.32.1", Perf);
         Run("13 story after a host scene load: save-ordering gap proven from the last original save, held longer; unexplained -> short window", StoryGap);
         Run("14 minimap markers: carrier avatar destroyed / hidden / recreated -> parked or retargeted, scene reset", Markers);
+        Run("15 regional fallback: every original spawn of this region, stationary car first, no cross-region hideout, retry on failure", RegionalFallback);
+        Run("16 mission integrity at runtime (source): respawn writes no authoritative state, carried object via the original DropHeavy -> tracked drop", MissionIntegrity);
+        Run("17 story restore: stale index after a host load never published; committed stage restored via the original BeginStory path", StoryRestore);
         Console.WriteLine(_failed == 0 ? "W7 TESTS PASSED (" + _passed + ")" : "W7 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         return _failed == 0 ? 0 : 1;
     }
@@ -101,7 +104,7 @@ static class W7Tests
         Expect(c1.Count == 1 + 2 * RespawnRules.Angles && c2.Count == c1.Count, "radius 0 ring skipped");
         int worst = 0;
         foreach (var r in new[] { RespawnRules.FootRadii, RespawnRules.CarRadii, RespawnRules.PointRadii }) worst = Math.Max(worst, 1 + r.Length * RespawnRules.Angles);
-        Expect(worst <= 25 && RespawnRules.MaxCandidates == 240, "per anchor <= 25 candidates, 240 per respawn overall");
+        Expect(worst <= 25 && RespawnRules.MaxCandidates == 400, "per anchor <= 25 candidates, 400 per respawn overall (teammate + 8 checkpoints + 6 regional spawns + scene start fit)");
         Expect(RespawnRules.NearAny(new Vec3(1, 0, 1), new List<Vec3> { new Vec3(2, 50, 2) }, 2f) && !RespawnRules.NearAny(new Vec3(1, 0, 1), new List<Vec3> { new Vec3(9, 0, 9) }, 2f) && !RespawnRules.NearAny(new Vec3(), null, 5f), "horizontal exclusion test");
     }
 
@@ -236,7 +239,7 @@ static class W7Tests
         string ip = Between(d, "bool RespawnInPlace(object gm, GameObject caughtObj, out string why)", "void CollectPolice");
         Expect(ip.Contains("RespawnRules.MaxCandidates") && ip.Contains("_vehicles.RespawnSpot(") && ip.Contains("_vehicles.ReleaseSeatForRespawn(") && ip.Contains("_ep.Complete()"),
             "bounded validated search, vehicle seat released through the original exit, episode closed");
-        Expect(ip.Contains("_psInJail(ps)") && ip.Contains("\"RESPAWN begin \""), "jail scene excluded, diagnostics");
+        Expect(ip.Contains("_vehicles.RegionSpawnPoints(here, _spawns)") && ip.Contains("\"RESPAWN begin \""), "all original regional spawns of this scene, diagnostics");
         Expect(!d.Contains("GUI.") && !d.Contains("OnGUI") && !d.Contains("SaveGameNewSystem") && !d.Contains("timeScale = 1"), "no mod UI, no save, no global timeScale override (pre-caught value restored)");
         string tc = Between(d, "void TrackCheckpoints(", "public string Stats");
         Expect(tc.Contains("_psCanSave(ps)") && tc.Contains("isGrounded") && tc.Contains("_psInVehicle(ps)") && tc.Contains("Now < _nextCp"), "checkpoints only where the ORIGINAL allows a save, grounded on foot, 2 Hz");
@@ -261,9 +264,9 @@ static class W7Tests
     // ---------------------------------------------------------------- 12
     static void Perf()
     {
-        Expect(RespawnRules.MaxCandidates <= 240 && CheckpointRing.Capacity <= 8, "bounded respawn search, bounded memory");
+        Expect(RespawnRules.MaxCandidates <= 400 && CheckpointRing.Capacity <= 8, "bounded respawn search, bounded memory");
         Expect(PlayerStateCodec.WireSize * 20 == 720, "player state 720 B/s at 20 Hz (+40 B/s for life + lean)");
-        Expect(ProtocolInfo.ProtocolVersion == 42 && ProtocolInfo.ModVersion == "0.32.0", "protocol 42 / mod 0.32.0");
+        Expect(ProtocolInfo.ProtocolVersion == 42 && ProtocolInfo.ModVersion == "0.32.1", "protocol 42 / mod 0.32.1");
     }
 
     // ---------------------------------------------------------------- 13
@@ -272,10 +275,11 @@ static class W7Tests
         // host committed 20; transition save wrote 19 (advance after the save); new scene starts at 19
         Expect(StoryLoadRule.IsSaveGap(19, 20, 19) && !StoryLoadRule.IsSaveGap(18, 20, 19) && !StoryLoadRule.IsSaveGap(19, 20, -1) && !StoryLoadRule.IsSaveGap(20, 20, 20), "gap proven only by local == saved < committed");
         Expect(StoryLoadRule.Decide(19, true, 20, 0, 10, 19) == StoryLoadDecision.Hold, "known gap: still held after 10 s (the old 5 s guess would have published the rollback)");
-        Expect(StoryLoadRule.Decide(19, true, 20, 0, 31, 19) == StoryLoadDecision.Publish, "known gap: bounded (30 s), then the host state is published");
-        Expect(StoryLoadRule.Decide(18, true, 20, 0, 6, 19) == StoryLoadDecision.Publish && StoryLoadRule.Decide(18, true, 20, 0, 4, 19) == StoryLoadDecision.Hold, "unexplained lower index: the short 5 s window");
+        Expect(StoryLoadRule.Decide(19, true, 20, 0, 31, 19) == StoryLoadDecision.Restore, "known gap, no re-advance in 30 s: RESTORE the committed stage on the host - never publish the stale index");
+        Expect(StoryLoadRule.Decide(18, true, 20, 0, 6, 19) == StoryLoadDecision.Restore && StoryLoadRule.Decide(18, true, 20, 0, 4, 19) == StoryLoadDecision.Hold, "unexplained lower index: held 5 s, then restored (timeout never accepts stale progression)");
         Expect(StoryLoadRule.Decide(20, true, 20, 0, 0, 19) == StoryLoadDecision.Publish && StoryLoadRule.Decide(21, true, 20, 0, 0, 19) == StoryLoadDecision.Publish && StoryLoadRule.Decide(5, false, -1, 0, 0, 19) == StoryLoadDecision.Publish, "equal / ahead / nothing committed: publish at once (never a max() merge)");
-        Expect(StoryLoadRule.Decide(19, true, 20, 0, 4) == StoryLoadDecision.Hold && StoryLoadRule.Decide(19, true, 20, 0, 6) == StoryLoadDecision.Publish, "W6C.1 overload unchanged");
+        Expect(StoryLoadRule.Decide(19, true, 20, 0, 4) == StoryLoadDecision.Hold && StoryLoadRule.Decide(19, true, 20, 0, 6) == StoryLoadDecision.Restore && StoryLoadRule.Decide(19, true, 20, 0, 999, 19, false) == StoryLoadDecision.Publish, "short overload restores too; a later live lower index (not the first after the load) is the original's own change -> published");
+        for (double t = 0; t < 120; t += 0.5) Expect(StoryLoadRule.Decide(19, true, 20, 0, t, 19) != StoryLoadDecision.Publish && StoryLoadRule.Decide(3, true, 20, 0, t, -1) != StoryLoadDecision.Publish, "no time at which a stale lower index is published");
         var ss = Src("Plugin", "StorySync.cs");
         Expect(ss.Contains("\"SaveGameNewSystem\", new[] { typeof(bool), typeof(float) }") && ss.Contains("static void SavePost()") && ss.Contains("_prefInt(\"Story\")") && ss.Contains("_savedForBind = _savedStory"), "host records the Story value of its last original save, captured at the scene bind");
     }
@@ -292,6 +296,60 @@ static class W7Tests
         Expect(h.Contains("MissionMarkers.FollowingCount > 0) { _nextBlip = now + 0.25; MissionMarkers.Revalidate(RemoteGear.CurrentAvatar); }") && h.Contains("MissionMarkers.ResetScene();"),
             "4 Hz only while a marker follows the carrier; cleared with the scene");
         Expect(!m.Contains("GUI.") && !m.Contains("Instantiate"), "original marker components only (no new marker, no mod UI)");
+    }
+
+    // ---------------------------------------------------------------- 15
+    static void RegionalFallback()
+    {
+        var spawns = new List<Vec3>(); for (int i = 0; i < 9; i++) spawns.Add(new Vec3(i * 20, 0, 0));
+        var a = new List<RespawnAnchor>(); var gone = Mate(); gone.Connected = false;
+        RespawnRules.Anchors(gone, new List<Vec3> { new Vec3(5, 0, 5) }, spawns, true, new Vec3(1, 0, 1), a);
+        int rs = 0; foreach (var x in a) if (x.Kind == AnchorKind.RegionSpawn) rs++;
+        Expect(a[0].Kind == AnchorKind.Checkpoint && rs == RespawnRules.MaxRegionSpawns && a[a.Count - 1].Kind == AnchorKind.SceneStart && a[1].Pos.X == 0, "checkpoint -> up to 6 original regional spawns (nearest first) -> scene start");
+        int budget = 0; var c = new List<Vec3>(); foreach (var x in a) { RespawnRules.Candidates(x, 1, c); budget += c.Count; }
+        var car = Mate(); car.InVehicle = true; car.Speed = 0.3f; RespawnRules.Anchors(car, null, spawns, false, default(Vec3), a);
+        Expect(a[0].Kind == AnchorKind.TeammateVehicle && a[1].Kind == AnchorKind.RegionSpawn, "stationary teammate car first, then the regional spawns");
+        car.Speed = 8f; RespawnRules.Anchors(car, null, spawns, false, default(Vec3), a);
+        Expect(a[0].Kind == AnchorKind.RegionSpawn, "moving car: straight to the regional fallback");
+        Expect(budget + 3 * 8 <= RespawnRules.MaxCandidates, "one full pass over every anchor fits the budget (" + budget + ")");
+        Expect(RespawnRules.HideoutFallbackAllowed(0) && !RespawnRules.HideoutFallbackAllowed(99) && !RespawnRules.HideoutFallbackAllowed(97) && !RespawnRules.HideoutFallbackAllowed(93) && !RespawnRules.HideoutFallbackAllowed(Regions.None),
+            "hideout transition only inside the hideout; Madison / Hillville / jail / unknown never moved to another region");
+        var d = Src("Plugin", "DeathSync.cs");
+        string lc = Between(d, "bool OnLoadCheckpoint(object gm)", "// ---- W7 in-place respawn ----");
+        int g = lc.IndexOf("RespawnRules.HideoutFallbackAllowed(region)", StringComparison.Ordinal), h = lc.IndexOf("_selectHideout.Invoke(gm, null);", StringComparison.Ordinal);
+        Expect(g > 0 && g < h && Between(lc, "RespawnRules.HideoutFallbackAllowed(region)", "_fallbacks++;").Contains("_ep.Failed();") && Between(lc, "RespawnRules.HideoutFallbackAllowed(region)", "_fallbacks++;").Contains("co.SetActive(true)"),
+            "no spot outside the hideout: episode re-opened, caught screen kept (retry / jail / quit), SelectHideout never reached");
+        Expect(Src("Plugin", "VehicleSync.cs").Contains("internal void RegionSpawnPoints(Vector3 near, List<Vec3> output)"), "regional spawns from the original leavePoints / SpawnHideoutPlayer");
+    }
+
+    // ---------------------------------------------------------------- 16
+    static void MissionIntegrity()
+    {
+        var d = Src("Plugin", "DeathSync.cs");
+        string ip = Between(d, "bool RespawnInPlace(object gm, GameObject caughtObj, out string why)", "// ---- jail / quit ----");
+        foreach (var forbidden in new[] { "_world.Host", "Registry.Set", "PublishStory", "SendTxn", "HeavyOp", "Cargo", "Advance", "SaveGameNewSystem", "LoadCheckpoint\")", "Instantiate", "Destroy(" })
+            Expect(!ip.Contains(forbidden), "the in-place respawn path never touches authoritative state: no '" + forbidden + "'");
+        string dc = Between(d, "string DropCarried(object ps)", "string EndPersonalPursuit");
+        Expect(dc.Contains("_psSetCarrying(ps, false)") && dc.Contains("_pickDrop(p)") && dc.Contains("_psSetCarryItem(ps, null)") && !dc.Contains("AddForce"),
+            "carried object: original GetTazed IL_000b..0051 order (isCarrying false, Pickupable.DropHeavy, CarryItem null), no push");
+        string rs = Between(d, "void Restore(object gm, object ps, GameObject caughtObj)", "string DropCarried");
+        Expect(rs.IndexOf("Time.timeScale", StringComparison.Ordinal) < rs.IndexOf("DropCarried(ps)", StringComparison.Ordinal), "time runs again before the drop (the dropped object settles)");
+        var h = Src("Plugin", "HeavySync.cs");
+        Expect(h.Contains("AccessTools.Method(_pickT, \"DropHeavy\", Type.EmptyTypes)") && Between(h, "void OnDropped(Component pick)", "static void TrunkPostfix").Contains("StartMoving(hit, Now, \"dropped (original DropHeavy)\")"),
+            "HeavySync's DropHeavy postfix commits the drop of a leased object (stays tracked, one record)");
+    }
+
+    // ---------------------------------------------------------------- 17
+    static void StoryRestore()
+    {
+        var ss = Src("Plugin", "StorySync.cs");
+        string hb = Between(ss, "var decision = StoryLoadRule.Decide(", "if (_world.Host.PublishStory(0))");
+        Expect(hb.Contains("_lastLocal == int.MinValue") && hb.Contains("RestoreCommitted(sm, local)") && hb.IndexOf("return;", hb.IndexOf("RestoreCommitted", StringComparison.Ordinal), StringComparison.Ordinal) > 0,
+            "Restore never falls through to PublishStory");
+        Expect(!hb.Contains("published (host state)"), "the old timeout-publish path is gone");
+        string rc = Between(ss, "void RestoreCommitted(object sm, int local)", "static void SavePost()");
+        Expect(rc.Contains("_scriptKey(scripts[c.Index]), c.Key") && rc.Contains("_setStory(sm, c.Index); _initiate(sm); _saveStory(sm);") && !rc.Contains("_flagSet") && !rc.Contains("Math.Max"),
+            "restore = original BeginStory path at the committed stage, stage key checked, no max()");
     }
 
     // ---------------------------------------------------------------- helpers

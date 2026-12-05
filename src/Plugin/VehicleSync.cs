@@ -3068,6 +3068,24 @@ namespace TS2MP.Plugin
 
         // The original regional spawn of the CURRENT scene: the nearest original leave point (Madison / Hillville) or the
         // hideout player spawn (GameManager.SpawnHideoutPlayer, where GameManager.Start places the player in the hideout).
+        // W7.1: every original leave point of this region, nearest first (bounded by the caller), or the hideout spawn.
+        internal void RegionSpawnPoints(Vector3 near, List<Vec3> output)
+        {
+            output.Clear();
+            var gm = _world.GameManagerObject;
+            if (gm == null) return;
+            if (TravelRules.SeatsOnArrival(_world.LocalRegion))
+            {
+                var pts = _gmLeave(gm);
+                if (pts != null) foreach (var p in pts) if (p != null) { var v = p.transform.position; output.Add(new Vec3(v.x, v.y, v.z)); }
+                var n = new Vec3(near.x, near.y, near.z);
+                output.Sort((a, b) => Vec3.HorizontalDistance(a, n).CompareTo(Vec3.HorizontalDistance(b, n)));
+                return;
+            }
+            var h = RegionSpawnPoint(near);
+            if (h.HasValue) output.Add(new Vec3(h.Value.x, h.Value.y, h.Value.z));
+        }
+
         internal Vector3? RegionSpawnPoint(Vector3 near)
         {
             var lp = SpawnLeavePoint(near);

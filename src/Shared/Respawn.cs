@@ -57,7 +57,9 @@ namespace TS2MP.Shared
         public const float MaxVehicleSpeed = 2.5f;    // m/s: a car slower than this counts as stopped (stand next to it)
         public const float PoliceClearance = 15f;     // m from a spawned policeman / police car, first pass
         public const float MinPlayerGap = 1.2f;       // m from the other player (no collider on the remote avatar)
-        public const int MaxCandidates = 240;         // physics-tested candidates per respawn, all anchors and passes together
+        public const int MaxCandidates = 400;         // physics-tested candidates per respawn, all anchors and passes together
+        public const int MaxRegionSpawns = 6;         // original leave points of this region tried (nearest first)
+        public const int HideoutRegion = 0;           // CurrentLocation 0 (CampaignPolicy / GameManager.Start)
         public static readonly float[] FootRadii = { 1.6f, 2.4f, 3.4f };
         public static readonly float[] CarRadii = { 3.2f, 4.4f, 5.8f };
         public static readonly float[] PointRadii = { 0f, 1.5f, 3.0f };
@@ -80,15 +82,27 @@ namespace TS2MP.Shared
         // position the original placed this player at on scene load. Never another region (all inputs are this scene's).
         public static void Anchors(TeammateView t, IList<Vec3> checkpointsNewestFirst, bool hasRegionSpawn, Vec3 regionSpawn, bool hasSceneStart, Vec3 sceneStart, List<RespawnAnchor> output)
         {
+            Anchors(t, checkpointsNewestFirst, hasRegionSpawn ? new List<Vec3> { regionSpawn } : null, hasSceneStart, sceneStart, output);
+        }
+
+        // W7.1: every original regional spawn of THIS scene (leave points nearest first, or the hideout spawn), bounded.
+        public static void Anchors(TeammateView t, IList<Vec3> checkpointsNewestFirst, IList<Vec3> regionSpawnsNearestFirst, bool hasSceneStart, Vec3 sceneStart, List<RespawnAnchor> output)
+        {
             output.Clear();
             if (Teammate(t) == TeammateState.Available)
                 output.Add(t.InVehicle ? new RespawnAnchor { Kind = AnchorKind.TeammateVehicle, Pos = t.Feet, Radii = CarRadii }
                                        : new RespawnAnchor { Kind = AnchorKind.Teammate, Pos = t.Feet, Radii = FootRadii });
             if (checkpointsNewestFirst != null)
                 for (int i = 0; i < checkpointsNewestFirst.Count; i++) output.Add(new RespawnAnchor { Kind = AnchorKind.Checkpoint, Pos = checkpointsNewestFirst[i], TryCenter = true, Radii = PointRadii });
-            if (hasRegionSpawn) output.Add(new RespawnAnchor { Kind = AnchorKind.RegionSpawn, Pos = regionSpawn, TryCenter = true, Radii = FootRadii });
+            if (regionSpawnsNearestFirst != null)
+                for (int i = 0; i < regionSpawnsNearestFirst.Count && i < MaxRegionSpawns; i++) output.Add(new RespawnAnchor { Kind = AnchorKind.RegionSpawn, Pos = regionSpawnsNearestFirst[i], TryCenter = true, Radii = FootRadii });
             if (hasSceneStart) output.Add(new RespawnAnchor { Kind = AnchorKind.SceneStart, Pos = sceneStart, TryCenter = true, Radii = FootRadii });
         }
+
+        // W7.1: nothing in this region validated. The original hideout transition is a fallback ONLY when the player already
+        // is in the hideout (same region, the original's own respawn there). Anywhere else: no cross-region move - the
+        // caught screen stays open (retry Continue, Go to Jail or Quit to menu).
+        public static bool HideoutFallbackAllowed(int localRegion) { return localRegion == HideoutRegion; }
 
         // Candidate positions around one anchor. Slot 2 starts half a step rotated and skips the exact centre so two players
         // respawning at the same shared spot in the same moment never pick the same point.

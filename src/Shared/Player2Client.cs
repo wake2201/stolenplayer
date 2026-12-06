@@ -68,6 +68,15 @@ namespace TS2MP.Shared
             if (State == P2SyncState.Ready || State == P2SyncState.Acknowledging || State == P2SyncState.Failed) Set(P2SyncState.WaitingLocal, "scene left");
         }
 
+        // W7.2: the host committed a personal rollback of this player's record. Every unconfirmed local state belongs to the
+        // rolled-back period: it is dropped (never reported over the new record) and the scene is restored from the record.
+        public void DiscardForRollback()
+        {
+            Pending = null; PendingPrev = null; _pendingOnDisk = false; _flightId = 0; _flight = null;
+            _attempts = 0; _failedLogged = false; _retryAt = 0; _base = null; _ack = false;
+            if (State != P2SyncState.Offline && State != P2SyncState.WaitingRecord) Set(P2SyncState.WaitingLocal, "personal rollback: restore from the host record");
+        }
+
         // rec: the parsed host record (null = none); recInvalid: an entry exists but is unreadable.
         public void Tick(double now, bool live, P2Inventory rec, bool recInvalid, bool localReady, bool transferPending)
         {

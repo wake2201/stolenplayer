@@ -22,11 +22,11 @@ The core two-player session is running, and several systems have been tested in-
 
 - **Hideout purchases** — garage and renovations bought by either player, including the original hideout rebuild (W1.1, confirmed by the user on two PCs).
 
-Implemented but **still pending in-game verification** (status per milestone in `docs/PROGRESS.md`): shared furniture/containers, shared money and cross-region loot, heavy objects and Ranger cargo, the shared Shadowhawk purchase, the shared hideout parking layout of both cars, Player 2's persistent inventory, travelling together in the same car, and synchronized sleep presentation.
+Implemented but **still pending in-game verification** (status per milestone in `docs/PROGRESS.md`): personal save rollback on the death screen (Load save / Hideout / Go to Jail, each player only rolls back their own progress), a pause menu without saving during a session, name tags and a minimap icon for the other player, crashed-drone recovery, shared furniture/containers, shared money and cross-region loot, heavy objects and Ranger cargo, the shared Shadowhawk purchase, the shared hideout parking layout of both cars, Player 2's persistent inventory, travelling together in the same car, and synchronized sleep presentation.
 
 ### Still being worked on
 
-- The cat, the drone, police and missions (documented for later research, not started).
+- NPC and police replication, vehicle damage sync and the cat's movement (audited, blockers documented; not started).
 - Broader world and mission synchronization; remaining audio and gameplay edge cases.
 
 The project is being developed and tested incrementally; a feature isn't considered finished just because it compiles or passes offline tests.

@@ -81,6 +81,8 @@ namespace TS2MP.Plugin
             // (N1.2) is drawn only while the player has opened it.
             runner.PerfStats = Config.Bind("Debug", "PerfStats", false, "Diagnostics: log frame-time statistics (avg FPS, P50/P95/P99, 1% low), mod main-thread cost, GC and network rates as PERF lines in plugin.log.").Value;
             runner.PerfIntervalSeconds = Mathf.Clamp(Config.Bind("Debug", "PerfIntervalSeconds", 30, "Seconds per PERF report window (10-300).").Value, 10, 300);
+            runner.ShowPlayerNames = Config.Bind("UI", "ShowPlayerNames", true, "W7.2: name tag above the other player (game font; independent of Debug.ShowOverlay).").Value;
+            runner.ShowPlayerBlip = Config.Bind("UI", "ShowPlayerBlip", true, "W7.2: the other player on the original minimap (an original minimap item copied from the scene).").Value;
             runner.ShowDebugOverlay = Config.Bind("Debug", "ShowOverlay", false, "Diagnostics only: draw the TS2MP status lines and the name tag above the other player (Avatar.ShowNameTag) on screen. Off = the game looks unmodified; everything is in the BepInEx log.").Value;
 
             if (!legacy)
@@ -219,6 +221,7 @@ namespace TS2MP.Plugin
         ParcelSync _parcels;     // W2B shared parcel-locker codes
         StorySync _story;        // W6A shared story progression
         DeathSync _death;        // W6C.1 multiplayer death / arrest: Respawn instead of the checkpoint reload
+        PersonalSaveSync _personal;   // W7.2 personal checkpoints / rollback, session pause menu (no save, quit to menu)
         bool _deathErr;
         HideoutSync _hideout;    // W1 shared hideout purchases / renovations (before WalletSync: it claims its money writers)
         HeavyCargoSync _cargo;   // H2 shared heavy vehicle cargo (needs HeavySync: loads / unloads are heavy-lease operations)
@@ -346,12 +349,18 @@ namespace TS2MP.Plugin
             catch (Exception ex) { log.Error("PARCEL init failed (shared parcel codes disabled)", ex); _parcels = null; }
             try { _story = new StorySync(node, log, _world); if (!_story.Ready) { _story.Dispose(); _story = null; } else _story.Players = _sync; }
             catch (Exception ex) { log.Error("STORY init failed (shared story disabled)", ex); _story = null; }
+            try { if (_sync != null && (ShowPlayerNames || ShowPlayerBlip)) _labels = new PlayerLabels(log, _sync, _world, node.Role == Role.Host, ShowPlayerNames, ShowPlayerBlip); }
+            catch (Exception ex) { log.Error("LABELS init failed (no name tag / blip)", ex); _labels = null; }
+            try { _drone = new DroneRecovery(log, node.Role == Role.Host); if (!_drone.Ready) { _drone.Dispose(); _drone = null; } }
+            catch (Exception ex) { log.Error("DRONE recovery init failed (original rules)", ex); _drone = null; }
             try { _death = new DeathSync(node, log, _world, _sync, _vehicles); if (!_death.Ready) { _death.Dispose(); _death = null; } }
             catch (Exception ex) { log.Error("DEATH init failed (multiplayer respawn NOT installed)", ex); _death = null; }
             try { _wallet = new WalletSync(node, log, _world); }
             catch (Exception ex) { log.Error("WALLET init failed (shared money disabled)", ex); _wallet = null; }
             try { _p2 = new Player2Sync(node, log, _world, _settings.DataDir); }
             catch (Exception ex) { log.Error("P2INV init failed (Player-2 persistence disabled)", ex); _p2 = null; }
+            try { _personal = new PersonalSaveSync(node, log, _world); if (!_personal.Ready) { _personal.Dispose(); _personal = null; } }
+            catch (Exception ex) { log.Error("PERSONAL init failed (personal checkpoints disabled; the death menu respawns without a rollback)", ex); _personal = null; }
             try { _carbox = new CarBoxSync(node, log, _world); }
             catch (Exception ex) { log.Error("CARBOX init failed (shared car storage disabled)", ex); _carbox = null; }
             try { _items = new WorldItemSync(node, log, _world); }
@@ -411,7 +420,7 @@ namespace TS2MP.Plugin
         void DisposeSystems()
         {
             Release(ref _doors, "WOBJ"); Release(ref _campaign, "CAMPAIGN"); Release(ref _cargo, "CARGO"); Release(ref _heavy, "HEAVY"); Release(ref _loot, "WLOOT"); Release(ref _mirror, "MIRROR");
-            Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _story, "STORY"); Release(ref _death, "DEATH");
+            Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _story, "STORY"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
             Release(ref _vehicles, "VEHICLE"); Release(ref _world, "WORLD"); Release(ref _sync, "SYNC");
         }
 
@@ -459,6 +468,9 @@ namespace TS2MP.Plugin
             if (_parcels != null) _log.Info("PERF " + _parcels.Stats);
             if (_story != null) _log.Info("PERF " + _story.Stats);
             if (_death != null) _log.Info("PERF " + _death.Stats);
+            if (_personal != null) _log.Info("PERF " + _personal.Stats);
+            if (_labels != null) _log.Info("PERF " + _labels.Stats);
+            if (_drone != null) _log.Info("PERF " + _drone.Stats);
             _modCost.Reset(); _gc0 = g0; _gc1 = g1; _gc2 = g2; _netOut0 = outB; _netIn0 = inB;
         }
 
@@ -500,6 +512,21 @@ namespace TS2MP.Plugin
             {
                 try { _p2.Update(); }
                 catch (Exception ex) { _log.Error("P2INV update exception (Player-2 persistence disabled)", ex); _p2.Dispose(); _p2 = null; }
+            }
+            if (_drone != null)
+            {
+                try { _drone.Update(); }
+                catch (Exception ex) { _log.Error("DRONE recovery update exception (original rules)", ex); _drone.Dispose(); _drone = null; }
+            }
+            if (_labels != null && _world != null)
+            {
+                try { _labels.Update(); }
+                catch (Exception ex) { _log.Error("LABELS update exception (name tag / blip disabled)", ex); _labels.Dispose(); _labels = null; }
+            }
+            if (_personal != null && _world != null)
+            {
+                try { _personal.Update(); }
+                catch (Exception ex) { _log.Error("PERSONAL update exception (personal checkpoints disabled)", ex); _personal.Dispose(); _personal = null; }
             }
             if (_wallet != null && _world != null)
             {
@@ -618,10 +645,28 @@ namespace TS2MP.Plugin
         }
 
         public bool ShowDebugOverlay;
+        public bool ShowPlayerNames = true, ShowPlayerBlip = true;
+        PlayerLabels _labels;    // W7.2 name tag + minimap blip of the other player
+        DroneRecovery _drone;    // W7.2 crashed-drone recovery (Player 2 own drop object, exactly once)
 
         void OnGUI()
         {
             if (_menu != null) _menu.OnGUI();
+            // W7.2 name tag (UI.ShowPlayerNames): requested player-facing label, game font, Repaint only
+            if (_labels != null && _world != null && Event.current.type == EventType.Repaint)
+            {
+                Vector2 c; GUIStyle st, sh;
+                try
+                {
+                    if (_labels.TryTag(out c, out st, out sh))
+                    {
+                        var r = new Rect(c.x - 120, c.y - 12, 240, 24);
+                        GUI.Label(new Rect(r.x + 1, r.y + 1, r.width, r.height), _labels.Label, sh);
+                        GUI.Label(r, _labels.Label, st);
+                    }
+                }
+                catch { }
+            }
             if (_node == null || !ShowDebugOverlay) return;
             if (_style == null) { _style = new GUIStyle(GUI.skin.label); _style.fontSize = 12; }
             string s = "TS2MP " + _node.Role.ToString().ToUpperInvariant() + " " + _node.InstanceId + " | "

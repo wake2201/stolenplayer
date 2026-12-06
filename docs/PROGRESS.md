@@ -1,5 +1,51 @@
 ﻿# PROGRESS
 
+## W7.2 / W8 — Personal save rollback, session pause menu, respawn regressions, drone / vehicle / labels / cat — **BUILT — READY FOR MANUAL TWO-PC QA**, 2026-12-06
+Mod **0.33.0, protocol 43** (new keys `pcp`, `p2xpRep`, `p2xp`; both PCs need 0.33.0). Player-2 book file **p2inv v6** (v1-v5 migrate on write). Manual QA: `docs/TESTING.md` §61. User decisions (2026-12-06): rollback money = **undo own net change**; **Player-2 XP persistent** (host book).
+
+### Root causes from the 0.32.1 two-PC logs (evidence)
+- Permanent wanted star / taser loop: a tasered cop keeps `PolicemanAI.shot = true` (frozen); `SendBackToCar` / `AllBoolsFalse` never clear it, so it never returns to its car and `Police_Manager.current_stars` never reaches 0 (`CopCar.DriveAway` -> `One_Police_Less`). A dismissed car's late `DriveAway` also decremented a NEW chase.
+- Log spam: the original calls `GotCaught` every frame while a bleeding / tazed player stays down (one line per frame in 0.32.1).
+- Jail: `GotCaught(6)` inside the jail found no in-place position (no checkpoints / leave points there).
+- Tiny TV in the Ranger: the cargo copy was parented with `SetParent(_root, false)` and inherited the car root's scale.
+- Crashed drone (story14 / index 18): `ActivateDrone` IL_0589..IL_05e5 instantiates `drop_object` at runtime; Player 2's pickup was refused by the v0.16.1 "runtime object" rule.
+
+### Work packages (status)
+| Part | Result | Evidence | Remaining |
+|---|---|---|---|
+| 1 personal checkpoint + rollback, death menu (Load Save / Home / Go to Jail) | IMPLEMENTED BUT UNVERIFIED | W72 03-19, 23; W6C1, W7 glue updated | §61 1-10 |
+| 2 pause menu (no save in a session, "Zurück zum Hauptmenü") | IMPLEMENTED BUT UNVERIFIED | W72 18, 20; Interaction 15 (`cant_save_now` original key) | §61 11-13 |
+| 3 respawn regressions (stars, taser, camera / free look, car entry) | IMPLEMENTED BUT UNVERIFIED; exact free-look trigger not proven (flags repaired twice: restore + 1.5 s sanity) | W72 21, W7 10/16 | §61 14-17 |
+| 4 heavy object scale | IMPLEMENTED BUT UNVERIFIED | W72 01, 22 | §61 18 |
+| 5 drone crash recovery | IMPLEMENTED BUT UNVERIFIED (Player 2); host unchanged (already worked) | W72 25-26 | §61 19-20 |
+| 6 vehicles | doors / hatch: existing H3 (unchanged); **observer engine audio IMPLEMENTED BUT UNVERIFIED**; damage sync **NOT IMPLEMENTED** (blocker below); state after death: seat released by the original exit (W7), car keeps its holder record | W72 27 | §61 21-22 |
+| 7 name tags + minimap blip | IMPLEMENTED BUT UNVERIFIED (`[UI] ShowPlayerNames`, `ShowPlayerBlip`) | W72 27 | §61 23-24 |
+| 8 hideout cat | duplicate-XP fix IMPLEMENTED BUT UNVERIFIED (own `catty1` travels with the personal XP); position sync NOT IMPLEMENTED | W72 28 | §61 25 |
+| 9 NPC sync | AUDIT ONLY - BLOCKED (below) | - | separate milestone |
+| 10 police sync | AUDIT ONLY - BLOCKED (below); per-PC police unchanged, stale-pursuit repair only | - | separate milestone |
+| 11 shared jail | per-player original jail (both choosing it end in the same original jail scene); hardcore limitation unchanged | W6C1, W7 09 | §61 9 |
+
+### Design notes
+- Checkpoint = allowlist only (backpack counts, baton / crowbar, own-money mark, XP / skills, own cat week). Never world, story, heavy objects, cargo, parcels, boxes, storage, vehicles, position. Events: successful original save (`SaveGame.SaveGameNewSystem` postfix: hideout sleep, travel / hideout departure, original jail / hideout transitions) + a session-start checkpoint when none exists. P1: `personal-p1-<profile>.dat` (atomic, FNV checksum, corrupt -> `.corrupt-<time>`, never applied). P2: in the host book (v6), so it survives disconnect / restart / host scene changes.
+- Rollback = one transaction: target = checkpoint count + net units moved to / from SHARED places since (storage, locker, world drops / pickups, world loot) -> nothing shared is duplicated or destroyed; money = undo of the own net change (P1 mark = balance - P2 wallet; world money taken since is kept); exactly once per nonce (P2, 32-entry window persisted). A refused rollback (no / corrupt checkpoint) changes nothing and the respawn continues (logged). An unanswered P2 request (10 s) re-opens the caught screen.
+- Known limitation: world money picked up by Player 1 since its checkpoint is undone by a Player-1 rollback (no separate P1 world-money counter); Player 2's is kept (`SharedMoney`).
+- Death menu: the original police button set for every reason except the bank heist (original never offers jail there); labels from the game's own keys `load_save` / `hideout`; original fonts / layout; `GameManager.LoadCheckpoint` never called; hardcore keeps its hidden Load button.
+- Pause menu (session only): `Inventory.QuitGame / QuitGameDesktop(save)` forced to `false`, manual quicksave (`Quicksave(true)`: key, `SaveOnTheRun`) refused with the original `cant_save_now` warning, `SaveToProfile` refused, save tab hidden, quit dialog relabelled "Zurück zum Hauptmenü" + the requested confirmation text. The original autosave (`Quicksave(false)`) stays (a checkpoint event). Single-player untouched. No asymmetric P1 / P2 save rule was added.
+
+### Blockers (evidence, not faked)
+- **Vehicle damage:** damage lives in `EVP.VehicleDamage` (mesh / collider / node deformation) + `Car.CarDamage` / `GameManager.UpdateCarDamageValue`; replicating deformed meshes needs a vertex-level or impact-replay protocol (a new message family, bandwidth budget, host arbitration of repairs). Out of a bounded fix; observers never charge damage (`CarController.OnCollisionEnter` returns unless the local player sits inside).
+- **NPC / police sync:** NPCs and police are simulated independently on each PC (RichAI / PolicemanAI / CopCar, local perception). Host-authoritative NPC state needs stable NPC identity per region scene (census has none for spawned NPCs / police), an ownership + interest model and a replica mode that disables the local AI without breaking original scripts - a milestone of its own (roadmap W8a/b, W9). Not started to avoid fake replicas.
+- **Cat position:** `CatAI` walks with RichAI on each PC; a replica mode needs the same AI-off bridge as NPCs.
+
+### Performance (hot paths added / changed)
+- Death menu / rollback: event-only; client polls one int per frame only while a rollback request is in flight (<= 10 s).
+- PersonalSaveSync: pause-menu save-tab check every 0.5 s; Player-2 XP capture every 2 s (one small object + skill loop, ~0.1 KB GC per 2 s); network: `pcp` 12 B per checkpoint / rollback event, `p2xpRep` ~70 B only on change (<= 1 per 2 s).
+- Name tag: one `WorldToScreenPoint` + two labels per Repaint; blip check 1 Hz, one `FindObjectsOfType` per avatar object.
+- Drone recovery: two field reads per `ActivateDrone` call, one `OverlapSphere` on a loss, 1 Hz alive check while a drone lies.
+- Observer engine audio: a few float ops per observed car per frame. Respawn sanity: one `FindObjectsOfType(CarController)` 1.5 s after a respawn.
+- FPS impact: not measured in game (offline only).
+Tests: `tools/build.ps1 -Test` **ALL 52 SUITES PASSED** (new W72 28/28; W6C1 / W7 / Interaction / Durability / Wallet / WorldLoot / V161 pins updated for the death menu, p2inv v6 and protocol 43), plugin 0 warnings (pre-existing launcher CS0414 only), release `build/release/TS2-Multiplayer-0.33.0.zip` SHA-256 `ad739a1b…cdbd`. Offline only - every in-game item is PENDING MANUAL QA (§61).
+
 ## W7.1 — W7 integration review & requirement compliance — **BUILT — READY FOR MANUAL TWO-PC QA**, 2026-12-06
 Mod **0.32.1, protocol 42** (no wire change; equal mod versions required: both PCs 0.32.1). Manual QA: `docs/TESTING.md` §60 (rows 15, 17, 20, 21 updated / new).
 

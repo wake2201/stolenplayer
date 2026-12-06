@@ -550,6 +550,16 @@ namespace TS2MP.Plugin
             return true;
         }
 
+        // W7.2 name tag / blip (PlayerLabels): the visible remote avatar only
+        internal bool TryGetAvatarHead(out Vector3 worldPos)
+        {
+            worldPos = Vector3.zero;
+            if (_avatar == null || !_avatar.Visible) return false;
+            worldPos = _avatar.Position + Vector3.up * 2.05f;
+            return true;
+        }
+        internal Transform AvatarTransform { get { return _avatar != null && _avatar.Visible ? RemoteGear.CurrentAvatar : null; } }
+
         public bool TryGetNameTag(out Vector3 worldPos, out string label)
         {
             worldPos = Vector3.zero; label = null;

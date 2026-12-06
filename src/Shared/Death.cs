@@ -34,7 +34,7 @@ namespace TS2MP.Shared
 {
     public enum LoadSource : byte { CaughtScreen = 0, PauseMenu = 1, SaveSlot = 2 }
     public enum LoadDecision : byte { Original = 0, Respawn = 1, Refuse = 2 }
-    public enum DeathChoice : byte { Respawn = 0, Jail = 1, QuitToMenu = 2 }
+    public enum DeathChoice : byte { Respawn = 0, Jail = 1, QuitToMenu = 2, Home = 3 }   // W7.2: Respawn = "Load save", Home = hideout
 
     public static class DeathRules
     {
@@ -80,6 +80,18 @@ namespace TS2MP.Shared
                 default: return "pause menu save slot Load (GameManager.LoadProfile)";
             }
         }
+
+        // W7.2: the original calls GotCaught every frame while a player stays down behind the open screen; log the first
+        // duplicate of an episode and then one summary line every 600.
+        public const long DuplicateLogEvery = 600;
+        public static bool LogDuplicate(long duplicates) { return duplicates == 1 || (duplicates > 0 && duplicates % DuplicateLogEvery == 0); }
+
+        // W7.2: caught INSIDE the jail (0.32.1 log: GotCaught(6) in Jail, in-place respawn found no position - the jail has no
+        // regional leave point and no hideout). Continue there means "back to the cell": the original SelectJail transition
+        // (saves the live state first, CurrentLocation 93), exactly where the original's checkpoint reload would put the player
+        // after its own jail save. Never a cross-region move.
+        public const int JailRegion = 93;
+        public static bool ContinueReturnsToCell(int localRegion) { return localRegion == JailRegion; }
 
         // The game's own localization key for the relabelled button (resources.assets: "Continue" -> "Continue"); the
         // original label key is restored outside a session.

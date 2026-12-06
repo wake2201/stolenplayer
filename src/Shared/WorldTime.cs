@@ -448,6 +448,8 @@ namespace TS2MP.Shared
         public CarBoxLease Lease(byte kind) { return kind == StorageKind.Locker ? Locker : CarBox; }
         // M4.3.3: host plugin hooks (they touch the host's ItemID counters and the p2inv file); null = feature unavailable
         public Func<P2Inventory, ProposalCode> P2ReportHook;
+        public Func<PersonalRequest, ProposalCode> PersonalHook;     // W7.2 host plugin: Player-2 personal checkpoint / rollback (durable P2 book)
+        public Func<PersonalXp, ProposalCode> P2XpHook;             // W7.2 host plugin: persistent Player-2 XP
         public Func<StorageTxnRequest, ProposalCode> StorageTxnHook;
         public delegate bool LiveParkFn(ushort id, out ParkRecord p);
         public LiveParkFn LivePark;   // M4.2.2: freshest pose/fuel known to the host plugin (own physics or last snapshot)
@@ -873,6 +875,14 @@ namespace TS2MP.Shared
         public CarBoxLeaseState CarBoxState { get { return CarBox.State; } }
 
         // ---- M4.3.3 Player-2 inventory ----
+        public void CommitP2Xp(PersonalXp x)
+        {
+            byte[] d;
+            if (x == null || !x.TryEncode(out d)) return;
+            var e = Reg.Commit(StateScope.Session, 2, WorldKeys.P2Xp, d);
+            if (e != null) Outbox.Add(e);
+        }
+
         public void CommitP2(P2Inventory rec)
         {
             byte[] d;
@@ -1320,6 +1330,20 @@ namespace TS2MP.Shared
                 if (senderSlot != 2 || p.ScopeArg != 2) code = ProposalCode.NotAuthorized;
                 else if (!P2Inventory.TryParse(p.Value, out rep)) code = ProposalCode.Invalid;
                 else code = P2ReportHook != null ? P2ReportHook(rep) : ProposalCode.NotAuthorized;
+            }
+            else if (p.Scope == StateScope.Session && p.Key == WorldKeys.PersonalReq)
+            {
+                PersonalRequest q;
+                if (senderSlot != 2 || p.ScopeArg != 2) code = ProposalCode.NotAuthorized;
+                else if (!PersonalRequest.TryParse(p.Value, out q)) code = ProposalCode.Invalid;
+                else code = PersonalHook != null ? PersonalHook(q) : ProposalCode.NotAuthorized;
+            }
+            else if (p.Scope == StateScope.Session && p.Key == WorldKeys.P2XpReport)
+            {
+                PersonalXp x;
+                if (senderSlot != 2 || p.ScopeArg != 2) code = ProposalCode.NotAuthorized;
+                else if (!PersonalXp.TryParse(p.Value, out x)) code = ProposalCode.Invalid;
+                else code = P2XpHook != null ? P2XpHook(x) : ProposalCode.NotAuthorized;
             }
             else if (p.Scope == StateScope.Session && p.Key == WorldKeys.StorageTxn)
             {

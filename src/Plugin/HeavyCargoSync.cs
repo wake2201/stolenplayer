@@ -51,6 +51,7 @@ namespace TS2MP.Plugin
         {
             public ushort Id; public ushort ItemId; public GameObject Go; public Component Pick; public Rigidbody Rb;
             public bool InCar; public Vector3 LocalPos; public Quaternion LocalRot; public double UnrefSince = -1;
+            public Vector3 WorldScale;   // the drop_object's own world scale right after Instantiate (never Vector3.one)
         }
         readonly Dictionary<ushort, CObj> _objs = new Dictionary<ushort, CObj>();
         readonly Dictionary<int, CObj> _byInstance = new Dictionary<int, CObj>();
@@ -59,7 +60,7 @@ namespace TS2MP.Plugin
         readonly List<ushort> _drop = new List<ushort>();
         uint _seenHead = uint.MaxValue, _seenEpoch, _cargoRev = uint.MaxValue, _heavyRev = uint.MaxValue; int _seenRegion = int.MinValue; bool _dirty = true, _seenProxy;
         readonly HashSet<string> _logged = new HashSet<string>();
-        long _spawned, _placed, _destroyed, _adopted, _saves, _seeded, _loadSkipped, _saveSkipped, _refrozen;
+        long _spawned, _placed, _destroyed, _adopted, _saves, _seeded, _loadSkipped, _saveSkipped, _refrozen, _scaleFixes;
         double _nextStats, _costMaxMs;
         const double DestroyGrace = 3.0;   // an object unreferenced this long (no entry, no record) is gone everywhere
         static double Now { get { return Time.realtimeSinceStartup; } }
@@ -293,13 +294,27 @@ namespace TS2MP.Plugin
                 var pick = go.GetComponent(_pickT);
                 if (pick == null) { UnityEngine.Object.Destroy(go); LogOnce("nopick:" + itemId, "CARGO drop_object of item " + itemId + " has no Pickupable"); return null; }
                 _setX10(pick, false); _setAnyXp(pick, false);
-                o = new CObj { Id = id, ItemId = itemId, Go = go, Pick = pick, Rb = go.GetComponent<Rigidbody>() };
+                o = new CObj { Id = id, ItemId = itemId, Go = go, Pick = pick, Rb = go.GetComponent<Rigidbody>(), WorldScale = go.transform.lossyScale };
                 if (o.Rb != null) o.Rb.collisionDetectionMode = CollisionDetectionMode.Continuous;
             }
             finally { Applying = false; }
             _objs[id] = o; _byInstance[o.Pick.GetInstanceID()] = o; _spawned++;
             return o;
         }
+
+        // World scale back to the object's own value (a lossy scale differing by more than 1 %); logged once per object.
+        void FixScale(CObj o, string where)
+        {
+            var t = o.Go.transform;
+            if (!ScaleRules.NeedsFix(ToV3(o.WorldScale), ToV3(t.lossyScale))) return;
+            var p = t.parent != null ? t.parent.lossyScale : Vector3.one;   // parent's scale (identity when unparented), not the object's
+            var before = t.lossyScale;
+            t.localScale = new Vector3(SafeDiv(o.WorldScale.x, p.x), SafeDiv(o.WorldScale.y, p.y), SafeDiv(o.WorldScale.z, p.z));
+            _scaleFixes++;
+            _log.Info("CARGO #" + o.Id + " world scale " + V3(before) + " -> " + V3(t.lossyScale) + " (" + where + "; the object's own scale " + V3(o.WorldScale) + ")");
+        }
+        static float SafeDiv(float a, float b) { return Mathf.Abs(b) > 1e-6f ? a / b : a; }
+        static Vec3 ToV3(Vector3 v) { return new Vec3(v.x, v.y, v.z); }
 
         GameObject DropObject(int itemId)
         {
@@ -325,8 +340,13 @@ namespace TS2MP.Plugin
             try
             {
                 if (!o.Go.activeSelf) o.Go.SetActive(true);
-                t.SetParent(_root, false);
+                // W7.2: the original LoadItems uses Transform.parent = car (IL_01b9, worldPositionStays) and then sets only the
+                // local position: the object keeps ITS OWN world scale. SetParent(_root, false) (<= 0.32.1) kept the local scale
+                // instead, so under a scaled car root the copy took the car's scale and kept it after it was carried out again
+                // (0.32.1 two-PC test: "the TV became tiny").
+                t.SetParent(_root, true);
                 t.localPosition = lp; t.localRotation = lq;
+                FixScale(o, "placed in the car");
                 if (o.Rb != null) { if (!o.Rb.isKinematic) { o.Rb.velocity = Vector3.zero; o.Rb.angularVelocity = Vector3.zero; } o.Rb.useGravity = false; o.Rb.isKinematic = true; }
                 _placedInTrunk(o.Pick);
             }
@@ -499,7 +519,7 @@ namespace TS2MP.Plugin
             {
                 var b = _host && _world.Host != null ? _world.Host.Cargo : null;
                 return "CARGO_STATS vehicle " + _vid + " entries " + _entries.Count + " objects " + _objs.Count + " spawned " + _spawned + " placed " + _placed + " destroyed " + _destroyed + " adopted " + _adopted
-                    + " refrozen " + _refrozen + " loadSkipped " + _loadSkipped + " saveSkipped " + _saveSkipped + " saves " + _saves + " seeded " + _seeded
+                    + " refrozen " + _refrozen + " scaleFixes " + _scaleFixes + " loadSkipped " + _loadSkipped + " saveSkipped " + _saveSkipped + " saves " + _saves + " seeded " + _seeded
                     + (b != null ? " | book loads " + b.Loads + " unloads " + b.Unloads + " restores " + b.Restores + " refused " + b.Refused : "") + " frameMax " + _costMaxMs.ToString("0.00") + "ms";
             }
         }

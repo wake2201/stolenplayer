@@ -244,6 +244,9 @@ namespace TS2MP.Shared
         public const string VehicleRide = "vehicleRide"; // Session scope (arg = vehicle id): 1 byte 1 = reserve passenger seat, 2 = seated (confirm), 0 = leave (M4.3, protocol 10)
         public const string P2Inv = "p2inv";             // Session scope (arg 2): committed Player-2 inventory (P2Inventory), host-owned (M4.3.3, protocol 13)
         public const string P2Report = "p2report";       // Session scope (arg 2): client proposal, Player-2 inventory after local changes (base = AppliedTxn)
+        public const string PersonalReq = "pcp";         // Session scope (arg 2): client proposal, Player-2 personal checkpoint create / rollback (PersonalRequest 12 B, W7.2 protocol 43), never stored
+        public const string P2XpReport = "p2xpRep";      // Session scope (arg 2): client proposal, Player-2 XP / level / skills (PersonalXp, W7.2)
+        public const string P2Xp = "p2xp";               // Session scope (arg 2): host-committed persistent Player-2 XP (PersonalXp, W7.2)
         public const string StorageTxn = "storageTxn";   // Session scope (arg 0): client proposal, one storage transfer (StorageTxnRequest; 14 B = with storage kind, W3)
         public const string SleepShow = "sleepShow";     // Region scope (arg = region): committed co-op sleep presentation event (SleepShowState)
         public const string CarBox = "carbox";           // Session scope (arg = storage kind: 0 car storage, 1 hideout locker W3): committed CarBoxLeaseState {owner, session} (M4.3.2b, protocol 12)

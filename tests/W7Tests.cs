@@ -24,7 +24,7 @@ static class W7Tests
         Run("09 jail slots: ItemJail0..29 are the arrested player's own (never in the Player-2 sandbox), other keys unchanged", JailSlots);
         Run("10 Unity glue: in-place respawn before the hideout fallback, no checkpoint reload, no End_Chase, pursuit guard order, heal, drop", Glue);
         Run("11 lean / life glue + avatar: sender reads the original HeadTilt, remote spine roll visual only, neutral resets", LeanGlue);
-        Run("12 performance + versions: candidate budget, 36 B at 20 Hz, protocol 42 / mod 0.32.1", Perf);
+        Run("12 performance + versions: candidate budget, 36 B at 20 Hz, protocol 43 / mod 0.33.0", Perf);
         Run("13 story after a host scene load: save-ordering gap proven from the last original save, held longer; unexplained -> short window", StoryGap);
         Run("14 minimap markers: carrier avatar destroyed / hidden / recreated -> parked or retargeted, scene reset", Markers);
         Run("15 regional fallback: every original spawn of this region, stationary car first, no cross-region hideout, retry on failure", RegionalFallback);
@@ -226,10 +226,11 @@ static class W7Tests
     static void Glue()
     {
         var d = Src("Plugin", "DeathSync.cs");
-        string lc = Between(d, "bool OnLoadCheckpoint(object gm)", "// ---- W7 in-place respawn ----");
+        string lc = Between(d, "void Respawn(object gm)", "// ---- W7 in-place respawn ----");
+        string oc = Between(d, "bool OnLoadCheckpoint(object gm)", "// ---- W7.2 personal rollback");
         Expect(lc.IndexOf("RespawnInPlace(gm, co, out why)", StringComparison.Ordinal) >= 0 && lc.IndexOf("RespawnInPlace(", StringComparison.Ordinal) < lc.IndexOf("_selectHideout.Invoke(gm, null);", StringComparison.Ordinal),
             "in-place respawn first, original hideout transition only as the fallback");
-        Expect(!lc.Contains("return true") && !d.Contains("\"End_Chase\"") && !d.Contains("_loadCheckpoint.Invoke"), "never the checkpoint reload, never End_Chase (no escape credit)");
+        Expect(!oc.Contains("return true") && !d.Contains("\"End_Chase\"") && !d.Contains("_loadCheckpoint.Invoke"), "never the checkpoint reload, never End_Chase (no escape credit)");
         string ep = Between(d, "string EndPersonalPursuit(object ps)", "static List<object> Snapshot");
         Expect(ep.IndexOf("_psSetChase(ps, false)", StringComparison.Ordinal) < ep.IndexOf("_copBack(c)", StringComparison.Ordinal) && ep.Contains("_carAway(c)"),
             "isPoliceChase cleared BEFORE the original call-off (End_Chase returns at its guard)");
@@ -266,7 +267,7 @@ static class W7Tests
     {
         Expect(RespawnRules.MaxCandidates <= 400 && CheckpointRing.Capacity <= 8, "bounded respawn search, bounded memory");
         Expect(PlayerStateCodec.WireSize * 20 == 720, "player state 720 B/s at 20 Hz (+40 B/s for life + lean)");
-        Expect(ProtocolInfo.ProtocolVersion == 42 && ProtocolInfo.ModVersion == "0.32.1", "protocol 42 / mod 0.32.1");
+        Expect(ProtocolInfo.ProtocolVersion == 43 && ProtocolInfo.ModVersion == "0.33.0", "protocol 43 / mod 0.33.0 (W7.2: personal checkpoint keys)");
     }
 
     // ---------------------------------------------------------------- 13
@@ -327,6 +328,10 @@ static class W7Tests
     {
         var d = Src("Plugin", "DeathSync.cs");
         string ip = Between(d, "bool RespawnInPlace(object gm, GameObject caughtObj, out string why)", "// ---- jail / quit ----");
+        // W7.2: the only Destroy is End_Chase's own removal of the "PoliceAreaUI" minimap markers (UI, no police object)
+        const string areaUi = "foreach (var g in GameObject.FindGameObjectsWithTag(\"PoliceAreaUI\")) { UnityEngine.Object.Destroy(g); areas++; }";
+        Expect(ip.Contains(areaUi), "stale pursuit: PoliceAreaUI markers removed as End_Chase does");
+        ip = ip.Replace(areaUi, "");
         foreach (var forbidden in new[] { "_world.Host", "Registry.Set", "PublishStory", "SendTxn", "HeavyOp", "Cargo", "Advance", "SaveGameNewSystem", "LoadCheckpoint\")", "Instantiate", "Destroy(" })
             Expect(!ip.Contains(forbidden), "the in-place respawn path never touches authoritative state: no '" + forbidden + "'");
         string dc = Between(d, "string DropCarried(object ps)", "string EndPersonalPursuit");

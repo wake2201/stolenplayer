@@ -245,8 +245,68 @@ namespace TS2MP.Shared
         public uint HostSeq;       // W3: last host sequence number handed out (HostItem/HostLocker journal, "TS2MP_HostTxn")
         public uint LastSavedHost; // W3: host watermark of the last save known on disk
         public long Reports, ReportsStale, Transfers, TransfersRefused, Replayed, ItemTxns, ItemTxnsRefused;
+        // W7.2 (p2inv v6): Player 2's personal checkpoint + persistent XP (host-owned) + applied rollback nonces. v1 - v5 files
+        // migrate to "no checkpoint / XP unknown" (the session-start checkpoint and the first XP report fill them).
+        public PersonalCheckpoint Checkpoint;
+        public PersonalXp Xp;
+        public uint CheckpointSeq;
+        public readonly NonceWindow RollbackNonces = new NonceWindow();
+        public long Checkpoints, Rollbacks, RollbacksRefused;
 
         public P2Book(P2Inventory rec, uint savedTxn) { Rec = rec; LastSavedTxn = savedTxn; }
+
+        // A personal checkpoint of the COMMITTED record: the client names the revision its local state equals (its report
+        // is committed); any other revision is Stale (the client reports first and asks again).
+        public ProposalCode CreateCheckpoint(uint baseRev, CheckpointReason reason, int region, long ticks, out string why)
+        {
+            why = null;
+            if (Rec == null) { why = "no record"; return ProposalCode.Busy; }
+            if (baseRev != Rec.Rev) { why = "record rev " + Rec.Rev + " != client rev " + baseRev + " (report first)"; return ProposalCode.Stale; }
+            var cp = new PersonalCheckpoint { Slot = 2, Profile = Rec.Id, Seq = ++CheckpointSeq, CreatedUtcTicks = ticks, Reason = reason, Region = region,
+                BatonLife = Rec.BatonLife, CrowbarLife = Rec.CrowbarLife, MoneyMark = Rec.Wallet, SpendMark = Rec.Spend, Xp = Xp != null ? Xp.Clone() : null };
+            foreach (var kv in Rec.Items) cp.Items[kv.Key] = kv.Value;
+            Checkpoint = cp; Checkpoints++;
+            return ProposalCode.Accepted;
+        }
+
+        // Player 2 chose Load Save / Home: the record returns to the checkpoint (+ shared moves since), the own net money
+        // change is undone on the shared balance (wallet journal entry, applied by the caller after the durable write), XP
+        // returns to the checkpoint's. Exactly once per nonce. Pure: the caller persists the book and, on failure, Restore(mark).
+        public ProposalCode Rollback(uint nonce, out RollbackPlan plan, out int walletDelta, out uint walletSeq, out string why)
+        {
+            plan = null; walletDelta = 0; walletSeq = 0; why = null;
+            if (nonce == 0) { why = "no nonce"; return ProposalCode.Invalid; }
+            if (RollbackNonces.Seen(nonce)) { why = "already applied"; return ProposalCode.Unchanged; }
+            string refuse = PersonalRollback.Refusal(Checkpoint, 2, Rec.Id);
+            if (refuse != null) { RollbacksRefused++; why = refuse; return ProposalCode.Invalid; }
+            plan = PersonalRollback.Plan(Checkpoint, Rec.Items, Rec.Wallet);
+            if (plan.MoneyDelta != 0 && WalletLog.Count >= MaxWallet) { why = "wallet journal full (host never saved)"; plan = null; return ProposalCode.Busy; }
+            var n = Rec.Clone();
+            n.Items.Clear(); foreach (var kv in plan.Items) n.Items[kv.Key] = kv.Value;
+            n.BatonLife = plan.BatonLife; n.CrowbarLife = plan.CrowbarLife;
+            n.Wallet = plan.NewMoneyMark; n.Spend = Checkpoint.SpendMark;
+            n.Rev = Rec.Rev + 1;
+            Rec = n;
+            if (plan.MoneyDelta != 0) { walletSeq = ++WalletSeq; WalletLog.Add(new WalletEntry { Seq = walletSeq, Delta = plan.MoneyDelta }); walletDelta = plan.MoneyDelta; }
+            if (plan.Xp != null) Xp = plan.Xp.Clone();
+            RollbackNonces.Add(nonce); Rollbacks++;
+            return ProposalCode.Accepted;
+        }
+
+        // Player 2's XP changed (client report): stored as the persistent Player-2 XP; a checkpoint created before the first XP
+        // was known gets it now (it is the closest value to its creation).
+        public ProposalCode SetXp(PersonalXp x, out bool changed)
+        {
+            changed = false;
+            string why;
+            if (x == null || !x.Valid(out why)) return ProposalCode.Invalid;
+            if (Xp != null && Xp.SameContent(x)) return ProposalCode.Unchanged;
+            Xp = x.Clone(); changed = true;
+            if (Checkpoint != null && Checkpoint.Xp == null) Checkpoint.Xp = x.Clone();
+            return ProposalCode.Accepted;
+        }
+
+        void NoteShared(int itemId, int delta) { if (Checkpoint != null) Checkpoint.NoteShared(itemId, delta); }
 
         // Client report of everything that changed outside CarBox transfers (pickups, sales, purchases, drops, use, bank).
         // 0.7.1: a report names the record it is based on (Id, Rev, AppliedTxn). Accepted only on exactly the current record:
@@ -286,6 +346,7 @@ namespace TS2MP.Shared
             n.AppliedTxn = txn; n.Rev = Rec.Rev + 1;
             Rec = n;
             walletSeq = ++WalletSeq; WalletLog.Add(new WalletEntry { Seq = walletSeq, Delta = amount });
+            if (Checkpoint != null) Checkpoint.SharedMoney = WalletRules.Apply(Checkpoint.SharedMoney, amount);   // W7.2: world money stays with a rollback
             ItemTxns++;
             return ProposalCode.Accepted;
         }
@@ -349,6 +410,7 @@ namespace TS2MP.Shared
             n.AppliedTxn = txn; n.Rev = Rec.Rev + 1;
             Rec = n;
             Journal.Add(new JournalEntry { Txn = txn, ItemId = itemId, StorageDelta = storageDelta, Kind = kind });
+            NoteShared(itemId, -storageDelta);   // W7.2: a storage move is shared - a rollback keeps it
             Transfers++;
             return ProposalCode.Accepted;
         }
@@ -392,10 +454,17 @@ namespace TS2MP.Shared
         public long Prerequisites;
 
         // Undo point for a failed durable write (journal tail, record, host sequence, counters).
-        public struct BookMark { public P2Inventory Rec; public int Journal, World, Wallet; public uint HostSeq, WalletSeq; public long Transfers, Prerequisites, ItemTxns; }
-        public BookMark Mark() { return new BookMark { Rec = Rec, Journal = Journal.Count, World = World.Count, Wallet = WalletLog.Count, HostSeq = HostSeq, WalletSeq = WalletSeq, Transfers = Transfers, Prerequisites = Prerequisites, ItemTxns = ItemTxns }; }
+        public struct BookMark { public P2Inventory Rec; public int Journal, World, Wallet; public uint HostSeq, WalletSeq; public long Transfers, Prerequisites, ItemTxns; public PersonalCheckpoint Cp; public PersonalXp Xp; public uint CpSeq; public uint[] Nonces; }
+        public BookMark Mark()
+        {
+            var n = new uint[RollbackNonces.Items.Count]; RollbackNonces.Items.CopyTo(n, 0);
+            return new BookMark { Rec = Rec, Journal = Journal.Count, World = World.Count, Wallet = WalletLog.Count, HostSeq = HostSeq, WalletSeq = WalletSeq, Transfers = Transfers, Prerequisites = Prerequisites, ItemTxns = ItemTxns,
+                Cp = Checkpoint != null ? Checkpoint.Clone() : null, Xp = Xp != null ? Xp.Clone() : null, CpSeq = CheckpointSeq, Nonces = n };
+        }
         public void Restore(BookMark m)
         {
+            Checkpoint = m.Cp; Xp = m.Xp; CheckpointSeq = m.CpSeq;
+            if (m.Nonces != null) { RollbackNonces.Clear(); foreach (var x in m.Nonces) RollbackNonces.Add(x); }
             Rec = m.Rec; if (Journal.Count > m.Journal) Journal.RemoveRange(m.Journal, Journal.Count - m.Journal);
             if (World.Count > m.World) World.RemoveRange(m.World, World.Count - m.World);
             if (WalletLog.Count > m.Wallet) WalletLog.RemoveRange(m.Wallet, WalletLog.Count - m.Wallet);
@@ -433,6 +502,7 @@ namespace TS2MP.Shared
             n.Set(itemId, c + delta);
             n.AppliedTxn = txn; n.Rev = Rec.Rev + 1;
             Rec = n;
+            NoteShared(itemId, delta);           // W7.2: world drop / pickup / loot take is shared - a rollback keeps it
             ItemTxns++;
             return ProposalCode.Accepted;
         }
@@ -516,9 +586,9 @@ namespace TS2MP.Shared
             // v2 (W3): + HostSeq, LastSavedHost, a kind byte per journal entry. v3 (W3.4): same layout, journal kind HostCar
             // allowed (a v2 reader would misread it, so the version says so). v4 (W4.1): + world-take list after the journal.
             // v5 (W4.1B): record v3 (Wallet, Spend) + WalletSeq, LastSavedWallet and the wallet journal after the world list.
-            // v1 - v4 files stay readable (migrated on write).
+            // v6 (W7.2): + personal checkpoint, Player-2 XP, rollback nonces. v1 - v5 files stay readable (migrated on write).
             var w = new NetDataWriter();
-            w.Put((uint)0x32504D54); w.Put((byte)5); w.Put(profile); w.Put(LastSavedTxn); w.Put(HistoryId); w.Put(HistoryConfirmed);
+            w.Put((uint)0x32504D54); w.Put((byte)6); w.Put(profile); w.Put(LastSavedTxn); w.Put(HistoryId); w.Put(HistoryConfirmed);
             w.Put(HostSeq); w.Put(LastSavedHost);
             Rec.Write(w);
             w.Put(Journal.Count);
@@ -527,6 +597,11 @@ namespace TS2MP.Shared
             foreach (var e in World) { w.Put(e.Seq); e.Take.Write(w); }
             w.Put(WalletSeq); w.Put(LastSavedWallet); w.Put(WalletLog.Count);
             foreach (var e in WalletLog) { w.Put(e.Seq); w.Put(e.Delta); }
+            // v6 (W7.2): personal checkpoint + persistent XP + rollback nonces of Player 2
+            w.Put(CheckpointSeq);
+            w.Put(Checkpoint != null); if (Checkpoint != null) Checkpoint.Write(w);
+            w.Put(Xp != null); if (Xp != null) Xp.Write(w);
+            w.Put((byte)RollbackNonces.Items.Count); foreach (var x in RollbackNonces.Items) w.Put(x);
             var body = w.CopyData();
             var o = new NetDataWriter(); o.Put(body.Length); o.Put(body); o.Put(Fnv(body));
             return o.CopyData();
@@ -545,7 +620,7 @@ namespace TS2MP.Shared
                 var b = new NetDataReader(body);
                 if (b.GetUInt() != 0x32504D54) { err = "not a p2inv file"; return false; }
                 byte ver = b.GetByte();
-                if (ver < 1 || ver > 5) { err = "unknown p2inv version " + ver; return false; }
+                if (ver < 1 || ver > 6) { err = "unknown p2inv version " + ver; return false; }
                 if (b.GetInt() != profile) { err = "other profile"; return false; }
                 uint seen = b.GetUInt(); int hist = b.GetInt(); bool conf = b.GetBool();
                 uint hostSeq = 0, hostSaved = 0;
@@ -587,6 +662,26 @@ namespace TS2MP.Shared
                         if (e.Seq == 0 || e.Seq <= prev || e.Seq > bk.WalletSeq || e.Delta == 0 || e.Delta > WalletRules.MaxDelta || e.Delta < -WalletRules.MaxDelta) { err = "wallet entry"; return false; }
                         prev = e.Seq; bk.WalletLog.Add(e);
                     }
+                }
+                if (ver >= 6)
+                {
+                    bk.CheckpointSeq = b.GetUInt();
+                    if (b.GetBool())
+                    {
+                        PersonalCheckpoint cp; string why;
+                        if (!PersonalCheckpoint.TryRead(b, out cp, out why)) { err = "personal checkpoint: " + why; return false; }
+                        if (cp.Slot != 2 || cp.Seq > bk.CheckpointSeq) { err = "personal checkpoint identity"; return false; }
+                        bk.Checkpoint = cp;
+                    }
+                    if (b.GetBool())
+                    {
+                        PersonalXp x;
+                        if (!PersonalXp.TryRead(b, out x)) { err = "Player-2 XP"; return false; }
+                        bk.Xp = x;
+                    }
+                    int nn = b.GetByte();
+                    if (nn > NonceWindow.Capacity) { err = "rollback nonces"; return false; }
+                    for (int i = 0; i < nn; i++) bk.RollbackNonces.Add(b.GetUInt());
                 }
                 if (b.AvailableBytes != 0) { err = "trailing data"; return false; }
                 book = bk; return true;

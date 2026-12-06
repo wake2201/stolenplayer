@@ -88,7 +88,8 @@ $suites = @(
     @('TS2MP.W6B3Tests', 'W6B3Tests.cs', 'W6B.3 shared mission-box contents (one host world item, either player claims once) + cooperative story tasks 110 plant / 105 photo + story16 Blackbay sale: exactly once, refusals, checkpoint rollback'),
     @('TS2MP.W6B4Tests', 'W6B4Tests.cs', 'W6B.4 shared original story calls (stable identity, one answer, finish, no replay, reused call objects) + mission minimap blips'),
     @('TS2MP.W6C1Tests', 'W6C1Tests.cs', 'W6C.1 multiplayer death / arrest: caught-screen Respawn via the original hideout transition (no checkpoint reload), Go to Jail saves first, in-session loads refused, idempotent choices, no story / box / contents rollback, host story hold after its scene load'),
-    @('TS2MP.W7Tests', 'W7Tests.cs', 'W7 cooperative in-place respawn (teammate / own region checkpoints / original spawn, bounded validated search), life state + lean on the 36 B player snapshot, respawn snap, jail-slot ownership')
+    @('TS2MP.W7Tests', 'W7Tests.cs', 'W7 cooperative in-place respawn (teammate / own region checkpoints / original spawn, bounded validated search), life state + lean on the 36 B player snapshot, respawn snap, jail-slot ownership'),
+    @('TS2MP.W72Tests', 'W72Tests.cs', 'W7.2 personal save rollback (checkpoint / XP codecs, rollback plan: own net change undone, shared moves kept), Player-2 book v6 exactly-once rollback, death menu + pause rules, cargo scale, respawn repair glue')
 )
 foreach ($s in $suites) {
     Invoke-Csc "$($s[0]).exe" (@('/target:exe', "/out:$outTests\$($s[0]).exe", "/r:$lnl") + $shared + @("$RepoRoot\tests\$($s[1])"))

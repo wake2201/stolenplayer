@@ -151,6 +151,38 @@ Setup: both instances need plugin **0.3.1** (older builds are refused with `Prot
 
 Known/expected: shared calendar, rent and bank interest advance only from the host's clock (see PROGRESS "Known limitations"). Send back both `plugin.log` files and the times you noted in rows 6, 10, 12, 14.
 
+## 61. W7.2 / W8 checklist — personal save rollback, pause menu, respawn regressions, drone, vehicle audio, name tags, cat (release `TS2-Multiplayer-0.33.0.zip` on BOTH PCs, protocol 43)
+Preconditions: both PCs 0.33.0 (a 0.32.x peer is refused by the version check); isolated test campaign (F8 "Testkampagne hosten") - never a genuine save. Log tags: `PERSONAL`, `DEATH_SCREEN`, `HOME`, `RESPAWN`, `JAIL`, `DRONE`, `LABELS`, `OBSERVED … engine audio`, `PERF … PERSONAL_STATS / DEATH_STATS / DRONE_STATS / LABELS_STATS`.
+
+| # | Steps | Expected | Result |
+|---|---|---|---|
+| 1 | Host + join. P2 log | `PERSONAL … session-start checkpoint` once per P2 record without a checkpoint; P1 file `personal-p1-<profile>.dat` after the first original save | NOT TESTED |
+| 2 | Each player: sleep in the hideout (original save), then pick up loot, spend money, gain XP | `PERSONAL … checkpoint (OriginalSave)` on that player's PC / host | NOT TESTED |
+| 3 | Get caught by police (reason 0) | Caught screen shows exactly **Load save / Hideout / Go to Jail** (original buttons, original font); bank heist: Load save + Hideout only; hardcore: no Load save | NOT TESTED |
+| 4 | Caught by a guard / shot / gas / run over (reasons 1-6) | Same three buttons (police set shown for every reason except the bank heist) | NOT TESTED |
+| 5 | P1: **Load save** | Backpack, tools, own money change, XP back to the checkpoint; respawn in place (teammate / own checkpoint / regional spawn); world, story, boxes, cargo, parcels, other player's things unchanged; no scene load | NOT TESTED |
+| 6 | P2: **Load save** | Same as 5 via the host (`PERSONAL P2 rollback … committed by the host`); P2 money on both PCs = own change undone; after reconnect the state stays rolled back | NOT TESTED |
+| 7 | Before dying: deposit an item into the locker / drop one in the world / take world money; then Load save | Deposited / dropped units NOT restored to the backpack (still in locker / world, exactly once); P2 world money kept; P1 world money undone (documented limitation) | NOT TESTED |
+| 8 | **Hideout** button (each player) | Rollback, then the original hideout transition (loading screen, hideout spawn); the original save afterwards becomes the new checkpoint; never the main menu | NOT TESTED |
+| 9 | **Go to Jail** (each player; then both) | Original jail (crowbar confiscated, timesCaught +1); only the chooser goes; both choosing it -> both in the jail scene; caught INSIDE the jail -> back to the cell (`RESPAWN … caught inside the jail`) | NOT TESTED |
+| 10 | Double-click any death button / click a second button | `repeated choice ignored`; one action only. P2 with the host unreachable: after 10 s `no answer` -> screen stays open | NOT TESTED |
+| 11 | Pause menu in a session | No Save tab; quicksave key -> original "can't save now" warning; Quit shows "Zurück zum Hauptmenü" + "Du verlässt die Multiplayer-Sitzung. Nicht gespeicherte persönliche Fortschritte gehen verloren." | NOT TESTED |
+| 12 | Quit to main menu (each player) | Clean session end (`SESSION_END`), NO save written (save file timestamp unchanged), the other PC sees the disconnect | NOT TESTED |
+| 13 | Single player (no session) | Pause menu, Save, Quit with save, caught screen: all original | NOT TESTED |
+| 14 | Get 1-2 stars, taser yourself down, Load save | Stars gone, chase UI off, no taser loop (cop not frozen), cops return to cars | NOT TESTED |
+| 15 | After 14: commit a new crime | A NEW chase starts normally (stars count up; old cars' late departure does not reduce it, `starSkips` in DEATH_STATS) | NOT TESTED |
+| 16 | Respawn while seated / near a car; then enter the car, use free look (mouse) in the car | Entry works; free look works; on foot mouse look works | NOT TESTED |
+| 17 | Bleed out / stay tazed for > 20 s with the screen open | Log: one `repeated GotCaught` line, then one per 600 calls (no per-frame spam) | NOT TESTED |
+| 18 | Load the TV / a large heavy object into the Ranger cargo (either player), drive, unload | Object keeps its size / rotation; `CARGO_STATS … scaleFixes` only if a fix was needed | NOT TESTED |
+| 19 | Story14 (index 18): P2 flies the drone out of range until it crashes | `DRONE lost (signal)`; P2 can pick it up again exactly once (`picked up again by its owner`); P1 never sees / gets it | NOT TESTED |
+| 20 | Repeat 19 and disconnect P2 before the pickup; rejoin | P2 still owns the drone (backpack); no second drone anywhere | NOT TESTED |
+| 21 | One player drives, the other watches / stands near the car | Observer hears the original engine sound rising with speed, silent when the engine is off | NOT TESTED |
+| 22 | Doors / Ranger rear hatch open / close by either player (regression) | Same as §57 / H3 | NOT TESTED |
+| 23 | Look at the other player (Debug.ShowOverlay = false) | "Spieler 1" / "Spieler 2" above the head in the game font; hidden in pause / caught screen / cutscenes and beyond 250 m; `[UI] ShowPlayerNames = false` hides it | NOT TESTED |
+| 24 | Minimap | The other player has one minimap icon that follows them, stays after region changes / reconnect (no flicker / duplicates); `LABELS minimap blip … created from the original item on '…'` (or `no original minimap item in this scene`) | NOT TESTED |
+| 25 | P2 pets the hideout cat (reward), quits, rejoins the same week, pets again | No second reward that week (own `catty1` restored with the XP); P1 can still get its own reward | NOT TESTED |
+| 26 | Performance: `[Debug] PerfStats = true`, 10 min play incl. one death + rollback | PERF lines: no GC spikes from PERSONAL / LABELS; note FPS on both PCs | NOT TESTED |
+
 ## 60. W7 checklist — cooperative respawn, lean, markers, story, jail (release `TS2-Multiplayer-0.32.1.zip` on BOTH PCs, protocol 42)
 One consolidated two-PC pass. Grep tags: `RESPAWN begin`, `RESPAWN … state restored`, `RESPAWN complete`, `RESPAWN fallback`, `RESPAWN failure`, `original placement of this scene recorded`, `JAIL begin`, `JAIL complete`, `CHECKPOINT_LOAD`, `STORY host scene load`, `save-ordering gap`, `BLIP … carrier avatar`, `DEATH_STATS` (in place / fallback / checkpoints), `BLIP_STATS … retargeted`, `AVATAR lean`.
 Settings: autosave on (vanilla). Every `RESPAWN begin` line names the anchor (`Teammate`, `TeammateVehicle`, `Checkpoint`, `RegionSpawn`, `SceneStart`), the teammate state, candidates tested and the ms spent.

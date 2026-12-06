@@ -22,6 +22,7 @@ namespace TS2MP.Plugin
         float _openedAt;
         Behaviour _blockedEs; bool _blockTried;
         Font _gameFont; AudioSource _click; bool _assetsTried;
+        internal static Font GameFont;   // W7.2 name tags (PlayerLabels) when the scene offers no original UI font
         string _footer;
         const string DevHostLabel = "(Entwickler-Test – kein Code)";
         bool _devHosting;
@@ -207,6 +208,7 @@ namespace TS2MP.Plugin
                 var t = txt != null ? txt(mm) : null;
                 var fp = t != null ? t.GetType().GetProperty("font") : null;
                 _gameFont = fp != null ? fp.GetValue(t, null) as Font : null;
+                if (_gameFont != null) GameFont = _gameFont;   // W7.2: also the in-world name tag fallback
                 var snd = Fast.Getter<object>(_menuType, "audioClick");
                 _click = snd != null ? snd(mm) as AudioSource : null;
                 _styles = null;   // rebuild with the font

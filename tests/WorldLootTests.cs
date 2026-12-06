@@ -451,7 +451,7 @@ static class WorldLootTests
         Expect(P2Book.TryDeserialize(v3, 0, out b, out err), "v3 loads: " + err);
         Expect(b.World.Count == 0 && b.Rec.CountOf(Phone) == 3 && b.Rec.Money == 1234 && b.HostSeq == 12 && b.LastSavedHost == 9 && b.LastSavedTxn == 6 && b.Journal.Count == 1, "v3 content preserved");
         b.AddWorldTake(13, new LootTake { Ns = Ns, Hash = 0xABCDEF01, ItemId = Phone, Day = 14, ItemFlag = true, Name = "Landline_Phone_Kitchen" });
-        var v4 = b.Serialize(0); Expect(v4[8] == 5, "written as v5 (W4.1B)");
+        var v4 = b.Serialize(0); Expect(v4[8] == 6, "written as v6 (W7.2)");
         P2Book c; Expect(P2Book.TryDeserialize(v4, 0, out c, out err), "v4 loads: " + err);
         Expect(c.World.Count == 1 && c.World[0].Seq == 13 && c.World[0].Take.Name == "Landline_Phone_Kitchen" && c.World[0].Take.Hash == 0xABCDEF01 && c.World[0].Take.Day == 14 && c.World[0].Take.ItemFlag
                && c.Rec.SameContent(b.Rec) && c.Journal.Count == 1 && c.HostSeq == 13, "round trip: nothing lost");

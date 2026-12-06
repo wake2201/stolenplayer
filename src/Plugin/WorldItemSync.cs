@@ -251,6 +251,7 @@ namespace TS2MP.Plugin
                 Bind(wid, id, found, true);
                 _drops++;
                 _log.Info("WITEM host dropped item " + id + " as #" + wid + " in " + Regions.Name(region) + " (host seq " + seq + ")");
+                PersonalSaveSync.NoteP1Shared(id, -1);   // W7.2: the unit is in the shared world now - a rollback keeps that
                 DiagDrop(wid, id, 1, region, found.gameObject);
             }
             else if (_bindAfterDrop != 0) { uint wid = _bindAfterDrop; Bind(wid, id, found, true); _bindAfterDrop = 0; DiagDrop(wid, id, _me, _world.LocalRegion, found.gameObject); }
@@ -338,6 +339,7 @@ namespace TS2MP.Plugin
                 if (HostItemTaken != null) HostItemTaken(wid, 1);
                 _pickups++;
                 _log.Info("WITEM host picked up #" + wid + " item " + b.ItemId + (known ? " (dropped by P" + it.Origin + ")" : ""));
+                PersonalSaveSync.NoteP1Shared(b.ItemId, +1);
                 return true;
             }
             if (!Live) return false;

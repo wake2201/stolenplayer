@@ -137,7 +137,7 @@ namespace TS2MP.Plugin
                 if (sell != null && _bbHolder != null && _bbAssigned != null && _bbRequired != null) _h.Patch(sell, new HarmonyMethod(AccessTools.Method(typeof(Player2Sync), "SellPrefix")));
                 else _log.Warn("P2INV BlackBay_Object.SellIt accessors missing: Blackbay sale guard inactive");
                 _ok = true; Instance = this;
-                if (_host && world.Host != null) { world.Host.P2ReportHook = HostReport; world.Host.StorageTxnHook = HostTransfer; }
+                if (_host && world.Host != null) { world.Host.P2ReportHook = HostReport; world.Host.StorageTxnHook = HostTransfer; world.Host.PersonalHook = HostPersonal; world.Host.P2XpHook = HostXp; }
                 if (!_host) world.ProposalResultHook3 = OnResult;
                 _node.RemoteDisconnected += OnDisconnected;
                 _log.Info("P2INV ready (" + (_host ? "host: owns Player 2's record per save profile" : "client: Player-2 inventory restored from the host, changes reported") + ")");
@@ -373,12 +373,12 @@ namespace TS2MP.Plugin
         static void DepositPostfix(object __instance, int __0)
         {
             var i = Instance; if (i == null || !i._host || !StorageKind.Valid(__0)) return;
-            try { i._ledger.Deposit((byte)__0, i._id(__instance)); } catch { }
+            try { i._ledger.Deposit((byte)__0, i._id(__instance)); PersonalSaveSync.NoteP1Shared(i._id(__instance), -1); } catch { }
         }
         static void WithdrawPostfix(object __instance, int __0)
         {
             var i = Instance; if (i == null || !i._host || !StorageKind.Valid(__0)) return;
-            try { i._ledger.Withdraw((byte)__0, i._id(__instance)); } catch { }
+            try { i._ledger.Withdraw((byte)__0, i._id(__instance)); PersonalSaveSync.NoteP1Shared(i._id(__instance), +1); } catch { }
         }
         static void GameSavePrefix() { var i = Instance; if (i != null && i._host) { i._gameSaveDepth++; i._gameSaveDiskWrite = false; } }
         static Exception GameSaveFinalizer(Exception __exception)
@@ -430,7 +430,7 @@ namespace TS2MP.Plugin
             if (why != null && code != ProposalCode.Accepted) { _walletRefused++; _log.Info("WALLET Player-2 report -> " + code + ": " + why + (code == ProposalCode.Stale ? " (client restores the record: purchase and money return together)" : "")); }
             else if (code == ProposalCode.Stale) _log.Info("P2INV report refused as stale: report " + rep + ", host " + _book.Rec);
             if ((code == ProposalCode.Accepted || code == ProposalCode.Unchanged) && !_clientSynced)
-            { _clientSynced = true; _hostSyncs++; _log.Info("P2INV client synchronized: restore acknowledged, record " + _book.Rec); }
+            { _clientSynced = true; _hostSyncs++; _log.Info("P2INV client synchronized: restore acknowledged, record " + _book.Rec); HostSessionStartCheckpoint(); }
             return code;
         }
 
@@ -601,7 +601,7 @@ namespace TS2MP.Plugin
         }
 
         // Player 1's original pickup reached SetDayRespawn (unsaved world acquisition, original rollback semantics).
-        public void NoteP1Pick(LootTake t) { if (_host && _ok) _prov.P1Picked(t); }
+        public void NoteP1Pick(LootTake t) { if (_host && _ok) { _prov.P1Picked(t); if (t.ItemId >= 0) PersonalSaveSync.NoteP1Shared(t.ItemId, +1); } }
 
         // A validated Player-2 world pickup: record +1 (exactly-once txn) + world take, ONE atomic p2inv write, then the original
         // keys (ItemDay_<name>, Item_<name>) and the host watermark in the save memory. Failure: nothing changed (Busy).
@@ -689,6 +689,7 @@ namespace TS2MP.Plugin
             if (rec != null && !pending && wi != null && wi.HasLostTxn) wi.ResolvePending(rec);         // W3: same for a drop / pickup
             if (rec != null && !pending && wl != null && wl.HasLostTxn) wl.ResolvePending(rec);         // W4.1: same for a world pickup
             bool localReady = loaded && LocalReady();
+            if (ClientHold) return;   // W7.2: personal rollback request in flight (no report may overwrite it)
             _sync.Tick(Now, live, rec, invalid, localReady, pending);
         }
 
@@ -759,6 +760,9 @@ namespace TS2MP.Plugin
             Transform dT, bT; int did;
             bool flying = LocalDrone.Active(ps, out dT, out bT, out did) && did > 0;
             if (flying) { int c; s.Items.TryGetValue(did, out c); s.Items[did] = DroneRules.OwnedCount(c, true); }
+            // W7.2: a crashed drone still lying in this world stays Player 2's until picked up (DroneRecovery)
+            var drn = DroneRecovery.Instance; int lost = drn != null ? drn.PendingLostItem : 0;
+            if (lost > 0 && !(flying && did == lost)) { int c; s.Items.TryGetValue(lost, out c); s.Items[lost] = DroneRecoveryRules.ReportCount(c, false, true); }
             if (flying != _flightCounted) { _flightCounted = flying; _log.Info("P2INV drone item " + did + (flying ? " in flight: counted as owned in reports (original item_amount is 0 until landing)" : " flight over: reports use the original item_amount again")); }
             s.BatonLife = _baton(ps); s.CrowbarLife = _crowbar(ps);
             // W4.1B: legacy personal money / bank stay exactly as restored (dormant); the shared-money counters come from the
@@ -878,6 +882,115 @@ namespace TS2MP.Plugin
             }
         }
 
+        // ======================================================================== W7.2 personal checkpoints (P2 book, host)
+        internal string DataDir { get { return _dataDir; } }
+        internal int HostP2Wallet { get { return _host && _book != null ? _book.Rec.Wallet : 0; } }
+        internal PersonalCheckpoint HostP2Checkpoint { get { return _host && _book != null ? _book.Checkpoint : null; } }
+        internal string BookPersonalStats { get { return _book != null ? "p2 checkpoints " + _book.Checkpoints + " rollbacks " + _book.Rollbacks + " refused " + _book.RollbacksRefused + " cp " + (_book.Checkpoint != null ? "#" + _book.Checkpoint.Seq : "none") + " xp " + (_book.Xp != null ? "known" : "unknown") : "no book"; } }
+
+        // Pure book operation + ONE durable write; a failed write restores the book (Busy). Never a partial state.
+        ProposalCode HostPersonal(PersonalRequest q)
+        {
+            if (_book == null) return ProposalCode.Busy;
+            var before = _book.Mark();
+            if (q.Op == PersonalOp.Create)
+            {
+                string why;
+                var code = _book.CreateCheckpoint(q.BaseRev, q.Reason, P2Region(), DateTime.UtcNow.Ticks, out why);
+                if (code != ProposalCode.Accepted) { _log.Info("PERSONAL P2 checkpoint request (" + q.Reason + ", rev " + q.BaseRev + ") -> " + code + (why != null ? ": " + why : "")); return code; }
+                if (!WriteNow()) { _book.Restore(before); _log.Warn("PERSONAL P2 checkpoint not stored (durable write failed): Busy"); return ProposalCode.Busy; }
+                _dirtyFile = false;
+                _log.Info("PERSONAL checkpoint stored for P2 (" + q.Reason + "): " + _book.Checkpoint);
+                return code;
+            }
+            RollbackPlan plan; int delta; uint wseq; string w;
+            var c = _book.Rollback(q.Nonce, out plan, out delta, out wseq, out w);
+            if (c != ProposalCode.Accepted) { _log.Info("PERSONAL P2 rollback (" + q.Action + ", nonce " + q.Nonce.ToString("X8") + ") -> " + c + (w != null ? ": " + w : "")); return c; }
+            if (!WriteNow()) { _book.Restore(before); _log.Warn("PERSONAL P2 rollback not committed (durable write failed): Busy, nothing changed"); return ProposalCode.Busy; }
+            _dirtyFile = false;
+            if (delta != 0) ApplyWallet(wseq, delta, "Player-2 personal rollback (own net money change since checkpoint #" + _book.Checkpoint.Seq + " undone)");
+            _world.Host.CommitP2(_book.Rec);
+            if (_book.Xp != null) _world.Host.CommitP2Xp(_book.Xp);
+            _world.FlushOutbox();
+            _log.Info("PERSONAL rollback P2 (" + q.Action + ") to checkpoint #" + _book.Checkpoint.Seq + " committed: " + plan.Summary() + " | record " + _book.Rec);
+            return c;
+        }
+
+        ProposalCode HostXp(PersonalXp x)
+        {
+            if (_book == null) return ProposalCode.Busy;
+            var before = _book.Mark();
+            bool changed;
+            var code = _book.SetXp(x, out changed);
+            if (code != ProposalCode.Accepted) return code;
+            if (!WriteNow()) { _book.Restore(before); return ProposalCode.Busy; }
+            _dirtyFile = false;
+            _world.Host.CommitP2Xp(_book.Xp); _world.FlushOutbox();
+            _log.Info("PERSONAL P2 XP stored (host-owned, persistent): " + _book.Xp);
+            return code;
+        }
+
+        // First acknowledged client sync of a book without a checkpoint: the session-start checkpoint (so Load Save always has
+        // a defined target), and the persistent XP is published for the client's first restore.
+        void HostSessionStartCheckpoint()
+        {
+            if (_book == null) return;
+            if (_book.Xp != null) { _world.Host.CommitP2Xp(_book.Xp); _world.FlushOutbox(); }
+            if (_book.Checkpoint != null) { _log.Info("PERSONAL P2 checkpoint present: " + _book.Checkpoint); return; }
+            var before = _book.Mark(); string why;
+            if (_book.CreateCheckpoint(_book.Rec.Rev, CheckpointReason.SessionStart, P2Region(), DateTime.UtcNow.Ticks, out why) != ProposalCode.Accepted) return;
+            if (!WriteNow()) { _book.Restore(before); _log.Warn("PERSONAL P2 session-start checkpoint not stored (write failed; retried at the next original save)"); return; }
+            _log.Info("PERSONAL session-start checkpoint stored for P2: " + _book.Checkpoint);
+        }
+
+        int P2Region() { var e = _world.Registry.Get(StateScope.Player, 2, WorldKeys.Region); int v; return e != null && WorldKeys.TryInt(e.Value, out v) ? v : Regions.None; }
+
+        // ======================================================================== W7.2 personal checkpoints (client)
+        internal bool ClientSettled { get { return !_host && _sync != null && _sync.Ready && _sync.Pending == null && !_sync.InFlight; } }
+        internal uint ClientRecordRev { get { var r = CurrentRecord(); return r != null ? r.Rev : 0; } }
+        internal bool ClientHold;   // a rollback request is in flight: no report may overwrite it
+        // The host committed a rollback: unconfirmed local changes are discarded (they belong to the rolled-back period) and the
+        // scene is restored from the new record through the established restore path.
+        internal void ClientRestoreAfterRollback()
+        {
+            if (_host || _sync == null) return;
+            _sync.DiscardForRollback();
+            PersistPending(null, null);
+            _log.Info("P2INV personal rollback committed by the host: unconfirmed local changes discarded, the scene is restored from the host record");
+        }
+
+        // P1 (host) live backpack: counts by item id (first object per id, like Capture) and the tool lives.
+        internal bool LocalItems(SortedDictionary<int, int> items, out int baton, out int crowbar)
+        {
+            baton = 0; crowbar = 0; items.Clear();
+            var ps = Ps(); var list = Items(ps);
+            if (ps == null || list == null || list.Count == 0) return false;
+            foreach (var o in list) { if (o == null) continue; int id = _id(o); if (items.ContainsKey(id)) continue; int c = _amt(o); if (c > 0) items[id] = c; }
+            baton = _baton(ps); crowbar = _crowbar(ps);
+            return true;
+        }
+
+        // P1 (host) rollback of the live backpack (item_amount + weight + tools; storage / locker untouched) and the money.
+        internal bool ApplyLocalPlan(RollbackPlan plan, out string err)
+        {
+            err = null;
+            var ps = Ps(); var list = Items(ps);
+            if (ps == null || list == null || list.Count == 0) { err = "no local inventory"; return false; }
+            var seen = new HashSet<int>(); float weight = 0f;
+            foreach (var o in list)
+            {
+                if (o == null) continue;
+                int id = _id(o); int c = 0;
+                if (seen.Add(id)) plan.Items.TryGetValue(id, out c);
+                _setAmt(o, c);
+                if (!_heavy(o)) weight += _w(o) * c;
+            }
+            _setBaton(ps, plan.BatonLife); _setCrowbar(ps, plan.CrowbarLife); _setCurW(ps, weight);
+            if (plan.MoneyDelta != 0) _setMoney(ps, WalletRules.Apply(_money(ps), plan.MoneyDelta));
+            return true;
+        }
+        internal int LocalMoney { get { var ps = Ps(); return ps != null ? _money(ps) : 0; } }
+
         public void Dispose()
         {
             try { if (!_host && _sync != null) _sync.CaptureExit(Now, Live, CurrentRecord()); }   // no-op if SaveGame.OnApplicationQuit already captured
@@ -889,7 +1002,7 @@ namespace TS2MP.Plugin
                 catch (Exception ex) { _log.Error("P2INV final write of the Player-2 record failed (previous file version kept)", ex); }
             }
             if (ReferenceEquals(Instance, this)) Instance = null;
-            if (_host && _world.Host != null) { _world.Host.P2ReportHook = null; _world.Host.StorageTxnHook = null; }
+            if (_host && _world.Host != null) { _world.Host.P2ReportHook = null; _world.Host.StorageTxnHook = null; _world.Host.PersonalHook = null; _world.Host.P2XpHook = null; }
             if (!_host && _world.ProposalResultHook3 == (Func<uint, ProposalCode, bool>)OnResult) _world.ProposalResultHook3 = null;
             if (_h != null) { _h.UnpatchSelf(); _h = null; }
         }

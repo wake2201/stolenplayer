@@ -1,4 +1,9 @@
 // W6C.1 + W7: multiplayer-safe death / arrest (rules + verified IL: src/Shared/Death.cs and src/Shared/Respawn.cs headers).
+// W7.2 death menu (session only): the original police button set for every reason except the bank heist, three actions on
+//   the original buttons / fonts: Load Save (LOAD CHECKPOINT, game key "load_save") = personal rollback + Respawn in place;
+//   Home (Quit To Menu -> LoadMenu intercepted, key "hideout") = personal rollback + original SelectHideout; Go to Jail =
+//   original SelectJail, per player. GameManager.LoadCheckpoint is never called. Rollback: PersonalSaveSync (host local /
+//   Player-2 request to the host, finished in Update); a refused rollback changes nothing and the action continues.
 //   - GotCaught prefix/postfix: DEATH / CAUGHT diagnostics; the pre-caught presentation state the original changes is
 //     remembered (timeScale, MainCanvas / StoryObject alpha, AudioListener volume, cursor lock); while a session is active
 //     the caught screen's "Load checkpoint" buttons show the game's own "Continue" key (= Respawn).
@@ -55,11 +60,24 @@ namespace TS2MP.Plugin
         Action<object> _psHeal, _copBack, _carAway, _pickDrop;
         Func<object, object> _pmCops, _pmCars, _pmChaseUI, _pmMinimap; Action<object, bool> _pmSetOnScene, _pmSetDetection;
         Type _pickT; bool _w7;
+        // W7.2 stale pursuit / taser / camera repair (optional: a missing one only skips that repair, logged once at init)
+        Func<object, bool> _copShot; Action<object, bool> _copSetShot, _copSetSees, _copSetSeesChase; Func<object, object> _copTaser, _copAgent;
+        Func<object, int> _pmStars; Action<object, int> _pmSetStars; Func<object, object> _pmStarIcons, _pmChasedUI, _pmNormalUI; Action<object, bool> _pmSetLeaving;
+        Action<object, bool> _psSetSeen, _psSetTazedAnim, _psSetDelayCam, _psSetCanInteract, _pcbSetAllowRot, _pmbSetCanMove, _ccSetGettingOut;
+        Func<object, bool> _pcbAllowRot, _pmbCanMove, _psCanInteract, _psDelayCam, _ccGettingOut, _ccSitting;
+        Type _ccT; bool _sanityPending; double _sanityAt;
+        // CopCar instances dismissed by a respawn: their later DriveAway must not decrement a NEW chase's stars
+        static readonly HashSet<int> _dismissedCars = new HashSet<int>();
+        static bool _inDismissedDriveAway; static long _starSkips;
 
         readonly DeathEpisode _ep = new DeathEpisode();
-        UnityEngine.Object _epGm; int _epLoc = -1;
-        readonly List<Component> _relabelled = new List<Component>(2);
-        long _deaths, _respawns, _inPlace, _fallbacks, _jails, _quits, _refusedLoads, _failures, _dupClicks, _cpTests, _retries;
+        UnityEngine.Object _epGm; int _epLoc = -1; bool _dupBegin, _jailReturn;
+        readonly Dictionary<Component, string> _relabelled = new Dictionary<Component, string>(4);   // label -> original text (restored at session end)
+        // W7.2 death menu: original button sets (GotCaught IL_0175..IL_01b5) and the personal rollback in flight (Player 2)
+        static Func<object, object> _gmNormalSet, _gmPoliceSet, _gmReloadPolice;
+        bool _rbWait; DeathAction _rbAction; object _rbGm;
+        long _homes, _rbApplied, _rbSkipped, _rbRetry;
+        long _deaths, _respawns, _inPlace, _fallbacks, _jails, _refusedLoads, _failures, _dupClicks, _cpTests, _retries;
         const double ChoiceTimeout = 60;
         static double Now { get { return Time.realtimeSinceStartup; } }
         public bool Ready { get { return _ok; } }
@@ -90,6 +108,7 @@ namespace TS2MP.Plugin
                 _getText = loc != null ? AccessTools.Method(loc, "GetText", new[] { typeof(string) }) : null;
                 _gmCaught = Fast.Getter<bool>(gm, "caught"); _gmDisableSound = Fast.Getter<bool>(gm, "disablesound");
                 _gmCaughtObj = Fast.Getter<object>(gm, "CaughtObject"); _gmPS = Fast.Getter<object>(gm, "PS"); _gmMap = Fast.Getter<string>(gm, "loaded_map_name");
+                _gmNormalSet = Fast.Getter<object>(gm, "normalCaughtButtons"); _gmPoliceSet = Fast.Getter<object>(gm, "policeCaughtButtons"); _gmReloadPolice = Fast.Getter<object>(gm, "buttonReloadSavePolice");
                 _psInVehicle = Fast.Getter<bool>(ps, "is_in_vehicle"); _psCarrying = Fast.Getter<bool>(ps, "isCarrying");
                 var gi = sp != null ? AccessTools.Method(sp, "GetInt", new[] { typeof(string) }) : null;
                 if (gi != null) _prefInt = (Func<string, int>)Delegate.CreateDelegate(typeof(Func<string, int>), gi);
@@ -106,6 +125,15 @@ namespace TS2MP.Plugin
                 _h.Patch(loadProfile, new HarmonyMethod(AccessTools.Method(typeof(DeathSync), "LoadProfilePrefix")));
                 _h.Patch(jail, new HarmonyMethod(AccessTools.Method(typeof(DeathSync), "JailPrefix")), new HarmonyMethod(AccessTools.Method(typeof(DeathSync), "JailPostfix")));
                 _h.Patch(menu, new HarmonyMethod(AccessTools.Method(typeof(DeathSync), "MenuPrefix")));
+                var copCar = AccessTools.TypeByName("CopCar"); var polMgr = AccessTools.TypeByName("Police_Manager");
+                var driveAway = copCar != null ? AccessTools.Method(copCar, "DriveAway", Type.EmptyTypes) : null;
+                var oneLess = polMgr != null ? AccessTools.Method(polMgr, "One_Police_Less", Type.EmptyTypes) : null;
+                if (_w7 && driveAway != null && oneLess != null && _pmStars != null)
+                {
+                    _h.Patch(driveAway, new HarmonyMethod(AccessTools.Method(typeof(DeathSync), "DriveAwayPrefix")), new HarmonyMethod(AccessTools.Method(typeof(DeathSync), "DriveAwayPostfix")));
+                    _h.Patch(oneLess, new HarmonyMethod(AccessTools.Method(typeof(DeathSync), "OnePoliceLessPrefix")));
+                }
+                _dismissedCars.Clear(); _starSkips = 0;
                 _ok = true; _inst = this;
                 _log.Info("DEATH multiplayer death / arrest ready (" + (_host ? "host" : "client") + "): caught screen Load checkpoint -> Respawn "
                     + (_w7 ? "IN PLACE (teammate / own regional checkpoint / regional spawn; hideout transition only as fallback)" : "via the original SelectHideout (W7 in-place bridge unavailable)")
@@ -152,9 +180,70 @@ namespace TS2MP.Plugin
             if (_copBack == null || _carAway == null || _pmCops == null || _pmCars == null || _pmChaseUI == null || _pmMinimap == null || _pmSetOnScene == null || _pmSetDetection == null) missing.Add("police call-off");
             if (_psHiding == null || _psInJail == null) missing.Add("hiding/jail flags");
             if (_players == null || _vehicles == null) missing.Add("player/vehicle sync");
+            ResolveRepair(ps, pm, cop);
             if (missing.Count == 0) return true;
             _log.Error("DEATH W7 in-place respawn unavailable (missing: " + string.Join(", ", missing.ToArray()) + "); Respawn uses the W6C.1 hideout transition");
             return false;
+        }
+
+        // W7.2 (0.32.1 two-PC test: a permanent wanted star, repeated tasering, broken car free look / car entry after respawn).
+        // Verified IL (1.27c):
+        //   PolicemanAI.Update IL_1056..IL_1158 taser: shot = true, taserObject on, PS.isSeenByNPC = true, PS.PCB off,
+        //     playTazedAnim = true, GetTazed. IL_01e5..IL_0252: while `shot` the cop stays in the shoot pose (agent off) and
+        //     returns early - AllBoolsFalse / SendBackToCar never clear `shot`, so the call-off never reached that cop, its car never
+        //     drove away and its star (current_stars) stayed for the rest of the scene.
+        //   CopCar.DriveAway -> spawnedCopsAmount--, Police_Manager.One_Police_Less -> current_stars--, star icons from
+        //     current_stars; at 0 End_Chase (returns at its isPoliceChase guard once our pursuit end ran).
+        //   Police_Manager.Update IL_0039..IL_00bc rebuilds StarsPolice from current_stars while onePolicemanLeaving; IL_0119..IL_018e
+        //     toggles chasedUI / normalUI only while isPoliceChase (so a chase ended by us left chasedUI on).
+        //   End_Chase IL_006f..IL_008e destroys every "PoliceAreaUI" object (the original's own cleanup at the end of a chase).
+        //   PlayerCameraBehavior.HandleMouseLook returns while !allowRotation; writers that turn it off and back on later:
+        //     PlayerScript.DelayCam (+ Update IL_0eaf..IL_0eee after 0.15 s), Update IL_44c1 / IL_4502, CrowbarBreakin
+        //     IL_005d / IL_023b, Whiplist. CarController.ExitCar d__137 ends with gettingOut = false, PMB.canMove = true,
+        //     PCB.allowRotation = true (IL_024d..IL_029d). A taze / death interrupting one of these sequences leaves the "off" value;
+        //     the original only recovers by reloading the scene, which a respawn in place does not do.
+        void ResolveRepair(Type ps, Type pm, Type cop)
+        {
+            var pcb = AccessTools.TypeByName("PlayerCameraBehavior"); var pmb = AccessTools.TypeByName("PlayerMotorBehavior"); _ccT = AccessTools.TypeByName("CarController");
+            _copShot = Fast.Getter<bool>(cop, "shot"); _copSetShot = Fast.Setter<bool>(cop, "shot"); _copSetSees = Fast.Setter<bool>(cop, "sees_player");
+            _copSetSeesChase = Fast.Setter<bool>(cop, "seesPlayerChase"); _copTaser = Fast.Getter<object>(cop, "taserObject"); _copAgent = Fast.Getter<object>(cop, "agent");
+            _pmStars = Fast.Getter<int>(pm, "current_stars"); _pmSetStars = Fast.Setter<int>(pm, "current_stars"); _pmStarIcons = Fast.Getter<object>(pm, "StarsPolice");
+            _pmChasedUI = Fast.Getter<object>(pm, "chasedUI"); _pmNormalUI = Fast.Getter<object>(pm, "normalUI"); _pmSetLeaving = Fast.Setter<bool>(pm, "onePolicemanLeaving");
+            _psSetSeen = Fast.Setter<bool>(ps, "isSeenByNPC"); _psSetTazedAnim = Fast.Setter<bool>(ps, "playTazedAnim");
+            _psSetDelayCam = Fast.Setter<bool>(ps, "delayCameraMovement"); _psDelayCam = Fast.Getter<bool>(ps, "delayCameraMovement");
+            _psSetCanInteract = Fast.Setter<bool>(ps, "canInteract"); _psCanInteract = Fast.Getter<bool>(ps, "canInteract");
+            _pcbSetAllowRot = Fast.Setter<bool>(pcb, "allowRotation"); _pcbAllowRot = Fast.Getter<bool>(pcb, "allowRotation");
+            _pmbSetCanMove = Fast.Setter<bool>(pmb, "canMove"); _pmbCanMove = Fast.Getter<bool>(pmb, "canMove");
+            _ccSetGettingOut = Fast.Setter<bool>(_ccT, "gettingOut"); _ccGettingOut = Fast.Getter<bool>(_ccT, "gettingOut"); _ccSitting = Fast.Getter<bool>(_ccT, "is_sitting_inside");
+            var miss = new List<string>();
+            if (_copShot == null || _copSetShot == null || _copSetSees == null || _copSetSeesChase == null || _copTaser == null || _copAgent == null) miss.Add("PolicemanAI taser state");
+            if (_pmStars == null || _pmSetStars == null || _pmStarIcons == null || _pmChasedUI == null || _pmNormalUI == null || _pmSetLeaving == null) miss.Add("wanted stars / chase UI");
+            if (_psSetSeen == null || _psSetTazedAnim == null || _psSetDelayCam == null || _psDelayCam == null || _psSetCanInteract == null || _psCanInteract == null) miss.Add("PlayerScript seen / taze / camera flags");
+            if (_pcbSetAllowRot == null || _pcbAllowRot == null || _pmbSetCanMove == null || _pmbCanMove == null) miss.Add("PCB.allowRotation / PMB.canMove");
+            if (_ccSetGettingOut == null || _ccGettingOut == null || _ccSitting == null) miss.Add("CarController.gettingOut");
+            if (miss.Count > 0) _log.Warn("DEATH W7.2 respawn repair partly unavailable (missing: " + string.Join(", ", miss.ToArray()) + "); those items are left as the original set them");
+        }
+
+        // Harmony (installed with the death patches): a CopCar that a respawn dismissed must not count down the stars of a
+        // chase that started afterwards; and no star count may go below zero (One_Police_Less would index StarsPolice[-2]).
+        static void DriveAwayPrefix(object __instance)
+        {
+            var c = __instance as UnityEngine.Object;
+            _inDismissedDriveAway = c != null && _dismissedCars.Remove(c.GetInstanceID());
+        }
+
+        static void DriveAwayPostfix() { _inDismissedDriveAway = false; }
+
+        static bool OnePoliceLessPrefix(object __instance)
+        {
+            var d = _inst; if (d == null || d._pmStars == null) return true;
+            try
+            {
+                if (!_inDismissedDriveAway && d._pmStars(__instance) > 0) return true;
+                _starSkips++;
+                return false;   // dismissed car leaving (its star was already cleared by the respawn) or the count is already 0
+            }
+            catch { return true; }
         }
 
         string Slot { get { return "P" + _world.LocalSlot; } }
@@ -186,9 +275,14 @@ namespace TS2MP.Plugin
             if (_ep.Open && !ReferenceEquals(_epGm, gm)) { _ep.Complete(); _relabelled.Clear(); }   // previous scene's episode (not yet seen by Update)
             if (!_ep.Begin(reason, already))
             {
-                _log.Info("DEATH repeated GotCaught(" + reason + ") ignored by the original (episode #" + _ep.Id + " already open, " + _ep.Duplicates + " duplicate(s))");
+                // The original calls GotCaught every frame while a bleeding / tazed player stays down behind the open screen
+                // (0.32.1 log: one line per frame). Logged once per episode plus a summary line every 600 calls.
+                _dupBegin = true;
+                if (DeathRules.LogDuplicate(_ep.Duplicates))
+                    _log.Info("DEATH repeated GotCaught(" + reason + ") ignored by the original (episode #" + _ep.Id + " already open, " + _ep.Duplicates + " duplicate(s))");
                 return;
             }
+            _dupBegin = false;
             _epGm = gm as UnityEngine.Object; _epLoc = _world.LocalRegion; _deaths++; _localDown = true;
             var ps = _gmPS(gm);
             RememberPresentation(gm, ps);
@@ -222,6 +316,7 @@ namespace TS2MP.Plugin
 
         void OnCaughtShown(object gm, int reason)
         {
+            if (_dupBegin) return;   // duplicate call: the screen was set up by the episode's first GotCaught
             var co = _gmCaughtObj(gm) as GameObject;
             if (co == null || !co.activeInHierarchy)
             {
@@ -229,29 +324,74 @@ namespace TS2MP.Plugin
                 _log.Info("DEATH_SCREEN " + Slot + " not shown (original hardcore transition inside GotCaught, saves the live state first)");
                 return;
             }
-            int n = Relabel(co, DeathRules.RespawnLabelKey);
-            _log.Info("DEATH_SCREEN " + Slot + " shown: options Respawn (" + n + " Load checkpoint button(s) relabelled '" + DeathRules.RespawnLabelKey + "')"
-                + (DeathRules.JailOffered(reason, _gmMap(gm)) ? ", Go to Jail" : "") + ", Quit to Menu; game paused locally (original timeScale 0), network continues");
+            // W7.2: exactly three actions on the ORIGINAL buttons (original fonts / layout): Load Save (LOAD CHECKPOINT button),
+            // Home (Quit To Menu button -> GameManager.LoadMenu, intercepted in MenuPrefix) and Go to Jail. The original police
+            // set (GotCaught IL_0175..IL_019b) is shown for every reason except the bank heist; hardcore keeps its hidden Load.
+            string map = _gmMap(gm); bool hardcore = IsHardcore(gm), police = false;
+            if (DeathMenuRules.UsePoliceSet(map) && _gmPoliceSet != null && _gmNormalSet != null)
+            {
+                var ns = _gmNormalSet(gm) as GameObject; var pset = _gmPoliceSet(gm) as GameObject;
+                if (ns != null && pset != null)
+                {
+                    ns.SetActive(false); pset.SetActive(true); police = true;
+                    var rl = _gmReloadPolice != null ? _gmReloadPolice(gm) as GameObject : null;
+                    if (rl != null) rl.SetActive(DeathMenuRules.LoadSaveOffered(hardcore));
+                }
+            }
+            int nl = RelabelNamed(co, "LOAD CHECKPOINT", DeathMenuRules.LoadSaveKey);
+            int nh = RelabelQuit(co, DeathMenuRules.HomeKey);
+            _log.Info("DEATH_SCREEN " + Slot + " shown (" + DeathRules.ReasonKey(reason) + "): options " + (police ? (DeathMenuRules.LoadSaveOffered(hardcore) ? "Load Save, " : "") + "Home, Go to Jail" : "Load Save, Home (bank heist: original set without jail)")
+                + " [" + nl + " load / " + nh + " home label(s) set from the game's own keys '" + DeathMenuRules.LoadSaveKey + "' / '" + DeathMenuRules.HomeKey + "']; game paused locally (original timeScale 0), network continues");
+            if (nh == 0) _log.Warn("DEATH_SCREEN " + Slot + ": Quit To Menu label not found (button still leads Home)");
         }
 
-        int Relabel(GameObject caughtObj, string key)
+        string Loc(string key)
         {
-            if (_getText == null) return 0;
-            string text = _getText.Invoke(null, new object[] { key }) as string;
+            if (_getText == null) return null;
+            try { return _getText.Invoke(null, new object[] { key }) as string; } catch { return null; }
+        }
+
+        int RelabelNamed(GameObject caughtObj, string name, string key)
+        {
+            string text = Loc(key);
+            if (string.IsNullOrEmpty(text)) return 0;
+            int n = 0;
+            foreach (var t in caughtObj.GetComponentsInChildren<Transform>(true))
+                if (t.name == name) n += SetTexts(t, text, null, true);
+            return n;
+        }
+
+        // the quit button: its Text shows the localized "QuitToMenu" (or its object is named Quit...); only those labels change
+        int RelabelQuit(GameObject caughtObj, string key)
+        {
+            string text = Loc(key), quit = Loc("QuitToMenu");
             if (string.IsNullOrEmpty(text)) return 0;
             int n = 0;
             foreach (var t in caughtObj.GetComponentsInChildren<Transform>(true))
             {
-                if (t.name != "LOAD CHECKPOINT") continue;
-                foreach (var c in t.GetComponentsInChildren<Component>(true))
-                {
-                    if (c == null || c.GetType().FullName != "UnityEngine.UI.Text") continue;
-                    var p = c.GetType().GetProperty("text");
-                    if (p == null) continue;
-                    p.SetValue(c, text, null); n++;
-                    if (!_relabelled.Contains(c)) _relabelled.Add(c);
-                }
+                bool named = t.name.IndexOf("quit", StringComparison.OrdinalIgnoreCase) >= 0;
+                n += SetTexts(t, text, named ? null : quit, named);   // a named button: its child label too
             }
+            return n;
+        }
+
+        // sets the UI Text components on t (and below it when recurse); with match only those whose current text equals match
+        int SetTexts(Transform t, string text, string match, bool recurse)
+        {
+            int n = 0;
+            foreach (var c in t.GetComponents<Component>())
+            {
+                if (c == null || c.GetType().FullName != "UnityEngine.UI.Text") continue;
+                var p = c.GetType().GetProperty("text");
+                if (p == null) continue;
+                string cur = p.GetValue(c, null) as string;
+                if (match != null && !string.Equals((cur ?? "").Trim(), match.Trim(), StringComparison.OrdinalIgnoreCase)) continue;
+                if (cur == text) { n++; continue; }
+                if (!_relabelled.ContainsKey(c)) _relabelled[c] = cur;
+                p.SetValue(c, text, null); n++;
+            }
+            if (recurse)
+                for (int i = 0; i < t.childCount; i++) n += SetTexts(t.GetChild(i), text, match, true);
             return n;
         }
 
@@ -291,11 +431,71 @@ namespace TS2MP.Plugin
                 return false;
             }
             if (!_ep.TryChoose(DeathChoice.Respawn, Now)) { _dupClicks++; _log.Info("DEATH_SCREEN " + Slot + " repeated choice ignored (episode #" + _ep.Id + " already chose " + _ep.Choice + ")"); return false; }
-            _log.Info("DEATH_SCREEN " + Slot + " choice Respawn (episode #" + _ep.Id + "); CHECKPOINT_LOAD " + DeathRules.SourceName(src) + " replaced: GameManager.LoadCheckpoint NOT called");
+            _log.Info("DEATH_SCREEN " + Slot + " choice Load Save (episode #" + _ep.Id + "); CHECKPOINT_LOAD " + DeathRules.SourceName(src) + " replaced: GameManager.LoadCheckpoint NOT called; personal rollback, then respawn");
+            if (BeginRollback(gm, DeathAction.LoadSave)) Respawn(gm);
+            return false;
+        }
+
+        // ---- W7.2 personal rollback (Load Save / Home) ----
+        // Host: one synchronous local transaction. Client: one request to the host; Update finishes the action when the host
+        // answered (PollRollback). Returns true when the action continues now. A refused rollback (no / corrupt checkpoint)
+        // changes nothing and the action continues without it (logged); an unanswered request re-opens the caught screen.
+        bool BeginRollback(object gm, DeathAction a)
+        {
+            var p = PersonalSaveSync.Instance;
+            if (p == null) { _rbSkipped++; _log.Warn("PERSONAL rollback (" + a + ") unavailable (personal checkpoints disabled): continues without a rollback"); return true; }
+            if (_host)
+            {
+                string s;
+                if (p.RollbackP1(a, out s)) _rbApplied++;
+                else { _rbSkipped++; _log.Warn("PERSONAL P1 rollback (" + a + ") not applied: " + s + " (nothing changed) -> continues without a rollback"); }
+                return true;
+            }
+            if (!p.BeginP2Rollback(a)) { _rbSkipped++; _log.Warn("PERSONAL P2 rollback (" + a + ") not sent (not connected): continues without a rollback"); return true; }
+            _rbWait = true; _rbAction = a; _rbGm = gm;
+            return false;
+        }
+
+        void PollRollback(object gm)
+        {
+            var p = PersonalSaveSync.Instance; string why = "personal checkpoints disabled";
+            int st = p != null ? p.RollbackState(out why) : 2;
+            if (st == 0) return;
+            _rbWait = false; if (p != null) p.RollbackConsumed();
+            var g = _rbGm; _rbGm = null;
+            if (g == null || !ReferenceEquals(g, gm) || !_ep.Open) { _log.Info("PERSONAL rollback answer (" + st + ") after the caught screen closed: no respawn action"); return; }
+            if (st == 3)
+            {
+                _failures++; _rbRetry++; _ep.Failed();
+                var co = _gmCaughtObj(g) as GameObject; if (co != null && !co.activeSelf) co.SetActive(true);
+                _log.Warn("DEATH_SCREEN " + Slot + ": " + _rbAction + " - " + why + "; caught screen stays open (choose again)");
+                return;
+            }
+            if (st == 1) _rbApplied++;
+            else { _rbSkipped++; _log.Warn("PERSONAL P2 rollback (" + _rbAction + ") refused by the host (" + why + ", nothing changed) -> continues without a rollback"); }
+            if (_rbAction == DeathAction.Home) GoHome(g); else Respawn(g);
+        }
+
+        void Respawn(object gm)
+        {
+            var co = _gmCaughtObj(gm) as GameObject;
             string why = null;
+            if (DeathRules.ContinueReturnsToCell(_world.LocalRegion))
+            {
+                _log.Info("RESPAWN " + Slot + " episode #" + _ep.Id + ": caught inside the jail -> original SelectJail (back to the cell, live state saved first) | before: " + Diag());
+                bool ok = false;
+                try { _jailReturn = true; TravelHooks.LastLoadReason = "caught inside the jail (episode #" + _ep.Id + ")"; AccessTools.Method(gm.GetType(), "SelectJail", Type.EmptyTypes).Invoke(gm, null); ok = _gmDisableSound(gm); }
+                catch (Exception ex) { _log.Error("RESPAWN jail return threw", ex); }
+                finally { _jailReturn = false; }
+                if (ok) { _respawns++; return; }
+                _failures++; _ep.Failed();
+                if (co != null && !co.activeSelf) co.SetActive(true);
+                _log.Warn("RESPAWN failure " + Slot + ": the original jail transition did not start; caught screen stays open");
+                return;
+            }
             if (_w7)
             {
-                try { if (RespawnInPlace(gm, co, out why)) return false; }
+                try { if (RespawnInPlace(gm, co, out why)) return; }
                 catch (Exception ex) { why = "exception " + ex.GetType().Name + ": " + ex.Message; _log.Error("RESPAWN in-place failed", ex); }
             }
             else why = "in-place bridge unavailable";
@@ -306,8 +506,8 @@ namespace TS2MP.Plugin
                 // police may have left), Go to Jail or Quit to menu - all original paths.
                 _failures++; _retries++; _ep.Failed();
                 if (co != null && !co.activeSelf) co.SetActive(true);
-                _log.Warn("RESPAWN failure " + Slot + ": " + why + " -> NOT moved to another region (" + Regions.Name(region) + " kept); caught screen stays open: retry Continue, Go to Jail or Quit | " + Diag());
-                return false;
+                _log.Warn("RESPAWN failure " + Slot + ": " + why + " -> NOT moved to another region (" + Regions.Name(region) + " kept); caught screen stays open: retry Load Save, Home or Go to Jail | " + Diag());
+                return;
             }
             // Fallback (W6C.1), only inside the hideout itself: the original hideout transition saves the live state first.
             _fallbacks++;
@@ -321,11 +521,11 @@ namespace TS2MP.Plugin
                 started = _gmDisableSound(gm);       // LoadWait sets disablesound before its first yield
             }
             catch (Exception ex) { _log.Error("RESPAWN SelectHideout threw", ex); }
-            if (started) { _respawns++; return false; }
+            if (started) { _respawns++; return; }
             _failures++; _ep.Failed();
             if (co != null) co.SetActive(true);
-            _log.Warn("RESPAWN failure " + Slot + ": the original hideout transition did not start (travel hook refused / exception); caught screen shown again, choose again or quit to menu");
-            return false;
+            _log.Warn("RESPAWN failure " + Slot + ": the original hideout transition did not start (travel hook refused / exception); caught screen shown again, choose again");
+            return;
         }
 
         // ---- W7 in-place respawn ----
@@ -378,6 +578,7 @@ namespace TS2MP.Plugin
                 _log.Info("RESPAWN " + Slot + ": " + seat + "; placement deferred 1.0 s");
             }
             else Place(feet, used.Kind.ToString());
+            _sanityPending = true; _sanityAt = Now + (seat != null ? 2.0 : 1.5);
             _respawns++; _inPlace++;
             _ep.Complete(); _epGm = null; _relabelled.Clear(); _localDown = false;
             return true;
@@ -424,9 +625,10 @@ namespace TS2MP.Plugin
             _psHeal(ps);   // original full heal (bleeding off, blood fill 1)
             string carried = DropCarried(ps);
             string chase = EndPersonalPursuit(ps);
+            string flags = RepairPlayerFlags(ps);
             string open = (_psLockpicking(ps) ? " lockpicking" : "") + (_psHacking(ps) ? " hacking" : "") + (_psHiding(ps) ? " hiding" : "");
             _log.Info("RESPAWN " + Slot + " state restored: caught / caughtUp cleared, timeScale " + Time.timeScale.ToString("0.##") + ", HUD alpha " + (mc != null ? mc.alpha.ToString("0.##") : "-")
-                + ", controls on, healed" + (carried != null ? ", " + carried : "") + (chase != null ? ", " + chase : "") + (open.Length > 0 ? "; still open:" + open : ""));
+                + ", controls on, healed" + (carried != null ? ", " + carried : "") + (chase != null ? ", " + chase : "") + (flags != null ? ", " + flags : "") + (open.Length > 0 ? "; still open:" + open : ""));
         }
 
         // The original arrest path drops a carried heavy object where the player was taken (GetTazed IL_000b..IL_0051, without
@@ -449,7 +651,7 @@ namespace TS2MP.Plugin
             bool chase = _psChase(ps);
             IList cops = pm != null ? _pmCops(pm) as IList : null, cars = pm != null ? _pmCars(pm) as IList : null;
             int nCops = cops != null ? cops.Count : 0, nCars = cars != null ? cars.Count : 0;
-            if (!chase && nCops == 0 && nCars == 0) return null;
+            if (!chase && nCops == 0 && nCars == 0 && (pm == null || _pmStars == null || _pmStars(pm) <= 0)) return null;
             _psSetChase(ps, false);   // FIRST: End_Chase (via One_Police_Less) now returns at its guard
             _psSetFollowed(ps, false);
             if (pm != null)
@@ -458,10 +660,84 @@ namespace TS2MP.Plugin
                 var ui = _pmChaseUI(pm) as Animation; if (ui != null && chase) ui.Play("Police_Chase_UI2");
                 var mm = _pmMinimap(pm) as Animation; if (mm != null && chase) mm.Play("minimap_cop_off");
             }
-            int back = 0, away = 0;
-            if (nCops > 0) { foreach (var c in Snapshot(cops)) { try { if (c != null && ((Component)c).gameObject.activeInHierarchy) { _copBack(c); back++; } } catch { } } }
+            int back = 0, away = 0, unfrozen = 0;
+            string stars = ClearWanted(pm, cars);
+            if (nCops > 0)
+            {
+                foreach (var c in Snapshot(cops))
+                {
+                    try
+                    {
+                        if (c == null || !((Component)c).gameObject.activeInHierarchy) continue;
+                        if (EndTaser(c)) unfrozen++;
+                        _copBack(c); back++;
+                    }
+                    catch { }
+                }
+            }
             else if (nCars > 0) { foreach (var c in Snapshot(cars)) { try { if (c != null && ((Component)c).gameObject.activeInHierarchy) { _carAway(c); away++; } } catch { } } }
-            return "personal pursuit ended without escape credit (chase " + chase + ", " + back + " policemen back to their car, " + away + " police car(s) driving away)";
+            return "personal pursuit ended without escape credit (chase " + chase + ", " + back + " policemen back to their car"
+                + (unfrozen > 0 ? " (" + unfrozen + " released from the taser pose)" : "") + ", " + away + " police car(s) driving away" + (stars != null ? "; " + stars : "") + ")";
+        }
+
+        // A cop frozen in the taser pose (shot) ignores SendBackToCar: undo exactly what its taser branch set on the cop.
+        bool EndTaser(object cop)
+        {
+            if (_copShot == null || !_copShot(cop)) { if (_copSetSees != null) { _copSetSees(cop, false); _copSetSeesChase(cop, false); } return false; }
+            _copSetShot(cop, false); _copSetSees(cop, false); _copSetSeesChase(cop, false);
+            var taser = _copTaser(cop) as GameObject; if (taser != null) taser.SetActive(false);
+            var agent = _copAgent(cop) as Behaviour; if (agent != null) agent.enabled = true;
+            return true;
+        }
+
+        // Wanted level of this instance back to "no chase": stars 0 and hidden, chase HUD back to normal, the original's own
+        // end-of-chase PoliceAreaUI cleanup. The dismissed cars are remembered so their later DriveAway does not count down a new
+        // chase (OnePoliceLessPrefix). No escape side effects (End_Chase is never called).
+        string ClearWanted(object pm, IList cars)
+        {
+            if (pm == null || _pmStars == null || _pmSetStars == null) return null;
+            int was = _pmStars(pm);
+            if (cars != null) foreach (var c in cars) { var o = c as UnityEngine.Object; if (o != null) _dismissedCars.Add(o.GetInstanceID()); }
+            _pmSetStars(pm, 0); _pmSetLeaving(pm, false);
+            var icons = _pmStarIcons(pm) as Array;
+            if (icons != null) foreach (var i in icons) { var b = i as Behaviour; if (b != null) b.enabled = false; }
+            var chased = _pmChasedUI(pm) as GameObject; if (chased != null) chased.SetActive(false);
+            var normal = _pmNormalUI(pm) as GameObject; if (normal != null) normal.SetActive(true);
+            int areas = 0;
+            try { foreach (var g in GameObject.FindGameObjectsWithTag("PoliceAreaUI")) { UnityEngine.Object.Destroy(g); areas++; } } catch { }
+            return "wanted stars " + was + " -> 0" + (areas > 0 ? ", " + areas + " police area marker(s) removed" : "") + (_dismissedCars.Count > 0 ? ", " + _dismissedCars.Count + " dismissed car(s)" : "");
+        }
+
+        // Player-side flags a taze / interrupted original sequence leaves behind (scene-start values; see ResolveRepair).
+        string RepairPlayerFlags(object ps)
+        {
+            var sb = new System.Text.StringBuilder();
+            if (_psSetSeen != null) { _psSetSeen(ps, false); _psSetTazedAnim(ps, false); }
+            if (_psDelayCam != null && _psDelayCam(ps)) { _psSetDelayCam(ps, false); sb.Append(" delayCameraMovement"); }
+            var pcb = _psPCB(ps); if (pcb != null && _pcbAllowRot != null && !_pcbAllowRot(pcb)) { _pcbSetAllowRot(pcb, true); sb.Append(" PCB.allowRotation"); }
+            var pmb = _psPMB(ps); if (pmb != null && _pmbCanMove != null && !_pmbCanMove(pmb)) { _pmbSetCanMove(pmb, true); sb.Append(" PMB.canMove"); }
+            if (_psCanInteract != null && !_psCanInteract(ps)) { _psSetCanInteract(ps, true); sb.Append(" canInteract"); }
+            return sb.Length > 0 ? "repaired:" + sb : null;
+        }
+
+        // 1.5 s after a respawn (any original car exit finished): on foot, every control the original exit / taze sequences turn
+        // off must be on again, and no car may still be flagged "getting out" without its driver (blocks the next entry).
+        void SanityAfterRespawn(object ps)
+        {
+            if (ps == null || _psInVehicle(ps)) { _log.Info("RESPAWN sanity " + Slot + ": skipped (seated / no player)"); return; }
+            var sb = new System.Text.StringBuilder();
+            var pcbB = _psPCB(ps) as Behaviour; if (pcbB != null && !pcbB.enabled) { pcbB.enabled = true; sb.Append(" PCB.enabled"); }
+            var pmbB = _psPMB(ps) as Behaviour; if (pmbB != null && !pmbB.enabled) { pmbB.enabled = true; sb.Append(" PMB.enabled"); }
+            string flags = RepairPlayerFlags(ps); if (flags != null) sb.Append(' ').Append(flags);
+            if (_ccT != null && _ccGettingOut != null)
+            {
+                foreach (var o in UnityEngine.Object.FindObjectsOfType(_ccT))
+                {
+                    if (o == null || !_ccGettingOut(o) || _ccSitting(o)) continue;
+                    _ccSetGettingOut(o, false); sb.Append(" '").Append(o.name).Append("'.gettingOut");
+                }
+            }
+            _log.Info("RESPAWN sanity " + Slot + ": " + (sb.Length > 0 ? "restored" + sb : "controls, camera and car entry state as the original sets them"));
         }
 
         static List<object> Snapshot(IList l) { var r = new List<object>(l.Count); foreach (var o in l) r.Add(o); return r; }
@@ -483,6 +759,7 @@ namespace TS2MP.Plugin
 
         bool OnJail(object gm)
         {
+            if (_jailReturn) { _jails++; return true; }   // Continue inside the jail (already chosen as Respawn, logged by the caller)
             var co = _gmCaughtObj(gm) as GameObject;
             bool screen = co != null && co.activeInHierarchy;
             if (screen && !_ep.TryChoose(DeathChoice.Jail, Now)) { _dupClicks++; _log.Info("DEATH_SCREEN " + Slot + " repeated choice ignored (episode #" + _ep.Id + " already chose " + _ep.Choice + ")"); return false; }
@@ -510,16 +787,41 @@ namespace TS2MP.Plugin
 
         bool _gmDisableSoundSafe(object gm) { try { return _gmDisableSound(gm); } catch { return true; } }
 
-        static void MenuPrefix(object __instance)
+        // W7.2: the caught screen's Quit To Menu button (GameManager.LoadMenu) is the "Home" action during a session: personal
+        // rollback, then the original SelectHideout transition (the safe original hideout load; it saves the live state first,
+        // which is the rolled-back personal state). Every other LoadMenu caller runs the original.
+        static bool MenuPrefix(object __instance)
         {
-            var d = _inst; if (d == null) return;
+            var d = _inst; if (d == null) return true;
             try
             {
                 var co = _gmCaughtObj(__instance) as GameObject;
-                if (co == null || !co.activeInHierarchy) return;
-                if (d._ep.TryChoose(DeathChoice.QuitToMenu, Now)) { d._quits++; d._log.Info("DEATH_SCREEN " + d.Slot + " choice Quit to Menu (episode #" + d._ep.Id + "): original LoadMenu (no save, leaves the session world)"); }
+                if (co == null || !co.activeInHierarchy) return true;
+                if (!d._ep.TryChoose(DeathChoice.Home, Now)) { d._dupClicks++; d._log.Info("DEATH_SCREEN " + d.Slot + " repeated choice ignored (episode #" + d._ep.Id + " already chose " + d._ep.Choice + ")"); return false; }
+                d._log.Info("DEATH_SCREEN " + d.Slot + " choice Home (episode #" + d._ep.Id + "): original LoadMenu NOT called; personal rollback, then the original hideout transition");
+                if (d.BeginRollback(__instance, DeathAction.Home)) d.GoHome(__instance);
             }
-            catch { }
+            catch (Exception ex) { d._log.Error("DEATH_SCREEN Home failed (caught screen stays open)", ex); try { d._ep.Failed(); } catch { } }
+            return false;
+        }
+
+        void GoHome(object gm)
+        {
+            var co = _gmCaughtObj(gm) as GameObject;
+            _log.Info("HOME begin " + Slot + " episode #" + _ep.Id + ": original SelectHideout (live state saved first, hideout spawn) | before: " + Diag());
+            bool started = false;
+            try
+            {
+                if (co != null) co.SetActive(false);   // as SelectJail IL_0001-0007 / LoadCheckpoint IL_001c-0023
+                TravelHooks.LastLoadReason = "multiplayer death menu Home (episode #" + _ep.Id + ")";
+                _selectHideout.Invoke(gm, null);
+                started = _gmDisableSound(gm);       // LoadWait sets disablesound before its first yield
+            }
+            catch (Exception ex) { _log.Error("HOME SelectHideout threw", ex); }
+            if (started) { _homes++; return; }
+            _failures++; _ep.Failed();
+            if (co != null) co.SetActive(true);
+            _log.Warn("HOME failure " + Slot + ": the original hideout transition did not start (travel hook refused / exception); caught screen shown again, choose again");
         }
 
         // ---- per frame: a few field reads; checkpoints every 0.5 s realtime; completion / timeout are events ----
@@ -536,10 +838,16 @@ namespace TS2MP.Plugin
                 if (ps != null && !_psInVehicle(ps)) Place(_placeFeet, _placeWhat);
                 else _log.Warn("RESPAWN " + Slot + ": deferred placement skipped (still seated / no player)");
             }
+            if (_sanityPending && Now >= _sanityAt)
+            {
+                _sanityPending = false;
+                try { SanityAfterRespawn(ps); } catch (Exception ex) { _log.Error("RESPAWN sanity failed", ex); }
+            }
+            if (_rbWait) PollRollback(gm);
             if (!_ep.Open) return;
             if (_ep.Chosen && gm != null && !ReferenceEquals(gm, _epGm))
             {
-                string what = _ep.Choice == DeathChoice.Jail ? "JAIL" : _ep.Choice == DeathChoice.Respawn ? "RESPAWN" : "DEATH_SCREEN quit";
+                string what = _ep.Choice == DeathChoice.Jail ? "JAIL" : _ep.Choice == DeathChoice.Respawn ? "RESPAWN" : _ep.Choice == DeathChoice.Home ? "HOME" : "DEATH_SCREEN quit";
                 _log.Info(what + " complete " + Slot + " (episode #" + _ep.Id + "): new scene, region " + Regions.Name(_world.LocalRegion) + " (was " + Regions.Name(_epLoc) + ") | after: " + Diag());
                 _ep.Complete(); _epGm = null; _relabelled.Clear();
                 return;
@@ -548,7 +856,7 @@ namespace TS2MP.Plugin
             if (_ep.TimedOut(Now, ChoiceTimeout))
             {
                 _failures++;
-                _log.Warn((_ep.Choice == DeathChoice.Jail ? "JAIL" : "RESPAWN") + " failure " + Slot + ": no scene load " + ChoiceTimeout + " s after the choice (episode #" + _ep.Id + "); choice re-opened");
+                _log.Warn((_ep.Choice == DeathChoice.Jail ? "JAIL" : _ep.Choice == DeathChoice.Home ? "HOME" : "RESPAWN") + " failure " + Slot + ": no scene load " + ChoiceTimeout + " s after the choice (episode #" + _ep.Id + "); choice re-opened");
                 _ep.Failed();
                 var co = _epGm != null ? _gmCaughtObj(_epGm) as GameObject : null;
                 if (co != null && !co.activeSelf) co.SetActive(true);
@@ -561,7 +869,7 @@ namespace TS2MP.Plugin
         void TrackCheckpoints(UnityEngine.Object gm, object ps, bool down)
         {
             int scene = gm.GetInstanceID();
-            if (scene != _ringScene) { _ringScene = scene; _ring.BeginScene(scene); }
+            if (scene != _ringScene) { _ringScene = scene; _ring.BeginScene(scene); _dismissedCars.Clear(); }
             if (down || ps == null || Now < _nextCp) return;
             _nextCp = Now + 0.5;
             try
@@ -577,20 +885,16 @@ namespace TS2MP.Plugin
             catch { }
         }
 
-        public string Stats { get { return "DEATH_STATS deaths " + _deaths + " respawns " + _respawns + " (in place " + _inPlace + ", fallback " + _fallbacks + ", no-spot retries " + _retries + ") jails " + _jails + " quits " + _quits + " refusedLoads " + _refusedLoads + " failures " + _failures + " dupClicks " + _dupClicks + " dupEvents " + _ep.Duplicates + " checkpoints " + _ring.Recorded + "/" + _cpTests + " tests"; } }
+        public string Stats { get { return "DEATH_STATS deaths " + _deaths + " respawns " + _respawns + " (in place " + _inPlace + ", fallback " + _fallbacks + ", no-spot retries " + _retries + ") homes " + _homes + " jails " + _jails + " rollbacks " + _rbApplied + " (skipped " + _rbSkipped + ", unanswered " + _rbRetry + ") refusedLoads " + _refusedLoads + " failures " + _failures + " dupClicks " + _dupClicks + " dupEvents " + _ep.Duplicates + " checkpoints " + _ring.Recorded + "/" + _cpTests + " tests starSkips " + _starSkips; } }
 
         public void Dispose()
         {
             if (ReferenceEquals(_inst, this)) _inst = null;
             _localDown = false;
-            // a caught screen still open when the session ends gets its original label back (its button reloads the checkpoint again)
-            if (_getText != null)
-            {
-                string orig = null;
-                try { orig = _getText.Invoke(null, new object[] { DeathRules.OriginalLabelKey }) as string; } catch { }
-                foreach (var c in _relabelled) { try { if (c != null && orig != null) c.GetType().GetProperty("text").SetValue(c, orig, null); } catch { } }
-            }
+            // a caught screen still open when the session ends gets its original labels back (its buttons run the originals again)
+            foreach (var kv in _relabelled) { try { if (kv.Key != null && kv.Value != null) kv.Key.GetType().GetProperty("text").SetValue(kv.Key, kv.Value, null); } catch { } }
             _relabelled.Clear();
+            _rbWait = false; _rbGm = null;
             if (_h != null) { _h.UnpatchSelf(); _h = null; }
         }
     }

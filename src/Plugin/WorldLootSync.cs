@@ -172,6 +172,9 @@ namespace TS2MP.Plugin
                     if (cls == LootClass.Excluded) { ShadowClaim(ns, e, pick, excl); return true; }
                     return HostPick(ns, e, cls, pick);
                 }
+                // W7.2: Player 2's own crashed drone (runtime drop object only on this PC): the original pickup, exactly once
+                var drn = DroneRecovery.Instance;
+                if (drn != null && drn.IsOwnLostDrone(pick)) { drn.NotePicked(pick); _p2OwnDrops++; return true; }
                 // v0.16.1 Player 2: only a host transaction may grant a world reward; everything else is refused (no duplicate).
                 bool dropped = _pickDropped(pick) || pick.transform.name == "dropped";
                 switch (LootRules.ClientPolicy(supported, inCat, cls, dropped))

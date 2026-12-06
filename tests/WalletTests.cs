@@ -567,7 +567,7 @@ static class WalletTests
         w.C.Buy(Lockpick, 500); w.Settle();
         w.C.Penalty(70); w.Settle();
         Expect(w.H.Money == 3430 && w.H.Book.WalletLog.Count == 2, "two deltas journaled");
-        Expect(w.H.File[8] == 5, "p2inv file v5");
+        Expect(w.H.File[8] == 6, "p2inv file v6 (W7.2)");
         w.H.Reload(true); w.Settle();               // host process restarts, loads the save (4000) + the p2inv file
         Expect(w.H.Money == 3430 && w.Display == 3430, "replayed from the file after a restart: " + w.H.Money);
         w.H.GameSave(); w.H.Reload(true); w.Settle();
@@ -695,7 +695,7 @@ static class WalletTests
         var book = new P2Book(r, 0) { HistoryId = 3 }; int dd; uint seq; string why;
         var rep = r.Clone(); rep.Wallet -= 100; rep.Rev = r.Rev;
         Expect(book.AcceptReport(rep, 1000, true, out dd, out seq, out why) == ProposalCode.Accepted && seq == 1, "journaled");
-        var f = book.Serialize(0); Expect(f[8] == 5, "v5");
+        var f = book.Serialize(0); Expect(f[8] == 6, "v6 (W7.2)");
         P2Book bk; string err; Expect(P2Book.TryDeserialize(f, 0, out bk, out err) && bk.WalletLog.Count == 1 && bk.WalletLog[0].Delta == -100 && bk.WalletSeq == 1 && bk.Rec.Wallet == -600, "v5 round trip: " + err);
         var v4 = V4Bytes(); Expect(P2Book.TryDeserialize(v4, 0, out bk, out err) && bk.WalletLog.Count == 0 && bk.Rec.Wallet == 0 && bk.Rec.Money == 640, "v4 file (0.14.x) loads, legacy money kept: " + err);
         // corrupt wallet entry (delta 0) must be rejected, not silently loaded

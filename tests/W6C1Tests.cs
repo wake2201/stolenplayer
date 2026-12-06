@@ -243,14 +243,15 @@ static class W6C1Tests
         Expect(d.Contains("AccessTools.Method(gm, \"GotCaught\", new[] { typeof(int) })") && d.Contains("AccessTools.Method(gm, \"LoadCheckpoint\", Type.EmptyTypes)")
             && d.Contains("AccessTools.Method(gm, \"LoadProfile\", new[] { typeof(int) })") && d.Contains("AccessTools.Method(gm, \"SelectJail\", Type.EmptyTypes)")
             && d.Contains("AccessTools.Method(gm, \"SelectHideout\", Type.EmptyTypes)") && d.Contains("\"LoadMenu\""), "hooks on the verified original methods");
-        string lc = Between(d, "bool OnLoadCheckpoint(object gm)", "// ---- W7 in-place respawn ----");
+        string lc = Between(d, "bool OnLoadCheckpoint(object gm)", "// ---- W7.2 personal rollback");
+        string rs = Between(d, "void Respawn(object gm)", "// ---- W7 in-place respawn ----");
         Expect(!lc.Contains("return true"), "the LoadCheckpoint handler never lets the original run during a session");
-        Expect(lc.Contains("_selectHideout.Invoke(gm, null);") && lc.Contains("started = _gmDisableSound(gm);") && lc.Contains("co.SetActive(false)") && lc.Contains("_ep.Failed();") && lc.Contains("co.SetActive(true)"),
+        Expect(rs.Contains("_selectHideout.Invoke(gm, null);") && rs.Contains("started = _gmDisableSound(gm);") && rs.Contains("co.SetActive(false)") && rs.Contains("_ep.Failed();") && rs.Contains("co.SetActive(true)"),
             "Respawn = original SelectHideout, started check (LoadWait disablesound), failure restores the screen");
         Expect(lc.Contains("_ep.TryChoose(DeathChoice.Respawn, Now)") && d.Contains("_ep.TryChoose(DeathChoice.Jail, Now)"), "one choice per caught screen");
         Expect(Between(d, "static bool LoadCheckpointPrefix(object __instance)", "bool OnLoadCheckpoint").Contains("return false; }") && Between(d, "static bool LoadProfilePrefix(int __0)", "static bool LoadCheckpointPrefix").Contains("return false;"),
             "handler exceptions fail closed (no reload)");
-        Expect(d.Contains("DeathRules.RespawnLabelKey") && d.Contains("\"LOAD CHECKPOINT\"") && d.Contains("\"UnityEngine.UI.Text\"") && d.Contains("DeathRules.OriginalLabelKey"), "label from the game's own key, restored at session end");
+        Expect(d.Contains("DeathMenuRules.LoadSaveKey") && d.Contains("DeathMenuRules.HomeKey") && d.Contains("\"LOAD CHECKPOINT\"") && d.Contains("\"UnityEngine.UI.Text\"") && d.Contains("_relabelled[c] = cur"), "W7.2 labels from the game's own keys, originals restored at session end");
         Expect(!d.Contains("GUI.") && !d.Contains("OnGUI") && !d.Contains("timeScale = 1"), "no mod UI text, no global timeScale override");
         Expect(d.Contains("\"RESPAWN begin \"") && d.Contains("\"JAIL begin \"") && d.Contains("\" complete \"") && d.Contains("\"CHECKPOINT_LOAD \"") && d.Contains("\"DEATH_SCREEN \"") && d.Contains("DeathRules.Kind(reason)"),
             "diagnostic events");
@@ -271,7 +272,7 @@ static class W6C1Tests
         Expect(d.Contains("_h.UnpatchSelf()") && d.Contains("if (ReferenceEquals(_inst, this)) _inst = null;"), "single-player after the session: patches removed");
         Expect(!th.Contains("\"GotCaught\"") && !th.Contains("\"LoadCheckpoint\"") && th.Contains("\"LoadMenu\""), "TravelHooks no longer patches GotCaught / LoadCheckpoint");
         Expect(!th.Contains("\"SelectJail\""), "SelectJail stays out of the travel menu hooks");
-        Expect(ProtocolInfo.ProtocolVersion == 42 && ProtocolInfo.ModVersion == "0.32.1", "current protocol / mod (W7: 42 / 0.32.0; both PCs: version check)");
+        Expect(ProtocolInfo.ProtocolVersion == 43 && ProtocolInfo.ModVersion == "0.33.0", "current protocol / mod (W7: 42 / 0.32.0; both PCs: version check)");
     }
 
     // ---------------------------------------------------------------- helpers

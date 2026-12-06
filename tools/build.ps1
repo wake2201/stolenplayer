@@ -89,7 +89,8 @@ $suites = @(
     @('TS2MP.W6B4Tests', 'W6B4Tests.cs', 'W6B.4 shared original story calls (stable identity, one answer, finish, no replay, reused call objects) + mission minimap blips'),
     @('TS2MP.W6C1Tests', 'W6C1Tests.cs', 'W6C.1 multiplayer death / arrest: caught-screen Respawn via the original hideout transition (no checkpoint reload), Go to Jail saves first, in-session loads refused, idempotent choices, no story / box / contents rollback, host story hold after its scene load'),
     @('TS2MP.W7Tests', 'W7Tests.cs', 'W7 cooperative in-place respawn (teammate / own region checkpoints / original spawn, bounded validated search), life state + lean on the 36 B player snapshot, respawn snap, jail-slot ownership'),
-    @('TS2MP.W72Tests', 'W72Tests.cs', 'W7.2 personal save rollback (checkpoint / XP codecs, rollback plan: own net change undone, shared moves kept), Player-2 book v6 exactly-once rollback, death menu + pause rules, cargo scale, respawn repair glue')
+    @('TS2MP.W72Tests', 'W72Tests.cs', 'W7.2 personal save rollback (checkpoint / XP codecs, rollback plan: own net change undone, shared moves kept), Player-2 book v6 exactly-once rollback, death menu + pause rules, cargo scale, respawn repair glue'),
+    @('TS2MP.W721Tests', 'W721Tests.cs', 'W7.2.1 connection hotfix: host bind 27960 + local receive probe + listen status, bind failure, client NoResponse / rejection classification, late host, HostNotReady, wrong code, version mismatch, F8 / F10, cancel, socket release + restart, reconnect, five-case diagnosis (one-way relay, host poll stall, verdicts)')
 )
 foreach ($s in $suites) {
     Invoke-Csc "$($s[0]).exe" (@('/target:exe', "/out:$outTests\$($s[0]).exe", "/r:$lnl") + $shared + @("$RepoRoot\tests\$($s[1])"))

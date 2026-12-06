@@ -151,6 +151,39 @@ Setup: both instances need plugin **0.3.1** (older builds are refused with `Prot
 
 Known/expected: shared calendar, rent and bank interest advance only from the host's clock (see PROGRESS "Known limitations"). Send back both `plugin.log` files and the times you noted in rows 6, 10, 12, 14.
 
+## 62. W7.2.1 checklist — two-PC join diagnostics (release `TS2-Multiplayer-0.33.1.zip` on BOTH PCs, protocol 43)
+Purpose: find out WHERE a failed join stops. The 0.33.0 failure (client `ConnectionFailed` x5, no Hello / Welcome) means not one UDP packet came back from `<host>:27960`; the client cannot tell which of these caused it: host not started, wrong port or address, Windows firewall, missing router port forwarding. The host log can. Exactly the same pattern is in the client's 0.32.1 log at 16:18 (failed) and 16:22 (joined at once after the host was started).
+
+Preconditions: both PCs run 0.33.1 (`PLUGIN_INIT … mod=0.33.1 protocol=43` in both logs; exactly one `TS2MP.Plugin.dll` under `BepInEx\plugins`, and no old game process still running). Use the **same menu on both PCs**: F8 host (join code) + F8 join (code), or F10 test host + F10 join. An F10 join at an F8 host is refused (`AuthFailed`), never a `ConnectionFailed`.
+
+**Decision table (host log + client log for the same minutes):**
+
+| Case | Host `plugin.log` | Client `plugin.log` |
+|---|---|---|
+| 1 Host not started | no `HOST_START_REQUESTED` at that time (or a `SESSION_END` / `HOST_SESSION_STOPPED` before it and no new start) | `CONNECT_NO_RESPONSE … socketPacketsIn=0` |
+| 2 Started, socket not bound | `HOST_START_REQUESTED` + `HOST_LISTEN_FAILED … error=` (no `HOST_SOCKET_BOUND`); `HOST_LISTEN_FAILED … local probe` = bound but local receive not proven | same as 1 |
+| 3 Listening, nothing arrives | `HOST_LISTENING`; `HOST_LISTEN_STATUS … connectionRequests=0 … => NOTHING_ARRIVES` (or `PACKETS_ARRIVE_BUT_NO_VALID_REQUEST` = something else talks to the port) | same as 1 |
+| 4a Receives, replies do not reach the client | `HOST_CONNECT_REQUEST #n` + `ACCEPT` / `REJECT` + `AUTH_TIMEOUT … replies do not reach the client`; status `=> REQUESTS_ARRIVE` | `CONNECT_NO_RESPONSE … socketPacketsIn=0` at the same time |
+| 4b Receives, answers late (host main thread stalled) | `HOST_POLL_STALL … N ms; K UDP packet(s) arrived meanwhile` + `HOST_CONNECT_REQUEST … delivered late after a N ms main-thread gap` | `CONNECT_NO_RESPONSE` for the attempts inside the stall, then normally `TRANSPORT_CONNECTED` on the next attempt |
+| 5 Responses arrive, authentication fails | `AUTH_FAILED` / `REJECT … code=` (with the client's protocol / mod / game) | `TRANSPORT_CONNECTED` then `CONNECT_REJECTED by the host: <code> - <meaning>`, or `HANDSHAKE_TIMEOUT`, or `CONNECT_FAILED_FATAL: HOST_NOT_AUTHENTICATED` |
+
+| # | Steps (PC) | Expected log lines | Result |
+|---|---|---|---|
+| 1 | Host: start the game, F8 → host (or F10 → test host). Note the clock time. | `HOST_START_REQUESTED role=Host bind=0.0.0.0 port=27960`, `HOST_SOCKET_BOUND … port=27960`, `HOST_RECEIVE_LOOP_STARTED … returned in N ms`, `HOST_LISTENING … port=27960`. A `HOST_LISTEN_FAILED` line names the cause (e.g. `AddressAlreadyInUse` = another game instance / program holds the port) | NOT TESTED |
+| 2 | Host: load the save; wait 1 min in the world | `HOST_LISTEN_STATUS port=27960 verified=True connectionRequests=0 (no connection request has reached this host yet)` once per minute | NOT TESTED |
+| 3 | Client: F8 join with the host's **public** IPv4 (internet) or **LAN** IPv4 (same network), port 27960, the code. Note the time. | Client: `NET_STARTED role=Client … target=<ip>:27960`, then **either** `TRANSPORT_CONNECTED` → `AUTH_RESPONSE sent` → `WELCOME client side` → `HANDSHAKE_OK` **or** `CONNECT_NO_RESPONSE attempt 1..5` and after 30 s `JOIN_GAVE_UP … failure=NoResponse`. Menu text then: "Host antwortet nicht – kein einziges Paket kam zurück …" | NOT TESTED |
+| 4 | Host: look at the log right after row 3 | **`HOST_CONNECT_REQUEST #1 from <client ip>:<port>`** = the client's packets reach the host (then `ACCEPT` / `AUTH_CHALLENGE` / `AUTH_OK` / `WELCOME sent` / `HANDSHAKE_OK host side`, or `REJECT … code=` with the client's versions). **No `HOST_CONNECT_REQUEST`** and the next `HOST_LISTEN_STATUS` still says `connectionRequests=0` = the packets never arrived: network path (see below), not the mod | NOT TESTED |
+| 5 | Both: Player 2 reaches the world | `JOIN host world synchronized`, avatar of the other player visible | NOT TESTED |
+| 6 | Client: return to the main menu, join again (same code) | Host `HOST_LISTEN_STATUS` back, second `HOST_CONNECT_REQUEST`, join OK | NOT TESTED |
+| 7 | Host: return to the main menu, host again (new code) | `SESSION_END`, `HOST_SESSION_STOPPED … socketReleased=True`, then the row 1 lines again for the new session | NOT TESTED |
+| 8 | Optional: client with an old code / mismatched release | `CONNECT_REJECTED by the host: AuthFailed` / `ModVersionMismatch` and the matching menu text; never `CONNECT_NO_RESPONSE` | NOT TESTED |
+
+If row 1 PASSES but row 4 shows **no** `HOST_CONNECT_REQUEST` (internet join), the cause is outside the mod; fix it manually on the HOST side (the mod changes no firewall or router setting):
+1. Router: forward **UDP** 27960 (not only TCP) to the host PC's current LAN IPv4 (`ipconfig`). The address the client types must be the router's public IPv4 (e.g. from the router status page); if the router's WAN address is a private / `100.64-127.x.x` address the line is behind carrier-grade NAT and port forwarding cannot work (use IPv4 from the provider / a VPN with LAN semantics).
+2. Windows Defender Firewall on the host: allow `Thief Simulator 2.exe` for **inbound UDP** on the active profile (Private / Public as shown by Windows for that network), or an inbound rule for UDP 27960.
+3. Same LAN: use the host's LAN address, not the public one (many routers do not loop back to their own public address).
+Send back both `plugin.log` files (`%LOCALAPPDATA%\TS2MP\logs\<time>_game_<pid>\plugin.log`) and the times noted in rows 1 and 3.
+
 ## 61. W7.2 / W8 checklist — personal save rollback, pause menu, respawn regressions, drone, vehicle audio, name tags, cat (release `TS2-Multiplayer-0.33.0.zip` on BOTH PCs, protocol 43)
 Preconditions: both PCs 0.33.0 (a 0.32.x peer is refused by the version check); isolated test campaign (F8 "Testkampagne hosten") - never a genuine save. Log tags: `PERSONAL`, `DEATH_SCREEN`, `HOME`, `RESPAWN`, `JAIL`, `DRONE`, `LABELS`, `OBSERVED … engine audio`, `PERF … PERSONAL_STATS / DEATH_STATS / DRONE_STATS / LABELS_STATS`.
 

@@ -37,7 +37,7 @@ static class W72Tests
         Run("21 glue: respawn repair (stale stars / taser cop / camera flags) never destroys police; a new crime keeps its chase", RepairGlue);
         Run("22 glue: heavy cargo keeps its world scale (SetParent worldPositionStays, no Vector3.one)", CargoGlue);
         Run("23 glue: personal checkpoint events + persistence (original save postfix, P1 file atomic, P2 in the book, quarantine)", PersistGlue);
-        Run("24 versions: mod 0.33.0, protocol 43, new keys registered", Versions);
+        Run("24 versions: mod 0.33.1, protocol 43, new keys registered", Versions);
         Run("25 drone crash: loss = flight off AND unassigned (landing keeps the drone), lost drone counted once until picked up", DroneRules_);
         Run("26 glue: crashed drone exact object allowed once for Player 2 only, original pickup / in-range branch mirrored once", DroneGlue);
         Run("27 observer engine audio: original source + Engine ranges by speed; name tags / blip not tied to the debug overlay", AudioAndLabels);
@@ -394,7 +394,7 @@ static class W72Tests
     // ---------------------------------------------------------------- 24
     static void Versions()
     {
-        Expect(ProtocolInfo.ModVersion == "0.33.0" && ProtocolInfo.ProtocolVersion == 43, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
+        Expect(ProtocolInfo.ModVersion == "0.33.1" && ProtocolInfo.ProtocolVersion == 43, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
         Expect(WorldKeys.PersonalReq == "pcp" && WorldKeys.P2XpReport == "p2xpRep" && WorldKeys.P2Xp == "p2xp", "keys");
     }
 

@@ -1,5 +1,32 @@
 ﻿# PROGRESS
 
+## W7.2.1 — Hotfix: multiplayer join failure diagnostics — **BUILT — PENDING TWO-PC QA**, 2026-12-06
+Mod **0.33.1, protocol 43 unchanged** (no wire change; the mod-version check still requires 0.33.1 on both PCs). Manual QA: `docs/TESTING.md` §62.
+
+### Evidence (client PC logs, `%LOCALAPPDATA%\TS2MP\logs`)
+- 0.33.0 client (19:14:29 and 19:15:47, F10 developer join → 89.245.251.113:27960): 5 × `ConnectionFailed` ~3 s each (LiteNetLib `MaxConnectAttempts` 5 × 500 ms), 3 s retry delay, menu timeout after 30 s. `ConnectionFailed` = **no UDP packet at all came back** – a listening host answers even a refusal (`ConnectionRejected` / `RemoteConnectionClose` with a code: HostNotReady, AuthFailed, version mismatch).
+- Same client with **0.32.1** on the same day: 16:18:56 identical 5 × `ConnectionFailed` + timeout, 16:22:36 joined in 0.1 s (host now running). 16:05: the host left, `ConnectionFailed` until the user stopped. The pattern is the normal "host not reachable at this moment" path, not new in 0.33.0.
+- W7.2 (`e3d88a9..89a2404`) changed **no** network file: `SessionNode`, `MultiplayerLifecycle`, `JoinAuth`, `MultiplayerMenu(.Dev)`, `Launcher`, `lib/LiteNetLib.dll` untouched; `Plugin.cs` only adds systems after `AttachSession` and their Update calls after `_node.Tick()`; `Protocol.cs` only the version pins.
+- Root cause therefore **not determinable from the client log alone**: the host was not reachable on UDP 27960 at those times (not started / not yet hosting, start failed, other port, firewall, router forwarding or address). The host log of that evening was not supplied; 0.33.0 also did not log whether connection requests reached the host. **Missing evidence:** the host's `plugin.log` – now with the diagnostics below.
+
+### Changes
+- `SessionNode`: host `HOST_START_REQUESTED`, `HOST_SOCKET_BOUND` (actual `LocalPort` must equal the requested port), `HOST_LISTEN_FAILED` (with the socket error from a plain bind probe, e.g. `AddressAlreadyInUse`), loopback **receive probe** (16 random bytes via `SendUnconnectedMessage` to its own port; `UnconnectedMessagesEnabled` only until it returns or 3 s pass, any other unconnected packet ignored) → `HOST_RECEIVE_LOOP_STARTED` + `HOST_LISTENING`; `HOST_CONNECT_REQUEST #n from …` (first 20, then every 100th), `HOST_LISTEN_STATUS` once per minute while waiting (`connectionRequests`, last source), `HOST_SESSION_STOPPED … socketReleased` (bind probe after `Stop`). Client: `ConnectFailure` classification (`NoResponse`, `DnsFailed`, `SocketFailed`, `Rejected`, `HandshakeTimeout`, `HostNotAuthenticated`, `ConnectionLost`), `CONNECT_NO_RESPONSE`, `TRANSPORT_CONNECTED`, `CONNECT_REJECTED … <meaning> [this PC: protocol / mod / game]`.
+- `MultiplayerLifecycle`: `ClientTick` overload with the failure; `TimeoutText` ("Host antwortet nicht – kein einziges Paket kam zurück …" only for NoResponse; the neutral old text when the cause is unknown); `Explain` names this PC's version on Protocol / ModVersion mismatch, HostNotReady = "Host bereitet die Sitzung noch vor".
+- `MultiplayerMenu`: passes `LastFailure`; `JOIN_GAVE_UP` summary line. Security unchanged (auth, replay cache, limiter, readiness gate, version checks).
+- Tests: `tests/W721Tests.cs` (18 cases, real UDP incl. port 27960, one-way relay, host stall), `tests/n1-smoke.ps1` + diagnostics checks and a client process started before the host process. Version pins 0.33.1.
+
+
+### Five-case diagnosis + timing investigation (added before commit)
+- Socket-level counters (LiteNetLib `Statistics.PacketsReceived/Sent`, counted on the receive thread for every datagram, verified offline: 4 datagrams counted with no `PollEvents`) separate "arrives at the socket" from "handled by the main thread". Decision table: `docs/TESTING.md` §62. `HOST_LISTEN_STATUS … => NOTHING_ARRIVES / PACKETS_ARRIVE_BUT_NO_VALID_REQUEST / REQUESTS_ARRIVE / PLAYER2_JOINED / LOCAL_RECEIVE_NOT_PROVEN`.
+- `HOST_POLL_STALL` (main-thread gap > 2000 ms while the socket is bound) + `HOST_CONNECT_REQUEST … delivered late`: LiteNetLib delivers connection requests only in `PollEvents`; a client attempt gives up after ~3 s (5 × 500 ms). Client `CONNECT_NO_RESPONSE … socketPacketsIn=N` per attempt.
+- **Timing result (offline, W721 test 17):** a 3.9 s host stall reproduces the reported client symptom exactly (`ConnectionFailed`, no packet) for the attempt inside the stall; the next attempt joins. It is an existing property of the design since N1 (not new in 0.33.0), and it explains isolated failures during a host scene load / hitch – it **cannot** by itself explain 5 consecutive failures over 30 s (that needs the host not answering for the whole 30 s). One-way loss (W721 test 16, relay that drops host → client) gives the same client picture with `HOST_CONNECT_REQUEST` + `AUTH_TIMEOUT` on the host. Which case happened on 2026-12-06 19:14 / 19:15 needs the host log of a new attempt with 0.33.1.
+- 0.32.1 history in the same client logs: 16:05:25 host closed the session (`RemoteConnectionClose`), then `ConnectionFailed` until stopped; 16:18:56 30 s of `ConnectionFailed`; 16:22:36 joined in 0.1 s; later rejoins at 16:34 / 16:36 immediately. Consistent with "no listening host at those moments" (a host returning to the main menu ends its session by design), not with a 0.33.0 regression – but not provable without the host logs.
+### Performance
+Host: per frame one clock read + two counter reads in `Tick` and two comparisons in `HostListenTick`, one log line per minute while waiting, one line per main-thread stall > 2 s (first 20, then every 100th), one 16-byte loopback packet per session start, one bind syscall at start failure / stop. Client: none per frame. No GC per frame, no network traffic added beyond the probe. FPS impact: none expected (not measured in game).
+
+### Pending manual QA
+`docs/TESTING.md` §62 on two PCs (host log lines are the deciding evidence). External connectivity is **not** proven by the offline tests.
+
 ## W7.2 / W8 — Personal save rollback, session pause menu, respawn regressions, drone / vehicle / labels / cat — **BUILT — READY FOR MANUAL TWO-PC QA**, 2026-12-06
 Mod **0.33.0, protocol 43** (new keys `pcp`, `p2xpRep`, `p2xp`; both PCs need 0.33.0). Player-2 book file **p2inv v6** (v1-v5 migrate on write). Manual QA: `docs/TESTING.md` §61. User decisions (2026-12-06): rollback money = **undo own net change**; **Player-2 XP persistent** (host book).
 

@@ -35,6 +35,21 @@ $co = $c.StandardOutput.ReadToEnd()
 Write-Host "   client (wrong code): $($co.Trim())"
 Check 'client process with a wrong code is refused (AuthFailed, no retry)' ($c.ExitCode -eq 5 -and $co -match 'AuthFailed')
 if (-not $h.HasExited) { $h.Kill() }
+
+# W7.2.1: the listen / connect diagnostics of the two processes above, and a client process started BEFORE the host process
+# (no reply at first, joins once the host listens) on the any-address bind the F8 host uses.
+$hl = Get-Content (Join-Path $root 'host.log') -Raw; $cl = Get-Content (Join-Path $root 'client.log') -Raw
+Check 'W7.2.1 host log: HOST_SOCKET_BOUND -> HOST_RECEIVE_LOOP_STARTED -> HOST_LISTENING, HOST_CONNECT_REQUEST, HOST_SESSION_STOPPED socketReleased=True' ($hl -match 'HOST_SOCKET_BOUND' -and $hl -match 'HOST_RECEIVE_LOOP_STARTED' -and $hl -match 'HOST_LISTENING' -and $hl -match 'HOST_CONNECT_REQUEST #1' -and $hl -match 'HOST_SESSION_STOPPED.*socketReleased=True')
+Check 'W7.2.1 client log: TRANSPORT_CONNECTED, no CONNECT_NO_RESPONSE' ($cl -match 'TRANSPORT_CONNECTED' -and $cl -notmatch 'CONNECT_NO_RESPONSE')
+$port = 37802
+$c = StartWithCode $code @('client', '127.0.0.1', "$port", "`"$root\late`"") 'client'
+Start-Sleep -Milliseconds 4000
+$h = StartWithCode $code @('host', '0.0.0.0', "$port", "`"$root\late`"") 'host'
+$c.WaitForExit(25000) | Out-Null; $h.WaitForExit(25000) | Out-Null
+$co = $c.StandardOutput.ReadToEnd(); $ho = $h.StandardOutput.ReadToEnd()
+Write-Host "   late host : $($ho.Trim())"; Write-Host "   early client: $($co.Trim())"
+$cl = Get-Content (Join-Path $root 'late\client.log') -Raw
+Check 'W7.2.1 client process started before the host process (0.0.0.0 bind): CONNECT_NO_RESPONSE first, then joins' ($c.ExitCode -eq 0 -and $h.ExitCode -eq 0 -and $cl -match 'CONNECT_NO_RESPONSE' -and $cl -match 'HANDSHAKE_OK client side')
 $logs = (Get-ChildItem $root -Recurse -Filter *.log | ForEach-Object { Get-Content $_.FullName -Raw }) -join "`n"
 Check 'neither process wrote a join code to its log' ($logs -notmatch [regex]::Escape($code) -and $logs -notmatch $code.Replace('-', '') -and $logs -notmatch $wrong.Replace('-', ''))
 Write-Host "RESULT: $script:pass passed, $script:fail failed (logs: $root)"

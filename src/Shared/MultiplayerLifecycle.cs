@@ -303,6 +303,12 @@ namespace TS2MP.Shared
         // IsolationArmed / IsolationFailed / SystemsConfirmed / GameContinued.
         public ClientAction ClientTick(GameContext ctx, ConnState node, RejectCode? lastReject, string fatal, string hostWait, bool worldSynced, double now)
         {
+            return ClientTick(ctx, node, lastReject, fatal, hostWait, worldSynced, ConnectFailure.None, now);
+        }
+
+        // W7.2.1: `failure` = SessionNode.LastFailure; only the connect-timeout text depends on it.
+        public ClientAction ClientTick(GameContext ctx, ConnState node, RejectCode? lastReject, string fatal, string hostWait, bool worldSynced, ConnectFailure failure, double now)
+        {
             switch (State)
             {
                 case MpState.ClientConnecting:
@@ -312,7 +318,7 @@ namespace TS2MP.Shared
                     if (ctx != GameContext.MainMenu) { Fail("Hauptmenü wurde während des Verbindens verlassen", now); return ClientAction.GiveUp; }
                     if (hostWait != null) { _hostWaitSeen = true; Status = "Host ist noch nicht bereit (lädt) – neuer Versuch …"; }
                     if (now - _since > (_hostWaitSeen ? HostWaitTimeoutSeconds : ConnectTimeoutSeconds))
-                    { Fail(_hostWaitSeen ? "Host wurde nicht rechtzeitig bereit" : "Zeitüberschreitung – Host nicht erreichbar (Adresse, Port, Portfreigabe prüfen)", now); return ClientAction.GiveUp; }
+                    { Fail(_hostWaitSeen ? "Host wurde nicht rechtzeitig bereit" : TimeoutText(failure), now); return ClientAction.GiveUp; }
                     return ClientAction.None;
                 case MpState.ClientPreparing:
                     if (node == ConnState.Failed) { Fail(Explain(fatal, lastReject), now); return ClientAction.GiveUp; }
@@ -364,11 +370,12 @@ namespace TS2MP.Shared
                 switch (reject.Value)
                 {
                     case RejectCode.AuthFailed: return "Beitrittscode falsch oder veraltet (der Host bekommt bei jedem Start einen neuen Code)";
-                    case RejectCode.ProtocolMismatch: case RejectCode.ModVersionMismatch: return "Unterschiedliche Mod-Versionen – beide brauchen dasselbe Release";
+                    case RejectCode.ProtocolMismatch: return "Unterschiedliche Mod-Versionen (Netzwerkprotokoll) – beide brauchen dasselbe Release (dieser PC: " + ProtocolInfo.ModVersion + ")";
+                    case RejectCode.ModVersionMismatch: return "Unterschiedliche Mod-Versionen – beide brauchen dasselbe Release (dieser PC: " + ProtocolInfo.ModVersion + ")";
                     case RejectCode.GameVersionMismatch: return "Unterschiedliche Spielversionen";
                     case RejectCode.SessionFull: return "Es ist bereits ein Spieler 2 verbunden";
                     case RejectCode.RateLimited: return "Zu viele Fehlversuche – bitte 2 Minuten warten";
-                    case RejectCode.HostNotReady: return "Host ist nicht bereit";
+                    case RejectCode.HostNotReady: return "Host bereitet die Sitzung noch vor";
                     case RejectCode.ScenarioInvalid: return "Story-Test des Hosts ist ungültig (Ursache im F10-Menü des Hosts) – kein weiterer Versuch";
                 }
             if (fatal != null)
@@ -379,6 +386,20 @@ namespace TS2MP.Shared
                 return "Verbindung abgelehnt";
             }
             return "Verbindung fehlgeschlagen";
+        }
+
+        // W7.2.1: connect timeout text by the last observed failure. NoResponse names every possible cause because the client
+        // cannot tell a host that is not listening from packets dropped on the way (only the host log can).
+        public static string TimeoutText(ConnectFailure failure)
+        {
+            switch (failure)
+            {
+                case ConnectFailure.NoResponse: return "Host antwortet nicht – kein einziges Paket kam zurück (Host gestartet? Adresse und Port richtig? UDP-Portfreigabe im Router und Firewall des Hosts prüfen)";
+                case ConnectFailure.DnsFailed: return "Host-Adresse konnte nicht aufgelöst werden (Name prüfen oder IPv4-Adresse verwenden)";
+                case ConnectFailure.HandshakeTimeout: return "Host erreicht, aber die Anmeldung wurde nicht rechtzeitig abgeschlossen";
+                case ConnectFailure.ConnectionLost: return "Verbindung zum Host während der Anmeldung verloren";
+                default: return "Zeitüberschreitung – Host nicht erreichbar (Adresse, Port, Portfreigabe prüfen)";
+            }
         }
     }
 }

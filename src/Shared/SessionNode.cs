@@ -40,6 +40,29 @@ namespace TS2MP.Shared
         public int AuthFailures { get; private set; }          // host: rejected / missing join-code proofs
         public int AuthSuccesses { get; private set; }
 
+        // W7.2.1 connection diagnostics (log only; no wire change).
+        // Client: classification of the last failure + counters. Host: socket bound, local receive loop verified by a
+        // loopback probe through the real socket + PollEvents, connection requests that actually reached this host.
+        public ConnectFailure LastFailure { get; private set; }
+        public int NoResponseCount { get; private set; }       // client: attempts that got no UDP reply at all
+        public int TransportConnects { get; private set; }     // client: attempts where the host answered at transport level
+        public bool SocketBound { get; private set; }          // host: UDP socket bound to BindAddress:Port
+        public bool ListenVerified { get; private set; }       // host: own probe came back through the socket and PollEvents
+        public int ConnectionRequests { get; private set; }    // host: connection requests received since Start
+        public bool SocketReleased { get; private set; }       // host: after Dispose the port could be bound again
+        public int ListenProbeTimeoutMs = 3000;
+        public int ListenStatusIntervalMs = 60000;
+        public int PollStallLogMs = 2000;      // host: a main-thread gap longer than this between two Tick()s is logged (HOST_POLL_STALL)
+        // Socket-level counters (LiteNetLib receive thread; every datagram, valid or not, independent of PollEvents).
+        public long PacketsIn { get { return _net != null && _net.Statistics != null ? _net.Statistics.PacketsReceived : 0; } }
+        public long PacketsOut { get { return _net != null && _net.Statistics != null ? _net.Statistics.PacketsSent : 0; } }
+        public long MaxPollGapMs { get; private set; }
+        public int PollStalls { get; private set; }
+        long _lastTickAt = -1, _pollGap, _packetsAtLastTick, _attemptPacketsIn;
+        public long LastAttemptPacketsIn { get; private set; }   // client: datagrams received on this socket during the last failed attempt
+        byte[] _probe; long _probeSentAt, _lastListenStatus; bool _probeFailed; int _unconnectedIgnored;
+        string _lastRequestFrom; long _lastRequestAt = -1;
+
         // Test hooks: a deliberately wrong hello, and observation/replacement of the proof a client sends.
         public Hello HelloOverride;
         public Func<byte[], byte[]> AuthResponseHook;
@@ -139,14 +162,18 @@ namespace TS2MP.Shared
             IPAddress bind;
             if (Role == Role.Host)
             {
+                _log.Info("HOST_START_REQUESTED role=Host bind=" + BindAddress + " port=" + Port + " transport=UDP auth=" + (JoinKey != null ? "key" : "none")
+                    + " protocol=" + ProtocolInfo.ProtocolVersion + " mod=" + ProtocolInfo.ModVersion + " game=" + GameVersion);
                 if (!NetConfig.ValidBindAddress(BindAddress) || !IPAddress.TryParse(BindAddress, out bind))
                 {
+                    _log.Error("HOST_LISTEN_FAILED role=Host bind=" + BindAddress + " port=" + Port + " error=invalid bind address");
                     _log.Error("NET_START_REFUSED: invalid bind address '" + BindAddress + "' (IPv4 literal required)");
                     SetState(ConnState.Failed, "invalid bind address");
                     return false;
                 }
                 if (!IPAddress.IsLoopback(bind) && JoinKey == null)
                 {
+                    _log.Error("HOST_LISTEN_FAILED role=Host bind=" + BindAddress + " port=" + Port + " error=no join key for a network bind");
                     _log.Error("NET_START_REFUSED: bind " + BindAddress + " is reachable from the network but no join code was supplied. Start Host Game from the launcher.");
                     SetState(ConnState.Failed, "no join code for a network bind");
                     return false;
@@ -182,22 +209,91 @@ namespace TS2MP.Shared
             _net.EnableStatistics = true;
 
             bool ok;
+            string startError = null;
             try { ok = _net.Start(bind, IPAddress.IPv6None, Role == Role.Host ? Port : 0); }
-            catch (Exception ex) { _log.Error("NetManager.Start threw", ex); ok = false; }
+            catch (Exception ex) { _log.Error("NetManager.Start threw", ex); ok = false; startError = ex.GetType().Name + ": " + ex.Message; }
+            // W7.2.1: a host socket must be bound to exactly the requested port (LiteNetLib reports the real one).
+            if (ok && Role == Role.Host && _net.LocalPort != Port) { startError = "bound to port " + _net.LocalPort + " instead of " + Port; ok = false; }
 
             if (!ok)
             {
+                try { _net.Stop(); } catch { }   // first: the probe below must not see our own half-started socket
+                _net = null;
+                if (Role == Role.Host)
+                    _log.Error("HOST_LISTEN_FAILED role=Host bind=" + bind + " port=" + Port + " error=" + (startError ?? ProbeBindError(bind, Port)));
+                else LastFailure = ConnectFailure.SocketFailed;
                 _log.Error("NET_START_FAILED: could not bind UDP " + (Role == Role.Host ? bind + ":" + Port : "client socket") + " (port in use or blocked)");
                 SetState(ConnState.Failed, "bind failed");
-                try { _net.Stop(); } catch { }
-                _net = null;
                 return false;
             }
             _log.Info("NET_STARTED role=" + Role + " bind=" + bind + " localPort=" + _net.LocalPort + (Role == Role.Client ? " target=" + ConnectAddress + ":" + Port : "")
                 + " auth=" + (JoinKey != null ? "join-code" : "none (loopback)") + " protocol=" + ProtocolInfo.ProtocolVersion + " mod=" + ProtocolInfo.ModVersion + " game=" + GameVersion);
-            if (Role == Role.Host) SetState(ConnState.Listening, "waiting for Player 2");
+            if (Role == Role.Host)
+            {
+                SocketBound = true;
+                _log.Info("HOST_SOCKET_BOUND role=Host address=" + bind + " port=" + _net.LocalPort + " transport=UDP running=" + _net.IsRunning);
+                SetState(ConnState.Listening, "waiting for Player 2");
+                StartListenProbe(bind);
+            }
             else BeginConnect();
             return true;
+        }
+
+        // W7.2.1: why a host bind failed (LiteNetLib only returns false). One plain bind attempt on the same endpoint to read the
+        // socket error (AddressAlreadyInUse = another program / game instance holds the port, AccessDenied = reserved / blocked).
+        static string ProbeBindError(IPAddress bind, int port)
+        {
+            try
+            {
+                using (var s = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp))
+                {
+                    s.ExclusiveAddressUse = true;
+                    s.Bind(new IPEndPoint(bind, port));
+                }
+                return "unknown (the port is bindable again now)";
+            }
+            catch (SocketException ex) { return "socketError=" + ex.SocketErrorCode + " (" + (int)ex.SocketErrorCode + ")" + (ex.SocketErrorCode == SocketError.AddressAlreadyInUse ? " - UDP port already in use (another game instance or program)" : ""); }
+            catch (Exception ex) { return ex.GetType().Name + ": " + ex.Message; }
+        }
+
+        // W7.2.1 host: prove that the bound socket's receive thread AND the main-thread PollEvents deliver packets. The host sends
+        // one random 16-byte unconnected message to its own port over loopback (or its bind address); HOST_LISTENING is logged only
+        // when it arrives through NetworkReceiveUnconnectedEvent. Unconnected messages are accepted only until the probe returned
+        // or timed out; every other unconnected packet is ignored (counted, never parsed). This proves the local socket only: it
+        // does not prove that the router / firewall lets packets from the internet reach this PC.
+        void StartListenProbe(IPAddress bind)
+        {
+            _probe = JoinAuth.NewNonce();
+            _probeFailed = false;
+            _listener.NetworkReceiveUnconnectedEvent += OnUnconnected;
+            _net.UnconnectedMessagesEnabled = true;
+            var target = new IPEndPoint(bind.Equals(IPAddress.Any) ? IPAddress.Loopback : bind, _net.LocalPort);
+            bool sent;
+            try { sent = _net.SendUnconnectedMessage(_probe, target); }
+            catch (Exception ex) { _log.Error("HOST_LISTEN_PROBE send threw", ex); sent = false; }
+            _probeSentAt = Now;
+            if (!sent) ProbeFailed("local probe could not be sent to " + target);
+        }
+
+        void OnUnconnected(IPEndPoint from, NetPacketReader reader, UnconnectedMessageType type)
+        {
+            if (_probe == null || type != UnconnectedMessageType.BasicMessage || reader.AvailableBytes != _probe.Length) { _unconnectedIgnored++; return; }
+            var got = new byte[_probe.Length];
+            reader.GetBytes(got, got.Length);
+            if (!JoinAuth.FixedTimeEquals(got, _probe)) { _unconnectedIgnored++; return; }
+            _probe = null;
+            if (_net != null) _net.UnconnectedMessagesEnabled = false;
+            ListenVerified = true;
+            _log.Info("HOST_RECEIVE_LOOP_STARTED role=Host port=" + LocalPort + " probe from " + from + " returned in " + (Now - _probeSentAt) + " ms (socket receive thread + PollEvents operational)");
+            _log.Info("HOST_LISTENING role=Host address=" + BindAddress + " port=" + LocalPort + " transport=UDP auth=" + (JoinKey != null ? "key" : "none")
+                + " - local socket verified; Player 2 over the internet additionally needs UDP " + LocalPort + " forwarded to this PC and allowed by its firewall");
+        }
+
+        void ProbeFailed(string why)
+        {
+            _probe = null; _probeFailed = true;
+            if (_net != null) _net.UnconnectedMessagesEnabled = false;
+            _log.Error("HOST_LISTEN_FAILED role=Host address=" + BindAddress + " port=" + LocalPort + " error=" + why + " (socket bound, but local receive not proven; joins may fail)");
         }
 
         void BeginConnect()
@@ -233,6 +329,7 @@ namespace TS2MP.Shared
         void DnsFailed(string why)
         {
             _target = null;
+            LastFailure = ConnectFailure.DnsFailed;
             if (ConnectAttempts <= 5 || ConnectAttempts % 20 == 0) _log.Warn("DNS_FAILED " + ConnectAddress + ": " + why);
             _retryAt = Now + ReconnectDelayMs;
             SetState(ConnState.WaitingRetry, "name not resolved, retry in " + ReconnectDelayMs + " ms");
@@ -246,6 +343,7 @@ namespace TS2MP.Shared
             else { _clientNonce = JoinAuth.NewNonce(); hello.ClientNonce = _clientNonce; }
             _challenged = false; _serverNonce = null;
             hello.Write(w);
+            _attemptPacketsIn = PacketsIn;
             _peer = _net.Connect(ep, w);
         }
 
@@ -254,9 +352,24 @@ namespace TS2MP.Shared
         public void Tick()
         {
             if (_net == null || _disposed) return;
+            // W7.2.1: connection requests are delivered only here (main thread). A long gap (scene activation, hitch) means
+            // requests that arrived meanwhile are answered late - a client attempt gives up after ~3 s (5 x 500 ms).
+            long t0 = Now;
+            _pollGap = _lastTickAt >= 0 ? t0 - _lastTickAt : 0;
+            _lastTickAt = t0;
+            if (_pollGap > MaxPollGapMs) MaxPollGapMs = _pollGap;
+            if (Role == Role.Host && SocketBound && _pollGap > PollStallLogMs)
+            {
+                PollStalls++;
+                long arrived = PacketsIn - _packetsAtLastTick;
+                if (PollStalls <= 20 || PollStalls % 100 == 0)
+                    _log.Warn("HOST_POLL_STALL main thread did not poll the network for " + _pollGap + " ms (state " + State + "); " + arrived + " UDP packet(s) arrived meanwhile"
+                        + (arrived > 0 ? " - queued by the socket thread and handled only now; a joining client may already have given up this attempt" : ""));
+            }
             try { _net.PollEvents(); }
             catch (Exception ex) { _log.Error("PollEvents threw", ex); }
             if (_net == null) return;
+            _packetsAtLastTick = PacketsIn;
 
             long now = Now;
             if (Role == Role.Client)
@@ -265,6 +378,7 @@ namespace TS2MP.Shared
                 if (State == ConnState.WaitingRetry && now >= _retryAt) BeginConnect();
                 if (State == ConnState.Handshaking && now - _stateSince > HandshakeTimeoutMs)
                 {
+                    LastFailure = ConnectFailure.HandshakeTimeout;
                     _log.Error("HANDSHAKE_TIMEOUT: connected but no Welcome within " + HandshakeTimeoutMs + " ms");
                     if (_peer != null) _peer.Disconnect();
                 }
@@ -278,10 +392,11 @@ namespace TS2MP.Shared
                     _pending.Remove(late.Peer);
                     Limiter.Failure(late.Ip);
                     AuthFailures++;
-                    _log.Warn("AUTH_TIMEOUT " + late.Peer + " instance=" + late.ClientInstance + ": no answer to the challenge within " + AuthTimeoutMs + " ms");
+                    _log.Warn("AUTH_TIMEOUT " + late.Peer + " instance=" + late.ClientInstance + ": no answer to the challenge within " + AuthTimeoutMs + " ms (the challenge was sent; if the client log shows CONNECT_NO_RESPONSE for this time, this host's replies do not reach the client)");
                     late.Peer.Disconnect(new[] { (byte)RejectCode.AuthFailed });
                 }
             }
+            if (Role == Role.Host) HostListenTick(now);
             if (Role == Role.Host && _joining != null && now - _joiningSince > ReadyTimeoutMs)
             {
                 var j = _joining; _joining = null;
@@ -296,6 +411,32 @@ namespace TS2MP.Shared
                 _log.Info("LATENCY " + _lastLatency + " ms remote=" + RemoteInstanceId + " traffic out=" + (long)((sent - _lastBytesSent) / secs) + " B/s in=" + (long)((recv - _lastBytesRecv) / secs) + " B/s");
                 _lastLatencyLog = now; _lastBytesSent = sent; _lastBytesRecv = recv;
             }
+        }
+
+        // W7.2.1 host: local probe deadline, then one status line per ListenStatusIntervalMs while nobody is connected. The line
+        // answers the two-PC question "did the client's packets reach this host?" (connectionRequests counts every request
+        // LiteNetLib delivered, accepted or rejected). Cost: two comparisons per frame, one log line per minute.
+        void HostListenTick(long now)
+        {
+            if (_probe != null && now - _probeSentAt > ListenProbeTimeoutMs) ProbeFailed("local probe not received within " + ListenProbeTimeoutMs + " ms");
+            if (State != ConnState.Listening || now - _lastListenStatus < ListenStatusIntervalMs) return;
+            _lastListenStatus = now;
+            long probeIn = ListenVerified ? 1 : 0;   // the local probe is one of the received datagrams
+            _log.Info("HOST_LISTEN_STATUS port=" + LocalPort + " verified=" + ListenVerified + (_probeFailed ? " (probe failed)" : "") + " connectionRequests=" + ConnectionRequests
+                + (_lastRequestFrom != null ? " last=" + _lastRequestFrom + " " + ((now - _lastRequestAt) / 1000) + " s ago" : " (no connection request has reached this host yet)")
+                + " handshakes=" + HandshakesCompleted + " authFailures=" + AuthFailures + " socketPacketsIn=" + (PacketsIn - probeIn) + " socketPacketsOut=" + PacketsOut
+                + " maxPollGap=" + MaxPollGapMs + "ms pollStalls=" + PollStalls + (_unconnectedIgnored > 0 ? " ignoredUnconnected=" + _unconnectedIgnored : "")
+                + " => " + ListenVerdict(ListenVerified, ConnectionRequests, PacketsIn - probeIn, HandshakesCompleted));
+        }
+
+        // W7.2.1: one-word reading of the host counters for the two-PC checklist (TESTING.md §62).
+        public static string ListenVerdict(bool verified, int requests, long packetsIn, int handshakes)
+        {
+            if (!verified) return "LOCAL_RECEIVE_NOT_PROVEN";
+            if (handshakes > 0) return "PLAYER2_JOINED";
+            if (requests > 0) return "REQUESTS_ARRIVE (answered by this host; if the client still reports no response, the replies do not reach it)";
+            if (packetsIn > 0) return "PACKETS_ARRIVE_BUT_NO_VALID_REQUEST (other program / other LiteNetLib version / scanner)";
+            return "NOTHING_ARRIVES (firewall, router port forwarding, CGNAT or the client uses another address / port)";
         }
 
         public bool IsConnected { get { return State == ConnState.Connected && _peer != null; } }
@@ -319,6 +460,10 @@ namespace TS2MP.Shared
         void OnConnectionRequest(ConnectionRequest req)
         {
             string ip = req.RemoteEndPoint.Address.ToString();
+            ConnectionRequests++; _lastRequestFrom = req.RemoteEndPoint.ToString(); _lastRequestAt = Now;
+            if (ConnectionRequests <= 20 || ConnectionRequests % 100 == 0)
+                _log.Info("HOST_CONNECT_REQUEST #" + ConnectionRequests + " from " + req.RemoteEndPoint + " (" + req.Data.AvailableBytes + " B): the client's packets reach this host"
+                    + (_pollGap > PollStallLogMs ? "; delivered late after a " + _pollGap + " ms main-thread gap (the client may have given up this attempt)" : ""));
             string why;
             if (!Limiter.AllowRequest(ip, out why))
             {
@@ -429,6 +574,8 @@ namespace TS2MP.Shared
             }
             else
             {
+                TransportConnects++;
+                _log.Info("TRANSPORT_CONNECTED -> " + peer + " attempt " + ConnectAttempts + ": the host answered over UDP (" + (JoinKey != null ? "join-code / key handshake" : "Welcome") + " next)");
                 SetState(ConnState.Handshaking, JoinKey != null ? "transport connected, awaiting join-code challenge" : "transport connected, awaiting Welcome");
             }
         }
@@ -529,6 +676,7 @@ namespace TS2MP.Shared
                     && JoinAuth.FixedTimeEquals(wel.HostProof, HostProof(wel.HostInstanceId, InstanceId, _clientNonce, _serverNonce));
                 if (!ok)
                 {
+                    LastFailure = ConnectFailure.HostNotAuthenticated;
                     Fatal("HOST_NOT_AUTHENTICATED: the host did not prove the join code (wrong host address, or a host started without this code)");
                     peer.Disconnect();
                     return;
@@ -540,6 +688,7 @@ namespace TS2MP.Shared
             HostTestCampaign = wel.TestCampaign;
             HostWaitReason = null;
             ConnectAttempts = 0;
+            LastFailure = ConnectFailure.None;
             _log.Info("WELCOME client side: host=" + wel.HostInstanceId + " slot=" + wel.PlayerSlot + " mod=" + wel.HostModVersion + " game=" + wel.GameVersion + (wel.TestCampaign ? " MULTIPLAYER TEST CAMPAIGN" : "") + (JoinKey != null ? " (host proved the join code)" : ""));
             if (AutoReady) { SendReady(); return; }
             SetState(ConnState.Preparing, "host " + wel.HostInstanceId + " welcomed us; preparing before ClientReady");
@@ -609,8 +758,29 @@ namespace TS2MP.Shared
 
             LastDisconnect = info.Reason;
             if (code.HasValue) LastReject = code;
+            bool wasConnected = State == ConnState.Connected, wasHandshaking = State == ConnState.Handshaking || State == ConnState.Preparing;
             bool quietRetry = info.Reason == DisconnectReason.ConnectionFailed && ConnectAttempts > 5 && ConnectAttempts % 20 != 0;
             if (!quietRetry) _log.Warn("DISCONNECT peer=" + peer + " reason=" + info.Reason + extra);
+            // W7.2.1: classify instead of a bare ConnectionFailed (see ConnectFailure).
+            if (code.HasValue)
+            {
+                LastFailure = ConnectFailure.Rejected;
+                _log.Warn("CONNECT_REJECTED by the host: " + code.Value + " (" + (byte)code.Value + ") - " + RejectMeaning(code.Value)
+                    + " [this PC: protocol=" + ProtocolInfo.ProtocolVersion + " mod=" + ProtocolInfo.ModVersion + " game=" + GameVersion + "]");
+            }
+            else if (info.Reason == DisconnectReason.ConnectionFailed)
+            {
+                LastFailure = ConnectFailure.NoResponse;
+                NoResponseCount++;
+                LastAttemptPacketsIn = PacketsIn - _attemptPacketsIn;
+                if (!quietRetry)
+                    _log.Warn("CONNECT_NO_RESPONSE attempt " + ConnectAttempts + " -> " + ConnectAddress + ":" + Port + ": "
+                        + (LastAttemptPacketsIn == 0
+                            ? "no UDP reply at all, socketPacketsIn=0 (host not started / not listening on this port, blocked by a firewall, router port forwarding missing, or wrong address - this PC cannot tell which; the host log's HOST_LISTEN_STATUS / HOST_CONNECT_REQUEST lines can)"
+                            : "no connection accepted, but socketPacketsIn=" + LastAttemptPacketsIn + " datagram(s) arrived during the attempt (late or foreign replies - compare with HOST_POLL_STALL / HOST_CONNECT_REQUEST in the host log)"));
+            }
+            else if (wasConnected) LastFailure = ConnectFailure.ConnectionLost;
+            else if (wasHandshaking && LastFailure != ConnectFailure.HandshakeTimeout && LastFailure != ConnectFailure.HostNotAuthenticated) LastFailure = ConnectFailure.ConnectionLost;
             if (State == ConnState.Connected && peer == _peer && RemoteDisconnected != null) RemoteDisconnected(info.Reason.ToString());
 
             _peer = null;
@@ -631,6 +801,23 @@ namespace TS2MP.Shared
             SetState(ConnState.WaitingRetry, "retry in " + delay + " ms");
         }
 
+        public static string RejectMeaning(RejectCode c)
+        {
+            switch (c)
+            {
+                case RejectCode.ProtocolMismatch: return "different network protocol version (both PCs need the same release)";
+                case RejectCode.ModVersionMismatch: return "different mod version (both PCs need the same release)";
+                case RejectCode.GameVersionMismatch: return "different game version";
+                case RejectCode.AuthFailed: return "join code / key not accepted (wrong or old code, or an F10 developer join at an F8 host)";
+                case RejectCode.AuthRequired: return "host requires a join code";
+                case RejectCode.HostNotReady: return "host is still preparing the session (retrying)";
+                case RejectCode.SessionFull: return "another Player 2 is connected or joining";
+                case RejectCode.RateLimited: return "too many failed attempts from this address (retrying later)";
+                case RejectCode.ScenarioInvalid: return "host story test invalid (permanent)";
+                default: return "malformed or invalid request";
+            }
+        }
+
         void OnNetworkError(IPEndPoint ep, SocketError err)
         {
             _log.Error("NETWORK_ERROR endpoint=" + ep + " socketError=" + err + " (" + (int)err + ")");
@@ -642,6 +829,7 @@ namespace TS2MP.Shared
             _disposed = true;
             if (_net != null)
             {
+                int port = _net.LocalPort;
                 try
                 {
                     _log.Info("SHUTDOWN: disconnecting " + _net.ConnectedPeersCount + " peer(s), stopping network");
@@ -650,6 +838,17 @@ namespace TS2MP.Shared
                 }
                 catch (Exception ex) { _log.Error("Shutdown error", ex); }
                 _net = null;
+                if (Role == Role.Host && SocketBound)
+                {
+                    // W7.2.1: prove the UDP port is free again (a new session in the same game process must be able to bind it).
+                    IPAddress bind;
+                    if (!IPAddress.TryParse(BindAddress, out bind)) bind = IPAddress.Any;
+                    string probe = ProbeBindError(bind, port);
+                    bool released = probe.StartsWith("unknown");
+                    _log.Info("HOST_SESSION_STOPPED role=Host address=" + BindAddress + " port=" + port + " connectionRequests=" + ConnectionRequests + " handshakes=" + HandshakesCompleted
+                        + " socketReleased=" + released + (released ? "" : " (" + probe + ")"));
+                    SocketReleased = released;
+                }
             }
             _pending.Clear();
             _joining = null;

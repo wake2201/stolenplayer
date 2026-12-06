@@ -248,13 +248,15 @@ namespace TS2MP.Plugin
             }
             var w = _runner.World;
             var cb = _runner.Campaign;   // W4.2: the host's campaign must be written into the sandbox before the original Continue
-            var action = _lc.ClientTick(ctx, node.State, node.LastReject, node.FatalReason, node.HostWaitReason, w != null && w.Synced && cb != null && cb.Applied, now);
+            var action = _lc.ClientTick(ctx, node.State, node.LastReject, node.FatalReason, node.HostWaitReason, w != null && w.Synced && cb != null && cb.Applied, node.LastFailure, now);
             switch (action)
             {
                 case ClientAction.ArmIsolation: Prepare(node, ctx, now); break;
                 case ClientAction.ContinueGame: if (!ContinueOriginal()) { _lc.Fail(_hint ?? "Laden fehlgeschlagen (siehe Log)", now); EndClient("continue failed"); } break;
                 case ClientAction.Abort: node.AbortPreparation("aborted"); EndClient("aborted: " + _lc.Error); break;
                 case ClientAction.GiveUp:
+                    // W7.2.1: one summary line that separates "no reply at all" from rejections / handshake problems
+                    _log.Warn("JOIN_GAVE_UP (" + _joinKind + " join) -> " + node.ConnectAddress + ":" + node.Port + ": " + _lc.Error + " | failure=" + node.LastFailure + " attempts=" + node.ConnectAttempts + " noResponse=" + node.NoResponseCount + " transportConnects=" + node.TransportConnects + (node.LastReject.HasValue ? " lastReject=" + node.LastReject.Value : "") + " protocol=" + ProtocolInfo.ProtocolVersion + " mod=" + ProtocolInfo.ModVersion);
                     if (_joinKind == JoinKind.Developer && node.LastReject == RejectCode.AuthFailed) { _hint = MenuRouting.DevAuthFailedText; _log.Warn("JOIN developer test join refused by the host (AuthFailed): no developer test host at that address"); }
                     else if (_joinKind == JoinKind.Developer) _hint = MenuRouting.DevHostUnreachableText;
                     EndClient("connection ended: " + _lc.Error); break;

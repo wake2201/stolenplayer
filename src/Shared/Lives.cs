@@ -390,6 +390,18 @@ namespace TS2MP.Shared
         public static bool Filled(LifeView v, int index) { return index < v.Hearts; }
         public static string PctText(LifeView v) { return v.Pct >= LifeRules.PctNoHeart ? Pct10 : Pct5; }
         public static bool ShowProgress(LifeView v) { return (v.Flags & 1) != 0 && v.Hearts < LifeRules.MaxHearts; }
+
+        // W9.1 (WP1) layout in GUI coordinates (top-left origin, y down). The block (hearts + percentage + bar) sits ABOVE the
+        // minimap's screen rectangle, left-aligned with it; if it would overlap the wanted stars it moves above them; with no
+        // room above (minimap at the top edge) it goes to the LEFT of the minimap's top. Never below / inside the minimap.
+        public static void Place(float mmLeft, float mmTop, float mmRight, bool haveStars, float sLeft, float sTop, float sRight, float sBottom,
+                                 float blockW, float blockH, float gap, out float x, out float y)
+        {
+            x = mmLeft; y = mmTop - gap - blockH;
+            if (haveStars && x < sRight && x + blockW > sLeft && y < sBottom && y + blockH > sTop) y = Math.Min(y, sTop - gap - blockH);
+            if (y < gap) { x = mmLeft - gap - blockW; y = mmTop; }
+            if (x < gap) x = gap;
+        }
     }
 }
 

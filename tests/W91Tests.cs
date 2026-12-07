@@ -28,6 +28,7 @@ static class W91Tests
         Run("15 crashed drone = one shared world item (original drop object, host-committed, either player recovers once)", DroneShared);
         Run("16 observer engine audio: original audio object activated; damage: minVelocity filter + pipeline diagnostics", VehicleAudioDamage);
         Run("17 jail: player cell door + lock shared (census path ids), associate local, arrest re-imprisons, P2 beside the spawn", JailCell);
+        Run("18 heart HUD above the minimap (not inside / below), above the wanted stars when they overlap, left at the top edge", HeartLayout);
         Run("13 versions: mod 0.34.1, protocol 45, release timestamps per version (BepInEx cache)", Versions);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9.1 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
@@ -245,6 +246,28 @@ static class W91Tests
     }
 
     static bool Campaign_IsJailSlot() { return CampaignPolicy.IsJailSlot("ItemJail0") && CampaignPolicy.IsJailSlot("ItemJail29") && !CampaignPolicy.IsJailSlot("ItemJail"); }
+
+    static void HeartLayout()
+    {
+        float x, y;
+        // bottom-right minimap 1600..1880 x 760..1040, block 120 x 30, gap 8: above it, left-aligned, never overlapping it
+        HeartHudRules.Place(1600, 760, 1880, false, 0, 0, 0, 0, 120, 30, 8, out x, out y);
+        Expect(x == 1600 && y == 722 && y + 30 <= 760, "above the minimap: " + x + "," + y);
+        // wanted stars directly above the minimap (1600..1800 x 700..740): block moves above the stars
+        HeartHudRules.Place(1600, 760, 1880, true, 1600, 700, 1800, 740, 120, 30, 8, out x, out y);
+        Expect(y + 30 <= 700 - 8 + 0.01f && y + 30 <= 760, "above the stars: " + y);
+        // stars elsewhere (left side): unchanged
+        HeartHudRules.Place(1600, 760, 1880, true, 20, 700, 200, 740, 120, 30, 8, out x, out y);
+        Expect(y == 722, "stars elsewhere ignored");
+        // minimap at the top edge: left of the minimap top, still not inside it
+        HeartHudRules.Place(1600, 10, 1880, false, 0, 0, 0, 0, 120, 30, 8, out x, out y);
+        Expect(x + 120 <= 1600 && y == 10, "left of a top-edge minimap: " + x + "," + y);
+        var h = Src("Plugin", "HeartHud.cs");
+        Expect(h.Contains("HeartHudRules.Place(left, top, right, stars"), "drawn with the tested layout");
+        Expect(h.Contains("_pmStars = Fast.Getter<object>(_pmT, \"stars_parent\")"), "original wanted stars avoided");
+        Expect(!h.Contains("below the minimap when there is room"), "old below-the-minimap layout gone");
+        Expect(h.Contains("const int TW = 40, TH = 36, SS = 4;"), "supersampled icons");
+    }
 
     static void Versions()
     {

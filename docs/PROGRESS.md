@@ -1,5 +1,52 @@
 ﻿# PROGRESS
 
+## W9 — Major multiplayer overhaul (consolidated, WP0–WP19) — **BUILT — PARTIAL — READY FOR MANUAL TWO-PC QA**, 2026-12-07
+Mod **0.34.0, protocol 44** (both PCs must run 0.34.0). Commits: `9f10a42` (WP0–8), `dcb47ba` (WP11.2/12/13.2/14.2), docs/release commit. Manual QA: `docs/TESTING.md` §63. Map: `docs/CODEBASE_MAP.md` §33.
+
+### Status per package
+| WP | Content | Status |
+|---|---|---|
+| 0 | Baseline 0.33.1 / 53 suites green, working features recorded | VERIFIED CORRECT (offline) |
+| 1 | Death rollback removed (`DeathSync` BeginRollback/PollRollback gone, "Continue" = in-place respawn, `PersonalRollback.RollbackFor` false) | IMPLEMENTED BUT UNVERIFIED |
+| 2 | Persistent progression: host `progress-p1-<profile>.dat` + watermark `TS2MP_ProgRev`; P2 XP host-owned, older reports refused; dev config `DevTestMoneyTopUp` / `DevTestSkillUnlock` | IMPLEMENTED BUT UNVERIFIED |
+| 3 | Shared bank: host-authoritative `BankBalance`, Darkbank deposit/withdraw of P2 as nonce'd host transaction (`w9bankOp`), journal + `TS2MP_BankTxn` replay | IMPLEMENTED BUT UNVERIFIED |
+| 4 | Two hearts per player, death costs −5 % (heart left) / −10 % (no heart) of the shared bank exactly once per event id (`lives-<profile>.dat`, 32-event window) | IMPLEMENTED BUT UNVERIFIED |
+| 5 | Regeneration: 1 heart / 20 min of eligible real play (≤ 2 s per tick, P2 only while connected + fresh), full refill when going home from the hideout path (`HomeRules.Legit`) | IMPLEMENTED BUT UNVERIFIED |
+| 6 | Heart HUD beside the original minimap (IMGUI, AGENTS rule 4 exception: hearts, "-5%"/"-10%", optional mm:ss) | IMPLEMENTED BUT UNVERIFIED |
+| 7 | Respawn status cleanup (pepper spray / gas / cough / run lock), death screen "Continue" / "Hideout" | IMPLEMENTED BUT UNVERIFIED; drunk state deliberately kept (self-applied, saved) |
+| 8 | Police return after respawn: `PursuitGuard` refuses StartPoliceChase from AIs that were engaged at the death for 180 s, marks escaping callers `calledCops` | IMPLEMENTED BUT UNVERIFIED |
+| 9 | Region-authoritative NPC architecture (owner simulates, observer presents) | **INCOMPLETE** — only the cat (WP12) uses the owner/observer pattern; civilians / guards are still simulated per PC |
+| 10 | Shared police | **INCOMPLETE / BLOCKED** — police stays per PC (WP8 guard only); needs perception adapters (AI.sees_player, PolicemanAI targeting the remote avatar) that were not audited in this milestone |
+| 11 | Jail | WP11.2 shared jail objects with the personal cell / associate doors kept local: IMPLEMENTED BUT UNVERIFIED. 11.3–11.5 (guards, escape, confiscation): **INCOMPLETE** |
+| 12 | One hideout cat: original CatAI on the owner (host in hideout, else P2), 16 B block in the 20 Hz snapshot, observer presentation + original meow clips | IMPLEMENTED BUT UNVERIFIED |
+| 13 | 13.1 Ranger rear hatch: no defect evidence in code/logs (hatch bound as door 2, no `vdoor` refusals) — unchanged, needs a reproduction. 13.2 damage: original EVP impact replay — IMPLEMENTED BUT UNVERIFIED (non-persistent like the original). 13.3 observer audio beyond the engine: **INCOMPLETE**. 13.4 recovery: unchanged | partial |
+| 14 | Drone: only a death returns the lost drone, a voluntary scene change loses it like the original — IMPLEMENTED BUT UNVERIFIED; heavy cargo / name tags unchanged | partial |
+| 15 | Next five story objectives (index 23–27: story19 learn Lockpicking L2 + buy 3 lockpicks, story20 test lockpick at hideout, story21 buy RobTips info 116, story22 get caught → jail, story23 break out associate) | **INCOMPLETE / BLOCKED** — `StorySync` knows only ReadNote / BlackbaySale triggers; every objective needs its own IL audit of the original condition (not done; nothing faked) |
+| 16 | Network / persistence / performance | see below |
+| 17 | Tests: `tests/W9Tests.cs` 30 cases; updated W7 / W72 / Wallet / Interaction / V161 pins | VERIFIED CORRECT (offline: 54 suites) |
+| 18 | Two-PC checklist | `docs/TESTING.md` §63 |
+| 19 | Docs / version / release `TS2-Multiplayer-0.34.0.zip` | done |
+
+### Root causes / decisions
+- Death rollback (W7.2) restored checkpoints and lost progress → product decision W9: no rollback; penalty only bank % + heart.
+- Quit without save lost XP → host progression record with save watermark; P2 XP host-owned.
+- Two wallets / bank on P2 drifted → bank only on the host, P2 Darkbank as host transaction (old expectation "Refuse" in `WalletTests` changed to "HostTxn").
+- Police chased again after respawn: AI.Update escape arrival (IL_3173..IL_31e5) calls the police if the AI had escaped and not yet `calledCops` → guard + mark.
+- Respawn kept pepper spray / gas (expiry IL_1023..IL_10b4, IL_18ab..IL_198e run only while alive) → explicit cleanup.
+- Observer cars kept their own (empty) deformation; EVP damage has no persistence (no game code calls Restore*) → impact replay instead of mesh transfer.
+
+### Network / persistence / performance (offline analysis — no in-game FPS measurement)
+- Hot paths added: `LifeSync` per-frame life bits + 1 s regen tick (host), 0.5 s bank mirror (client); `HeartHud` IMGUI Repaint only while visible (cached textures, no per-frame allocation besides label strings on change); `CatSync` +16 B per 20 Hz snapshot only while owning the cat in the hideout, observer lerp per frame; `DamageSync` 4 Hz poll over ≤ 2 cars, one ≤ ~772 B log commit per impact (window 32); `PursuitGuard` 1 s poll over marked AIs only; `WorldCensus` jail exclusion once per scene.
+- Reliable traffic: death report 1×/death (resend same id until result), bank op per Darkbank click, life/bank commits on change. No new unreliable stream besides the cat block.
+- Persistence: `lives-<HostProfile>.dat` (+ `.bak`, corrupt copy kept), `progress-p1-<profile>.dat`, atomic `FleetStore.WriteAtomic`; save watermarks `TS2MP_BankTxn`, `TS2MP_ProgRev`; genuine campaign saves never touched by tests.
+- FPS impact: expected negligible; PENDING real measurement (F11 overlay / log `*_STATS`).
+
+### Release
+`build/release/TS2-Multiplayer-0.34.0.zip` — 1,164,148 bytes, SHA-256 `5afd6e781fd27fffbdeba6ae36c535635b5fa350a922473ca92eea262668d794`, `TS2MP.Plugin.dll` FileVersion 0.34.0.0, 27 entries (manifest verified, reproducible). `tools/build.ps1 -Test`: ALL 54 SUITES PASSED (W9 30 cases); warnings: pre-existing CS0649 `Player2Sync.ClientHold`, CS0414 `Launcher._yes`. Not installed into the game folder.
+
+### PENDING MANUAL QA
+Everything in §63; nothing above is gameplay-verified.
+
 ## W7.2.1 — Hotfix: multiplayer join failure diagnostics — **BUILT — PENDING TWO-PC QA**, 2026-12-06
 Mod **0.33.1, protocol 43 unchanged** (no wire change; the mod-version check still requires 0.33.1 on both PCs). Manual QA: `docs/TESTING.md` §62.
 

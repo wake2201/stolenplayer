@@ -473,3 +473,16 @@ M0 used an ad-hoc reflection helper (C# compiled with PowerShell `Add-Type`, loa
 - **Menu text:** `Lifecycle.ClientTick(…, ConnectFailure, now)` + `Lifecycle.TimeoutText`; `MultiplayerMenu.ClientFrame` passes `node.LastFailure`, logs `JOIN_GAVE_UP`.
 - **Tests:** `tests/W721Tests.cs`, `tests/n1-smoke.ps1` (diagnostics + client-before-host processes).
 - **Five-case counters:** `SessionNode.PacketsIn / PacketsOut` (LiteNetLib `NetStatistics`, receive-thread level), `MaxPollGapMs`, `PollStalls`, `PollStallLogMs` (2000), `HOST_POLL_STALL` in `Tick` before `PollEvents`, `ListenVerdict(...)` in `HOST_LISTEN_STATUS`, client `LastAttemptPacketsIn` (per attempt, from `ConnectTo`). Decision table: `docs/TESTING.md` §62.
+
+## 33. W9 major overhaul (mod 0.34.0, protocol 44)
+- **Files (new):** `src/Shared/Lives.cs` (LifeRules, RegenRules, HomeRules, LifeLedger "TSLV" v1, DeathReport/DeathOutcome, BankOp/BankRules/NonceSet, HeartHudRules, ProgressRecord, PursuitRules, CatRules, DamageImpact/DamageReport/DamageLog), `src/Plugin/LifeSync.cs`, `src/Plugin/HeartHud.cs`, `src/Plugin/PursuitGuard.cs`, `src/Plugin/CatSync.cs`, `src/Plugin/DamageSync.cs`, `tests/W9Tests.cs`.
+- **Keys** (`WorldKeys`): `w9death`, `w9bankOp`, `w9home`, `w9dmg` (P2 proposals, ScopeArg 2, `WorldTime` IsW9 → `LifeSync.HostProposal`), committed life / bank views and `w9dmgLog` (arg = car id) via `WorldHost.CommitW9`; results `WorldSync.ProposalResultHook14`.
+- **Hearts / bank:** host ledger `lives-<HostProfile>.dat` (+ `.bak`) in `Player2Sync.DataDir`; `LifeSync.HostDeath` → ledger.Death → Persist → SPrefs `BankBalance` + `TS2MP_BankTxn`; Darkbank prefixes (host ReloadValues first, client sends `w9bankOp`); regen `HostFrame` 1 s; home refill `LocalFrame` / `NoteHomeChoice`.
+- **Progression:** `PersonalSaveSync` `progress-p1-<profile>.dat` + `TS2MP_ProgRev`; P2 `p2xpRep` / `P2Book.Older`.
+- **Death / respawn:** `DeathSync.OnLoadCheckpoint` → `Respawn`, `ClearStatus`, `LifeSync.OnLocalDeath`; `PursuitGuard` prefix `StartPoliceChase(int, AI)` (AI.Update IL_3173..IL_31e5).
+- **HUD:** `HeartHud` anchored to `bl_MiniMap.MiniMapUIRoot`; config `[UI] ShowHearts`, `ShowRegenTime`.
+- **Jail:** `WorldCensus.PersonalJailObjects` (JailCellTrigger.cellDoor, ActivateAssociateJail.cellDoor / bailCellObject, Lockpick.unlockDoor); `RegionState.SupportedNamespace` 93.
+- **Cat:** `CatSync` prefix/postfix `CatAI.Update`, postfix `TouchCat`; snapshot `PlayerSnapshot.Cat*` (CatBit 0x10, 16 B after the drone block); owner `CatRules.IsOwner`.
+- **Vehicle damage:** `DamageSync` postfix `EVP.VehicleDamage.ProcessImpact`; replay via `VehicleController.m_sumImpactPosition / m_sumImpactVelocity`; `VehicleSync.CarCount / CarAt / HolderOf`; observed pause leaves `VehicleDamage` enabled while `DamageSync.Active`.
+- **Drone:** `DroneRecovery._downSeen` — only a death returns the lost drone.
+- **Log tags:** `LIFE …`, `LIFE_STATS`, `HOME`, `PURSUIT …`, `PURSUIT_STATS`, `JAIL …`, `CENSUS_STATS`, `CAT …`, `CAT_STATS`, `VDAMAGE …`, `VDAMAGE_STATS`, `DRONE …`, `DRONE_STATS`.

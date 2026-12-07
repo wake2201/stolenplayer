@@ -151,6 +151,32 @@ Setup: both instances need plugin **0.3.1** (older builds are refused with `Prot
 
 Known/expected: shared calendar, rent and bank interest advance only from the host's clock (see PROGRESS "Known limitations"). Send back both `plugin.log` files and the times you noted in rows 6, 10, 12, 14.
 
+## 63. W9 checklist — hearts, shared bank, progression, respawn, police, jail, cat, vehicle damage, drone (release `TS2-Multiplayer-0.34.0.zip` on BOTH PCs, protocol 44)
+Preconditions: both logs show `PLUGIN_INIT … mod=0.34.0 protocol=44`. Use a **copy / test campaign**, never a genuine save you care about. For economy tests set `[Developer] DevTestMoneyTopUp = false` and `DevTestSkillUnlock = false` on the host. Collect both `%LOCALAPPDATA%\TS2MP\logs` files after the run.
+
+| # | Step | Expected | Result |
+|---|---|---|---|
+| 1 | Start session, look beside the minimap on both PCs | two full hearts, no other mod text | NOT TESTED |
+| 2 | P1 gets caught/dies with bank 10,000 | one heart left, bank 9,500 on BOTH PCs, `LIFE … death … -5%` once in the host log | NOT TESTED |
+| 3 | Same player dies twice more | 2nd: 0 hearts −5 %; 3rd: −10 %; each death charged once (`REPLAY` lines never charge again) | NOT TESTED |
+| 4 | P2 dies, then disconnects/reconnects | P2 hearts kept (host ledger), no second charge | NOT TESTED |
+| 5 | Death screen | buttons "Continue" (in place) / "Hideout"; no save rollback: XP, skills, inventory, money stay as they were | NOT TESTED |
+| 6 | Respawn after pepper spray / gas | no blur, cough or run lock after respawn | NOT TESTED |
+| 7 | Respawn after a pursuit | no new police call from the same NPCs for 3 min (`PURSUIT stale police call … skipped` in log) | NOT TESTED |
+| 8 | Play 20 min with a missing heart (`ShowRegenTime=true` to watch) | thin bar fills, heart returns after 20 min of play; menu / pause / disconnect does not count | NOT TESTED |
+| 9 | Travel alive from another region into the hideout (not via death respawn) | hearts full again (`LIFE P… legitimate hideout arrival: hearts refilled`) | NOT TESTED |
+| 10 | P2 deposits / withdraws at the Darkbank | same balance on both PCs, no duplicate on spam-click, host save keeps it after quit | NOT TESTED |
+| 11 | Earn XP, quit to main menu without saving, restart session | XP / level / skills kept for P1 and P2 | NOT TESTED |
+| 12 | Jail scene, both players | shared objects consistent, own cell door / associate door behave per PC | NOT TESTED |
+| 13 | Both in the hideout | one cat, same position / pose on both PCs, meows heard on both; host leaves → P2 runs the cat | NOT TESTED |
+| 14 | Driver crashes a car, other PC watches | same dents on the observer; new scene load → clean car on both | NOT TESTED |
+| 15 | Drone lost by death vs. by voluntary scene change | death: drone returned; scene change: lost like the original | NOT TESTED |
+| 16 | Ranger rear hatch (W9 13.1, unchanged) | if the hatch misbehaves: describe exact steps + send both logs | NOT TESTED |
+| 17 | Regressions: join, cars, story calls, heavy cargo, sleep | as in §61/§62 | NOT TESTED |
+| 18 | Performance | F11 overlay FPS with / without session in the hideout and while driving; note values | NOT TESTED |
+
+Not covered in 0.34.0 (do not test as features): shared NPCs / police (WP9/10), jail guards / escape / confiscation (WP11.3–11.5), story objectives 23–27 (WP15), observer vehicle audio beyond the engine.
+
 ## 62. W7.2.1 checklist — two-PC join diagnostics (release `TS2-Multiplayer-0.33.1.zip` on BOTH PCs, protocol 43)
 Purpose: find out WHERE a failed join stops. The 0.33.0 failure (client `ConnectionFailed` x5, no Hello / Welcome) means not one UDP packet came back from `<host>:27960`; the client cannot tell which of these caused it: host not started, wrong port or address, Windows firewall, missing router port forwarding. The host log can. Exactly the same pattern is in the client's 0.32.1 log at 16:18 (failed) and 16:22 (joined at once after the host was started).
 

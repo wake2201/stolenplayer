@@ -151,6 +151,30 @@ Setup: both instances need plugin **0.3.1** (older builds are refused with `Prot
 
 Known/expected: shared calendar, rent and bank interest advance only from the host's clock (see PROGRESS "Known limitations"). Send back both `plugin.log` files and the times you noted in rows 6, 10, 12, 14.
 
+## 64. W9.1 checklist — HUD, XP, audio, drone, jail, wanted, residents (release `TS2-Multiplayer-0.34.1.zip` on BOTH PCs, protocol 45)
+Preconditions: delete `BepInEx\cache` on both PCs, install 0.34.1, both logs show `PLUGIN_INIT … mod=0.34.1 protocol=45`. Use a copy / test campaign, never a genuine save. Run every row twice: **A = P1 acts, P2 observes** and **B = P2 acts, P1 observes**. Mark each PASS / FAIL / NOT TESTED.
+
+| # | Step | Expected | A | B |
+|---|---|---|---|---|
+| 1 | F8 → host prepares, P1 Continue; P2 F8 → join (address / port / code) | P2 enters the host world; no `ERROR` in either log | | |
+| 2 | P2 quits to the main menu, rejoins via F8 | Reconnect works; P2 at its last position; hearts / bank unchanged | | |
+| 3 | Restart both games, host + join again | Same state as before (XP, bank, hearts, jail doors) | | |
+| 4 | Look at the HUD (screenshot) | Hearts above the minimap, never over the wanted stars or inside the minimap; with stars visible they move above them | | |
+| 5 | Earn XP (any original XP action) | Both players gain the same XP once; log `XP …` on both | | |
+| 6 | Die with bank > 0 (`DevTestMoneyTopUp=false`, deposit money first) | Bank −5 % (heart left) / −10 % (none) once | | |
+| 7 | Start the car as driver; the other player stands next to it | Observer hears the engine; log `audioObjOn` once in `VEHICLE_STATS` | | |
+| 8 | Crash the car hard into a wall | Observer sees the same deformation; `VDAMAGE_STATS` shows impacts (note `belowMinVelocity`) | | |
+| 9 | As passenger, try to launch the drone | Original warning, no drone; log `passengerRefusals` | | |
+| 10 | Fly the drone until it crashes | One crashed drone in the world on both PCs; either player picks it up once | | |
+| 11 | Get arrested | Player in the shared cell; cell door + lock closed on both PCs; P2 stands beside the cell spawn, not inside a wall | | |
+| 12 | Lockpick the cell door, escape | Door state the same on both PCs; associate story cell unchanged | | |
+| 13 | Get wanted (stars) while both sit in the same car | Teammate gets the same star level (max 3); log `WANTED …` | | |
+| 14 | Wanted player outside the car (same region, or another region) | Teammate's stars unchanged; after leaving the car an inherited level stays until the original escape / arrest clears it | | |
+| 15 | Make noise near a sleeping resident in a house both players are in | The same resident wakes and walks to the noise on both PCs; log `NPCHEAR … -> shared` / `reacts like on Player …` | | |
+| 16 | 10 min normal play, both PCs | No FPS drop noticed; send both logs (`*_STATS` lines) | | |
+
+Known limitations (not bugs of this build): police are still per PC (WP12); residents do not see the other player and move per PC after the reaction (WP11 partial); P2 hardcore jail confiscation is not restored across a rejoin; a teammate re-arrested while still in the cell stays locked in.
+
 ## 63. W9 checklist — hearts, shared bank, progression, respawn, police, jail, cat, vehicle damage, drone (release `TS2-Multiplayer-0.34.0.zip` on BOTH PCs, protocol 44)
 Preconditions: both logs show `PLUGIN_INIT … mod=0.34.0 protocol=44`. Use a **copy / test campaign**, never a genuine save you care about. For economy tests set `[Developer] DevTestMoneyTopUp = false` and `DevTestSkillUnlock = false` on the host. Collect both `%LOCALAPPDATA%\TS2MP\logs` files after the run.
 

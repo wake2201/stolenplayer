@@ -486,3 +486,14 @@ M0 used an ad-hoc reflection helper (C# compiled with PowerShell `Add-Type`, loa
 - **Vehicle damage:** `DamageSync` postfix `EVP.VehicleDamage.ProcessImpact`; replay via `VehicleController.m_sumImpactPosition / m_sumImpactVelocity`; `VehicleSync.CarCount / CarAt / HolderOf`; observed pause leaves `VehicleDamage` enabled while `DamageSync.Active`.
 - **Drone:** `DroneRecovery._downSeen` — only a death returns the lost drone.
 - **Log tags:** `LIFE …`, `LIFE_STATS`, `HOME`, `PURSUIT …`, `PURSUIT_STATS`, `JAIL …`, `CENSUS_STATS`, `CAT …`, `CAT_STATS`, `VDAMAGE …`, `VDAMAGE_STATS`, `DRONE …`, `DRONE_STATS`.
+
+## 34. W9.1 critical repair (mod 0.34.1, protocol 45)
+- **Files (new):** `src/Shared/Wanted.cs` (`WantedRules.RaiseTo`, `SharedSeat`, `WireMax` 3), `src/Shared/NpcHearing.cs` (`NpcHeard` 26 B, `NpcHearLog` "TSNH" v1, window 16), `src/Plugin/WantedShare.cs`, `src/Plugin/NpcHearSync.cs`, `tests/W91Tests.cs`.
+- **Keys:** `w9hear` (P2 proposal, ScopeArg 2 → `LifeSync.NpcHook`), `w9hearLog` (Session arg 0, host-committed); XP share keys from WP3 (commit `151ed47`). Wanted stars: `PlayerSnapshot.Stars`, life byte bits 5-6 (`StarsShift` 5, `StarsMask` 0x60), wire size unchanged 36.
+- **Wanted (WP13):** `WantedShare` 0.25 s poll, 2 s cooldown; `PlayerSync.TryGetRemoteWanted`, `VehicleSync.SharesCarWithTeammate`; raise via original `Police_Manager.Activate_Chase(target, null, false|true)` / `AddNewStar`.
+- **Residents (WP11 partial):** postfix `AI.HeardSoundAction(Vector3, bool, float)` (exact type `AI`, reported only if `heardPos == pos`, 1.5 s per AI); replay via the same method under `_replaying`; ids `WorldCensus.TryNpcId` / `Npc(ns, hash)` (`_npcIds` / `_npcByHash`, cleared in `ForgetObjects`).
+- **Jail (WP14):** `WorldCensus.PersonalJailObjects` keeps only the story associate cell (`ActivateAssociateJail` cellDoor / bailCellObject + locks) local; `JailCellObjects` shared. `WorldObjectSync.JailArrestAt` + `Reimprison(census, now)` in `BecomeReady` (region 93, door 0, lock `LockLocked`). `DeathSync.JailArrival`: P2 placed via `_vehicles.RespawnSpot` inside the cell trigger bounds.
+- **Vehicles (WP5):** `VehicleSync.EngineAudioFrame` → `ActivateAudioObj` (CarController.Start IL_0145..0150 deactivates `vehicleAudioObj`, only Update IL_014c..019c re-enables it while this PC runs the engine). `DamageSync`: `minVelocity` filter (ProcessImpact IL_0006..0026), bind log, `VDAMAGE_STATS` incl. `belowMinVelocity`.
+- **Drone (WP6/7):** `DroneRecovery.ActPrefix` → `PassengerRefuses` (original warning `cant_launch_drone_location`); `OnLoss` → `WorldItemSync.RegisterLostDrone`; `WorldItemSync.Apply` LostDrone branch.
+- **HUD (WP1):** `HeartHudRules.Place` (above minimap, above stars on overlap, else left of minimap top); `HeartHud` looks up `Police_Manager.stars_parent`.
+- **Log tags:** `WANTED …`, `WANTED_STATS`, `NPCHEAR …`, `NPCHEAR_STATS`, `JAIL …`, `VDAMAGE …`, `DRONE …`, `VEHICLE_STATS audioObjOn`.

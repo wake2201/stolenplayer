@@ -1,5 +1,33 @@
 ﻿# PROGRESS
 
+## W9.1 — Critical gameplay and synchronization repair — **BUILT — PARTIAL — READY FOR MANUAL TWO-PC QA**, 2026-12-08
+Mod **0.34.1, protocol 45** (both PCs must run 0.34.1). Commits: `dd2192e` (WP2/8/9/10), `151ed47` (WP3/17a), `63ed796` (WP6/7), `bd404b0` (WP5), `0d8c630` (WP14), `ce7ff9d` (WP1), `3f718f7` (WP13 + WP11 partial), docs/release commit. Manual QA: `docs/TESTING.md` §64. Map: `docs/CODEBASE_MAP.md` §34. Source logs: host `C:\Users\wake\Downloads\LogOutput.log`, client `D:\Thief Simulator 2\BepInEx\LogOutput.log`.
+
+| WP | Content | Status |
+|---|---|---|
+| 1 | Heart HUD above the minimap, never over the wanted stars (`HeartHudRules.Place`), 40×36 supersampled hearts, game font | IMPLEMENTED BUT UNVERIFIED (no screenshot) |
+| 2 | Death penalty: bank was 0 in the test save (5 % of 0); economy QA scenario `DevTestMoneyTopUp` documented | VERIFIED CORRECT (log evidence) |
+| 3 | Shared cooperative XP: each original XP grant is reported once and granted to both players (host-owned for P2) | IMPLEMENTED BUT UNVERIFIED |
+| 4 / 15 | Bank / cash policy and save audit: unchanged from W9 (host bank, cash per player) | audit only |
+| 5 | Observer engine audio: `vehicleAudioObj` stayed inactive on the PC that never started the car (CarController.Start IL_0145..0150) → activated by `VehicleSync.ActivateAudioObj`; damage: `minVelocity` filter + diagnostics | IMPLEMENTED BUT UNVERIFIED; VehicleDamage enabled state on the cars unverified until runtime |
+| 6 / 7 | Drone: passenger launch refused with the original warning `cant_launch_drone_location`; crashed drone is one shared world item (`RegisterLostDrone`) | IMPLEMENTED BUT UNVERIFIED |
+| 8 / 9 / 10 | Stale-officer guard, instant pepper spray / gas cleanup on respawn, "Continue" label on the first death | IMPLEMENTED BUT UNVERIFIED |
+| 11 | Resident reaction bridge: original `AI.HeardSoundAction` replayed on the same census resident (`w9hear` / `w9hearLog`) | **PARTIAL** — no NPC position / animation / perception authority; the remote avatar is not seen by residents |
+| 12 | Shared police | **INCOMPLETE** — police still per PC |
+| 13 | Shared vehicle wanted level (`WantedShare`, stars in life byte bits 5-6): driver + passenger of the same car inherit the higher level (never lowered) via the original `Police_Manager` calls | IMPLEMENTED BUT UNVERIFIED; new user-approved mechanic; each PC spawns its own police |
+| 14 | Shared player jail cell (door + lock), arrest re-imprisons (`WorldObjectSync.Reimprison`), P2 placed beside the cell spawn | IMPLEMENTED BUT UNVERIFIED; P2 hardcore confiscation across a rejoin **INCOMPLETE** |
+| 16 | Tests: `tests/W91Tests.cs` 20 cases | VERIFIED CORRECT (offline: 55 suites) |
+| 17 | Docs / version / release `TS2-Multiplayer-0.34.1.zip` | done |
+
+### Performance (offline analysis — no in-game FPS measurement)
+New hot paths: `WantedShare` 4 Hz poll (no allocation, original calls ≤ 1 per 2 s); `NpcHearSync` one dictionary lookup per original reaction + 0.2 s registry read; `VehicleSync.EngineAudioFrame` one `activeInHierarchy` check per observed car; `HeartHud` placement per Repaint (cached textures). Traffic: stars ride in the existing 20 Hz snapshot (0 extra bytes); ≤ ~430 B reliable log commit per resident reaction (window 16, 1.5 s rate limit per resident). FPS impact expected negligible; PENDING real measurement.
+
+### Release
+`build/release/TS2-Multiplayer-0.34.1.zip` — 1,185,349 bytes, SHA-256 `0c9f2e09e988acf49ac7e0472a7820168423718e3b0dfe9cdc3ec99d9c8e0419`, plugin SHA-256 `974d0bc3c047e7de3ef89cc97d8f071d4fbbe9b4626fbd1f5f4f3354b2294dc0`, 27 entries (manifest verified, reproducible). `tools/build.ps1 -Test`: ALL 55 SUITES PASSED (W91 20, W9 30); warnings: pre-existing CS0649 `Player2Sync.ClientHold`, CS0414 `Launcher._yes`. Not installed into the game folder.
+
+### PENDING MANUAL QA
+Everything in §64; nothing above is gameplay-verified on two PCs.
+
 ## W9 — Major multiplayer overhaul (consolidated, WP0–WP19) — **BUILT — PARTIAL — READY FOR MANUAL TWO-PC QA**, 2026-12-07
 Mod **0.34.0, protocol 44** (both PCs must run 0.34.0). Commits: `9f10a42` (WP0–8), `dcb47ba` (WP11.2/12/13.2/14.2), docs/release commit. Manual QA: `docs/TESTING.md` §63. Map: `docs/CODEBASE_MAP.md` §33.
 

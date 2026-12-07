@@ -26,6 +26,7 @@ static class W91Tests
         Run("12 stale officers: sight / hearing / alert / taser refused until the original Destroy; new pursuits unaffected", StaleCopGlue);
         Run("14 drone refused for the passenger too (original warning cant_launch_drone_location)", DronePassenger);
         Run("15 crashed drone = one shared world item (original drop object, host-committed, either player recovers once)", DroneShared);
+        Run("16 observer engine audio: original audio object activated; damage: minVelocity filter + pipeline diagnostics", VehicleAudioDamage);
         Run("13 versions: mod 0.34.1, protocol 45, release timestamps per version (BepInEx cache)", Versions);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9.1 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
@@ -209,6 +210,18 @@ static class W91Tests
         Expect(w.Contains("if (!Shareable(ItemOf(t.ItemId)) && !IsDrone(t.ItemId)) return ProposalCode.Invalid;"), "host accepts only drone drops of a drone item");
         Expect(w.Contains("if (t.Op == ItemOp.Drop && t.LostDrone != null)"), "client binds its existing object (no second spawn)");
         int a = w.IndexOf("internal bool RegisterLostDrone"); Expect(a > 0 && w.IndexOf("internal bool RegisterLostDrone", a + 1) < 0, "one registration method");
+    }
+
+    static void VehicleAudioDamage()
+    {
+        var v = Src("Plugin", "VehicleSync.cs");
+        Expect(v.Contains("if (!src.gameObject.activeInHierarchy) ActivateAudioObj(lc, src);"), "observer activates the original audio object (CarController.Update IL_0190)");
+        Expect(v.Contains("for (var t = src.transform; t != null && t != lc.T; t = t.parent)"), "only the engine source's own parents below the car root");
+        Expect(v.Contains("\" audioObjOn=\" + _audioObjActivations"), "counted in VEHICLE_STATS");
+        var d = Src("Plugin", "DamageSync.cs");
+        Expect(d.Contains("if (v.sqrMagnitude <= mv * mv) { _small++; return; }"), "only impacts the original deforms with (minVelocity) fill the window");
+        Expect(d.Contains("\"VDAMAGE car \" + id + \" bound: VehicleDamage \""), "per-car pipeline diagnostics");
+        Expect(d.Contains("holder impact on car") && d.Contains("observer replays") && d.Contains("refused: committed holder is Player"), "report / replay / refusal logged (bounded)");
     }
 
     static void Versions()

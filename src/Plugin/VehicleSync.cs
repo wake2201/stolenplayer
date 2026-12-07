@@ -1564,8 +1564,24 @@ namespace TS2MP.Plugin
             lc.EngSpeed = Mathf.Lerp(lc.EngSpeed, v, Mathf.Clamp01(dt * 4f));   // smooth the 20 Hz snapshot steps
             float r = VehicleAudioRules.Ratio(lc.EngSpeed);
             src.pitch = Mathf.Lerp(lc.EngIdleP, lc.EngMaxP, r); src.volume = Mathf.Lerp(lc.EngIdleV, lc.EngMaxV, r);
+            if (!src.gameObject.activeInHierarchy) ActivateAudioObj(lc, src);
             if (!src.isPlaying) { src.loop = true; src.Play(); }
         }
+
+        // W9.1 (WP5): CarController.Start IL_0145..IL_0150 deactivates vehicleAudioObj (= skidAudioSource.transform.parent, the
+        // holder of every EVP source); only CarController.Update IL_014c..IL_019c re-activates it, and only while THIS instance
+        // runs the engine (engine_running). A car never started on this PC since the scene load (P2 drives, P1 only watched)
+        // kept its audio object inactive -> AudioSource.Play did nothing, the observer heard no engine. Bridge: the same
+        // SetActive(true) the original Update does, on the same object (parents of the engine source up to the car root).
+        void ActivateAudioObj(LocalCar lc, AudioSource src)
+        {
+            int n = 0;
+            for (var t = src.transform; t != null && t != lc.T; t = t.parent)
+                if (!t.gameObject.activeSelf) { t.gameObject.SetActive(true); n++; }
+            _audioObjActivations++;
+            if (_warned.Add(93000 + lc.Kind)) _log.Info("OBSERVED " + CarName(lc.Id) + ": engine audio object activated like CarController.Update (" + n + " inactive object(s); engine never started on this PC since the scene load)");
+        }
+        long _audioObjActivations;
 
         // M5.0 observer wheel visuals on the original wheel transforms: spin from the car's own rendered motion (distance along
         // its forward axis / rolling radius), steering from the holder's EVP steer angle (snapshot). No wheel physics.
@@ -3366,7 +3382,7 @@ namespace TS2MP.Plugin
         {
             double avgUs = _frames > 0 ? _costTicks * 1e6 / Stopwatch.Frequency / _frames : 0;
             double maxUs = _costMax * 1e6 / Stopwatch.Frequency;
-            _log.Info("VEHICLE_STATS local=" + _local.Count + " held=" + _local.Count(l => l.Mine) + " observed=" + _observedBodies.Count + " sent=" + _sent + "/" + _sentBytes + "B recv=" + _recv + "/" + _recvBytes + "B accepted=" + _accepted
+            _log.Info("VEHICLE_STATS local=" + _local.Count + " held=" + _local.Count(l => l.Mine) + " observed=" + _observedBodies.Count + " audioObjOn=" + _audioObjActivations + " sent=" + _sent + "/" + _sentBytes + "B recv=" + _recv + "/" + _recvBytes + "B accepted=" + _accepted
                 + " stale=" + _stale + " unknown=" + _unknown + " notOwner=" + _notOwner + " wrongRegion=" + _wrongRegion + " tooMany=" + _tooMany + " malformed=" + _malformed
                 + " observeEnter=" + _observeEnter + " pushOuts=" + _pushOuts + " doors rep/applied/refused=" + _doorReports + "/" + _doorApplies + "/" + _doorRefused + " commits=" + _commits + " act/deact=" + _activations + "/" + _deactivations
                 + " | travel clicks=" + _travels + " held=" + _held + " resumed=" + _resumed + " denied=" + _denied + " cancelled=" + _cancelled + " phoneBlocked=" + _phoneBlocked

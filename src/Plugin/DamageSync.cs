@@ -22,8 +22,9 @@ namespace TS2MP.Plugin
         static DamageSync _inst; static bool _replaying;
         readonly SessionNode _node; readonly InstanceLog _log; readonly WorldSync _world; readonly VehicleSync _veh; readonly bool _host;
         Harmony _h; Type _vdT, _vcT;
-        Func<object, object> _vdVehicle; FieldInfo _sumPos, _sumVel; MethodInfo _process, _restoreM, _restoreC, _restoreN;
-        sealed class CarState { public Component Car; public Component Vd; public bool Shown; public byte Gen; public int Seq; public bool MyGen, WasSim; }
+        Func<object, object> _vdVehicle; FieldInfo _sumPos, _sumVel, _minVel; MethodInfo _process, _restoreM, _restoreC, _restoreN;
+        sealed class CarState { public Component Car; public Component Vd; public bool Shown; public byte Gen; public int Seq; public bool MyGen, WasSim; public int Logged; }
+        double _nextStats; long _lastStatSum = -1, _small;
         internal static bool Active { get { return _inst != null; } }
         readonly Dictionary<ushort, CarState> _cars = new Dictionary<ushort, CarState>();
         UnityEngine.Object _scene; double _nextPoll;
@@ -40,6 +41,7 @@ namespace TS2MP.Plugin
                 _vdVehicle = Fast.Getter<object>(_vdT, "m_vehicle");
                 _sumPos = _vcT != null ? AccessTools.Field(_vcT, "m_sumImpactPosition") : null; _sumVel = _vcT != null ? AccessTools.Field(_vcT, "m_sumImpactVelocity") : null;
                 _process = _vdT != null ? AccessTools.Method(_vdT, "ProcessImpact", Type.EmptyTypes) : null;
+                _minVel = _vdT != null ? AccessTools.Field(_vdT, "minVelocity") : null;
                 _restoreM = _vdT != null ? AccessTools.Method(_vdT, "RestoreMeshes", Type.EmptyTypes) : null;
                 _restoreC = _vdT != null ? AccessTools.Method(_vdT, "RestoreColliders", Type.EmptyTypes) : null;
                 _restoreN = _vdT != null ? AccessTools.Method(_vdT, "RestoreNodes", Type.EmptyTypes) : null;
@@ -73,6 +75,13 @@ namespace TS2MP.Plugin
             if (!IsSimulated(id, out car, out simulated) || !simulated) return;   // observers never report (their EVP is paused)
             var hit = new DamageImpact { Pos = new Vec3(p.x, p.y, p.z), Vel = new Vec3(v.x, v.y, v.z) };
             if (!DamageLog.Valid(hit) || (v.x == 0f && v.y == 0f && v.z == 0f)) return;
+            // W9.1 (WP5): the original deforms only above minVelocity (ProcessImpact IL_0006..IL_0026); smaller bumps would only
+            // fill the 32-impact window without any visible change
+            float mv = _minVel != null ? (float)_minVel.GetValue(vd) : 0f;
+            if (v.sqrMagnitude <= mv * mv) { _small++; return; }
+            if (cs.Logged < 5 || cs.Logged % 20 == 0)
+                _log.Info("VDAMAGE " + (_host ? "Player 1" : "Player 2") + " holder impact on car " + id + " |v|=" + v.magnitude.ToString("0.0") + " at " + p + " -> " + (_host ? "commit" : "proposal to the host"));
+            cs.Logged++;
             Send(id, cs, hit);
         }
 
@@ -106,10 +115,15 @@ namespace TS2MP.Plugin
 
         ProposalCode HostApply(byte slot, DamageReport d)
         {
-            if (_veh.HolderOf(d.Car) != slot) { _refused++; return ProposalCode.NotAuthorized; }   // only the simulating holder reports
+            if (_veh.HolderOf(d.Car) != slot)   // only the simulating holder reports
+            {
+                _refused++;
+                if (_refused <= 5) _log.Info("VDAMAGE impact of Player " + slot + " on car " + d.Car + " refused: committed holder is Player " + _veh.HolderOf(d.Car));
+                return ProposalCode.NotAuthorized;
+            }
             DamageLog log; bool have = TryLog(d.Car, out log);
             if (!have) log = new DamageLog();
-            if (!log.Apply(d, have)) { _stale++; return ProposalCode.Stale; }
+            if (!log.Apply(d, have)) { _stale++; if (_stale <= 5) _log.Info("VDAMAGE impact of Player " + slot + " on car " + d.Car + " stale (gen " + d.Gen + ", log gen " + log.Gen + ")"); return ProposalCode.Stale; }
             _world.Host.CommitW9(d.Car, WorldKeys.DamageLog, log.Encode()); _world.FlushOutbox();
             return ProposalCode.Accepted;
         }
@@ -129,6 +143,12 @@ namespace TS2MP.Plugin
             if (!ReferenceEquals(gm, _scene)) { _scene = gm; _cars.Clear(); }   // new car objects = original meshes
             if (gm == null || Now < _nextPoll) return;
             _nextPoll = Now + 0.25;
+            if (Now >= _nextStats)
+            {
+                _nextStats = Now + 60;   // summary only when something changed (PERF lines are off in normal play)
+                long sum = _reported + _replayed + _restores + _refused + _stale + _small;
+                if (sum != _lastStatSum) { _lastStatSum = sum; _log.Info(Stats); }
+            }
             for (int i = 0; i < _veh.CarCount; i++)
             {
                 ushort id; Component car; bool simulated;
@@ -148,6 +168,9 @@ namespace TS2MP.Plugin
                 if (cs.WasSim) { cs.WasSim = false; cs.Shown = true; cs.Gen = log.Gen; cs.Seq = log.Seq; continue; }   // handed over: this object already shows its own impacts
                 bool restore; int from = log.ReplayFrom(cs.Shown, cs.Gen, cs.Seq, out restore);
                 if (restore) Restore(cs);
+                if (from < log.Items.Count && (cs.Logged < 5 || cs.Logged % 20 == 0))
+                    _log.Info("VDAMAGE observer replays " + (log.Items.Count - from) + " impact(s) on car " + id + " (gen " + log.Gen + " seq " + log.Seq + (restore ? ", originals restored first" : "") + ")");
+                if (from < log.Items.Count) cs.Logged++;
                 for (int k = from; k < log.Items.Count; k++) Replay(cs, log.Items[k]);
                 cs.Shown = true; cs.Gen = log.Gen; cs.Seq = log.Seq;
             }
@@ -160,6 +183,10 @@ namespace TS2MP.Plugin
             cs = new CarState { Car = car, Vd = car.GetComponentInChildren(_vdT, true) };
             if (cs.Vd == null) cs.Vd = car.GetComponentInParent(_vdT);
             _cars[id] = cs;
+            // W9.1 (WP5) diagnostics: an original VehicleDamage that is missing / disabled / unbound deforms nothing on either PC
+            var vdb = cs.Vd as Behaviour;
+            _log.Info("VDAMAGE car " + id + " bound: VehicleDamage " + (cs.Vd == null ? "MISSING (no damage on this car)" : "enabled=" + (vdb != null && vdb.enabled) + " active=" + cs.Vd.gameObject.activeInHierarchy
+                + " vehicle=" + (_vdVehicle(cs.Vd) != null) + " minVelocity=" + (_minVel != null ? ((float)_minVel.GetValue(cs.Vd)).ToString("0.0") : "?")));
             return cs;
         }
 
@@ -207,7 +234,7 @@ namespace TS2MP.Plugin
             catch (Exception ex) { _log.Warn("VDAMAGE restore failed (" + ex.Message + ")"); }
         }
 
-        public string Stats { get { return "VDAMAGE_STATS reported " + _reported + " replayed " + _replayed + " restores " + _restores + " refused " + _refused + " stale " + _stale; } }
+        public string Stats { get { return "VDAMAGE_STATS reported " + _reported + " replayed " + _replayed + " restores " + _restores + " refused " + _refused + " stale " + _stale + " belowMinVelocity " + _small; } }
 
         public void Dispose()
         {

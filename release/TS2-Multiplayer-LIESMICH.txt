@@ -1,4 +1,4 @@
-TS2-Multiplayer 0.16.0 - Koop-Mod für Thief Simulator 2 (2 Spieler, Direktverbindung)
+TS2-Multiplayer 0.34.1 - Koop-Mod für Thief Simulator 2 (2 Spieler, Direktverbindung)
 ========================================================================================
 
 INSTALLATION
@@ -7,6 +7,8 @@ INSTALLATION
    Danach liegen dort zusätzlich: winhttp.dll, doorstop_config.ini, .doorstop_version und der Ordner BepInEx.
 3. Das Spiel ganz normal über Steam starten. Der erste Start dauert etwas länger (BepInEx richtet sich ein).
 Beide Spieler brauchen dieselbe Spielversion und dieselbe Version dieses Mods.
+Update von einer älteren Version: vorher den Ordner BepInEx\cache löschen (sonst zeigt das BepInEx-Protokoll
+beim Laden eventuell noch die alte Versionsnummer an).
 
 Schon BepInEx 5 für andere Mods installiert? Dann nur den Ordner BepInEx\plugins\TS2MP kopieren und vorhandene
 Dateien nicht überschreiben (getestet ist BepInEx 5.4.23.5).
@@ -73,8 +75,8 @@ BEKANNTE EINSCHRÄNKUNGEN
 - Geteilte Welt-Beute (nur Madison Street) ist noch nicht im Spiel abgenommen; in der Region, in der das Hosten
   gestartet wurde, wird sie erst nach erneutem Betreten aktiv.
 - Spieler 2 kann Beute in einer Region, die der Host in dieser Sitzung noch nicht geladen hat, nicht aufheben.
-- Gemeinsame Erfahrungspunkte und Story-Fortschritt WÄHREND der Sitzung sind noch nicht umgesetzt (Spieler 2
-  startet mit dem Stand des Hosts beim Beitritt).
+- Erfahrungspunkte aus gemeinsamen Aktionen (Beute, Notizen, Aufträge, Hacks, Verkäufe) bekommen beide Spieler;
+  Fähigkeiten verteilt jeder selbst. Die Katze belohnt weiterhin jeden Spieler einzeln.
 - Geteilt in Madison Street, Hillville und im Versteck: normale Türen und Tore (auch aufgebrochene und langsam mit
   gehaltenem E geöffnete), Schubladen, Schränke, Kühlschränke, Aktenschränke, Vitrinen und Container, Schlösser
   (Dietrich-Minispiele, Schlüssel, Vorhängeschlösser, Brecheisen) und Fenster (von innen öffnen, Glas schneiden,

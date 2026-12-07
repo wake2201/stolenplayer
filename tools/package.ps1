@@ -43,7 +43,12 @@ foreach ($rel in $files) { $lines += ((Get-FileHash (Join-Path $stage $rel) -Alg
 [IO.File]::WriteAllText((Join-Path $stage $manifestRel), ($lines -join "`n") + "`n", (New-Object Text.UTF8Encoding($false)))
 
 if (Test-Path $zip) { Remove-Item $zip -Force }
-$stamp = [DateTimeOffset]::new(2026, 1, 1, 0, 0, 0, [TimeSpan]::Zero)
+# W9.1: one fixed stamp per VERSION (deterministic, different for every release). BepInEx 5.4 TypeLoader reuses its cached
+# plugin metadata while File.GetLastWriteTimeUtc(dll) equals the cached Timestamp; with one stamp for all releases an
+# extracted newer DLL kept the cached old banner ("Loading [TS2 Multiplayer 0.16.0]" in the 0.34.0 host log).
+$vp = $ver.Split('.') | ForEach-Object { [int]$_ }
+$VersionStamp = [DateTimeOffset]::new(2026, 1, 1, 0, 0, 0, [TimeSpan]::Zero).AddMinutes($vp[0] * 100000 + $vp[1] * 1000 + $vp[2])
+$stamp = $VersionStamp
 $all = @($files + $manifestRel) | Sort-Object -CaseSensitive
 $fs = [IO.File]::Open($zip, 'CreateNew')
 try {

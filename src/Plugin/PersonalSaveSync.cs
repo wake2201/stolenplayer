@@ -224,6 +224,10 @@ namespace TS2MP.Plugin
             return true;
         }
 
+        // W9.1 (WP3): the host-owned Player-2 XP of this connection is in place (shared XP grants may be applied on top)
+        internal bool XpBaseApplied { get { return !_xpFirst && !_xpApply; } }
+        internal void ReportXpSoon() { _nextXp = 0; }
+
         void ClientFrame()
         {
             var p2 = Player2Sync.Instance;

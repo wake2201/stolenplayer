@@ -1,0 +1,206 @@
+// W9.1 offline tests: the defects of the 0.34.0 two-PC report. Real Shared code + source-glue scans of the Unity side.
+// Pure checks prove rules / codecs / wiring only; audio, NPC behaviour, deformation, UI placement and door animation are
+// PENDING MANUAL QA (TESTING.md section 64).
+using System;
+using System.Collections.Generic;
+using System.IO;
+using TS2MP.Shared;
+
+static class W91Tests
+{
+    static int _passed, _failed;
+
+    static int Main()
+    {
+        Run("01 penalty sequence 100000 -> 95000 -> 90250 -> 81225 (5 %, 5 %, 10 %), hearts 2 -> 1 -> 0 -> 0", PenaltySequence);
+        Run("02 empty bank: 0 deducted, cash never charged (rule + log line)", EmptyBank);
+        Run("03 economy QA: bank 100000 / cash 25000 seeded once, top-up and skill grants gated off, F10 button (no checkbox)", EconomyQa);
+        Run("04 penalty logs authoritative bank + cash, Player-2 bank view applied log", BankLogs);
+        Run("05 shared XP: P1 reward queued for P2 once, P2 reward to both once, replay -> Replayed, invalid refused", XpLedger_);
+        Run("06 shared XP: one-time note key rewarded once (second reader Duplicate, no XP twice), random-id rewards independent", XpKeys);
+        Run("07 shared XP: ack trims the queue, window <= 32, client applies each seq once (ascending), watermark survives restart", XpDelivery);
+        Run("08 shared XP codecs: report 17 B, queue, ledger + client file round trip, corrupt / foreign refused", XpCodecs);
+        Run("09 shared XP glue: 12 original sources hooked, cat excluded, P2 delta taken back, teammate via original AddXP, keys w9", XpGlue);
+        Run("10 Continue label kept over the Gley localization Refresh (first death)", LabelGlue);
+        Run("11 respawn snaps the spray blur / gas dither filters to the original fade end state", SprayGlue);
+        Run("12 stale officers: sight / hearing / alert / taser refused until the original Destroy; new pursuits unaffected", StaleCopGlue);
+        Run("13 versions: mod 0.34.1, protocol 45, release timestamps per version (BepInEx cache)", Versions);
+        Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
+        if (_failed > 0) Console.WriteLine("W9.1 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
+        return _failed == 0 ? 0 : 1;
+    }
+
+    static void Run(string name, Action t)
+    {
+        try { t(); _passed++; Console.WriteLine("PASS  " + name); }
+        catch (Exception ex) { _failed++; Console.WriteLine("FAIL  " + name + " :: " + ex.Message); }
+    }
+    static void Expect(bool c, string m) { if (!c) throw new Exception(m); }
+
+    // ---------------------------------------------------------------- economy
+    static void PenaltySequence()
+    {
+        var l = LifeLedger.Fresh(3);
+        int bank = 100000;
+        var a = l.Death(1, 0xA1, bank); bank = a.BankAfter;
+        Expect(a.HeartsBefore == 2 && a.HeartsAfter == 1 && a.Pct == 5 && bank == 95000, "first: " + a);
+        var b = l.Death(1, 0xA2, bank); bank = b.BankAfter;
+        Expect(b.HeartsAfter == 0 && b.Pct == 5 && bank == 90250, "second: " + b);
+        var c = l.Death(1, 0xA3, bank); bank = c.BankAfter;
+        Expect(c.HeartsAfter == 0 && c.Pct == 10 && bank == 81225, "third: " + c);
+        var again = l.Death(1, 0xA3, bank);
+        Expect(again.Replayed && again.BankAfter == 81225, "same death id again charges nothing");
+        var p2 = l.Death(2, 0xB1, bank);
+        Expect(p2.HeartsBefore == 2 && p2.Pct == 5 && l.P1.Hearts == 0, "Player 2 hearts independent of Player 1");
+    }
+
+    static void EmptyBank()
+    {
+        var l = LifeLedger.Fresh(3);
+        var o = l.Death(1, 0xC1, 0);
+        Expect(o.Penalty == 0 && o.BankAfter == 0 && o.HeartsAfter == 1, "empty bank: heart used, 0 money");
+        var s = Src("Plugin", "LifeSync.cs");
+        Expect(s.Contains("bank was 0, so the percentage penalty is 0 by rule (cash is never charged)") && s.Contains("authoritative bank (SPrefs BankBalance) now"), "log explains a zero penalty");
+    }
+
+    static void EconomyQa()
+    {
+        var d = Src("Plugin", "DevTestMode.cs");
+        Expect(d.Contains("QaBank = 100000, QaCash = 25000") && d.Contains("QaSeedKey = \"TS2MP_EconQaSeed\""), "seed values + marker");
+        Expect(d.Contains("MoneyTopUpEnabled && !EconomyQa") && d.Contains("SkillUnlockEnabled && !EconomyQa"), "conveniences off in QA");
+        Expect(d.Contains("\"BankBalance\", QaBank") && d.Contains("_setMoney(ps, QaCash)") && d.Contains("if (seeded == 1)"), "bank + cash seeded once");
+        Expect(d.Contains("if (EconomyQa && !_qaSeedChecked && !(wal != null && wal.IsClient)) SeedEconomy(ps);"), "host only");
+        var m = Src("Plugin", "MultiplayerMenu.Dev.cs");
+        Expect(m.Contains("EconomyQaToggle();") && !m.Contains("GUILayout.Toggle("), "F10 button in host + join sections, no checkbox");
+    }
+
+    static void BankLogs()
+    {
+        var s = Src("Plugin", "LifeSync.cs");
+        Expect(s.Contains("LIFE bank view applied on Player 2: shared bank"), "client UI reflection log");
+    }
+
+    // ---------------------------------------------------------------- shared XP
+    static void XpLedger_()
+    {
+        var l = XpLedger.Fresh(9);
+        XpGrant g;
+        Expect(l.Decide(1, 0x1, 20, XpSource.Pickup, 0, out g) == XpDecision.Granted && g.Seq == 1 && g.Origin == 1 && g.Amount == 20, "P1 pickup queued for P2");
+        Expect(l.ToP2 == 20 && l.ToP1 == 0, "P1 already had its XP from the original");
+        Expect(l.Decide(2, 0x2, 35, XpSource.Mission, 0, out g) == XpDecision.Granted && g.Seq == 2 && g.Origin == 2, "P2 reward");
+        Expect(l.ToP1 == 35 && l.ToP2 == 55, "P2 reward: P1 +35, P2 gets it back through the queue");
+        Expect(l.Decide(2, 0x2, 35, XpSource.Mission, 0, out g) == XpDecision.Replayed && l.P2Seq == 2 && l.ToP1 == 35, "retransmitted report: nothing twice");
+        Expect(l.Decide(2, 0x3, 0, XpSource.Mission, 0, out g) == XpDecision.Invalid && l.Decide(2, 0x4, 5, XpSource.Unknown, 0, out g) == XpDecision.Invalid
+            && l.Decide(3, 0x5, 5, XpSource.Pickup, 0, out g) == XpDecision.Invalid && l.Decide(2, 0x6, XpRules.MaxAmount + 1, XpSource.Pickup, 0, out g) == XpDecision.Invalid, "invalid amount / source / slot");
+        Expect(l.Decide(2, 0x3, 10, XpSource.Mission, 0, out g) == XpDecision.Invalid, "a refused id stays refused");
+    }
+
+    static void XpKeys()
+    {
+        var l = XpLedger.Fresh(9);
+        XpGrant g;
+        uint note = XpRules.Key("note:MadisonSt/DOMY/Dom 103/note");
+        Expect(note != 0 && note == XpRules.Key("note:MadisonSt/DOMY/Dom 103/note") && XpRules.Key(null) == 0, "stable key");
+        Expect(l.Decide(1, 0x10, 50, XpSource.Note, note, out g) == XpDecision.Granted, "first reader: both get it");
+        Expect(l.Decide(2, 0x11, 50, XpSource.Note, note, out g) == XpDecision.Duplicate && l.ToP1 == 0 && l.P2Seq == 1, "second reader (P2): nobody gets it again");
+        Expect(l.Decide(1, 0x12, 50, XpSource.Note, note, out g) == XpDecision.Duplicate, "P1 rereading: duplicate");
+        Expect(l.Decide(1, 0x13, 20, XpSource.Pickup, 0, out g) == XpDecision.Granted && l.Decide(2, 0x14, 20, XpSource.Pickup, 0, out g) == XpDecision.Granted, "keyless rewards independent");
+        Expect(l.Dups == 2, "dups counted");
+    }
+
+    static void XpDelivery()
+    {
+        var l = XpLedger.Fresh(9);
+        XpGrant g;
+        for (int i = 0; i < 40; i++) l.Decide(1, (ulong)(100 + i), 5, XpSource.Pickup, 0, out g);
+        var w = l.Window();
+        Expect(w.Items.Count == XpRules.QueueMax && w.Items[0].Seq == 1, "window bounded, oldest first");
+        var c = new XpClientState { Record = 77 };
+        var todo = c.ToApply(w);
+        Expect(todo.Count == 32 && todo[0].Seq == 1 && todo[31].Seq == 32, "ascending");
+        c.Applied = 32;
+        Expect(c.ToApply(w).Count == 0, "applied entries never again");
+        Expect(l.Ack(32) && !l.Ack(32) && !l.Ack(99) && l.P2Acked == 32, "ack monotonic, never beyond seq");
+        w = l.Window();
+        Expect(w.Items.Count == 8 && w.Items[0].Seq == 33, "rest delivered after the ack");
+        XpClientState back; string why;
+        Expect(XpClientState.TryDecode(c.Encode(), 77, out back, out why) && back.Applied == 32, "watermark survives restart: " + why);
+        Expect(back.ToApply(w).Count == 8, "after restart only the new ones");
+    }
+
+    static void XpCodecs()
+    {
+        var r = new XpReport { Id = 0xABCDEF, Amount = 120, Source = XpSource.Hack, Key = 7 };
+        XpReport r2;
+        Expect(r.ToBytes().Length == 17 && XpReport.TryParse(r.ToBytes(), out r2) && r2.Id == r.Id && r2.Amount == 120 && r2.Source == XpSource.Hack && r2.Key == 7, "report round trip");
+        var bad = r.ToBytes(); bad[12] = 99;
+        Expect(!XpReport.TryParse(bad, out r2) && !XpReport.TryParse(new byte[16], out r2), "bad source / length");
+        var q = new XpQueue(); q.Items.Add(new XpGrant { Seq = 4, Amount = 9, Source = XpSource.Note, Origin = 2 });
+        XpQueue q2;
+        Expect(XpQueue.TryParse(q.ToBytes(), out q2) && q2.Items.Count == 1 && q2.Items[0].Origin == 2 && q.ToBytes().Length == 14, "queue round trip");
+        var l = XpLedger.Fresh(5); XpGrant g; l.Decide(1, 1, 10, XpSource.Note, 42, out g); l.Decide(2, 2, 11, XpSource.Pickup, 0, out g); l.Ack(1);
+        XpLedger l2; string why;
+        Expect(XpLedger.TryDecode(l.Encode(), 5, out l2, out why) && l2.P2Seq == 2 && l2.P2Acked == 1 && l2.Pending.Count == 1 && l2.KeyCount == 1 && l2.ToP1 == 11, "ledger round trip: " + why);
+        Expect(l2.Decide(2, 2, 11, XpSource.Pickup, 0, out g) == XpDecision.Replayed && l2.Decide(2, 3, 10, XpSource.Note, 42, out g) == XpDecision.Duplicate, "seen ids + keys persisted");
+        Expect(!XpLedger.TryDecode(l.Encode(), 6, out l2, out why) && !XpLedger.TryDecode(new byte[] { 1, 2, 3 }, 5, out l2, out why), "foreign profile / corrupt refused");
+        var c = new XpClientState { Record = 3, Applied = 2 }; c.Unsent.Add(r);
+        XpClientState c2;
+        Expect(XpClientState.TryDecode(c.Encode(), 3, out c2, out why) && c2.Unsent.Count == 1 && c2.Unsent[0].Id == r.Id && !XpClientState.TryDecode(c.Encode(), 4, out c2, out why), "client file");
+    }
+
+    static void XpGlue()
+    {
+        var s = Src("Plugin", "SharedXpSync.cs");
+        foreach (var h in new[] { "ItemID.Item_Picked", "ReadNote.BeginRead", "Mission_Item.MissionComplete1", "ContractUIObj.ClaimReward", "JobOffer.ClaimRewards", "ATM_Minigame_Manager.Victory", "Payphone.Success", "BlackBay_Object.SellIt", "CarController.HeavyItemPlaced", "VanHeavyItems.SaveXPForItems", "Inventory.FindHeavyInShopAndDestroy", "PlayerScript.OpenTownSelectionNoDelay" })
+            Expect(s.Contains("\"" + h + "\""), "hook " + h);
+        Expect(!s.Contains("\"CatAI.TouchCat\""), "weekly cat reward stays personal");
+        Expect(s.Contains("Revert(ps, amount);") && s.Contains("_cs.Unsent.Add(r); PersistClient();"), "P2 delta taken back and kept durable before sending");
+        Expect(s.Contains("Give(g.Amount, g.Origin != 2);") && s.Contains("_addXp.Invoke(_world.GameManagerObject"), "teammate rewards through the original AddXP, own silently");
+        Expect(s.Contains("if (_depth != 1) return;") && s.Contains("if (i == null || _applying) return;"), "outermost only, own grants never re-captured");
+        Expect(s.Contains("pss != null && !pss.XpBaseApplied"), "queue applied only after the host-owned XP of the connection");
+        Expect(WorldKeys.IsW9(WorldKeys.Xp) && WorldKeys.IsW9(WorldKeys.XpAck) && WorldKeys.IsW9(WorldKeys.XpQueue), "w9 keys");
+        var wt = Src("Shared", "WorldTime.cs");
+        Expect(wt.Contains("p.Key == WorldKeys.Xp || p.Key == WorldKeys.XpAck) code = XpHook != null"), "host dispatch (own slot 2 only, inherited check)");
+        Expect(Src("Plugin", "Plugin.cs").Contains("new SharedXpSync(node, log, _world)"), "built with the session systems");
+    }
+
+    // ---------------------------------------------------------------- respawn
+    static void LabelGlue()
+    {
+        var d = Src("Plugin", "DeathSync.cs");
+        Expect(d.Contains("\"GleyLocalization.UnityUILocalizationComponent\", \"GleyLocalization.UnityUILocalizationComponent2\"") && d.Contains("\"LocRefreshPostfix\""), "Refresh postfix on both components");
+        Expect(d.Contains("_ourText[c] = text;") && d.Contains("d._ourText.TryGetValue(c, out want)"), "relabelled text re-applied");
+        Expect(DeathMenuRules.LoadSaveKey == "Continue", "original 'Continue' key");
+    }
+
+    static void SprayGlue()
+    {
+        var d = Src("Plugin", "DeathSync.cs");
+        Expect(d.Contains("SnapFilter(ps, \"blurHole\", \"Size\", 1f, false)") && d.Contains("SnapFilter(ps, \"dither_effect\", \"Distance\", 2f, true)") && d.Contains("b.enabled = false;"), "both filters snapped and disabled");
+        Expect(d.Contains("string snap = SnapScreenEffects(ps);"), "called from the respawn status cleanup");
+    }
+
+    static void StaleCopGlue()
+    {
+        var g = Src("Plugin", "PursuitGuard.cs");
+        foreach (var m in new[] { "\"Player_Is_Seen\"", "\"Player_Is_SeenChase\"", "\"WasAlerted\"", "\"Player_In_Hear_Range\"", "\"SeenPlayer\"", "\"GetTazed\"" }) Expect(g.Contains(m), "hook " + m);
+        Expect(g.Contains("if (o == null || !o || !((Behaviour)o).isActiveAndEnabled) { _drop.Add(kv.Key); continue; }"), "released when the original Destroy removed the officer");
+        Expect(Src("Plugin", "DeathSync.cs").Contains("_guard.MarkStaleCops(snap)"), "marked at the respawn's pursuit end");
+        Expect(!g.Contains("StartPoliceChase\", new[] { typeof(int), _aiT }) != null) return false"), "new pursuits not blocked by the stale set");
+    }
+
+    static void Versions()
+    {
+        Expect(ProtocolInfo.ModVersion == "0.34.1" && ProtocolInfo.ProtocolVersion == 45, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
+        var p = File.ReadAllText(Path.Combine(Root(), "tools", "package.ps1"));
+        Expect(p.Contains("VersionStamp"), "ZIP entry timestamps derived from the version (BepInEx chainloader cache keys on the DLL write time)");
+    }
+
+    static string Root()
+    {
+        var dir = AppDomain.CurrentDomain.BaseDirectory;
+        for (int i = 0; i < 6 && dir != null; i++) { if (Directory.Exists(Path.Combine(dir, "src"))) return dir; dir = Path.GetDirectoryName(dir.TrimEnd(Path.DirectorySeparatorChar)); }
+        throw new Exception("repository root not found");
+    }
+    static string Src(string dir, string f) { return File.ReadAllText(Path.Combine(Root(), "src", dir, f)).Replace("\r\n", "\n"); }
+}

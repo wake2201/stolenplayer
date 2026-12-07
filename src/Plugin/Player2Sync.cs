@@ -926,6 +926,7 @@ namespace TS2MP.Plugin
         // ======================================================================== W7.2 personal checkpoints (client)
         internal bool ClientSettled { get { return !_host && _sync != null && _sync.Ready && _sync.Pending == null && !_sync.InFlight; } }
         internal uint ClientRecordRev { get { var r = CurrentRecord(); return r != null ? r.Rev : 0; } }
+        internal int ClientRecordId { get { var r = CurrentRecord(); return r != null ? r.Id : 0; } }   // W9.1 shared XP delivery state
         internal bool ClientHold;   // a rollback request is in flight: no report may overwrite it
         // The host committed a rollback: unconfirmed local changes are discarded (they belong to the rolled-back period) and the
         // scene is restored from the new record through the established restore path.

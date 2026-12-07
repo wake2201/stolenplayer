@@ -255,6 +255,9 @@ namespace TS2MP.Shared
         public const string Home = "w9home";          // Session scope (arg = sender slot): client proposal, 4 B nonce: legitimate hideout arrival (heart refill), never stored
         public const string Damage = "w9dmg";         // Session scope (arg = sender slot): client proposal DamageReport 27 B (W9 WP13.2), never stored
         public const string DamageLog = "w9dmgLog";   // Session scope (arg = car id): host-committed DamageLog <= 772 B (impact replay window)
+        public const string Xp = "w9xp";              // W9.1 Session scope (arg = sender slot 2): client proposal XpReport 17 B, never stored
+        public const string XpAck = "w9xpAck";        // W9.1 Session scope (arg = sender slot 2): client proposal, 4 B applied grant seq, never stored
+        public const string XpQueue = "w9xpQ";        // W9.1 Session scope (arg 2): host-committed XpQueue <= 324 B (Player 2's undelivered shared XP)
         public static bool IsW9(string k) { return k != null && k.Length > 2 && k[0] == 'w' && k[1] == '9'; }
         public const string StorageTxn = "storageTxn";   // Session scope (arg 0): client proposal, one storage transfer (StorageTxnRequest; 14 B = with storage kind, W3)
         public const string SleepShow = "sleepShow";     // Region scope (arg = region): committed co-op sleep presentation event (SleepShowState)

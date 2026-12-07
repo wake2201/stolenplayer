@@ -39,6 +39,10 @@ static class W9Tests
         Run("23 glue: HUD near the original minimap only, hidden when paused / down / minimap hidden, config, one instance", HudGlue);
         Run("24 glue: host dispatch (slot 2 only, own slot), w9life / w9bank host-only, result hook 14, snapshot life bits", Dispatch);
         Run("25 glue: dev-test money top-up / skill unlock configurable; Darkbank host transaction policy", DevAndWallet);
+        Run("27 jail objects (WP11.2): Jail shared, personal cell doors / associate cell / their locks stay local (census exclusion)", JailObjects);
+        Run("28 cat (WP12): owner rule (host preferred), anim / event bits, snapshot cat block round trip + validation", Cat);
+        Run("29 vehicle damage (WP13.2): log generations, bounded window, replay index / restore, codec bounds", Damage);
+        Run("30 glue: cat / damage / drone policy / VehicleDamage stays enabled on observed cars", W9Glue2);
         Run("26 versions: mod 0.34.0, protocol 44, W9 keys", Versions);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
@@ -393,7 +397,7 @@ static class W9Tests
         Expect(ws.Contains("ProposalResultHook14 != null && ProposalResultHook14(id, code)") && ws.Contains("internal Func<uint, ProposalCode, bool> ProposalResultHook14;"), "result hook 14");
         var ps = Src("Plugin", "PlayerSync.cs");
         Expect(ps.Contains("LifeSync.LocalBits") && ps.Contains("DeathSync.LocalDown ? (byte)LifeFlags.Down"), "snapshot carries life bits, Down kept without LifeSync");
-        Expect(Src("Shared", "PlayerState.cs").Contains("s.Life = (LifeFlags)(r.GetByte() & 0x0F)"), "receiver keeps the 4 known bits");
+        Expect(Src("Shared", "PlayerState.cs").Contains("s.Life = (LifeFlags)(lb & 0x0F); s.Cat = (lb & CatBit) != 0;"), "receiver keeps the 4 known life bits + the W9 cat bit");
     }
 
     static void DevAndWallet()
@@ -413,6 +417,72 @@ static class W9Tests
         Expect(WorldKeys.IsW9(WorldKeys.Death) && WorldKeys.IsW9(WorldKeys.Life) && WorldKeys.IsW9(WorldKeys.BankOp) && WorldKeys.IsW9(WorldKeys.Bank) && WorldKeys.IsW9(WorldKeys.Home) && !WorldKeys.IsW9("p2xp"), "W9 keys");
     }
 
+
+    // ---------------------------------------------------------------- 27..30
+    static void JailObjects()
+    {
+        Expect(ObjectStateRules.SupportedNamespace(93) && ObjectStateRules.SupportedNamespace(ObjectKind.Door, 93) && !ObjectStateRules.SupportedNamespace(92), "Jail shared, Bank still not");
+        var c = Src("Plugin", "WorldCensus.cs");
+        Expect(c.Contains("if (scene.name != \"Jail\") return;") && c.Contains("Fast.Getter<object>(cellT, \"cellDoor\")") && c.Contains("Fast.Getter<object>(assocT, \"bailCellObject\")") && c.Contains("\"unlockDoor\""), "personal imprisonment objects from the verified fields");
+        Expect(c.Contains("if (Shared(info.Kind) && res == AddResult.Added && !_personal.Contains(comp.GetInstanceID()))") && c.Contains("PersonalJailObjects(scene);"), "excluded from the shared objects (no census id), same rule on both PCs");
+    }
+
+    static void Cat()
+    {
+        Expect(CatRules.IsOwner(true, 0, 0) && !CatRules.IsOwner(false, 0, 0), "both in the hideout: the host simulates");
+        Expect(CatRules.IsOwner(false, 0, 99) && CatRules.IsOwner(false, 0, Regions.None) && !CatRules.IsOwner(true, 99, 0) && !CatRules.IsOwner(false, 99, 99), "only Player 2 there: Player 2 simulates; nobody elsewhere");
+        Expect(CatRules.Anim(true, false, true) == 5 && CatRules.Events(17, 3) == 0x31, "bits");
+        Expect(CatRules.NewCount(0x0E, 0x01, false) == 3 && CatRules.NewCount(0x10, 0x30, true) == 2 && CatRules.NewCount(0x22, 0x22, false) == 0, "4-bit counters wrap");
+        var s = new PlayerSnapshot { Slot = 1, Seq = 3, Pos = new Vec3(1, 2, 3), Flags = MoveFlags.Present, Life = LifeFlags.Down, Cat = true, CatPos = new Vec3(4, 5, 6), CatYaw = 90, CatAnim = 2, CatEvents = 0x12 };
+        var w = new NetDataWriter(); PlayerStateCodec.Write(w, s); var raw = w.CopyData();
+        Expect(raw.Length == PlayerStateCodec.WireSize + PlayerStateCodec.CatBlockSize, "36 + 16 B with the cat block");
+        var r = new NetDataReader(raw); r.GetByte(); PlayerSnapshot d;
+        Expect(PlayerStateCodec.TryRead(r, out d) && d.Cat && d.CatPos.Z == 6 && Math.Abs(d.CatYaw - 90) < 0.1 && d.CatAnim == 2 && d.CatEvents == 0x12 && d.Life == LifeFlags.Down, "round trip");
+        var shortRaw = new byte[raw.Length - 4]; Array.Copy(raw, shortRaw, shortRaw.Length); r = new NetDataReader(shortRaw); r.GetByte();
+        Expect(!PlayerStateCodec.TryRead(r, out d), "truncated cat block refused");
+        s.CatAnim = 9; Expect(SnapshotValidation.Check(s, 1, false, 0) == SnapshotVerdict.Invalid, "bad anim bits invalid");
+        s.CatAnim = 1; s.CatPos = new Vec3(float.NaN, 0, 0); Expect(SnapshotValidation.Check(s, 1, false, 0) == SnapshotVerdict.Invalid, "NaN cat position invalid");
+        s.Cat = false; w = new NetDataWriter(); PlayerStateCodec.Write(w, s); Expect(w.CopyData().Length == PlayerStateCodec.WireSize, "no block without the cat bit");
+    }
+
+    static DamageReport Hit(ushort car, byte gen, float v) { return new DamageReport { Car = car, Gen = gen, Hit = new DamageImpact { Pos = new Vec3(1, 0, 2), Vel = new Vec3(0, 0, v) } }; }
+
+    static void Damage()
+    {
+        var l = new DamageLog();
+        Expect(l.Apply(Hit(1, 1, 5), false) && l.Gen == 1 && l.Seq == 1 && l.Items.Count == 1, "first impact");
+        Expect(l.Apply(Hit(1, 1, 6), true) && l.Seq == 2, "second");
+        Expect(!l.Apply(Hit(1, 0, 6), true) && l.Seq == 2, "older generation refused (stale)");
+        Expect(l.Apply(Hit(1, 2, 0), true) && l.Gen == 2 && l.Seq == 0 && l.Items.Count == 0, "reset report: new empty generation");
+        for (int i = 0; i < 40; i++) l.Apply(Hit(1, 2, 1 + i), true);
+        Expect(l.Items.Count == DamageLog.MaxItems && l.Seq == 40 && l.FirstSeq == 9 && l.Encode().Length <= 1024, "bounded window (" + l.Encode().Length + " B)");
+        DamageLog d; Expect(DamageLog.TryDecode(l.Encode(), out d) && d.Gen == 2 && d.Seq == 40 && d.Items.Count == 32 && d.Items[31].Vel.Z == 40, "round trip");
+        bool restore;
+        Expect(d.ReplayFrom(false, 0, 0, out restore) == 0 && !restore, "fresh car object: replay the window");
+        Expect(d.ReplayFrom(true, 2, 38, out restore) == 30 && !restore, "two new impacts");
+        Expect(d.ReplayFrom(true, 2, 40, out restore) == 32 && !restore, "up to date");
+        Expect(d.ReplayFrom(true, 1, 3, out restore) == 0 && restore, "other generation: restore originals first");
+        Expect(d.ReplayFrom(true, 2, 5, out restore) == 0 && restore, "window gap: restore + replay");
+        Expect(DamageLog.Newer(1, 255) && !DamageLog.Newer(255, 1), "generation wrap");
+        DamageReport r; var bad = Hit(1, 1, 1); bad.Hit.Pos = new Vec3(0, 50, 0);
+        Expect(!DamageReport.TryParse(bad.ToBytes(), out r) && DamageReport.TryParse(Hit(1, 1, 1).ToBytes(), out r) && r.Hit.Vel.Z == 1 && Hit(1, 1, 1).ToBytes().Length == DamageReport.WireSize, "codec + bounds");
+        Expect(!DamageReport.TryParse(Hit(0, 1, 1).ToBytes(), out r), "car 0 refused");
+    }
+
+    static void W9Glue2()
+    {
+        var c = Src("Plugin", "CatSync.cs");
+        Expect(c.Contains("_catB.enabled = false") && c.Contains("_aiB.enabled = false") && c.Contains("CatRules.StaleSeconds") && !c.Contains("Instantiate("), "observer pauses the original CatAI / RichAI, no second cat");
+        Expect(c.Contains("i._meowTimer(__instance) > __state + 1f") && c.Contains("PlayOneShot("), "meow events from the original timer reset, original clips");
+        var ps = Src("Plugin", "PlayerSync.cs");
+        Expect(ps.Contains("CatSync.Fill(ref s);") && ps.Contains("if (s.Cat) CatSync.OnRemote(s, s.SceneHash == _sceneHash && _localPresent);"), "cat block on the player snapshot");
+        var d = Src("Plugin", "DamageSync.cs");
+        Expect(d.Contains("\"m_sumImpactPosition\"") && d.Contains("_process.Invoke(cs.Vd, null)") && d.Contains("_replaying = true") && d.Contains("_veh.HolderOf(d.Car) != slot"), "original ProcessImpact replay, re-entry guard, holder-only reports");
+        Expect(Src("Plugin", "VehicleSync.cs").Contains("if (t.Name == \"VehicleDamage\" && DamageSync.Active) continue;"), "VehicleDamage not paused (OnDisable would restore / OnEnable re-baseline)");
+        var dr = Src("Plugin", "DroneRecovery.cs");
+        Expect(dr.Contains("if (!_downSeen)") && dr.Contains("_abandoned++") && dr.Contains("if (DeathSync.LocalDown) _downSeen = true;"), "drone: free return only after a death transition");
+        Expect(Src("Plugin", "LifeSync.cs").Contains("if (p.Key == WorldKeys.Damage) return DamageHook != null"), "damage proposals via the w9 dispatch");
+    }
     // ---------------------------------------------------------------- helpers
     static int Count(string s, string what) { int n = 0, i = 0; while ((i = s.IndexOf(what, i, StringComparison.Ordinal)) >= 0) { n++; i += what.Length; } return n; }
     static string Between(string s, string a, string b)

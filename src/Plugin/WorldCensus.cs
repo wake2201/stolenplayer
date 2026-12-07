@@ -223,6 +223,43 @@ namespace TS2MP.Plugin
                 }
         }
 
+
+        // W9 (WP11.2): the Jail scene is a shared object region, except the player's PERSONAL imprisonment objects (verified
+        // 1.27c IL): JailCellTrigger.cellDoor (Update: isInJailCell while the sensor sees the player and the door is closed),
+        // ActivateAssociateJail.cellDoor (story: its tag "Door" + current story -> AdvanceStory, frees the associate) and its
+        // bailCellObject, plus every Lockpick whose unlockDoor is one of those doors. Each player is imprisoned on their own PC:
+        // these stay local (no census id -> never proposed, never applied, never in an initializer); same rule on both PCs, so
+        // the scene digests still match.
+        readonly HashSet<int> _personal = new HashSet<int>();
+        Func<object, object> _lpUnlockDoors;
+        void PersonalJailObjects(Scene scene)
+        {
+            _personal.Clear();
+            if (scene.name != "Jail") return;
+            var doorT = AccessTools.TypeByName("Door"); var cellT = AccessTools.TypeByName("JailCellTrigger"); var assocT = AccessTools.TypeByName("ActivateAssociateJail"); var lpT = AccessTools.TypeByName("Lockpick");
+            if (doorT == null) return;
+            var cellDoor = Fast.Getter<object>(cellT, "cellDoor"); var aDoor = Fast.Getter<object>(assocT, "cellDoor"); var aBail = Fast.Getter<object>(assocT, "bailCellObject");
+            if (_lpUnlockDoors == null && lpT != null) _lpUnlockDoors = Fast.Getter<object>(lpT, "unlockDoor");
+            for (int r = 0; r < _roots.Count; r++)
+            {
+                if (cellT != null && cellDoor != null) foreach (var c in _roots[r].GetComponentsInChildren(cellT, true)) AddDoors(cellDoor(c) as Component, doorT);
+                if (assocT != null) foreach (var c in _roots[r].GetComponentsInChildren(assocT, true)) { if (aDoor != null) AddDoors(aDoor(c) as Component, doorT); if (aBail != null) AddDoors(aBail(c) as Component, doorT); }
+            }
+            if (lpT != null && _lpUnlockDoors != null)
+                for (int r = 0; r < _roots.Count; r++)
+                    foreach (var lp in _roots[r].GetComponentsInChildren(lpT, true))
+                    {
+                        var arr = _lpUnlockDoors(lp) as Array; if (arr == null) continue;
+                        foreach (var o in arr) { var d = o as Component; if (d != null && _personal.Contains(d.GetInstanceID())) { _personal.Add(lp.GetInstanceID()); break; } }
+                    }
+            _log.Info("WORLD_CENSUS Jail: " + _personal.Count + " personal imprisonment object(s) (cell doors / associate cell / their locks) stay local");
+        }
+
+        void AddDoors(Component c, Type doorT)
+        {
+            if (c == null) return;
+            foreach (var d in c.GetComponentsInChildren(doorT, true)) _personal.Add(d.GetInstanceID());
+        }
         void Run(Scene scene, int ns, bool late)
         {
             long t0 = Stopwatch.GetTimestamp();
@@ -236,6 +273,7 @@ namespace TS2MP.Plugin
             var loot = new NameCensus();
             LootCatalog catalog = _pItem != null && !late ? new LootCatalog(ns) : null;
             if (catalog != null) MarkCabinets();
+            PersonalJailObjects(scene);
             List<string> lines = _export ? new List<string>(4096) : null;
             int visitedComponents = 0;
 
@@ -267,7 +305,7 @@ namespace TS2MP.Plugin
                         uint hash = IdentityHash.ForObject(scene.name, path, info.Kind);
                         var res = table.Add(hash, path, info.Kind, cat, comp);
                         if (info.Kind == ObjectKind.FileCabinet && res == AddResult.Added) _cabinetIds[comp.GetInstanceID()] = hash;   // W4.2D cabinet roll seed
-                        if (Shared(info.Kind) && res == AddResult.Added)
+                        if (Shared(info.Kind) && res == AddResult.Added && !_personal.Contains(comp.GetInstanceID()))
                         {
                             var oref = new ObjectRef { Id = new WorldObjectId(ns, hash), Kind = info.Kind, Comp = comp };
                             objs.Add(oref);

@@ -291,6 +291,7 @@ namespace TS2MP.Plugin
                     else _log.Info("DRONE local flight ended: body back at " + s.Pos + ", last drone " + _lastDronePos + " (original exit: PlayerScript = joystick_character + 1.2 m)");
                 }
             }
+            CatSync.Fill(ref s);   // W9 (WP12): hideout cat block while this PC simulates the original CatAI
             _w.Reset();
             PlayerStateCodec.Write(_w, s);
             _node.Send(_w, DeliveryMethod.Sequenced, SessionNode.ChannelState);
@@ -395,6 +396,7 @@ namespace TS2MP.Plugin
                 _remoteSceneHash = s.SceneHash;
                 if (s.SceneHash != _lastRemoteScene) { _buffer.Clear(); _droneBuffer.Clear(); _lastRemoteScene = s.SceneHash; }
                 if (s.Has(MoveFlags.Present)) { _buffer.Add(s, Now); _lastRecvAt = Now; }
+                if (s.Cat) CatSync.OnRemote(s, s.SceneHash == _sceneHash && _localPresent);
                 if (s.Has(MoveFlags.Drone) && s.Has(MoveFlags.Present)) { _droneBuffer.Add(DroneRules.AsDroneSample(s), Now); _droneRoll = s.DroneRoll; _remoteDroneItem = s.DroneItem; _droneRecv++; }
                 else if (_droneBuffer.HasData) _droneBuffer.Clear();
                 if (_node.Role == Role.Host)

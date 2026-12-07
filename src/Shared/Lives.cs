@@ -459,3 +459,99 @@ namespace TS2MP.Shared
         public static bool Refuse(bool callerMarked, double secondsSinceRespawn) { return callerMarked && secondsSinceRespawn >= 0 && secondsSinceRespawn < StaleSeconds; }
     }
 }
+
+namespace TS2MP.Shared
+{
+    // W9 (WP12) one hideout cat simulation (verified 1.27c CatAI: RichAI thisAI walks to random walkPoints, Animator bools
+    // "walking" / "sleeping" / "sitting", random meow timer -> meowSource.PlayOneShot, TouchCat -> personal weekly XP via the
+    // own CatPref + ultraMeow). The hideout simulation owner runs the original CatAI; the other PC shows the same cat.
+    public static class CatRules
+    {
+        public const byte Walking = 1, Sleeping = 2, Sitting = 4;
+        public const double StaleSeconds = 1.5;   // no owner block for this long -> the observer resumes its own original CatAI
+        // Host preferred: the host simulates while it is in the hideout; Player 2 only when the host is elsewhere / unknown.
+        public static bool IsOwner(bool host, int myRegion, int hostRegion) { return myRegion == HomeRules.Hideout && (host || hostRegion != HomeRules.Hideout); }
+        public static byte Anim(bool walking, bool sleeping, bool sitting) { return (byte)((walking ? Walking : 0) | (sleeping ? Sleeping : 0) | (sitting ? Sitting : 0)); }
+        public static byte Events(int meows, int pets) { return (byte)((meows & 0x0F) | ((pets & 0x0F) << 4)); }
+        // New events since the last applied counter value (4-bit wrap; at most 15 per interval).
+        public static int NewCount(byte prev, byte now, bool high) { int a = high ? prev >> 4 : prev & 0x0F, b = high ? now >> 4 : now & 0x0F; return (b - a + 16) & 0x0F; }
+    }
+}
+
+namespace TS2MP.Shared
+{
+    // W9 (WP13.2) vehicle damage by ORIGINAL impact replay (verified 1.27c EVP): VehicleController.HandleImpacts sums contacts
+    // into m_sumImpactPosition / m_sumImpactVelocity (car-local), invokes onImpact = VehicleDamage.ProcessImpact (mesh / collider
+    // / node deformation from exactly those two vectors), then zeroes both. No 1.27c code calls Repair / RestoreMeshes; meshes
+    // reset with every scene load (damage is not persistent - unchanged). The holder reports each impact; the host keeps a
+    // bounded per-car log "w9dmgLog" (Session, arg = car id) with a generation per holder car binding; observers replay new
+    // entries through the original ProcessImpact (same inputs, same algorithm) and restore the originals on a new generation.
+    public struct DamageImpact { public Vec3 Pos, Vel; }
+
+    public struct DamageReport
+    {
+        public const int WireSize = 27;
+        public ushort Car; public byte Gen; public DamageImpact Hit;   // Hit.Vel all zero = generation reset (fresh car binding)
+        public bool IsReset { get { return Hit.Vel.X == 0f && Hit.Vel.Y == 0f && Hit.Vel.Z == 0f; } }
+        public byte[] ToBytes() { var w = new NetDataWriter(); w.Put(Car); w.Put(Gen); DamageLog.Put(w, Hit); return w.CopyData(); }
+        public static bool TryParse(byte[] v, out DamageReport d)
+        {
+            d = default(DamageReport);
+            if (v == null || v.Length != WireSize) return false;
+            var r = new NetDataReader(v); d.Car = r.GetUShort(); d.Gen = r.GetByte(); d.Hit = DamageLog.Get(r);
+            return d.Car != 0 && DamageLog.Valid(d.Hit);
+        }
+    }
+
+    public sealed class DamageLog
+    {
+        public const int MaxItems = 32;   // 4 + 32 x 24 = 772 B <= StateEntry.MaxValueBytes
+        public const float MaxPos = 20f, MaxVel = 500f;
+        public byte Gen; public ushort Seq;   // Seq = impacts appended in this generation (the newest item has number Seq)
+        public readonly List<DamageImpact> Items = new List<DamageImpact>();
+        public int FirstSeq { get { return Seq - Items.Count + 1; } }   // number of Items[0]
+
+        // Host: one report from the car's holder. Returns false when stale (older generation).
+        public bool Apply(DamageReport d, bool haveLog)
+        {
+            if (haveLog && d.Gen != Gen && !Newer(d.Gen, Gen)) return false;
+            if (!haveLog || d.Gen != Gen) { Gen = d.Gen; Seq = 0; Items.Clear(); }
+            if (d.IsReset) return true;
+            Items.Add(d.Hit); Seq++; if (Items.Count > MaxItems) Items.RemoveAt(0);
+            return true;
+        }
+
+        public static bool Newer(byte a, byte b) { return a != b && (byte)(a - b) < 128; }
+        public static bool Valid(DamageImpact h)
+        {
+            return Fin(h.Pos.X) && Fin(h.Pos.Y) && Fin(h.Pos.Z) && Fin(h.Vel.X) && Fin(h.Vel.Y) && Fin(h.Vel.Z)
+                && Math.Abs(h.Pos.X) <= MaxPos && Math.Abs(h.Pos.Y) <= MaxPos && Math.Abs(h.Pos.Z) <= MaxPos
+                && Math.Abs(h.Vel.X) <= MaxVel && Math.Abs(h.Vel.Y) <= MaxVel && Math.Abs(h.Vel.Z) <= MaxVel;
+        }
+        static bool Fin(float f) { return !float.IsNaN(f) && !float.IsInfinity(f); }
+
+        internal static void Put(NetDataWriter w, DamageImpact h) { w.Put(h.Pos.X); w.Put(h.Pos.Y); w.Put(h.Pos.Z); w.Put(h.Vel.X); w.Put(h.Vel.Y); w.Put(h.Vel.Z); }
+        internal static DamageImpact Get(NetDataReader r) { return new DamageImpact { Pos = new Vec3(r.GetFloat(), r.GetFloat(), r.GetFloat()), Vel = new Vec3(r.GetFloat(), r.GetFloat(), r.GetFloat()) }; }
+
+        public byte[] Encode() { var w = new NetDataWriter(); w.Put(Gen); w.Put(Seq); w.Put((byte)Items.Count); foreach (var h in Items) Put(w, h); return w.CopyData(); }
+        public static bool TryDecode(byte[] v, out DamageLog l)
+        {
+            l = null;
+            if (v == null || v.Length < 4) return false;
+            var r = new NetDataReader(v); var x = new DamageLog { Gen = r.GetByte(), Seq = r.GetUShort() };
+            int n = r.GetByte(); if (n > MaxItems || n > x.Seq || v.Length != 4 + n * 24) return false;
+            for (int i = 0; i < n; i++) { var h = Get(r); if (!Valid(h)) return false; x.Items.Add(h); }
+            l = x; return true;
+        }
+
+        // Observer: which items still have to be replayed. restore = the shown dents belong to another generation or fell out
+        // of the window -> original meshes / colliders / nodes restored first, then the window replayed from its start.
+        public int ReplayFrom(bool shown, byte shownGen, int shownSeq, out bool restore)
+        {
+            restore = false;
+            if (!shown || shownGen != Gen || shownSeq > Seq) { restore = shown; return 0; }
+            if (shownSeq < FirstSeq - 1) { restore = true; return 0; }
+            return shownSeq - FirstSeq + 1;   // index of the first item not shown yet
+        }
+    }
+}

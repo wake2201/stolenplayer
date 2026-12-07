@@ -14,8 +14,8 @@
 //     other player never sees it, so no duplicate is possible); the original pickup destroys it -> exactly once;
 //   - Player 2's inventory report keeps counting the lost drone as owned while it lies there (as during a flight, W6B.1), so a
 //     disconnect / crash / restart before the pickup never loses it from the host-owned record (the next restore puts it in
-//     the backpack); when the world copy disappears without a pickup (scene change), the original "in range" branch is
-//     mirrored once (item_amount + 1, weight) so record and backpack agree - never twice, never while the copy exists.
+//     the backpack); W9: when the world copy disappears without a pickup, only a DEATH transition (Home / Jail) returns it once
+//     (a death never removes the owned drone); a voluntary scene change loses it like the original (no repair bypass).
 //   Player 1 (host) keeps the original rule unchanged (its pickups were never refused; its save is the original's).
 // Cost: two field reads per ActivateDrone call (player action), one OverlapSphere on a loss, one alive check per second.
 using System;
@@ -38,7 +38,7 @@ namespace TS2MP.Plugin
         int _lostObj; GameObject _lostGo; object _lostItem, _lostPs; int _lostItemId; double _nextCheck;
         // ActivateDrone call state (prefix -> postfix)
         bool _preActive; object _preItem; Vector3 _prePos;
-        long _losses, _recovered, _returned, _missed;
+        long _losses, _recovered, _returned, _missed, _abandoned; bool _downSeen;
 
         public bool Ready { get { return _ok; } }
 
@@ -130,23 +130,38 @@ namespace TS2MP.Plugin
 
         public void Update()
         {
-            if (!_ok || _lostItem == null || Time.realtimeSinceStartup < _nextCheck) return;
+            if (!_ok || _lostItem == null) return;
+            // W9 (WP14.2): was the player down (death / arrest episode) while the copy was still lying here? Then a following
+            // scene change is the death transition (Home / Jail) - a death never removes the owned drone. Alive with the copy
+            // present clears it again (a respawn in place leaves the drone where it fell).
+            if (DeathSync.LocalDown) _downSeen = true; else if (_lostGo != null) _downSeen = false;
+            if (Time.realtimeSinceStartup < _nextCheck) return;
             _nextCheck = Time.realtimeSinceStartup + 1.0;
             if (_lostGo != null) return;                       // still lying there
             // the world copy is gone: picked up (the coroutine destroys it after NotePicked) or the scene unloaded
             if (_host) { Clear(); return; }
             if (!Alive(_lostItem)) { Clear(); return; }
-            // mirror the original "in range" branch once (IL_054c..IL_0577) so the backpack equals the record that kept it
+            if (!_downSeen)
+            {
+                // W9 (WP14.2): a voluntary scene change leaves the lost drone behind exactly like the original (ActivateDrone
+                // out of range never restores item_amount; the runtime drop object dies with its scene). It is no longer
+                // counted as owned (PendingLostItem 0) -> the next inventory report removes it from the host-owned record.
+                _abandoned++;
+                _log.Info("DRONE crashed drone item " + _lostItemId + " left behind by a voluntary scene change: lost like the original (no free return)");
+                Clear();
+                return;
+            }
+            // death transition: mirror the original "in range" branch once (IL_054c..IL_0577) so the backpack equals the record
             _setItemAmount(_lostItem, _itemAmount(_lostItem) + 1);
             if (Alive(_lostPs)) _psSetWeight(_lostPs, _psWeight(_lostPs) + _itemWeight(_lostItem));
             _returned++;
-            _log.Info("DRONE crashed drone item " + _lostItemId + " was not picked up before its world copy disappeared (scene change): returned to the backpack once (as the original in-range landing)");
+            _log.Info("DRONE crashed drone item " + _lostItemId + " not picked up before a DEATH transition (Home / Jail): returned to the backpack once (a death never removes the owned drone)");
             Clear();
         }
 
-        void Clear() { _lostObj = 0; _lostGo = null; _lostItem = null; _lostPs = null; _lostItemId = 0; }
+        void Clear() { _lostObj = 0; _lostGo = null; _lostItem = null; _lostPs = null; _lostItemId = 0; _downSeen = false; }
 
-        public string Stats { get { return "DRONE_STATS losses " + _losses + " recovered " + _recovered + " returned " + _returned + " notFound " + _missed + (_lostGo != null ? " (one lying)" : ""); } }
+        public string Stats { get { return "DRONE_STATS losses " + _losses + " recovered " + _recovered + " returned " + _returned + " abandoned " + _abandoned + " notFound " + _missed + (_lostGo != null ? " (one lying)" : ""); } }
 
         public void Dispose()
         {

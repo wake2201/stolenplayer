@@ -253,6 +253,8 @@ namespace TS2MP.Shared
         public const string BankOp = "w9bankOp";      // Session scope (arg = sender slot): client proposal BankOp 9 B (Darkbank deposit / withdrawal), never stored
         public const string Bank = "w9bank";          // Session scope (arg 0): host-committed BankView 8 B (shared bank balance)
         public const string Home = "w9home";          // Session scope (arg = sender slot): client proposal, 4 B nonce: legitimate hideout arrival (heart refill), never stored
+        public const string Damage = "w9dmg";         // Session scope (arg = sender slot): client proposal DamageReport 27 B (W9 WP13.2), never stored
+        public const string DamageLog = "w9dmgLog";   // Session scope (arg = car id): host-committed DamageLog <= 772 B (impact replay window)
         public static bool IsW9(string k) { return k != null && k.Length > 2 && k[0] == 'w' && k[1] == '9'; }
         public const string StorageTxn = "storageTxn";   // Session scope (arg 0): client proposal, one storage transfer (StorageTxnRequest; 14 B = with storage kind, W3)
         public const string SleepShow = "sleepShow";     // Region scope (arg = region): committed co-op sleep presentation event (SleepShowState)

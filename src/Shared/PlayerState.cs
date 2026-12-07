@@ -93,6 +93,9 @@ namespace TS2MP.Shared
         public sbyte Lean;       // W7: measured original head lean -100..100 (+ = left), LeanRules
         // W6B drone block (only on the wire while Flags has Drone): the original drone item id and its world pose.
         public ushort DroneItem; public Vec3 DronePos; public float DroneYaw; public sbyte DronePitch, DroneRoll;
+        // W9 (WP12) hideout cat block (only on the wire while the life byte has CatBit): the sender simulates the original CatAI
+        // (hideout simulation owner). CatAnim bits = CatRules; CatEvents = meow counter (low nibble) + petting counter (high).
+        public bool Cat; public Vec3 CatPos; public float CatYaw; public byte CatAnim, CatEvents;
 
         public bool Has(MoveFlags f) { return (Flags & f) != 0; }
     }
@@ -101,6 +104,8 @@ namespace TS2MP.Shared
     {
         public const int WireSize = 36;
         public const int DroneBlockSize = 18;   // W6B: 2 item + 12 pos + 2 yaw + 1 pitch + 1 roll, only when Flags has Drone
+        public const int CatBlockSize = 16;     // W9: 12 pos + 2 yaw + 1 anim + 1 events, only when the life byte has CatBit
+        public const byte CatBit = 0x10;        // W9: life byte bit 4 (bits 0-3 = LifeFlags / LifeBits)
 
         public static void Write(NetDataWriter w, PlayerSnapshot s)
         {
@@ -113,12 +118,13 @@ namespace TS2MP.Shared
             w.Put(QuantizeYaw(s.Yaw));
             w.Put((byte)s.Flags);
             w.Put(s.Pitch); w.Put((byte)(((byte)s.Gear & 0x0F) | ((s.Swing & 0x0F) << 4))); w.Put(s.Held); w.Put(s.CarryItem);
-            w.Put((byte)s.Life); w.Put(s.Lean);
+            w.Put((byte)(((byte)s.Life & 0x0F) | (s.Cat ? CatBit : 0))); w.Put(s.Lean);
             if (s.Has(MoveFlags.Drone))
             {
                 w.Put(s.DroneItem); w.Put(s.DronePos.X); w.Put(s.DronePos.Y); w.Put(s.DronePos.Z);
                 w.Put(QuantizeYaw(s.DroneYaw)); w.Put(s.DronePitch); w.Put(s.DroneRoll);
             }
+            if (s.Cat) { w.Put(s.CatPos.X); w.Put(s.CatPos.Y); w.Put(s.CatPos.Z); w.Put(QuantizeYaw(s.CatYaw)); w.Put(s.CatAnim); w.Put(s.CatEvents); }
         }
 
         // Reader positioned after the MsgType byte.
@@ -134,12 +140,17 @@ namespace TS2MP.Shared
             s.Yaw = DequantizeYaw(r.GetUShort());
             s.Flags = (MoveFlags)r.GetByte();
             s.Pitch = r.GetSByte(); byte g = r.GetByte(); s.Gear = (GearFlags)(g & 7); s.Swing = (byte)(g >> 4); s.Held = r.GetByte(); s.CarryItem = r.GetUShort();
-            s.Life = (LifeFlags)(r.GetByte() & 0x0F); s.Lean = r.GetSByte(); if (s.Lean < -100 || s.Lean > 100) s.Lean = 0;   // W9: + LifeBits Paused / Pursuit / Busy
+            byte lb = r.GetByte(); s.Life = (LifeFlags)(lb & 0x0F); s.Cat = (lb & CatBit) != 0; s.Lean = r.GetSByte(); if (s.Lean < -100 || s.Lean > 100) s.Lean = 0;   // W9: + LifeBits Paused / Pursuit / Busy
             if (s.Has(MoveFlags.Drone))
             {
                 if (r.AvailableBytes < DroneBlockSize) return false;
                 s.DroneItem = r.GetUShort(); s.DronePos = new Vec3(r.GetFloat(), r.GetFloat(), r.GetFloat());
                 s.DroneYaw = DequantizeYaw(r.GetUShort()); s.DronePitch = r.GetSByte(); s.DroneRoll = r.GetSByte();
+            }
+            if (s.Cat)
+            {
+                if (r.AvailableBytes < CatBlockSize) return false;
+                s.CatPos = new Vec3(r.GetFloat(), r.GetFloat(), r.GetFloat()); s.CatYaw = DequantizeYaw(r.GetUShort()); s.CatAnim = r.GetByte(); s.CatEvents = r.GetByte();
             }
             return true;
         }
@@ -215,6 +226,7 @@ namespace TS2MP.Shared
             if (Math.Abs(s.Pos.X) > MaxCoordinate || Math.Abs(s.Pos.Y) > MaxCoordinate || Math.Abs(s.Pos.Z) > MaxCoordinate) return SnapshotVerdict.Invalid;
             if (s.Has(MoveFlags.Drone) && (s.DroneItem == 0 || !Finite(s.DronePos.X) || !Finite(s.DronePos.Y) || !Finite(s.DronePos.Z) || !Finite(s.DroneYaw)
                 || Math.Abs(s.DronePos.X) > MaxCoordinate || Math.Abs(s.DronePos.Y) > MaxCoordinate || Math.Abs(s.DronePos.Z) > MaxCoordinate)) return SnapshotVerdict.Invalid;
+            if (s.Cat && (!Finite(s.CatPos.X) || !Finite(s.CatPos.Y) || !Finite(s.CatPos.Z) || !Finite(s.CatYaw) || Math.Abs(s.CatPos.X) > MaxCoordinate || Math.Abs(s.CatPos.Y) > MaxCoordinate || Math.Abs(s.CatPos.Z) > MaxCoordinate || s.CatAnim > 7)) return SnapshotVerdict.Invalid;
             if (hasLast && !IsNewer(s.Seq, lastSeq)) return SnapshotVerdict.Stale;
             return SnapshotVerdict.Accepted;
         }

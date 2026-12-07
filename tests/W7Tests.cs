@@ -155,7 +155,7 @@ static class W7Tests
         Expect(len == 36 && PlayerStateCodec.WireSize == 36, "36 bytes incl. type (34 + life + lean)");
         Expect(PlayerStateCodec.TryRead(r, out d) && d.Life == LifeFlags.Down && d.Lean == -73 && d.Held == 3 && d.CarryItem == 12 && d.Pos.Z == 3, "round trip");
         var w = new NetDataWriter(); PlayerStateCodec.Write(w, s); var raw = w.CopyData();
-        raw[34] = 0xFF; raw[35] = unchecked((byte)(sbyte)-128);
+        raw[34] = 0xEF; raw[35] = unchecked((byte)(sbyte)-128);
         var rr = new NetDataReader(raw); rr.GetByte();
         Expect(PlayerStateCodec.TryRead(rr, out d) && d.Life == (LifeFlags)0x0F && d.Lean == 0, "W9: low 4 life bits (Down / Paused / Pursuit / Busy) kept, unknown high bits masked, out-of-range lean -> neutral");
         var dr = s; dr.Flags |= MoveFlags.Drone; dr.DroneItem = 400; dr.DronePos = new Vec3(5, 6, 7);

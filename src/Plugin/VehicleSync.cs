@@ -618,6 +618,11 @@ namespace TS2MP.Plugin
         }
 
         bool Rec(ushort id, out VehicleRecord r) { return _view.TryGet(id, out r); }
+        // W9 (WP13.2) DamageSync: the cars bound in this scene (original objects), whether this PC simulates them (holder) and
+        // their committed holder.
+        internal int CarCount { get { return _local.Count; } }
+        internal bool CarAt(int i, out ushort id, out Component car, out bool simulated) { id = 0; car = null; simulated = false; if (i < 0 || i >= _local.Count) return false; var lc = _local[i]; if (lc.Car == null || !lc.Active) return false; id = lc.Id; car = lc.Car; simulated = lc.Mine && !lc.IsProxy && !lc.Observed; return true; }
+        internal byte HolderOf(ushort id) { VehicleRecord r; return Rec(id, out r) ? r.Holder : (byte)0; }
 
         // Host: register the cars of this save and restore the fleet record of this profile (once per profile).
         void EnsureHostFleet(object vm)
@@ -1255,6 +1260,9 @@ namespace TS2MP.Plugin
                 if (bh == null || !bh.enabled) continue;
                 var t = bh.GetType();
                 if (t.Namespace != "EVP" && t.Name != "VehicleController") continue;
+                // W9 (WP13.2): EVP.VehicleDamage stays enabled - its OnDisable restores the meshes and OnEnable re-captures the
+                // CURRENT (dented) vertices as the originals; without VehicleController it never processes an impact itself.
+                if (t.Name == "VehicleDamage" && DamageSync.Active) continue;
                 bh.enabled = false; lc.Paused.Add(bh);
                 if (!names.Contains(t.Name)) names.Add(t.Name);
             }

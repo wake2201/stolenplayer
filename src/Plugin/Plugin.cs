@@ -226,6 +226,8 @@ namespace TS2MP.Plugin
         StorySync _story;        // W6A shared story progression
         DeathSync _death;        // W6C.1 multiplayer death / arrest: Respawn instead of the checkpoint reload
         PersonalSaveSync _personal;   // W7.2 personal checkpoints / rollback, session pause menu (no save, quit to menu)
+        DamageSync _damage;      // W9 (WP13.2) vehicle damage by original impact replay
+        CatSync _cat;            // W9 (WP12) one hideout cat (owner simulates, observer presents)
         LifeSync _life;          // W9 hearts, exactly-once death penalty on the shared bank, regeneration, shared bank authority
         bool _deathErr;
         HideoutSync _hideout;    // W1 shared hideout purchases / renovations (before WalletSync: it claims its money writers)
@@ -363,6 +365,8 @@ namespace TS2MP.Plugin
             try { _life = new LifeSync(node, log, _world, _sync); if (!_life.Ready) { _life.Dispose(); _life = null; } }   // claims the Darkbank host transactions before WalletSync
             catch (Exception ex) { log.Error("LIFE init failed (hearts / death penalty disabled)", ex); _life = null; }
             try { if (_life != null && ShowHearts) _hearts = new HeartHud(_world, ShowRegenTime); } catch (Exception ex) { log.Error("HEARTS HUD init failed (no heart display)", ex); _hearts = null; }
+            try { _cat = new CatSync(log, _world, node.Role == Role.Host); if (!_cat.Ready) { _cat.Dispose(); _cat = null; } } catch (Exception ex) { log.Error("CAT init failed (cat stays local)", ex); _cat = null; }
+            try { if (_vehicles != null) { _damage = new DamageSync(node, log, _world, _vehicles); if (!_damage.Ready) { _damage.Dispose(); _damage = null; } } } catch (Exception ex) { log.Error("VDAMAGE init failed (damage stays local)", ex); _damage = null; }
             try { _wallet = new WalletSync(node, log, _world); }
             catch (Exception ex) { log.Error("WALLET init failed (shared money disabled)", ex); _wallet = null; }
             try { _p2 = new Player2Sync(node, log, _world, _settings.DataDir); }
@@ -428,7 +432,7 @@ namespace TS2MP.Plugin
         void DisposeSystems()
         {
             Release(ref _doors, "WOBJ"); Release(ref _campaign, "CAMPAIGN"); Release(ref _cargo, "CARGO"); Release(ref _heavy, "HEAVY"); Release(ref _loot, "WLOOT"); Release(ref _mirror, "MIRROR");
-            Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _story, "STORY"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
+            Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _damage, "VDAMAGE"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _story, "STORY"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
             Release(ref _vehicles, "VEHICLE"); Release(ref _world, "WORLD"); Release(ref _sync, "SYNC");
         }
 
@@ -478,6 +482,8 @@ namespace TS2MP.Plugin
             if (_death != null) _log.Info("PERF " + _death.Stats);
             if (_personal != null) _log.Info("PERF " + _personal.Stats);
             if (_life != null) _log.Info("PERF " + _life.Stats);
+            if (_cat != null) _log.Info("PERF " + _cat.Stats);
+            if (_damage != null) _log.Info("PERF " + _damage.Stats);
             if (_labels != null) _log.Info("PERF " + _labels.Stats);
             if (_drone != null) _log.Info("PERF " + _drone.Stats);
             _modCost.Reset(); _gc0 = g0; _gc1 = g1; _gc2 = g2; _netOut0 = outB; _netIn0 = inB;
@@ -536,6 +542,16 @@ namespace TS2MP.Plugin
             {
                 try { _personal.Update(); }
                 catch (Exception ex) { _log.Error("PERSONAL update exception (personal checkpoints disabled)", ex); _personal.Dispose(); _personal = null; }
+            }
+            if (_damage != null && _world != null)
+            {
+                try { _damage.Update(); }
+                catch (Exception ex) { _log.Error("VDAMAGE update exception (damage back to local)", ex); _damage.Dispose(); _damage = null; }
+            }
+            if (_cat != null && _world != null)
+            {
+                try { _cat.Update(); }
+                catch (Exception ex) { _log.Error("CAT update exception (cat back to local)", ex); _cat.Dispose(); _cat = null; }
             }
             if (_life != null && _world != null)
             {

@@ -260,7 +260,7 @@ namespace TS2MP.Plugin
                 s.Yaw = yaw;
                 s.Flags = flags;
                 ReadGear(ref s, cam);
-                s.Life = DeathSync.LocalDown ? LifeFlags.Down : LifeFlags.None;
+                s.Life = (LifeFlags)(LifeSync.LocalBits | (DeathSync.LocalDown ? (byte)LifeFlags.Down : (byte)0));   // W9: bit 0 Down (W7) + regeneration eligibility bits (LifeBits)
                 s.Lean = ReadLean(flags);
                 // W6B: while the original DroneManager flies the drone, PS.transform rides the drone (DroneManager.Update
                 // playerAttach): send the standing body (joystick_character / feet latched before the flight) + the drone pose.
@@ -362,6 +362,9 @@ namespace TS2MP.Plugin
         }
 
         public bool RemoteDown { get { PlayerSnapshot n; return _buffer.TryNewest(out n) && (n.Life & LifeFlags.Down) != 0 && Now - _lastRecvAt < 3.0; } }
+        // W9: the remote life / eligibility bits of the newest snapshot and whether it is fresh (regeneration on the host)
+        internal LifeBits RemoteLifeBits { get { PlayerSnapshot n; return _buffer.TryNewest(out n) ? (LifeBits)(byte)n.Life : LifeBits.Busy; } }
+        internal bool RemoteFresh { get { return _node.IsConnected && _remotePresent && Now - _lastRecvAt < 1.0; } }
         public long LeanChanges { get { return _leanChanges; } }
 
         static void AttackPostfix() { unchecked { _attacks++; } }

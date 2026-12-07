@@ -738,7 +738,7 @@ namespace TS2MP.Plugin
             var wal = WalletSync.Instance;
             if (wal != null) { wal.ClientRestore(ps, rec); _set("Money", _money(ps)); var wl = WorldLootSync.Instance; if (wl != null) wl.OnRecordRestored(rec); }
             else _log.Warn("WALLET mirror unavailable: Player 2's money is not shared in this scene (changes are not reported)");
-            _set("BankBalance", rec.Bank);
+            _set("BankBalance", LifeSync.ClientBankOr(rec.Bank));   // W9: the shared bank mirror (legacy rec.Bank stays frozen in the record)
             _setBaton(ps, rec.BatonLife); _set("BatonLife", rec.BatonLife);
             _setCrowbar(ps, rec.CrowbarLife); _set("CrowbarLife", rec.CrowbarLife);
             _setCurW(ps, weight);
@@ -889,31 +889,13 @@ namespace TS2MP.Plugin
         internal string BookPersonalStats { get { return _book != null ? "p2 checkpoints " + _book.Checkpoints + " rollbacks " + _book.Rollbacks + " refused " + _book.RollbacksRefused + " cp " + (_book.Checkpoint != null ? "#" + _book.Checkpoint.Seq : "none") + " xp " + (_book.Xp != null ? "known" : "unknown") : "no book"; } }
 
         // Pure book operation + ONE durable write; a failed write restores the book (Busy). Never a partial state.
+        // W9: the personal checkpoint / rollback design (W7.2) is SUPERSEDED - death never restores a snapshot. Requests of an
+        // older client (protocol 43 cannot connect anyway) are refused without any change; the book keeps its v6 fields
+        // (old checkpoints stay readable and are never applied).
         ProposalCode HostPersonal(PersonalRequest q)
         {
-            if (_book == null) return ProposalCode.Busy;
-            var before = _book.Mark();
-            if (q.Op == PersonalOp.Create)
-            {
-                string why;
-                var code = _book.CreateCheckpoint(q.BaseRev, q.Reason, P2Region(), DateTime.UtcNow.Ticks, out why);
-                if (code != ProposalCode.Accepted) { _log.Info("PERSONAL P2 checkpoint request (" + q.Reason + ", rev " + q.BaseRev + ") -> " + code + (why != null ? ": " + why : "")); return code; }
-                if (!WriteNow()) { _book.Restore(before); _log.Warn("PERSONAL P2 checkpoint not stored (durable write failed): Busy"); return ProposalCode.Busy; }
-                _dirtyFile = false;
-                _log.Info("PERSONAL checkpoint stored for P2 (" + q.Reason + "): " + _book.Checkpoint);
-                return code;
-            }
-            RollbackPlan plan; int delta; uint wseq; string w;
-            var c = _book.Rollback(q.Nonce, out plan, out delta, out wseq, out w);
-            if (c != ProposalCode.Accepted) { _log.Info("PERSONAL P2 rollback (" + q.Action + ", nonce " + q.Nonce.ToString("X8") + ") -> " + c + (w != null ? ": " + w : "")); return c; }
-            if (!WriteNow()) { _book.Restore(before); _log.Warn("PERSONAL P2 rollback not committed (durable write failed): Busy, nothing changed"); return ProposalCode.Busy; }
-            _dirtyFile = false;
-            if (delta != 0) ApplyWallet(wseq, delta, "Player-2 personal rollback (own net money change since checkpoint #" + _book.Checkpoint.Seq + " undone)");
-            _world.Host.CommitP2(_book.Rec);
-            if (_book.Xp != null) _world.Host.CommitP2Xp(_book.Xp);
-            _world.FlushOutbox();
-            _log.Info("PERSONAL rollback P2 (" + q.Action + ") to checkpoint #" + _book.Checkpoint.Seq + " committed: " + plan.Summary() + " | record " + _book.Rec);
-            return c;
+            _log.Info("PERSONAL request " + q.Op + " (nonce " + q.Nonce.ToString("X8") + ") refused: personal checkpoints / rollback superseded by W9 (nothing changed)");
+            return ProposalCode.NotAuthorized;
         }
 
         ProposalCode HostXp(PersonalXp x)
@@ -936,11 +918,7 @@ namespace TS2MP.Plugin
         {
             if (_book == null) return;
             if (_book.Xp != null) { _world.Host.CommitP2Xp(_book.Xp); _world.FlushOutbox(); }
-            if (_book.Checkpoint != null) { _log.Info("PERSONAL P2 checkpoint present: " + _book.Checkpoint); return; }
-            var before = _book.Mark(); string why;
-            if (_book.CreateCheckpoint(_book.Rec.Rev, CheckpointReason.SessionStart, P2Region(), DateTime.UtcNow.Ticks, out why) != ProposalCode.Accepted) return;
-            if (!WriteNow()) { _book.Restore(before); _log.Warn("PERSONAL P2 session-start checkpoint not stored (write failed; retried at the next original save)"); return; }
-            _log.Info("PERSONAL session-start checkpoint stored for P2: " + _book.Checkpoint);
+            // W9: no checkpoints any more (the persistent Player-2 XP above is the durable progression)
         }
 
         int P2Region() { var e = _world.Registry.Get(StateScope.Player, 2, WorldKeys.Region); int v; return e != null && WorldKeys.TryInt(e.Value, out v) ? v : Regions.None; }

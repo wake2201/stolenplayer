@@ -24,7 +24,7 @@ static class W7Tests
         Run("09 jail slots: ItemJail0..29 are the arrested player's own (never in the Player-2 sandbox), other keys unchanged", JailSlots);
         Run("10 Unity glue: in-place respawn before the hideout fallback, no checkpoint reload, no End_Chase, pursuit guard order, heal, drop", Glue);
         Run("11 lean / life glue + avatar: sender reads the original HeadTilt, remote spine roll visual only, neutral resets", LeanGlue);
-        Run("12 performance + versions: candidate budget, 36 B at 20 Hz, protocol 43 / mod 0.33.1", Perf);
+        Run("12 performance + versions: candidate budget, 36 B at 20 Hz, protocol 44 / mod 0.34.0", Perf);
         Run("13 story after a host scene load: save-ordering gap proven from the last original save, held longer; unexplained -> short window", StoryGap);
         Run("14 minimap markers: carrier avatar destroyed / hidden / recreated -> parked or retargeted, scene reset", Markers);
         Run("15 regional fallback: every original spawn of this region, stationary car first, no cross-region hideout, retry on failure", RegionalFallback);
@@ -157,7 +157,7 @@ static class W7Tests
         var w = new NetDataWriter(); PlayerStateCodec.Write(w, s); var raw = w.CopyData();
         raw[34] = 0xFF; raw[35] = unchecked((byte)(sbyte)-128);
         var rr = new NetDataReader(raw); rr.GetByte();
-        Expect(PlayerStateCodec.TryRead(rr, out d) && d.Life == LifeFlags.Down && d.Lean == 0, "unknown life bits masked, out-of-range lean -> neutral");
+        Expect(PlayerStateCodec.TryRead(rr, out d) && d.Life == (LifeFlags)0x0F && d.Lean == 0, "W9: low 4 life bits (Down / Paused / Pursuit / Busy) kept, unknown high bits masked, out-of-range lean -> neutral");
         var dr = s; dr.Flags |= MoveFlags.Drone; dr.DroneItem = 400; dr.DronePos = new Vec3(5, 6, 7);
         r = Bytes(dr, out len);
         Expect(len == 36 + PlayerStateCodec.DroneBlockSize && PlayerStateCodec.TryRead(r, out d) && d.DroneItem == 400 && d.DronePos.Y == 6 && d.Lean == -73, "drone block after life + lean");
@@ -227,7 +227,7 @@ static class W7Tests
     {
         var d = Src("Plugin", "DeathSync.cs");
         string lc = Between(d, "void Respawn(object gm)", "// ---- W7 in-place respawn ----");
-        string oc = Between(d, "bool OnLoadCheckpoint(object gm)", "// ---- W7.2 personal rollback");
+        string oc = Between(d, "bool OnLoadCheckpoint(object gm)", "        void Respawn(object gm)");   // W9: the rollback section between them was removed
         Expect(lc.IndexOf("RespawnInPlace(gm, co, out why)", StringComparison.Ordinal) >= 0 && lc.IndexOf("RespawnInPlace(", StringComparison.Ordinal) < lc.IndexOf("_selectHideout.Invoke(gm, null);", StringComparison.Ordinal),
             "in-place respawn first, original hideout transition only as the fallback");
         Expect(!oc.Contains("return true") && !d.Contains("\"End_Chase\"") && !d.Contains("_loadCheckpoint.Invoke"), "never the checkpoint reload, never End_Chase (no escape credit)");
@@ -254,7 +254,7 @@ static class W7Tests
     static void LeanGlue()
     {
         var p = Src("Plugin", "PlayerSync.cs");
-        Expect(p.Contains("\"HeadTilt\"") && p.Contains("LeanRules.FromHead(") && p.Contains("s.Lean = ReadLean(flags)") && p.Contains("s.Life = DeathSync.LocalDown"), "sender: original HeadTilt state, life flag");
+        Expect(p.Contains("\"HeadTilt\"") && p.Contains("LeanRules.FromHead(") && p.Contains("s.Lean = ReadLean(flags)") && p.Contains("s.Life = (LifeFlags)(LifeSync.LocalBits | (DeathSync.LocalDown ? (byte)LifeFlags.Down : (byte)0))"), "sender: original HeadTilt state, W9 life bits (LifeSync.LocalBits incl. Down)");
         Expect(p.Contains("LeanRules.Target(sample.Lean, sample.Flags") && p.Contains("ApplyLean("), "receiver: presentation target from the interpolated sample");
         var a = Src("Plugin", "RemoteAvatar.cs");
         Expect(a.Contains("\"mixamorig:Spine\"") && a.Contains("public void ApplyLean(float target, float dt)"), "avatar: spine roll");
@@ -267,7 +267,7 @@ static class W7Tests
     {
         Expect(RespawnRules.MaxCandidates <= 400 && CheckpointRing.Capacity <= 8, "bounded respawn search, bounded memory");
         Expect(PlayerStateCodec.WireSize * 20 == 720, "player state 720 B/s at 20 Hz (+40 B/s for life + lean)");
-        Expect(ProtocolInfo.ProtocolVersion == 43 && ProtocolInfo.ModVersion == "0.33.1", "protocol 43 / mod 0.33.1 (W7.2: personal checkpoint keys)");
+        Expect(ProtocolInfo.ProtocolVersion == 44 && ProtocolInfo.ModVersion == "0.34.0", "protocol 44 / mod 0.34.0 (W9: life / bank keys, life bits)");
     }
 
     // ---------------------------------------------------------------- 13

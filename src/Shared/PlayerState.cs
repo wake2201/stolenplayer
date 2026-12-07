@@ -134,7 +134,7 @@ namespace TS2MP.Shared
             s.Yaw = DequantizeYaw(r.GetUShort());
             s.Flags = (MoveFlags)r.GetByte();
             s.Pitch = r.GetSByte(); byte g = r.GetByte(); s.Gear = (GearFlags)(g & 7); s.Swing = (byte)(g >> 4); s.Held = r.GetByte(); s.CarryItem = r.GetUShort();
-            s.Life = (LifeFlags)(r.GetByte() & 1); s.Lean = r.GetSByte(); if (s.Lean < -100 || s.Lean > 100) s.Lean = 0;
+            s.Life = (LifeFlags)(r.GetByte() & 0x0F); s.Lean = r.GetSByte(); if (s.Lean < -100 || s.Lean > 100) s.Lean = 0;   // W9: + LifeBits Paused / Pursuit / Busy
             if (s.Has(MoveFlags.Drone))
             {
                 if (r.AvailableBytes < DroneBlockSize) return false;

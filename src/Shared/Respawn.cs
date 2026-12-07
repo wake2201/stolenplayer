@@ -30,7 +30,7 @@ using System.Collections.Generic;
 namespace TS2MP.Shared
 {
     [Flags]
-    public enum LifeFlags : byte { None = 0, Down = 1 }
+    public enum LifeFlags : byte { None = 0, Down = 1, Paused = 2, Pursuit = 4, Busy = 8 }   // W9: bits 1..3 = LifeBits (regeneration eligibility)
 
     // Why the teammate is not a respawn anchor (diagnostics + tests).
     public enum TeammateState : byte { Available = 0, Disconnected = 1, NoData = 2, OtherScene = 3, NotPresent = 4, Down = 5, Hiding = 6, Drone = 7, MovingVehicle = 8, NoLocalRegion = 9 }

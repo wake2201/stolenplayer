@@ -251,7 +251,7 @@ namespace TS2MP.Shared
         public PersonalXp Xp;
         public uint CheckpointSeq;
         public readonly NonceWindow RollbackNonces = new NonceWindow();
-        public long Checkpoints, Rollbacks, RollbacksRefused;
+        public long Checkpoints, Rollbacks, RollbacksRefused, StaleXp;
 
         public P2Book(P2Inventory rec, uint savedTxn) { Rec = rec; LastSavedTxn = savedTxn; }
 
@@ -293,6 +293,18 @@ namespace TS2MP.Shared
             return ProposalCode.Accepted;
         }
 
+        // W9: progression never moves backwards in the original game (XP accumulates, skills are never unlearned) and death
+        // no longer rolls it back, so an older report (stale sandbox value, a report delayed behind a newer one, a reconnect
+        // before the host XP was applied) never overwrites a newer record.
+        public static bool Older(PersonalXp x, PersonalXp stored)
+        {
+            if (x == null || stored == null) return false;
+            if (x.Lvl != stored.Lvl) return x.Lvl < stored.Lvl;
+            if (x.XP < stored.XP - 0.001f) return true;
+            foreach (var s in stored.Learned) if (!x.Learned.Contains(s)) return true;
+            return false;
+        }
+
         // Player 2's XP changed (client report): stored as the persistent Player-2 XP; a checkpoint created before the first XP
         // was known gets it now (it is the closest value to its creation).
         public ProposalCode SetXp(PersonalXp x, out bool changed)
@@ -301,6 +313,7 @@ namespace TS2MP.Shared
             string why;
             if (x == null || !x.Valid(out why)) return ProposalCode.Invalid;
             if (Xp != null && Xp.SameContent(x)) return ProposalCode.Unchanged;
+            if (Older(x, Xp)) { StaleXp++; return ProposalCode.Stale; }
             Xp = x.Clone(); changed = true;
             if (Checkpoint != null && Checkpoint.Xp == null) Checkpoint.Xp = x.Clone();
             return ProposalCode.Accepted;

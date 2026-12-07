@@ -32,12 +32,12 @@ static class W72Tests
         Run("16 nonce window: bounded 32, oldest evicted, duplicates ignored", Nonces);
         Run("17 death menu rules: three actions on the police set except the bank heist, hardcore hides Load Save", DeathMenu);
         Run("18 pause rules: no save in a session (quit / quicksave key / slots), autosave kept, single-player unchanged", Pause);
-        Run("19 glue: death menu (rollback before respawn, Home via LoadMenu -> SelectHideout, never LoadCheckpoint)", DeathGlue);
+        Run("19 glue: death menu (W9: no rollback, death charged once at episode begin, Home via LoadMenu -> SelectHideout, never LoadCheckpoint)", DeathGlue);
         Run("20 glue: pause menu (QuitGame forced no-save, quicksave refused with the original key, save tab hidden, restored)", PauseGlue);
         Run("21 glue: respawn repair (stale stars / taser cop / camera flags) never destroys police; a new crime keeps its chase", RepairGlue);
         Run("22 glue: heavy cargo keeps its world scale (SetParent worldPositionStays, no Vector3.one)", CargoGlue);
-        Run("23 glue: personal checkpoint events + persistence (original save postfix, P1 file atomic, P2 in the book, quarantine)", PersistGlue);
-        Run("24 versions: mod 0.33.1, protocol 43, new keys registered", Versions);
+        Run("23 glue: W9 progression persistence (P1 record + watermark, never older than live, no rollback; P2 XP in the book)", PersistGlue);
+        Run("24 versions: mod 0.34.0, protocol 44 (W9), keys registered", Versions);
         Run("25 drone crash: loss = flight off AND unassigned (landing keeps the drone), lost drone counted once until picked up", DroneRules_);
         Run("26 glue: crashed drone exact object allowed once for Player 2 only, original pickup / in-range branch mirrored once", DroneGlue);
         Run("27 observer engine audio: original source + Engine ranges by speed; name tags / blip not tied to the debug overlay", AudioAndLabels);
@@ -314,8 +314,8 @@ static class W72Tests
     {
         Expect(DeathMenuRules.UsePoliceSet("MainScene") && DeathMenuRules.UsePoliceSet("Hillville") && !DeathMenuRules.UsePoliceSet("BankScene"), "police set except the bank heist");
         Expect(DeathMenuRules.LoadSaveOffered(false) && !DeathMenuRules.LoadSaveOffered(true), "hardcore keeps its hidden Load");
-        Expect(DeathMenuRules.RollbackFor(DeathAction.LoadSave) && DeathMenuRules.RollbackFor(DeathAction.Home) && !DeathMenuRules.RollbackFor(DeathAction.Jail), "Jail = original, no rollback");
-        Expect(DeathMenuRules.LoadSaveKey == "load_save" && DeathMenuRules.HomeKey == "hideout" && DeathMenuRules.JailKey == "go_to_jail", "the game's own localization keys");
+        Expect(!DeathMenuRules.RollbackFor(DeathAction.LoadSave) && !DeathMenuRules.RollbackFor(DeathAction.Home) && !DeathMenuRules.RollbackFor(DeathAction.Jail), "W9: no death action rolls back personal progress");
+        Expect(DeathMenuRules.LoadSaveKey == "Continue" && DeathMenuRules.HomeKey == "hideout" && DeathMenuRules.JailKey == "go_to_jail", "the game's own localization keys");
         Expect((byte)DeathChoice.Home == 3 && (byte)DeathChoice.Respawn == 0, "choice values stable");
     }
 
@@ -332,19 +332,21 @@ static class W72Tests
     // ---------------------------------------------------------------- 19
     static void DeathGlue()
     {
+        // W9 (WP1): the W7.2 personal rollback is gone - expectations changed from "rollback before the action" to
+        // "no rollback at all; the death is charged once at episode begin (LifeSync.OnLocalDeath)".
         var d = Src("Plugin", "DeathSync.cs");
-        string oc = Between(d, "bool OnLoadCheckpoint(object gm)", "// ---- W7.2 personal rollback");
-        Expect(oc.Contains("BeginRollback(gm, DeathAction.LoadSave)") && oc.IndexOf("BeginRollback", StringComparison.Ordinal) < oc.IndexOf("Respawn(gm)", StringComparison.Ordinal), "Load Save: rollback before the respawn");
+        string oc = Between(d, "bool OnLoadCheckpoint(object gm)", "        void Respawn(object gm)");
+        Expect(oc.Contains("Respawn(gm);") && !oc.Contains("Rollback"), "Continue: respawn in place, no rollback");
         string mp = Between(d, "static bool MenuPrefix(object __instance)", "void GoHome(object gm)");
-        Expect(mp.Contains("DeathChoice.Home") && mp.Contains("BeginRollback(__instance, DeathAction.Home)") && mp.Contains("return false;") && mp.Contains("return true;"), "Home: caught screen only, original LoadMenu kept elsewhere");
+        Expect(mp.Contains("DeathChoice.Home") && mp.Contains("LifeSync.NoteHomeChoice(); d.GoHome(__instance);") && !mp.Contains("Rollback") && mp.Contains("return false;") && mp.Contains("return true;"), "Home: caught screen only, no rollback, no refill, original LoadMenu kept elsewhere");
         string gh = Between(d, "void GoHome(object gm)", "// ---- per frame");
         Expect(gh.Contains("_selectHideout.Invoke(gm, null);") && gh.Contains("_ep.Failed();") && !gh.Contains("\"LoadCheckpoint\"") && !gh.Contains("_loadCheckpoint"), "Home = original SelectHideout, failure re-opens");
-        string pr = Between(d, "void PollRollback(object gm)", "void Respawn(object gm)");
-        Expect(pr.Contains("st == 3") && pr.Contains("_ep.Failed()") && pr.Contains("GoHome(g)") && pr.Contains("Respawn(g)"), "client: answer finishes the action, no answer re-opens");
+        Expect(!d.Contains("PollRollback") && !d.Contains("BeginRollback") && !d.Contains("RollbackP1"), "W9: no rollback path left in DeathSync");
+        string cb = Between(d, "void OnCaughtBegin(object gm, int reason)", "void RememberPresentation(object gm, object ps)");
+        Expect(cb.IndexOf("LifeSync.OnLocalDeath(reason, _epLoc);", StringComparison.Ordinal) > cb.IndexOf("if (!_ep.Begin(reason, already))", StringComparison.Ordinal), "W9: one death transaction per episode, after the duplicate filter");
         string cs = Between(d, "void OnCaughtShown(object gm, int reason)", "string Loc(string key)");
         Expect(cs.Contains("DeathMenuRules.UsePoliceSet(map)") && cs.Contains("ns.SetActive(false); pset.SetActive(true)") && cs.Contains("DeathMenuRules.LoadSaveOffered(hardcore)"), "original police set, hardcore Load hidden");
         Expect(!d.Contains("_loadCheckpoint.Invoke") && !d.Contains("\"End_Chase\""), "never LoadCheckpoint / End_Chase");
-        Expect(Between(d, "public void Update()", "public string Stats").Contains("if (_rbWait) PollRollback(gm);"), "poll only while a rollback is in flight");
     }
 
     // ---------------------------------------------------------------- 20
@@ -382,19 +384,21 @@ static class W72Tests
     // ---------------------------------------------------------------- 23
     static void PersistGlue()
     {
+        // W9 (WP1/WP2): personal checkpoints replaced by a durable progression record (no rollback); expectations changed.
         var p = Src("Plugin", "PersonalSaveSync.cs");
-        Expect(p.Contains("SaveGameNewSystem") && p.Contains("OnOriginalSave"), "checkpoint event: successful original save");
-        Expect(p.Contains(".WriteAtomic(cp.EncodeFile())") && p.Contains("\"personal-p1-\"") && p.Contains("\".corrupt-\""), "P1 file atomic, corrupt quarantined");
+        Expect(p.Contains("\"progress-p1-\"") && p.Contains("new FleetWriter(") && p.Contains("LifeRules.ProgressMarkKey"), "P1 progression record: atomic background writer + save-memory watermark");
+        Expect(p.Contains("ProgressRecord.ShouldApply(r.Rev, mark) && !P2Book.Older(r.Xp, live)"), "applied only when newer than the save and never older than the live state");
+        Expect(!p.Contains("RollbackP1") && !p.Contains("BeginP2Rollback"), "no personal rollback");
         var s = Src("Plugin", "Player2Sync.cs");
-        Expect(s.Contains("HostSessionStartCheckpoint()") && s.Contains("CommitP2Xp"), "P2: session-start checkpoint + persistent XP via the host book");
+        Expect(s.Contains("HostSessionStartCheckpoint()") && s.Contains("CommitP2Xp"), "P2: persistent XP via the host book");
         var w = Src("Shared", "WorldTime.cs");
-        Expect(w.Contains("WorldKeys.PersonalReq") && w.Contains("WorldKeys.P2XpReport"), "host dispatch of the new proposals");
+        Expect(w.Contains("WorldKeys.PersonalReq") && w.Contains("WorldKeys.P2XpReport") && w.Contains("WorldKeys.IsW9("), "host dispatch of the proposals (pcp now refused, W9 keys)");
     }
 
     // ---------------------------------------------------------------- 24
     static void Versions()
     {
-        Expect(ProtocolInfo.ModVersion == "0.33.1" && ProtocolInfo.ProtocolVersion == 43, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
+        Expect(ProtocolInfo.ModVersion == "0.34.0" && ProtocolInfo.ProtocolVersion == 44, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
         Expect(WorldKeys.PersonalReq == "pcp" && WorldKeys.P2XpReport == "p2xpRep" && WorldKeys.P2Xp == "p2xp", "keys");
     }
 

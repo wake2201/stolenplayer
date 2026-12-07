@@ -655,7 +655,10 @@ static class WalletTests
         Expect(methods.Count == 40 + 1, "the 40 verified writer methods + HiddenItem.PickIt are classified (" + methods.Count + ")");
         foreach (var m in new[] { "Mission_Item.MissionComplete1", "JobOffer.ClaimRewards", "ContractUIObj.ClaimReward", "Payphone.Success", "Pickpocket_Manager.Success" })
             Expect(Policy(m) == MoneyPolicy.Exclude, m + " excluded (not shared yet)");
-        foreach (var m in new[] { "Darkbank.DepositMoney", "Darkbank.WithdrawMoney", "StockManager.BuyShares", "Whiplist.UpgradeEngine", "DroneUpgradePanel.BuyUpgrade" })
+        // W9 (WP3): the Darkbank moved from Refuse to a host transaction (w9bankOp, LifeSync) - shared bank, exactly once
+        foreach (var m in new[] { "Darkbank.DepositMoney", "Darkbank.WithdrawMoney" })
+            Expect(Policy(m) == MoneyPolicy.HostTxn, m + " = W9 shared bank host transaction (w9bankOp), refused only when its hook is missing");
+        foreach (var m in new[] { "StockManager.BuyShares", "Whiplist.UpgradeEngine", "DroneUpgradePanel.BuyUpgrade" })
             Expect(Policy(m) == MoneyPolicy.Refuse, m + " refused on the client");
         Expect(Policy("Shop_Manager.Buy_Item") == MoneyPolicy.Purchase && purchase == 1, "only the shop purchase is a checked purchase");
         foreach (var m in new[] { "Inventory.BuyGarage", "HouseRenovator.BuyAddition", "HouseRenovator.BuyRepairs", "HouseRenovator.SetWallpaperBedroom" })

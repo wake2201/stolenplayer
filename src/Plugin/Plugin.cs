@@ -68,6 +68,8 @@ namespace TS2MP.Plugin
             KeyCode devKey;
             try { devKey = (KeyCode)Enum.Parse(typeof(KeyCode), Config.Bind("Developer", "DeveloperMenuKey", "F10", "Opens / closes the developer menu in the main menu (only with EnableDeveloperMenu = true). F12 is avoided: Steam screenshots.").Value, true); } catch { devKey = KeyCode.F10; }
             settings.DevMenuKey = devKey == settings.MenuKey ? KeyCode.F10 : devKey;
+            DevTestMode.MoneyTopUpEnabled = Config.Bind("Developer", "DevTestMoneyTopUp", true, "Developer test campaign only: keep the test money >= 1,000,000 (host). false = real economy (bank, death penalty and XP tests without automatic grants).").Value;
+            DevTestMode.SkillUnlockEnabled = Config.Bind("Developer", "DevTestSkillUnlock", true, "Developer test campaign only: learn all skills on every world load. false = real XP / skill progression.").Value;
             int hostPort;
             settings.HostPort = NetConfig.TryParsePort(Config.Bind("Network", "HostPort", NetConfig.DefaultPort, "Default UDP port for Host Game (forward exactly this UDP port in the router). Can also be changed in the F8 menu.").Value.ToString(), out hostPort) ? hostPort : NetConfig.DefaultPort;
             settings.DataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TS2MP");
@@ -83,6 +85,8 @@ namespace TS2MP.Plugin
             runner.PerfIntervalSeconds = Mathf.Clamp(Config.Bind("Debug", "PerfIntervalSeconds", 30, "Seconds per PERF report window (10-300).").Value, 10, 300);
             runner.ShowPlayerNames = Config.Bind("UI", "ShowPlayerNames", true, "W7.2: name tag above the other player (game font; independent of Debug.ShowOverlay).").Value;
             runner.ShowPlayerBlip = Config.Bind("UI", "ShowPlayerBlip", true, "W7.2: the other player on the original minimap (an original minimap item copied from the scene).").Value;
+            runner.ShowHearts = Config.Bind("UI", "ShowHearts", true, "W9: your two hearts beside the original minimap (next death costs -5% / -10% of the shared bank; thin bar = heart regenerating).").Value;
+            runner.ShowRegenTime = Config.Bind("UI", "ShowRegenTime", false, "W9: also show the exact remaining regeneration time (mm:ss) beside the heart bar.").Value;
             runner.ShowDebugOverlay = Config.Bind("Debug", "ShowOverlay", false, "Diagnostics only: draw the TS2MP status lines and the name tag above the other player (Avatar.ShowNameTag) on screen. Off = the game looks unmodified; everything is in the BepInEx log.").Value;
 
             if (!legacy)
@@ -222,6 +226,7 @@ namespace TS2MP.Plugin
         StorySync _story;        // W6A shared story progression
         DeathSync _death;        // W6C.1 multiplayer death / arrest: Respawn instead of the checkpoint reload
         PersonalSaveSync _personal;   // W7.2 personal checkpoints / rollback, session pause menu (no save, quit to menu)
+        LifeSync _life;          // W9 hearts, exactly-once death penalty on the shared bank, regeneration, shared bank authority
         bool _deathErr;
         HideoutSync _hideout;    // W1 shared hideout purchases / renovations (before WalletSync: it claims its money writers)
         HeavyCargoSync _cargo;   // H2 shared heavy vehicle cargo (needs HeavySync: loads / unloads are heavy-lease operations)
@@ -355,6 +360,9 @@ namespace TS2MP.Plugin
             catch (Exception ex) { log.Error("DRONE recovery init failed (original rules)", ex); _drone = null; }
             try { _death = new DeathSync(node, log, _world, _sync, _vehicles); if (!_death.Ready) { _death.Dispose(); _death = null; } }
             catch (Exception ex) { log.Error("DEATH init failed (multiplayer respawn NOT installed)", ex); _death = null; }
+            try { _life = new LifeSync(node, log, _world, _sync); if (!_life.Ready) { _life.Dispose(); _life = null; } }   // claims the Darkbank host transactions before WalletSync
+            catch (Exception ex) { log.Error("LIFE init failed (hearts / death penalty disabled)", ex); _life = null; }
+            try { if (_life != null && ShowHearts) _hearts = new HeartHud(_world, ShowRegenTime); } catch (Exception ex) { log.Error("HEARTS HUD init failed (no heart display)", ex); _hearts = null; }
             try { _wallet = new WalletSync(node, log, _world); }
             catch (Exception ex) { log.Error("WALLET init failed (shared money disabled)", ex); _wallet = null; }
             try { _p2 = new Player2Sync(node, log, _world, _settings.DataDir); }
@@ -420,7 +428,7 @@ namespace TS2MP.Plugin
         void DisposeSystems()
         {
             Release(ref _doors, "WOBJ"); Release(ref _campaign, "CAMPAIGN"); Release(ref _cargo, "CARGO"); Release(ref _heavy, "HEAVY"); Release(ref _loot, "WLOOT"); Release(ref _mirror, "MIRROR");
-            Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _story, "STORY"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
+            Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _story, "STORY"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
             Release(ref _vehicles, "VEHICLE"); Release(ref _world, "WORLD"); Release(ref _sync, "SYNC");
         }
 
@@ -469,6 +477,7 @@ namespace TS2MP.Plugin
             if (_story != null) _log.Info("PERF " + _story.Stats);
             if (_death != null) _log.Info("PERF " + _death.Stats);
             if (_personal != null) _log.Info("PERF " + _personal.Stats);
+            if (_life != null) _log.Info("PERF " + _life.Stats);
             if (_labels != null) _log.Info("PERF " + _labels.Stats);
             if (_drone != null) _log.Info("PERF " + _drone.Stats);
             _modCost.Reset(); _gc0 = g0; _gc1 = g1; _gc2 = g2; _netOut0 = outB; _netIn0 = inB;
@@ -527,6 +536,11 @@ namespace TS2MP.Plugin
             {
                 try { _personal.Update(); }
                 catch (Exception ex) { _log.Error("PERSONAL update exception (personal checkpoints disabled)", ex); _personal.Dispose(); _personal = null; }
+            }
+            if (_life != null && _world != null)
+            {
+                try { _life.Update(); }
+                catch (Exception ex) { _log.Error("LIFE update exception (hearts disabled)", ex); _life.Dispose(); _life = null; }
             }
             if (_wallet != null && _world != null)
             {
@@ -646,6 +660,8 @@ namespace TS2MP.Plugin
 
         public bool ShowDebugOverlay;
         public bool ShowPlayerNames = true, ShowPlayerBlip = true;
+        public bool ShowHearts = true, ShowRegenTime;   // W9 heart HUD
+        HeartHud _hearts;
         PlayerLabels _labels;    // W7.2 name tag + minimap blip of the other player
         DroneRecovery _drone;    // W7.2 crashed-drone recovery (Player 2 own drop object, exactly once)
 
@@ -667,6 +683,8 @@ namespace TS2MP.Plugin
                 }
                 catch { }
             }
+            // W9 heart HUD (UI.ShowHearts): approved exception to AGENTS.md rule 4, beside the original minimap only
+            if (_hearts != null && _life != null) { try { _hearts.OnGUI(_life); } catch { } }
             if (_node == null || !ShowDebugOverlay) return;
             if (_style == null) { _style = new GUIStyle(GUI.skin.label); _style.fontSize = 12; }
             string s = "TS2MP " + _node.Role.ToString().ToUpperInvariant() + " " + _node.InstanceId + " | "

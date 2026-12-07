@@ -450,6 +450,7 @@ namespace TS2MP.Shared
         public Func<P2Inventory, ProposalCode> P2ReportHook;
         public Func<PersonalRequest, ProposalCode> PersonalHook;     // W7.2 host plugin: Player-2 personal checkpoint / rollback (durable P2 book)
         public Func<PersonalXp, ProposalCode> P2XpHook;             // W7.2 host plugin: persistent Player-2 XP
+        public Func<byte, StateEntry, ProposalCode> W9Hook;          // W9 host plugin: death / bank / home proposals (LifeSync)
         public Func<StorageTxnRequest, ProposalCode> StorageTxnHook;
         public delegate bool LiveParkFn(ushort id, out ParkRecord p);
         public LiveParkFn LivePark;   // M4.2.2: freshest pose/fuel known to the host plugin (own physics or last snapshot)
@@ -875,6 +876,14 @@ namespace TS2MP.Shared
         public CarBoxLeaseState CarBoxState { get { return CarBox.State; } }
 
         // ---- M4.3.3 Player-2 inventory ----
+        // W9: host-committed session entries of LifeSync (w9life per slot, w9bank)
+        public void CommitW9(int arg, string key, byte[] value)
+        {
+            if (!WorldKeys.IsW9(key) || value == null) return;
+            var e = Reg.Commit(StateScope.Session, arg, key, value);
+            if (e != null) Outbox.Add(e);
+        }
+
         public void CommitP2Xp(PersonalXp x)
         {
             byte[] d;
@@ -1344,6 +1353,13 @@ namespace TS2MP.Shared
                 if (senderSlot != 2 || p.ScopeArg != 2) code = ProposalCode.NotAuthorized;
                 else if (!PersonalXp.TryParse(p.Value, out x)) code = ProposalCode.Invalid;
                 else code = P2XpHook != null ? P2XpHook(x) : ProposalCode.NotAuthorized;
+            }
+            else if (p.Scope == StateScope.Session && WorldKeys.IsW9(p.Key))
+            {
+                // W9 hearts / death / bank: a client may only speak for itself; the host plugin decides (LifeSync)
+                if (p.ScopeArg != senderSlot || senderSlot != 2) code = ProposalCode.NotAuthorized;
+                else code = W9Hook != null ? W9Hook(senderSlot, p) : ProposalCode.NotAuthorized;
+                LastNote = p.Key + " by P" + senderSlot + " -> " + code;
             }
             else if (p.Scope == StateScope.Session && p.Key == WorldKeys.StorageTxn)
             {

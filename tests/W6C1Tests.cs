@@ -243,7 +243,7 @@ static class W6C1Tests
         Expect(d.Contains("AccessTools.Method(gm, \"GotCaught\", new[] { typeof(int) })") && d.Contains("AccessTools.Method(gm, \"LoadCheckpoint\", Type.EmptyTypes)")
             && d.Contains("AccessTools.Method(gm, \"LoadProfile\", new[] { typeof(int) })") && d.Contains("AccessTools.Method(gm, \"SelectJail\", Type.EmptyTypes)")
             && d.Contains("AccessTools.Method(gm, \"SelectHideout\", Type.EmptyTypes)") && d.Contains("\"LoadMenu\""), "hooks on the verified original methods");
-        string lc = Between(d, "bool OnLoadCheckpoint(object gm)", "// ---- W7.2 personal rollback");
+        string lc = Between(d, "bool OnLoadCheckpoint(object gm)", "        void Respawn(object gm)");   // W9: the rollback section between them was removed
         string rs = Between(d, "void Respawn(object gm)", "// ---- W7 in-place respawn ----");
         Expect(!lc.Contains("return true"), "the LoadCheckpoint handler never lets the original run during a session");
         Expect(rs.Contains("_selectHideout.Invoke(gm, null);") && rs.Contains("started = _gmDisableSound(gm);") && rs.Contains("co.SetActive(false)") && rs.Contains("_ep.Failed();") && rs.Contains("co.SetActive(true)"),
@@ -272,7 +272,7 @@ static class W6C1Tests
         Expect(d.Contains("_h.UnpatchSelf()") && d.Contains("if (ReferenceEquals(_inst, this)) _inst = null;"), "single-player after the session: patches removed");
         Expect(!th.Contains("\"GotCaught\"") && !th.Contains("\"LoadCheckpoint\"") && th.Contains("\"LoadMenu\""), "TravelHooks no longer patches GotCaught / LoadCheckpoint");
         Expect(!th.Contains("\"SelectJail\""), "SelectJail stays out of the travel menu hooks");
-        Expect(ProtocolInfo.ProtocolVersion == 43 && ProtocolInfo.ModVersion == "0.33.1", "current protocol / mod (W7: 42 / 0.32.0; both PCs: version check)");
+        Expect(ProtocolInfo.ProtocolVersion == 44 && ProtocolInfo.ModVersion == "0.34.0", "current protocol / mod (W7: 42 / 0.32.0; both PCs: version check)");
     }
 
     // ---------------------------------------------------------------- helpers

@@ -366,12 +366,15 @@ namespace TS2MP.Shared
     // Death screen during a session (three actions; original buttons, original font, original localization keys).
     public static class DeathMenuRules
     {
-        public const string LoadSaveKey = "load_save", HomeKey = "hideout", JailKey = "go_to_jail";
+        // W9: the respawn button shows the original "Continue" key (verified W7, Death.cs RespawnLabelKey) instead of "load_save":
+        // nothing is loaded any more (no rollback, no checkpoint reload).
+        public const string LoadSaveKey = DeathRules.RespawnLabelKey, HomeKey = "hideout", JailKey = "go_to_jail";
         // The original police button set (LOAD CHECKPOINT / Go To Jail / Quit To Menu) is used for every reason, except the
         // bank heist (the original never offers the jail there). Hardcore keeps its original hidden Load button.
         public static bool UsePoliceSet(string mapName) { return !string.Equals(mapName, "BankScene", StringComparison.Ordinal); }
         public static bool LoadSaveOffered(bool hardcore) { return !hardcore; }
-        public static bool RollbackFor(DeathAction a) { return a == DeathAction.LoadSave || a == DeathAction.Home; }
+        // W9 (WP1): no death action restores personal progress any more (XP / skills / inventory / money stay as they are).
+        public static bool RollbackFor(DeathAction a) { return false; }
     }
 
     // Pause menu during a session: no original save action; quitting is one action back to the main menu without a save.

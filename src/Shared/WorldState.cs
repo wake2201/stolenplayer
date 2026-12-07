@@ -247,6 +247,13 @@ namespace TS2MP.Shared
         public const string PersonalReq = "pcp";         // Session scope (arg 2): client proposal, Player-2 personal checkpoint create / rollback (PersonalRequest 12 B, W7.2 protocol 43), never stored
         public const string P2XpReport = "p2xpRep";      // Session scope (arg 2): client proposal, Player-2 XP / level / skills (PersonalXp, W7.2)
         public const string P2Xp = "p2xp";               // Session scope (arg 2): host-committed persistent Player-2 XP (PersonalXp, W7.2)
+        // W9 (protocol 44): personal hearts / exactly-once death penalty / shared bank (src/Shared/Lives.cs)
+        public const string Death = "w9death";        // Session scope (arg = sender slot): client proposal DeathReport 10 B, never stored
+        public const string Life = "w9life";          // Session scope (arg = slot): host-committed LifeView 12 B (that player's hearts / timer)
+        public const string BankOp = "w9bankOp";      // Session scope (arg = sender slot): client proposal BankOp 9 B (Darkbank deposit / withdrawal), never stored
+        public const string Bank = "w9bank";          // Session scope (arg 0): host-committed BankView 8 B (shared bank balance)
+        public const string Home = "w9home";          // Session scope (arg = sender slot): client proposal, 4 B nonce: legitimate hideout arrival (heart refill), never stored
+        public static bool IsW9(string k) { return k != null && k.Length > 2 && k[0] == 'w' && k[1] == '9'; }
         public const string StorageTxn = "storageTxn";   // Session scope (arg 0): client proposal, one storage transfer (StorageTxnRequest; 14 B = with storage kind, W3)
         public const string SleepShow = "sleepShow";     // Region scope (arg = region): committed co-op sleep presentation event (SleepShowState)
         public const string CarBox = "carbox";           // Session scope (arg = storage kind: 0 car storage, 1 hideout locker W3): committed CarBoxLeaseState {owner, session} (M4.3.2b, protocol 12)

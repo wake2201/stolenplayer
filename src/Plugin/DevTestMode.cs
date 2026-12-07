@@ -27,6 +27,9 @@ namespace TS2MP.Plugin
     {
         public const int MoneyFloor = 1000000, MoneyTopUp = 2000000;   // W4.2B.2: at least 1,000,000 test money
         internal static DevTestMode Instance;
+        // W9 (WP2): BepInEx config [Developer] DevTestMoneyTopUp / DevTestSkillUnlock (default true = 0.33 behaviour). Off ->
+        // the isolated test campaign keeps the real economy (bank / death penalty / XP tests without automatic grants).
+        internal static bool MoneyTopUpEnabled = true, SkillUnlockEnabled = true;
 
         readonly InstanceLog _log;
         readonly Type _gmT, _psT, _smT;
@@ -60,7 +63,7 @@ namespace TS2MP.Plugin
             _spSetInt = sp != null ? AccessTools.Method(sp, "SetInt", new[] { typeof(string), typeof(int) }) : null;
             _spGetInt = sp != null ? AccessTools.Method(sp, "GetInt", new[] { typeof(string) }) : null;
             Instance = this;
-            bool skillsOk = _smSkills != null && _learn != null && _isExtra != null && _cur != null && _max != null && _setCur != null && _name != null && _spSetInt != null;
+            bool skillsOk = SkillUnlockEnabled && _smSkills != null && _learn != null && _isExtra != null && _cur != null && _max != null && _setCur != null && _name != null && _spSetInt != null;
             if (skillsOk)
             {
                 try
@@ -71,8 +74,8 @@ namespace TS2MP.Plugin
                 catch (Exception ex) { skillsOk = false; _log.Error("DEVTEST Skill_Manager.Start hook failed", ex); }
             }
             _skillsOk = skillsOk;
-            _log.Warn("DEVTEST MODE ACTIVE (" + origin + "): isolated test saves, all skills " + (skillsOk ? "unlocked on every world load" : "NOT available (original skill API missing)")
-                + ", money kept >= " + MoneyFloor + (_money != null && _setMoney != null ? "" : " (NOT available: PlayerScript.moneyAm missing)") + ". Never use this for a real campaign.");
+            _log.Warn("DEVTEST MODE ACTIVE (" + origin + "): isolated test saves, all skills " + (skillsOk ? "unlocked on every world load" : SkillUnlockEnabled ? "NOT available (original skill API missing)" : "NOT unlocked (config DevTestSkillUnlock = false)")
+                + (MoneyTopUpEnabled ? ", money kept >= " + MoneyFloor : ", NO money top-up (config DevTestMoneyTopUp = false)") + (_money != null && _setMoney != null ? "" : " (NOT available: PlayerScript.moneyAm missing)") + ". Never use this for a real campaign.");
         }
 
         // Only while this process is isolated (dev host copy or client sandbox) and the active save target is verified.
@@ -141,7 +144,7 @@ namespace TS2MP.Plugin
             }
             // W4.1B: money is one shared balance owned by the host: only the host tops it up (a client top-up would be credited)
             var wal = WalletSync.Instance;
-            if (_money != null && _setMoney != null && !(wal != null && wal.IsClient) && _money(ps) < MoneyFloor)
+            if (MoneyTopUpEnabled && _money != null && _setMoney != null && !(wal != null && wal.IsClient) && _money(ps) < MoneyFloor)
             {
                 int before = _money(ps);
                 _setMoney(ps, MoneyTopUp); _topUps++;

@@ -25,7 +25,8 @@
 // (it is the authority), so simultaneous purchases can never overspend: the later client purchase is rolled back.
 // Migration: Player 2's previous personal balance (record field Money, protocol <= 26) is never added to the shared balance;
 // it stays in the record untouched (dormant, never restored, never spendable). The shared balance starts at the host's
-// campaign money. Player 2's legacy bank balance is frozen the same way (client Darkbank refused).
+// campaign money. Player 2's legacy bank balance stays frozen in its record; since W9 the bank itself is shared too
+// (host SPrefs "BankBalance", client Darkbank = host transaction w9bankOp, src/Shared/Lives.cs).
 using System;
 using System.Collections.Generic;
 using LiteNetLib.Utils;
@@ -208,8 +209,8 @@ namespace TS2MP.Shared
             new MoneyWriter("UpgradeIt", "BuyUpgrade", MoneyPolicy.Refuse, "IL_0045", "upgrade target not owned by the Player-2 record"),
             new MoneyWriter("StockManager", "BuyShares", MoneyPolicy.Refuse, "IL_0042", "shares would be a second, separate holding"),
             new MoneyWriter("StockManager", "SellShares", MoneyPolicy.Refuse, "IL_004e", "shares would be a second, separate holding"),
-            new MoneyWriter("Darkbank", "DepositMoney", MoneyPolicy.Refuse, "IL_002d + SPrefs BankBalance", "bank would be a second, separate balance"),
-            new MoneyWriter("Darkbank", "WithdrawMoney", MoneyPolicy.Refuse, "IL_002d + SPrefs BankBalance", "bank would be a second, separate balance"),
+            new MoneyWriter("Darkbank", "DepositMoney", MoneyPolicy.HostTxn, "IL_002d + SPrefs BankBalance", "W9 shared bank: host transaction w9bankOp (LifeSync)"),
+            new MoneyWriter("Darkbank", "WithdrawMoney", MoneyPolicy.HostTxn, "IL_002d + SPrefs BankBalance", "W9 shared bank: host transaction w9bankOp (LifeSync)"),
             new MoneyWriter("Tutorial", "BuyVan", MoneyPolicy.HostTxn, "IL_0063", "fleet unlock = host: V1.2 vbuy host transaction (VehicleSync)"),
             new MoneyWriter("BuyTip", "BuyTipp", MoneyPolicy.Refuse, "IL_0046 (TipPref, habits)", "tips are host campaign knowledge"),
             new MoneyWriter("Inventory", "EndCheatEdit", MoneyPolicy.Refuse, "IL_021b", "cheat edit"),

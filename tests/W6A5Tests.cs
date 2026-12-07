@@ -252,7 +252,7 @@ static class W6A5Tests
         var dev = Strip(Src("Plugin", "MultiplayerMenu.Dev.cs"));
         foreach (var bad in new[] { "Directory.Delete", "File.Delete", "File.Copy" }) Expect(dev.IndexOf(bad, StringComparison.Ordinal) < 0, "developer menu never " + bad);
         Expect(dev.IndexOf(".SetActive(true)", StringComparison.Ordinal) < 0, "no story object is force-enabled");
-        Expect(ProtocolInfo.ProtocolVersion == 43 && ProtocolInfo.ModVersion == "0.33.1", "protocol 37 / mod 0.26.5");
+        Expect(ProtocolInfo.ProtocolVersion == 44 && ProtocolInfo.ModVersion == "0.34.0", "protocol 37 / mod 0.26.5");
     }
 
     // ---------------------------------------------------------------- helpers

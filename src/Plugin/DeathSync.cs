@@ -77,6 +77,24 @@ namespace TS2MP.Plugin
         readonly DeathEpisode _ep = new DeathEpisode();
         UnityEngine.Object _epGm; int _epLoc = -1; bool _dupBegin, _jailReturn;
         readonly Dictionary<Component, string> _relabelled = new Dictionary<Component, string>(4);   // label -> original text (restored at session end)
+        readonly Dictionary<Component, string> _ourText = new Dictionary<Component, string>(4);      // label -> text this mod set (kept over Gley Refresh)
+        int _locHooks, _locKept;
+
+        static void LocRefreshPostfix(Component __instance)
+        {
+            var d = _inst; if (d == null || d._ourText.Count == 0 || __instance == null) return;
+            try
+            {
+                foreach (var c in __instance.GetComponents<Component>())
+                {
+                    string want;
+                    if (c == null || !d._ourText.TryGetValue(c, out want)) continue;
+                    var p = c.GetType().GetProperty("text");
+                    if (p != null && !string.Equals(p.GetValue(c, null) as string, want)) { p.SetValue(c, want, null); d._locKept++; d._log.Info("DEATH_SCREEN " + d.Slot + " label '" + want + "' kept over the original localization refresh (first activation Start)"); }
+                }
+            }
+            catch { }
+        }
         // W7.2 death menu: original button sets (GotCaught IL_0175..IL_01b5) and the personal rollback in flight (Player 2)
         static Func<object, object> _gmNormalSet, _gmPoliceSet, _gmReloadPolice;
 
@@ -136,6 +154,15 @@ namespace TS2MP.Plugin
                 {
                     _h.Patch(driveAway, new HarmonyMethod(AccessTools.Method(typeof(DeathSync), "DriveAwayPrefix")), new HarmonyMethod(AccessTools.Method(typeof(DeathSync), "DriveAwayPostfix")));
                     _h.Patch(oneLess, new HarmonyMethod(AccessTools.Method(typeof(DeathSync), "OnePoliceLessPrefix")));
+                }
+                // W9.1 (WP10): UnityUILocalizationComponent.Start / OnEnable -> Refresh (IL_0000..IL_0029: Text.text = GetText(wordID)).
+                // Start runs on the first frame AFTER the caught screen's first activation, i.e. after CaughtPostfix relabelled the
+                // button -> the first death showed the original "load save" text again, later deaths kept "Continue" (Start runs once).
+                // Postfix on Refresh of both Gley UI components: a label this episode relabelled keeps the relabelled text.
+                foreach (var n in new[] { "GleyLocalization.UnityUILocalizationComponent", "GleyLocalization.UnityUILocalizationComponent2" })
+                {
+                    var lt = AccessTools.TypeByName(n); var rf = lt != null ? AccessTools.Method(lt, "Refresh", Type.EmptyTypes) : null;
+                    if (rf != null) { _h.Patch(rf, null, new HarmonyMethod(AccessTools.Method(typeof(DeathSync), "LocRefreshPostfix"))); _locHooks++; }
                 }
                 _guard = new PursuitGuard(_log); if (!_guard.Ready) { _guard.Dispose(); _guard = null; }
                 _dismissedCars.Clear(); _starSkips = 0;
@@ -280,7 +307,7 @@ namespace TS2MP.Plugin
         void OnCaughtBegin(object gm, int reason)
         {
             bool already = _gmCaught(gm);
-            if (_ep.Open && !ReferenceEquals(_epGm, gm)) { _ep.Complete(); _relabelled.Clear(); }   // previous scene's episode (not yet seen by Update)
+            if (_ep.Open && !ReferenceEquals(_epGm, gm)) { _ep.Complete(); _relabelled.Clear(); _ourText.Clear(); }   // previous scene's episode (not yet seen by Update)
             if (!_ep.Begin(reason, already))
             {
                 // The original calls GotCaught every frame while a bleeding / tazed player stays down behind the open screen
@@ -397,6 +424,7 @@ namespace TS2MP.Plugin
                 if (match != null && !string.Equals((cur ?? "").Trim(), match.Trim(), StringComparison.OrdinalIgnoreCase)) continue;
                 if (cur == text) { n++; continue; }
                 if (!_relabelled.ContainsKey(c)) _relabelled[c] = cur;
+                _ourText[c] = text;
                 p.SetValue(c, text, null); n++;
             }
             if (recurse)
@@ -550,7 +578,7 @@ namespace TS2MP.Plugin
             else Place(feet, used.Kind.ToString());
             _sanityPending = true; _sanityAt = Now + (seat != null ? 2.0 : 1.5);
             _respawns++; _inPlace++;
-            _ep.Complete(); _epGm = null; _relabelled.Clear(); _localDown = false;
+            _ep.Complete(); _epGm = null; _relabelled.Clear(); _ourText.Clear(); _localDown = false;
             return true;
         }
 
@@ -621,9 +649,42 @@ namespace TS2MP.Plugin
                     r = "pepper spray ended (original expiry path)";
                 }
                 if (_psGas != null && _psSetGas != null && _psGas(ps) > 0f) { float g = _psGas(ps); _psSetGas(ps, 0f); r = (r != null ? r + ", " : "") + "inhaled gas " + g.ToString("0.#") + " -> 0"; }
+                string snap = SnapScreenEffects(ps);
+                if (snap != null) r = (r != null ? r + ", " : "") + snap;
             }
             catch (Exception ex) { _log.Warn("RESPAWN status cleanup incomplete (" + ex.Message + ")"); }
             return r;
+        }
+
+        // W9.1 (WP9): the original end of both effects is a FADE (Update IL_106a..IL_10af: BlurHole.Size -= 4/s down to 1,
+        // then enabled=false; IL_194f..IL_198e: DitherOffset.Distance.x -= 3/s down to 2, then enabled=false). From the
+        // 15 cap (IL_0fff) that is ~3.5 s of blur after the respawn. The respawn jumps straight to the original END state
+        // of each fade (same field values, same disabled component) so the first playable frame is clean; a new spray
+        // re-enables the filter through the original IL_0fdc path. Only these two player-camera filters are touched.
+        string SnapScreenEffects(object ps)
+        {
+            string r = null;
+            var blur = SnapFilter(ps, "blurHole", "Size", 1f, false);
+            if (blur != null) r = "spray blur " + blur;
+            var dith = SnapFilter(ps, "dither_effect", "Distance", 2f, true);
+            if (dith != null) r = (r != null ? r + ", " : "") + "gas dither " + dith;
+            return r;
+        }
+
+        static string SnapFilter(object ps, string field, string member, float end, bool vectorX)
+        {
+            var fi = ps.GetType().GetField(field, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            var b = fi != null ? fi.GetValue(ps) as Behaviour : null;
+            if (b == null || !b.enabled) return null;
+            var mf = b.GetType().GetField(member, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            string was = "?";
+            if (mf != null)
+            {
+                if (vectorX) { var v = (Vector2)mf.GetValue(b); was = v.x.ToString("0.#"); if (v.x > end) { v.x = end; mf.SetValue(b, v); } }
+                else { float f = (float)mf.GetValue(b); was = f.ToString("0.#"); if (f > end) mf.SetValue(b, end); }
+            }
+            b.enabled = false;
+            return was + " -> off (original fade end state)";
         }
 
         // The original arrest path drops a carried heavy object where the player was taken (GetTazed IL_000b..IL_0051, without
@@ -659,7 +720,9 @@ namespace TS2MP.Plugin
             string stars = ClearWanted(pm, cars);
             if (nCops > 0)
             {
-                foreach (var c in Snapshot(cops))
+                var snap = Snapshot(cops);
+                if (_guard != null) _guard.MarkStaleCops(snap);   // W9.1: no sight / taser on the respawned player any more
+                foreach (var c in snap)
                 {
                     try
                     {
@@ -844,10 +907,10 @@ namespace TS2MP.Plugin
             {
                 string what = _ep.Choice == DeathChoice.Jail ? "JAIL" : _ep.Choice == DeathChoice.Respawn ? "RESPAWN" : _ep.Choice == DeathChoice.Home ? "HOME" : "DEATH_SCREEN quit";
                 _log.Info(what + " complete " + Slot + " (episode #" + _ep.Id + "): new scene, region " + Regions.Name(_world.LocalRegion) + " (was " + Regions.Name(_epLoc) + ") | after: " + Diag());
-                _ep.Complete(); _epGm = null; _relabelled.Clear();
+                _ep.Complete(); _epGm = null; _relabelled.Clear(); _ourText.Clear();
                 return;
             }
-            if (gm != null && !ReferenceEquals(gm, _epGm) && !_ep.Chosen) { _ep.Complete(); _epGm = null; _relabelled.Clear(); return; }   // scene changed without a choice
+            if (gm != null && !ReferenceEquals(gm, _epGm) && !_ep.Chosen) { _ep.Complete(); _epGm = null; _relabelled.Clear(); _ourText.Clear(); return; }   // scene changed without a choice
             if (_ep.TimedOut(Now, ChoiceTimeout))
             {
                 _failures++;
@@ -880,7 +943,7 @@ namespace TS2MP.Plugin
             catch { }
         }
 
-        public string Stats { get { return "DEATH_STATS deaths " + _deaths + " respawns " + _respawns + " (in place " + _inPlace + ", fallback " + _fallbacks + ", no-spot retries " + _retries + ") homes " + _homes + " jails " + _jails + " refusedLoads " + _refusedLoads + " failures " + _failures + " dupClicks " + _dupClicks + " dupEvents " + _ep.Duplicates + " checkpoints " + _ring.Recorded + "/" + _cpTests + " tests starSkips " + _starSkips + (_guard != null ? " | " + _guard.Stats : ""); } }
+        public string Stats { get { return "DEATH_STATS deaths " + _deaths + " respawns " + _respawns + " (in place " + _inPlace + ", fallback " + _fallbacks + ", no-spot retries " + _retries + ") homes " + _homes + " jails " + _jails + " refusedLoads " + _refusedLoads + " failures " + _failures + " dupClicks " + _dupClicks + " dupEvents " + _ep.Duplicates + " checkpoints " + _ring.Recorded + "/" + _cpTests + " tests starSkips " + _starSkips + " labelsKept " + _locKept + "/" + _locHooks + " hooks" + (_guard != null ? " | " + _guard.Stats : ""); } }
 
         public void Dispose()
         {
@@ -889,7 +952,7 @@ namespace TS2MP.Plugin
             _localDown = false;
             // a caught screen still open when the session ends gets its original labels back (its buttons run the originals again)
             foreach (var kv in _relabelled) { try { if (kv.Key != null && kv.Value != null) kv.Key.GetType().GetProperty("text").SetValue(kv.Key, kv.Value, null); } catch { } }
-            _relabelled.Clear();
+            _relabelled.Clear(); _ourText.Clear();
 
             if (_h != null) { _h.UnpatchSelf(); _h = null; }
         }

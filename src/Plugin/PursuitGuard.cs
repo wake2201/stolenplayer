@@ -39,12 +39,96 @@ namespace TS2MP.Plugin
                 { _log.Warn("PURSUIT guard API incomplete: stale police calls after a respawn are not filtered"); return; }
                 _h = new Harmony("com.ts2mp.multiplayer.pursuit");
                 _h.Patch(start, new HarmonyMethod(AccessTools.Method(typeof(PursuitGuard), "StartPrefix")));
+                InstallCopGuard(ps);
                 _inst = this;
             }
             catch (Exception ex) { _log.Error("PURSUIT guard init failed (original police calls unfiltered)", ex); if (_h != null) { _h.UnpatchSelf(); _h = null; } }
         }
 
         bool Engaged(object ai) { return PursuitRules.Engaged(_esc(ai), _calling(ai), _sees(ai), _check(ai)); }
+
+        // ---- W9.1 (WP8): stale officers of the ended pursuit ----
+        // 0.34.0 log: episodes #11..#16 were caught with 0 stars and chase False by the SAME officer each time (respawn log "1
+        // policemen back to their car (1 released from the taser pose)"). SendBackToCar (AllBoolsFalse, destination
+        // goBackToCarPos, backToCar = true) is the original return, but the officer keeps its sensors: Player_Is_Seen ->
+        // sees_player -> Update chases again -> IL_1139 PS.GetTazed(transform, 0). In single player that officer never
+        // meets the player again (GotCaught reloads the scene). The officers of the ended pursuit are marked STALE: their
+        // sight / hearing / alert callbacks on the LOCAL player do nothing and their taser call is refused, until the
+        // original return path removes them (Update IL_0c8d..IL_0cdc: within 3 m of the car -> List.Remove, Destroy,
+        // CopCar.DriveAway). New pursuits spawn new officers (Police_Manager) that are not marked: no immunity.
+        readonly Dictionary<int, UnityEngine.Object> _stale = new Dictionary<int, UnityEngine.Object>(8);
+        Type _copT; Func<object, bool> _copBack; Action<object, bool> _copSetSees; Action<object> _copSendBack;
+        double _staleAt; long _staleMarked, _staleBlocked, _staleTaseRefused, _staleGone, _staleResent;
+
+        void InstallCopGuard(Type ps)
+        {
+            _copT = AccessTools.TypeByName("PolicemanAI");
+            if (_copT == null) { _log.Warn("PURSUIT stale-officer guard: PolicemanAI not found (old officers can still re-engage)"); return; }
+            _copBack = Fast.Getter<bool>(_copT, "backToCar"); _copSetSees = Fast.Setter<bool>(_copT, "sees_player");
+            var sb = AccessTools.Method(_copT, "SendBackToCar", Type.EmptyTypes);
+            if (sb != null) _copSendBack = o => sb.Invoke(o, null);
+            var pre = new HarmonyMethod(AccessTools.Method(typeof(PursuitGuard), "CopSensePrefix"));
+            int n = 0;
+            foreach (var m in new[] { "Player_Is_Seen", "Player_Is_SeenChase", "WasAlerted", "Player_In_Hear_Range" })
+            {
+                var mi = AccessTools.Method(_copT, m, Type.EmptyTypes); if (mi != null) { _h.Patch(mi, pre); n++; }
+            }
+            var seen = AccessTools.Method(_copT, "SeenPlayer", new[] { typeof(int) }); if (seen != null) { _h.Patch(seen, pre); n++; }
+            var taze = AccessTools.Method(ps, "GetTazed", new[] { typeof(Transform), typeof(int) });
+            if (taze != null) { _h.Patch(taze, new HarmonyMethod(AccessTools.Method(typeof(PursuitGuard), "TazePrefix"))); n++; }
+            _log.Info("PURSUIT stale-officer guard installed (" + n + "/6 hooks: PolicemanAI sight / hearing / alert, PlayerScript.GetTazed)");
+        }
+
+        // DeathSync.EndPersonalPursuit: the officers it just sent back to their car (original SendBackToCar).
+        internal void MarkStaleCops(IEnumerable<object> cops)
+        {
+            if (_copT == null || cops == null) return;
+            int n = 0;
+            foreach (var c in cops)
+            {
+                var u = c as UnityEngine.Object; if (u == null || !u) continue;
+                if (!_stale.ContainsKey(u.GetInstanceID())) { _stale[u.GetInstanceID()] = u; n++; }
+                try { if (_copSetSees != null) _copSetSees(c, false); } catch { }
+            }
+            if (n == 0) return;
+            _staleAt = Now; _staleMarked += n;
+            _log.Info("PURSUIT " + n + " officer(s) of the ended pursuit marked stale (" + _stale.Count + " total): no sight / taser on the respawned player until the original return-to-car removes them");
+        }
+
+        static bool CopSensePrefix(object __instance)
+        {
+            var g = _inst; var u = __instance as UnityEngine.Object;
+            if (g == null || u == null || g._stale.Count == 0 || !g._stale.ContainsKey(u.GetInstanceID())) return true;
+            try { if (g._copSetSees != null) g._copSetSees(__instance, false); } catch { }
+            g._staleBlocked++;
+            return false;
+        }
+
+        static bool TazePrefix(Transform __0)
+        {
+            var g = _inst; if (g == null || g._stale.Count == 0 || __0 == null) return true;
+            var cop = g._copT != null ? __0.GetComponent(g._copT) : null;
+            if (cop == null || !g._stale.ContainsKey(cop.GetInstanceID())) return true;
+            g._staleTaseRefused++;
+            g._log.Info("PURSUIT taser of stale officer '" + __0.name + "' (ended pursuit) on the respawned player refused; officer sent back to its car again");
+            try { if (g._copSendBack != null) g._copSendBack(cop); } catch { }
+            return false;
+        }
+
+        void PollStale()
+        {
+            if (_stale.Count == 0) return;
+            _drop.Clear();
+            foreach (var kv in _stale)
+            {
+                var o = kv.Value;
+                if (o == null || !o || !((Behaviour)o).isActiveAndEnabled) { _drop.Add(kv.Key); continue; }
+                // something original (Police_Manager re-alert) cleared the return: send it back again (original SendBackToCar)
+                try { if (_copBack != null && !_copBack(o) && _copSendBack != null) { _copSendBack(o); _staleResent++; } } catch { }
+            }
+            foreach (var k in _drop) { _stale.Remove(k); _staleGone++; }
+            if (_stale.Count == 0) _log.Info("PURSUIT all stale officers gone (original return-to-car / despawn) " + (Now - _staleAt).ToString("0") + " s after the respawn");
+        }
 
         // DeathSync: right after the respawn restored the player (isPoliceChase already false).
         internal void Arm()
@@ -84,8 +168,10 @@ namespace TS2MP.Plugin
 
         public void Update()
         {
-            if (_h == null || _marked.Count == 0 || Now < _nextPoll) return;
+            if (_h == null || (_marked.Count == 0 && _stale.Count == 0) || Now < _nextPoll) return;
             _nextPoll = Now + 1.0;
+            PollStale();
+            if (_marked.Count == 0) return;
             if (Now - _armedAt >= PursuitRules.StaleSeconds) { _marked.Clear(); return; }
             _drop.Clear();
             foreach (var kv in _marked)
@@ -96,12 +182,12 @@ namespace TS2MP.Plugin
             foreach (var k in _drop) { _marked.Remove(k); _calmed++; }
         }
 
-        public string Stats { get { return "PURSUIT_STATS armed " + _armed + " marked " + _marked.Count + " refused " + _refused + " calmed " + _calmed; } }
+        public string Stats { get { return "PURSUIT_STATS armed " + _armed + " marked " + _marked.Count + " refused " + _refused + " calmed " + _calmed + " staleCops " + _stale.Count + " marked " + _staleMarked + " blocked " + _staleBlocked + " taseRefused " + _staleTaseRefused + " gone " + _staleGone + " resent " + _staleResent; } }
 
         public void Dispose()
         {
             if (ReferenceEquals(_inst, this)) _inst = null;
-            _marked.Clear();
+            _marked.Clear(); _stale.Clear();
             if (_h != null) { _h.UnpatchSelf(); _h = null; }
         }
     }

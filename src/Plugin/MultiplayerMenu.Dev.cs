@@ -394,6 +394,7 @@ namespace TS2MP.Plugin
             _portText = Digits(GUILayout.TextField(_portText ?? "", 5, GUILayout.Width(80)));
             GUILayout.EndHorizontal();
             DevStorySelector();
+            EconomyQaToggle();
             GUI.enabled = a.Enabled || _lc.TestPrepared;
             if (GUILayout.Button(_devStory < 0 ? "Testkampagne starten (Kopie meines Spielstands)" : "Testkampagne starten – " + DevScenario.Label(_devStory), GUILayout.Height(34))) StartHost(true);
             GUI.enabled = true;
@@ -443,8 +444,16 @@ namespace TS2MP.Plugin
             GUILayout.Label("Host:", GUILayout.Width(40)); _joinHost = GUILayout.TextField(_joinHost ?? "", 253, GUILayout.Width(220));
             GUILayout.Label("Port:", GUILayout.Width(36)); _joinPort = Digits(GUILayout.TextField(_joinPort ?? "", 5, GUILayout.Width(60)));
             GUILayout.EndHorizontal();
+            EconomyQaToggle();
             if (GUILayout.Button("Testkampagne beitreten")) StartJoin(JoinKind.Developer);
             GUILayout.Label("Kein Code nötig: Test-Host und Test-Beitritt verwenden einen festen Entwickler-Schlüssel. Normale F8-Hosts lehnen ihn ab.");
+        }
+
+        // W9.1 (WP2.2): economy / progression QA scenario (both PCs choose it before host / join; process-sticky like the campaign)
+        void EconomyQaToggle()
+        {
+            if (GUILayout.Button((DevTestMode.EconomyQa ? "Wirtschafts-QA: AN" : "Wirtschafts-QA: AUS") + " (Bank " + DevTestMode.QaBank.ToString("N0") + " $, Bargeld " + DevTestMode.QaCash.ToString("N0") + " $ einmalig, kein Auffüllen, keine geschenkten Fähigkeiten)"))
+            { bool v = !DevTestMode.EconomyQa; DevTestMode.EconomyQa = v; _log.Info("TEST_ECONOMY economy / progression QA scenario " + (v ? "selected" : "deselected") + " in the developer menu"); }
         }
 
         GUIStyle _row, _rowSel;

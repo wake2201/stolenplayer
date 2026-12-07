@@ -99,6 +99,7 @@ namespace TS2MP.Plugin
             catch (Exception ex) { _log.Error("LIFE init failed (hearts / death penalty disabled)", ex); _ok = false; if (_h != null) { _h.UnpatchSelf(); _h = null; } }
         }
 
+        string CashNow() { try { var ps = Ps(); return ps != null ? _money(ps).ToString() : "-"; } catch { return "-"; } }
         object Ps() { var gm = _world.GameManagerObject; var ps = gm != null ? _gmPs(gm) : null; var u = ps as UnityEngine.Object; return u != null && u ? ps : null; }
         byte LocalSlot { get { return _host ? (byte)1 : (byte)2; } }
 
@@ -210,7 +211,8 @@ namespace TS2MP.Plugin
             if (!Persist(true)) _log.Warn("LIFE ledger write failed after a death: the transaction stays in memory and is written again at the next change");
             if (o.Penalty > 0) { _setInt("BankBalance", o.BankAfter); _setInt(LifeRules.BankMarkKey, (int)o.BankSeq); }
             _deaths++;
-            _log.Info("LIFE TRANSACTION " + o + " | campaign " + _profile + " reason " + DeathRules.ReasonKey(d.Reason) + " region " + d.Region + " | P1 " + _led.P1 + " | P2 " + _led.P2);
+            _log.Info("LIFE TRANSACTION " + o + " | campaign " + _profile + " reason " + DeathRules.ReasonKey(d.Reason) + " region " + d.Region + " | P1 " + _led.P1 + " | P2 " + _led.P2
+                + " | authoritative bank (SPrefs BankBalance) now " + Math.Max(0, _getInt("BankBalance")) + ", shared cash unchanged " + CashNow() + (bank == 0 ? " | NOTE: bank was 0, so the percentage penalty is 0 by rule (cash is never charged)" : ""));
             RefreshBankUis();
             PublishLife(true); PublishBank(true);
             return ProposalCode.Accepted;
@@ -430,6 +432,7 @@ namespace TS2MP.Plugin
                 if (e != null && BankView.TryParse(e.Value, out b))
                 {
                     bool fresh = !_haveBank || b.Balance != _bank.Balance;
+                    if (fresh) _log.Info("LIFE bank view applied on Player 2: shared bank " + (_haveBank ? _bank.Balance.ToString() : "-") + " -> " + b.Balance + " (SPrefs BankBalance mirrored" + (_bankUi != null && _bankUi && _bankUi.gameObject.activeInHierarchy ? ", open Darkbank UI reloaded" : ", Darkbank UI shows it on its next OnEnable / ReloadValues") + ")");
                     _bank = b; _haveBank = true;
                     if (_getInt("BankBalance") != b.Balance) _setInt("BankBalance", b.Balance);   // own interest / restore values never win
                     if ((fresh || _bankReload) && _bankUi != null) { _bankReload = false; try { if (_bankUi && _bankUi.gameObject.activeInHierarchy) _dbReload.Invoke(_bankUi, null); } catch { } }

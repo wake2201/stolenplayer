@@ -30,6 +30,15 @@ namespace TS2MP.Plugin
         // W9 (WP2): BepInEx config [Developer] DevTestMoneyTopUp / DevTestSkillUnlock (default true = 0.33 behaviour). Off ->
         // the isolated test campaign keeps the real economy (bank / death penalty / XP tests without automatic grants).
         internal static bool MoneyTopUpEnabled = true, SkillUnlockEnabled = true;
+        // W9.1 (WP2.2): economy / progression QA scenario (F10 toggle on both PCs). Overrides both conveniences: no top-up, no
+        // skill grants; the HOST seeds the shared bank (SPrefs "BankBalance", the value Darkbank IL_000c / IL_0048 and the
+        // death penalty read) and the shared cash (PlayerScript.moneyAm) ONCE per test save (marker SPrefs "TS2MP_EconQaSeed").
+        internal static bool EconomyQa;
+        public const int QaBank = 100000, QaCash = 25000;
+        public const string QaSeedKey = "TS2MP_EconQaSeed";
+        static bool TopUpActive { get { return MoneyTopUpEnabled && !EconomyQa; } }
+        static bool SkillsActive { get { return SkillUnlockEnabled && !EconomyQa; } }
+        bool _qaSeedChecked;
 
         readonly InstanceLog _log;
         readonly Type _gmT, _psT, _smT;
@@ -63,7 +72,7 @@ namespace TS2MP.Plugin
             _spSetInt = sp != null ? AccessTools.Method(sp, "SetInt", new[] { typeof(string), typeof(int) }) : null;
             _spGetInt = sp != null ? AccessTools.Method(sp, "GetInt", new[] { typeof(string) }) : null;
             Instance = this;
-            bool skillsOk = SkillUnlockEnabled && _smSkills != null && _learn != null && _isExtra != null && _cur != null && _max != null && _setCur != null && _name != null && _spSetInt != null;
+            bool skillsOk = SkillsActive && _smSkills != null && _learn != null && _isExtra != null && _cur != null && _max != null && _setCur != null && _name != null && _spSetInt != null;
             if (skillsOk)
             {
                 try
@@ -74,8 +83,8 @@ namespace TS2MP.Plugin
                 catch (Exception ex) { skillsOk = false; _log.Error("DEVTEST Skill_Manager.Start hook failed", ex); }
             }
             _skillsOk = skillsOk;
-            _log.Warn("DEVTEST MODE ACTIVE (" + origin + "): isolated test saves, all skills " + (skillsOk ? "unlocked on every world load" : SkillUnlockEnabled ? "NOT available (original skill API missing)" : "NOT unlocked (config DevTestSkillUnlock = false)")
-                + (MoneyTopUpEnabled ? ", money kept >= " + MoneyFloor : ", NO money top-up (config DevTestMoneyTopUp = false)") + (_money != null && _setMoney != null ? "" : " (NOT available: PlayerScript.moneyAm missing)") + ". Never use this for a real campaign.");
+            _log.Warn("DEVTEST MODE ACTIVE (" + origin + "): isolated test saves, all skills " + (skillsOk ? "unlocked on every world load" : SkillsActive ? "NOT available (original skill API missing)" : EconomyQa ? "NOT unlocked (economy / progression QA scenario)" : "NOT unlocked (config DevTestSkillUnlock = false)")
+                + (TopUpActive ? ", money kept >= " + MoneyFloor : EconomyQa ? ", economy QA: bank " + QaBank + " / cash " + QaCash + " seeded once by the host, NO top-up" : ", NO money top-up (config DevTestMoneyTopUp = false)") + (_money != null && _setMoney != null ? "" : " (NOT available: PlayerScript.moneyAm missing)") + ". Never use this for a real campaign.");
         }
 
         // Only while this process is isolated (dev host copy or client sandbox) and the active save target is verified.
@@ -83,7 +92,7 @@ namespace TS2MP.Plugin
 
         static void SkillStartPost(object __instance)
         {
-            var i = Instance; if (i == null) return;
+            var i = Instance; if (i == null || !SkillsActive) return;
             try { i.UnlockSkills(__instance, "Skill_Manager.Start"); } catch (Exception ex) { i._log.Error("DEVTEST skill unlock failed", ex); }
         }
 
@@ -125,7 +134,7 @@ namespace TS2MP.Plugin
             _nextCheck = now + 2f;
             if (_gm == null || (_gm is UnityEngine.Object && !(UnityEngine.Object)_gm))
             {
-                _gm = null; _skillsDoneThisLoad = false;
+                _gm = null; _skillsDoneThisLoad = false; _qaSeedChecked = false;
                 if (now < _nextFind || _gmT == null) return;
                 _nextFind = now + 2f;
                 _gm = UnityEngine.Object.FindObjectOfType(_gmT);   // only while no world is loaded (<= once per 2 s)
@@ -144,12 +153,30 @@ namespace TS2MP.Plugin
             }
             // W4.1B: money is one shared balance owned by the host: only the host tops it up (a client top-up would be credited)
             var wal = WalletSync.Instance;
-            if (MoneyTopUpEnabled && _money != null && _setMoney != null && !(wal != null && wal.IsClient) && _money(ps) < MoneyFloor)
+            if (EconomyQa && !_qaSeedChecked && !(wal != null && wal.IsClient)) SeedEconomy(ps);
+            if (TopUpActive && _money != null && _setMoney != null && !(wal != null && wal.IsClient) && _money(ps) < MoneyFloor)
             {
                 int before = _money(ps);
                 _setMoney(ps, MoneyTopUp); _topUps++;
                 if (_topUps <= 5 || _topUps % 20 == 0) _log.Info("DEVTEST money " + before + " -> " + MoneyTopUp + " (top-up #" + _topUps + ", isolated test save only)");
             }
+        }
+
+        // W9.1 (WP2.2): host, once per test save: shared cash and shared bank to known, separately identifiable values.
+        // The bank goes through SPrefs "BankBalance" (+ "BankIncrease" 0, exactly as Darkbank.DepositMoney IL_0032..IL_0048),
+        // the value LifeSync.HostDeath charges; LifeSync publishes the change to Player 2 within 0.5 s (PublishBank poll).
+        void SeedEconomy(object ps)
+        {
+            _qaSeedChecked = true;
+            if (_spGetInt == null || _spSetInt == null || _money == null || _setMoney == null) { _log.Warn("TEST_ECONOMY seed impossible (SPrefs / moneyAm API missing)"); return; }
+            int seeded = (int)_spGetInt.Invoke(null, new object[] { QaSeedKey });
+            int bank = (int)_spGetInt.Invoke(null, new object[] { "BankBalance" }), cash = _money(ps);
+            if (seeded == 1) { _log.Info("TEST_ECONOMY already seeded in this test save: bank " + bank + ", cash " + cash + " (no top-up, no skill grants)"); return; }
+            _setMoney(ps, QaCash);
+            _spSetInt.Invoke(null, new object[] { "BankIncrease", 0 });
+            _spSetInt.Invoke(null, new object[] { "BankBalance", QaBank });
+            _spSetInt.Invoke(null, new object[] { QaSeedKey, 1 });
+            _log.Info("TEST_ECONOMY seeded once: shared bank " + bank + " -> " + QaBank + " (SPrefs BankBalance = death-penalty base), shared cash " + cash + " -> " + QaCash + " (PlayerScript.moneyAm); automatic top-up and skill grants OFF");
         }
 
         // W4.2C.A: the F8 test campaign can be released (prepared host cancelled before any world) and prepared again in the

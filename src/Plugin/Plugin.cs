@@ -227,6 +227,8 @@ namespace TS2MP.Plugin
         DeathSync _death;        // W6C.1 multiplayer death / arrest: Respawn instead of the checkpoint reload
         PersonalSaveSync _personal;   // W7.2 personal checkpoints / rollback, session pause menu (no save, quit to menu)
         DamageSync _damage;      // W9 (WP13.2) vehicle damage by original impact replay
+        WantedShare _wanted;     // W9.1 (WP13) shared vehicle wanted level
+        NpcHearSync _npcHear;    // W9.1 (WP11) resident reaction bridge
         SharedXpSync _xpShare;   // W9.1 (WP3) shared cooperative XP rewards
         CatSync _cat;            // W9 (WP12) one hideout cat (owner simulates, observer presents)
         LifeSync _life;          // W9 hearts, exactly-once death penalty on the shared bank, regeneration, shared bank authority
@@ -368,6 +370,8 @@ namespace TS2MP.Plugin
             try { if (_life != null && ShowHearts) _hearts = new HeartHud(_world, ShowRegenTime); } catch (Exception ex) { log.Error("HEARTS HUD init failed (no heart display)", ex); _hearts = null; }
             try { _cat = new CatSync(log, _world, node.Role == Role.Host); if (!_cat.Ready) { _cat.Dispose(); _cat = null; } } catch (Exception ex) { log.Error("CAT init failed (cat stays local)", ex); _cat = null; }
             try { if (_vehicles != null) { _damage = new DamageSync(node, log, _world, _vehicles); if (!_damage.Ready) { _damage.Dispose(); _damage = null; } } } catch (Exception ex) { log.Error("VDAMAGE init failed (damage stays local)", ex); _damage = null; }
+            try { if (_vehicles != null && _sync != null) { _wanted = new WantedShare(log, _world, _sync, _vehicles); if (!_wanted.Ready) { _wanted.Dispose(); _wanted = null; } } } catch (Exception ex) { log.Error("WANTED init failed (wanted levels stay individual)", ex); _wanted = null; }
+            try { _npcHear = new NpcHearSync(node, log, _world); if (!_npcHear.Ready) { _npcHear.Dispose(); _npcHear = null; } } catch (Exception ex) { log.Error("NPCHEAR init failed (residents stay per PC)", ex); _npcHear = null; }
             try { _xpShare = new SharedXpSync(node, log, _world); if (!_xpShare.Ready) { _xpShare.Dispose(); _xpShare = null; } } catch (Exception ex) { log.Error("XP init failed (XP stays personal)", ex); _xpShare = null; }
             try { _wallet = new WalletSync(node, log, _world); }
             catch (Exception ex) { log.Error("WALLET init failed (shared money disabled)", ex); _wallet = null; }
@@ -434,7 +438,7 @@ namespace TS2MP.Plugin
         void DisposeSystems()
         {
             Release(ref _doors, "WOBJ"); Release(ref _campaign, "CAMPAIGN"); Release(ref _cargo, "CARGO"); Release(ref _heavy, "HEAVY"); Release(ref _loot, "WLOOT"); Release(ref _mirror, "MIRROR");
-            Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _damage, "VDAMAGE"); Release(ref _xpShare, "XP"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _story, "STORY"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
+            Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _damage, "VDAMAGE"); Release(ref _wanted, "WANTED"); Release(ref _npcHear, "NPCHEAR"); Release(ref _xpShare, "XP"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _story, "STORY"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
             Release(ref _vehicles, "VEHICLE"); Release(ref _world, "WORLD"); Release(ref _sync, "SYNC");
         }
 
@@ -551,7 +555,12 @@ namespace TS2MP.Plugin
                 try { _xpShare.Update(); }
                 catch (Exception ex) { _log.Error("XP update exception (XP back to personal)", ex); _xpShare.Dispose(); _xpShare = null; }
             }
-            if (_damage != null && _world != null)
+            if (_npcHear != null && _world != null)
+            {
+                try { _npcHear.Update(); }
+                catch (Exception ex) { _log.Error("NPCHEAR update exception (residents back to per PC)", ex); _npcHear.Dispose(); _npcHear = null; }
+            }
+            if (_wanted != null && _world != null)
             {
                 try { _damage.Update(); }
                 catch (Exception ex) { _log.Error("VDAMAGE update exception (damage back to local)", ex); _damage.Dispose(); _damage = null; }

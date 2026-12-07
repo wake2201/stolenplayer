@@ -29,6 +29,8 @@ static class W91Tests
         Run("16 observer engine audio: original audio object activated; damage: minVelocity filter + pipeline diagnostics", VehicleAudioDamage);
         Run("17 jail: player cell door + lock shared (census path ids), associate local, arrest re-imprisons, P2 beside the spawn", JailCell);
         Run("18 heart HUD above the minimap (not inside / below), above the wanted stars when they overlap, left at the top edge", HeartLayout);
+        Run("19 shared vehicle wanted level: highest of the occupants, never added / lowered, same car + region only, 2 wire bits", Wanted);
+        Run("20 resident reaction bridge: 26 B report, bounded host log, watermark replay, no loop, census identity", NpcHear);
         Run("13 versions: mod 0.34.1, protocol 45, release timestamps per version (BepInEx cache)", Versions);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9.1 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
@@ -267,6 +269,51 @@ static class W91Tests
         Expect(h.Contains("_pmStars = Fast.Getter<object>(_pmT, \"stars_parent\")"), "original wanted stars avoided");
         Expect(!h.Contains("below the minimap when there is room"), "old below-the-minimap layout gone");
         Expect(h.Contains("const int TW = 40, TH = 36, SS = 4;"), "supersampled icons");
+    }
+
+    static void Wanted()
+    {
+        // Example A / B: the lower occupant is raised to the higher level, never added
+        Expect(WantedRules.RaiseTo(true, true, true, false, 0, 2, 3) == 2, "A: P2 0 -> 2 in P1's car");
+        Expect(WantedRules.RaiseTo(true, true, true, false, 0, 3, 3) == 3, "B: P1 0 -> 3 when P2 enters");
+        Expect(WantedRules.RaiseTo(true, true, true, false, 1, 2, 3) == 2, "C: new level in the car follows (highest, 1 -> 2, not 3)");
+        Expect(WantedRules.RaiseTo(true, true, true, false, 2, 2, 3) == 0 && WantedRules.RaiseTo(true, true, true, false, 3, 1, 3) == 0, "equal / lower: nothing (no loop, never lowered)");
+        Expect(WantedRules.RaiseTo(true, true, true, false, 0, 3, 2) == 2, "capped at the original maximum");
+        Expect(WantedRules.RaiseTo(false, true, true, false, 0, 3, 3) == 0, "near the car / another car: nothing");
+        Expect(WantedRules.RaiseTo(true, false, true, false, 0, 3, 3) == 0 && WantedRules.RaiseTo(true, true, false, false, 0, 3, 3) == 0, "other region / scene: nothing");
+        Expect(WantedRules.RaiseTo(true, true, true, true, 0, 3, 3) == 0, "caught teammate: nothing");
+        var r = new VehicleRecord { Driver = 1, Passenger = 2, Holder = 1, Region = 0 };
+        Expect(WantedRules.SharedSeat(r, 1, 0) && WantedRules.SharedSeat(r, 2, 0), "both occupants (driver / passenger roles)");
+        Expect(!WantedRules.SharedSeat(r, 2, Regions.None) && !WantedRules.SharedSeat(new VehicleRecord { Driver = 1, Holder = 1, Region = 0 }, 1, 0), "no passenger / other region: not shared");
+        // wire: life byte bits 5-6, no extra bytes, cat / life bits untouched
+        var s = new PlayerSnapshot { Slot = 2, Seq = 7, Pos = new Vec3(1, 2, 3), Life = LifeFlags.Down, Cat = false, Stars = 3, Lean = -5 };
+        var w = new LiteNetLib.Utils.NetDataWriter(); PlayerStateCodec.Write(w, s);
+        Expect(w.Length == PlayerStateCodec.WireSize, "wire size unchanged " + w.Length);
+        var rd = new LiteNetLib.Utils.NetDataReader(w.CopyData()); rd.GetByte(); PlayerSnapshot b;
+        Expect(PlayerStateCodec.TryRead(rd, out b) && b.Stars == 3 && b.Life == LifeFlags.Down && !b.Cat && b.Lean == -5, "stars round trip");
+        var g = Src("Plugin", "WantedShare.cs");
+        Expect(g.Contains("_activate.Invoke(pm, new object[] { (int)target, null, false })") && g.Contains("_addStar.Invoke(pm, null)"), "original Activate_Chase / AddNewStar (real police)");
+        Expect(Src("Plugin", "PlayerSync.cs").Contains("s.Stars = WantedShare.LocalStars;"), "own level reported");
+        Expect(Src("Plugin", "Plugin.cs").Contains("_wanted = new WantedShare(log, _world, _sync, _vehicles)"), "built with the session systems");
+    }
+
+    static void NpcHear()
+    {
+        var h = new NpcHeard { Ns = 7, Hash = 0xABCD1234, Pos = new Vec3(10, 1, -5), Flag = true, Time = 12f, Origin = 2 };
+        NpcHeard b; Expect(h.ToBytes().Length == NpcHeard.WireSize && NpcHeard.TryParse(h.ToBytes(), out b) && b.Hash == h.Hash && b.Origin == 2 && b.Flag, "26 B report round trip");
+        Expect(!NpcHeard.Valid(new NpcHeard { Hash = 1, Origin = 3 }) && !NpcHeard.Valid(new NpcHeard { Hash = 0, Origin = 1 }) && !NpcHeard.Valid(new NpcHeard { Hash = 1, Origin = 1, Pos = new Vec3(float.NaN, 0, 0) }), "invalid refused");
+        var log = new NpcHearLog();
+        for (int i = 0; i < 20; i++) log.Append(new NpcHeard { Ns = 1, Hash = (uint)(i + 1), Origin = (byte)(1 + i % 2), Time = 1 });
+        Expect(log.Seq == 20 && log.Items.Count == NpcHearLog.MaxItems, "bounded window");
+        Expect(log.From(18) == 14 && log.From(0) == 0 && log.From(20) == 16, "replay from the watermark (gap: what is left)");
+        NpcHearLog d; Expect(NpcHearLog.TryDecode(log.Encode(), out d) && d.Seq == 20 && d.Items[15].Hash == 20, "log round trip");
+        var bad = log.Encode(); bad[0] ^= 1; Expect(!NpcHearLog.TryDecode(bad, out d), "foreign bytes refused");
+        var s = Src("Plugin", "NpcHearSync.cs");
+        Expect(s.Contains("\"HeardSoundAction\", new[] { typeof(Vector3), typeof(bool), typeof(float) }"), "original reaction hooked");
+        Expect(s.Contains("if ((_heardPos(ai) - pos).sqrMagnitude > 0.01f) return;"), "early returns of the original are not reported");
+        Expect(s.Contains("if (h.Origin == _world.LocalSlot || census == null) continue;") && s.Contains("_replaying = true;"), "own reactions not replayed, replay not re-reported (no loop)");
+        Expect(Src("Plugin", "WorldCensus.cs").Contains("info.Kind == ObjectKind.Resident && res == AddResult.Added && comp.GetType().Name == \"AI\""), "census path identity (never instance ids)");
+        Expect(Src("Plugin", "LifeSync.cs").Contains("if (p.Key == WorldKeys.NpcHear) return NpcHook"), "host routes the proposal");
     }
 
     static void Versions()

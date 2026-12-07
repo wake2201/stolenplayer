@@ -61,6 +61,7 @@ namespace TS2MP.Plugin
         double _lastRecvAt = -100;
         MoveFlags _remoteFlags;
         int _remoteSceneHash;
+        byte _remoteStars; bool _remoteDown;   // W9.1 (WP13) teammate's original wanted level / caught state from the snapshot
         string _remoteSceneKey = "?";
         bool _remotePresent;
         RemoteAvatar _avatar;
@@ -262,6 +263,7 @@ namespace TS2MP.Plugin
                 ReadGear(ref s, cam);
                 s.Life = (LifeFlags)(LifeSync.LocalBits | (DeathSync.LocalDown ? (byte)LifeFlags.Down : (byte)0));   // W9: bit 0 Down (W7) + regeneration eligibility bits (LifeBits)
                 s.Lean = ReadLean(flags);
+            s.Stars = WantedShare.LocalStars;   // W9.1 (WP13)
                 // W6B: while the original DroneManager flies the drone, PS.transform rides the drone (DroneManager.Update
                 // playerAttach): send the standing body (joystick_character / feet latched before the flight) + the drone pose.
                 Transform dT, bT; int did;
@@ -394,6 +396,7 @@ namespace TS2MP.Plugin
                 _hasLast = true; _lastSeq = s.Seq; _accepted++;
                 _remoteFlags = s.Flags;
                 _remoteSceneHash = s.SceneHash;
+                _remoteStars = s.Stars; _remoteDown = (s.Life & LifeFlags.Down) != 0;
                 if (s.SceneHash != _lastRemoteScene) { _buffer.Clear(); _droneBuffer.Clear(); _lastRemoteScene = s.SceneHash; }
                 if (s.Has(MoveFlags.Present)) { _buffer.Add(s, Now); _lastRecvAt = Now; }
                 if (s.Cat) CatSync.OnRemote(s, s.SceneHash == _sceneHash && _localPresent);
@@ -540,6 +543,13 @@ namespace TS2MP.Plugin
                 if (_avatar != null && _avatar.Visible) s += " clip=" + _avatar.CurrentClip + (_avatar.IsFallback ? " (capsule)" : "");
                 return s;
             }
+        }
+
+        // W9.1 (WP13): the teammate's wanted level (same scene, fresh data only)
+        internal bool TryGetRemoteWanted(out byte stars, out bool down)
+        {
+            stars = _remoteStars; down = _remoteDown;
+            return _node.IsConnected && _remotePresent && Now - _lastRecvAt <= 3.0 && _remoteSceneHash == _sceneHash;
         }
 
         // M4.2 arrival placement: the remote player's latest feet position (same scene, fresh data only). Read-only.

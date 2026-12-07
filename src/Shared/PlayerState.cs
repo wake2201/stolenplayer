@@ -96,6 +96,9 @@ namespace TS2MP.Shared
         // W9 (WP12) hideout cat block (only on the wire while the life byte has CatBit): the sender simulates the original CatAI
         // (hideout simulation owner). CatAnim bits = CatRules; CatEvents = meow counter (low nibble) + petting counter (high).
         public bool Cat; public Vec3 CatPos; public float CatYaw; public byte CatAnim, CatEvents;
+        // W9.1 (WP13): the sender's own original wanted level (Police_Manager.current_stars while PlayerScript.isPoliceChase,
+        // 0..3) in life byte bits 5-6 (no extra bytes on the wire). WantedRules decides the shared-vehicle inheritance.
+        public byte Stars;
 
         public bool Has(MoveFlags f) { return (Flags & f) != 0; }
     }
@@ -106,6 +109,7 @@ namespace TS2MP.Shared
         public const int DroneBlockSize = 18;   // W6B: 2 item + 12 pos + 2 yaw + 1 pitch + 1 roll, only when Flags has Drone
         public const int CatBlockSize = 16;     // W9: 12 pos + 2 yaw + 1 anim + 1 events, only when the life byte has CatBit
         public const byte CatBit = 0x10;        // W9: life byte bit 4 (bits 0-3 = LifeFlags / LifeBits)
+        public const int StarsShift = 5; public const byte StarsMask = 0x60;   // W9.1: life byte bits 5-6 = wanted stars 0..3
 
         public static void Write(NetDataWriter w, PlayerSnapshot s)
         {
@@ -118,7 +122,7 @@ namespace TS2MP.Shared
             w.Put(QuantizeYaw(s.Yaw));
             w.Put((byte)s.Flags);
             w.Put(s.Pitch); w.Put((byte)(((byte)s.Gear & 0x0F) | ((s.Swing & 0x0F) << 4))); w.Put(s.Held); w.Put(s.CarryItem);
-            w.Put((byte)(((byte)s.Life & 0x0F) | (s.Cat ? CatBit : 0))); w.Put(s.Lean);
+            w.Put((byte)(((byte)s.Life & 0x0F) | (s.Cat ? CatBit : 0) | ((Math.Min(s.Stars, (byte)3) << StarsShift) & StarsMask))); w.Put(s.Lean);
             if (s.Has(MoveFlags.Drone))
             {
                 w.Put(s.DroneItem); w.Put(s.DronePos.X); w.Put(s.DronePos.Y); w.Put(s.DronePos.Z);
@@ -140,7 +144,7 @@ namespace TS2MP.Shared
             s.Yaw = DequantizeYaw(r.GetUShort());
             s.Flags = (MoveFlags)r.GetByte();
             s.Pitch = r.GetSByte(); byte g = r.GetByte(); s.Gear = (GearFlags)(g & 7); s.Swing = (byte)(g >> 4); s.Held = r.GetByte(); s.CarryItem = r.GetUShort();
-            byte lb = r.GetByte(); s.Life = (LifeFlags)(lb & 0x0F); s.Cat = (lb & CatBit) != 0; s.Lean = r.GetSByte(); if (s.Lean < -100 || s.Lean > 100) s.Lean = 0;   // W9: + LifeBits Paused / Pursuit / Busy
+            byte lb = r.GetByte(); s.Life = (LifeFlags)(lb & 0x0F); s.Cat = (lb & CatBit) != 0; s.Stars = (byte)((lb & StarsMask) >> StarsShift); s.Lean = r.GetSByte(); if (s.Lean < -100 || s.Lean > 100) s.Lean = 0;   // W9: + LifeBits Paused / Pursuit / Busy
             if (s.Has(MoveFlags.Drone))
             {
                 if (r.AvailableBytes < DroneBlockSize) return false;

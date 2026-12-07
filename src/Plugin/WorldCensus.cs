@@ -108,8 +108,20 @@ namespace TS2MP.Plugin
         static bool Shared(ObjectKind k) { return ObjectStateRules.SupportedKind(k); }   // doors, locks, windows, W2A breakables
         static long CK(ObjectKind k, int ns) { return ((long)(byte)k << 32) | (uint)ns; }
 
+        // W9.1 (WP11): unambiguous scene residents (original AI component, census path identity of its scene; never Unity
+        // instance ids on the wire) -> both PCs address the same resident.
+        readonly Dictionary<int, WorldObjectId> _npcIds = new Dictionary<int, WorldObjectId>();
+        readonly Dictionary<long, Component> _npcByHash = new Dictionary<long, Component>();
+        static long NK(int ns, uint hash) { return ((long)ns << 32) | hash; }
+        public bool TryNpcId(Component ai, out WorldObjectId id) { id = default(WorldObjectId); return (object)ai != null && _npcIds.TryGetValue(ai.GetInstanceID(), out id); }
+        public Component Npc(int ns, uint hash) { Component c; return _npcByHash.TryGetValue(NK(ns, hash), out c) && c != null ? c : null; }
+        public int NpcCount { get { return _npcIds.Count; } }
+
         void ForgetObjects(int ns)
         {
+            var drop = new List<int>();
+            foreach (var kv in _npcIds) if (kv.Value.Namespace == ns) drop.Add(kv.Key);
+            foreach (var k in drop) { WorldObjectId id; if (_npcIds.TryGetValue(k, out id)) _npcByHash.Remove(NK(id.Namespace, id.Hash)); _npcIds.Remove(k); }
             List<ObjectRef> l;
             if (!_objByNs.TryGetValue(ns, out l)) return;
             foreach (var r in l) { if ((object)r.Comp == null) continue; int iid = r.Comp.GetInstanceID(); _objIds.Remove(iid); _windowDoor.Remove(iid); }
@@ -322,6 +334,8 @@ namespace TS2MP.Plugin
                         uint hash = IdentityHash.ForObject(scene.name, path, info.Kind);
                         var res = table.Add(hash, path, info.Kind, cat, comp);
                         if (info.Kind == ObjectKind.FileCabinet && res == AddResult.Added) _cabinetIds[comp.GetInstanceID()] = hash;   // W4.2D cabinet roll seed
+                        if (info.Kind == ObjectKind.Resident && res == AddResult.Added && comp.GetType().Name == "AI")   // W9.1 (WP11) NPC hearing bridge identity
+                        { var nid = new WorldObjectId(ns, hash); _npcIds[comp.GetInstanceID()] = nid; _npcByHash[NK(ns, hash)] = comp; }
                         if (Shared(info.Kind) && res == AddResult.Added && !_personal.Contains(comp.GetInstanceID()))
                         {
                             var oref = new ObjectRef { Id = new WorldObjectId(ns, hash), Kind = info.Kind, Comp = comp };

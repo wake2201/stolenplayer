@@ -619,6 +619,14 @@ namespace TS2MP.Plugin
         }
 
         bool Rec(ushort id, out VehicleRecord r) { return _view.TryGet(id, out r); }
+
+        // W9.1 (WP13): this player and the teammate sit in the same car (committed driver + passenger, this region)
+        internal bool SharesCarWithTeammate(out ushort id)
+        {
+            id = 0;
+            for (int i = 0; i < _local.Count; i++) { VehicleRecord r; if (Rec(_local[i].Id, out r) && WantedRules.SharedSeat(r, _me, _world.LocalRegion)) { id = _local[i].Id; return true; } }
+            return false;
+        }
         // W9 (WP13.2) DamageSync: the cars bound in this scene (original objects), whether this PC simulates them (holder) and
         // their committed holder.
         internal int CarCount { get { return _local.Count; } }

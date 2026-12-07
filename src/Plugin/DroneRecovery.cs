@@ -53,6 +53,8 @@ namespace TS2MP.Plugin
                 _itemId = Fast.Getter<int>(it, "item_ID"); _itemAmount = Fast.Getter<int>(it, "item_amount"); _setItemAmount = Fast.Setter<int>(it, "item_amount"); _itemWeight = Fast.Getter<float>(it, "item_weight");
                 _psWeight = Fast.Getter<float>(ps, "currentWeight"); _psSetWeight = Fast.Setter<float>(ps, "currentWeight");
                 _pickId = _pickT != null ? Fast.Getter<int>(_pickT, "item_ID") : null;
+                _psPassing = Fast.Getter<bool>(ps, "passingTimeOn"); _psPmb = Fast.Getter<object>(ps, "PMB"); _psWarn = Fast.Getter<object>(ps, "warningSpawner");
+                var wst = AccessTools.TypeByName("WarningTextSpawner"); _spawnWarning = wst != null ? AccessTools.Method(wst, "SpawnWarning", new[] { typeof(string) }) : null;
                 if (act == null || _dmActivated == null || _dmAssigned == null || _dmDroneObj == null || _dmPS == null || _itemId == null || _itemAmount == null || _setItemAmount == null
                     || _itemWeight == null || _psWeight == null || _psSetWeight == null || _pickId == null)
                 { _log.Warn("DRONE recovery API incomplete: a crashed drone keeps the original / v0.16.1 pickup rules"); return; }
@@ -66,15 +68,44 @@ namespace TS2MP.Plugin
 
         static bool Alive(object o) { var u = o as UnityEngine.Object; return u != null && u; }
 
-        static void ActPrefix(object __instance)
+        // W9.1 (WP6): the original refuses a launch while PS.is_in_vehicle (ActivateDrone IL_00b3..IL_0103, not yet activated,
+        // not passing time, PMB enabled -> WarningTextSpawner.SpawnWarning("cant_launch_drone_location"), return). A
+        // multiplayer passenger never has is_in_vehicle (VehicleSync seats it on the original car without CarController
+        // entry), so the same refusal is applied while VehicleSync reports a ride (requested / granted / seated / exiting):
+        // same warning, same conditions, nothing consumed, no drone camera. Landing an already active drone is untouched.
+        internal static Func<bool> PassengerRiding;
+        static Func<object, bool> _psPassing; static Func<object, object> _psPmb, _psWarn; static System.Reflection.MethodInfo _spawnWarning;
+        static long _passengerRefusals;
+
+        static bool PassengerRefuses(object dm)
         {
-            var d = Instance; if (d == null) return;
+            var ride = PassengerRiding; if (ride == null || !ride()) return false;
+            if (_dmActivated(dm)) return false;   // an active drone may still be landed / ended (original deactivation path)
+            var ps = _dmPS(dm);
+            if (ps == null) return false;
+            bool passing = _psPassing != null && _psPassing(ps);
+            var pmb = _psPmb != null ? _psPmb(ps) as Behaviour : null;
+            if (!passing && pmb != null && pmb.enabled)
+            {
+                var ws = _psWarn != null ? _psWarn(ps) : null;
+                if (ws != null && _spawnWarning != null) { try { _spawnWarning.Invoke(ws, new object[] { "cant_launch_drone_location" }); } catch { } }
+            }
+            _passengerRefusals++;
+            var d = Instance; if (d != null) d._log.Info("DRONE launch refused while riding as passenger (original in-vehicle rule, warning 'cant_launch_drone_location'; nothing consumed)");
+            return true;
+        }
+
+        static bool ActPrefix(object __instance)
+        {
+            var d = Instance; if (d == null) return true;
+            try { if (PassengerRefuses(__instance)) { d._preItem = null; d._preActive = false; return false; } } catch (Exception ex) { d._log.Warn("DRONE passenger check failed (" + ex.Message + ")"); }
             try
             {
                 d._preActive = _dmActivated(__instance); d._preItem = _dmAssigned(__instance);
                 var go = _dmDroneObj(__instance) as GameObject; d._prePos = go != null ? go.transform.position : Vector3.zero;
             }
             catch { d._preActive = false; d._preItem = null; }
+            return true;
         }
 
         static void ActPostfix(object __instance)
@@ -110,8 +141,12 @@ namespace TS2MP.Plugin
                 }
             if (found == null) { _missed++; _log.Warn("DRONE lost (signal) item " + id + ": the original drop object was not found near " + _prePos + " (original rules apply)"); return; }
             _lostObj = found.GetComponent(_pickT).GetInstanceID(); _lostGo = found; _lostItem = _preItem; _lostItemId = id; _lostPs = _dmPS(dm);
-            _log.Info("DRONE lost (signal) item " + id + " at " + _prePos + ": original drop object '" + found.name + "' remembered"
-                + (_host ? " (host: original rules)" : " - Player 2 may pick it up exactly once; counted as owned until then"));
+            _log.Info("DRONE lost (signal) item " + id + " at " + _prePos + " in its fall at " + found.transform.position + ": original drop object '" + found.name + "' remembered"
+                + (_host ? " (host)" : " - counted as owned until it is shared or picked up"));
+            // W9.1 (WP7): the same original object becomes a shared world item (both PCs see it, either player recovers it once)
+            var wis = WorldItemSync.Instance; string why = "shared dropped items inactive";
+            if (wis != null && wis.RegisterLostDrone(found.GetComponent(_pickT), _preItem, out why)) { _shared++; if (_host) Clear(); }
+            else _log.Info("DRONE crashed drone item " + id + " NOT shared (" + why + "): only its owner can pick it up (W9 rule)");
         }
 
         // WorldLootSync.AllowPick (Player 2): the remembered lost drone of this PC.
@@ -159,9 +194,18 @@ namespace TS2MP.Plugin
             Clear();
         }
 
+        // WorldItemSync: the host answered Player 2's crashed-drone registration (accepted: the world owns it now)
+        internal void SharedRegistered(bool ok)
+        {
+            if (!ok || _lostGo == null) return;
+            _log.Info("DRONE crashed drone item " + _lostItemId + " handed to the shared world registry: no longer counted in Player 2's backpack until someone recovers it");
+            Clear();
+        }
+        long _shared;
+
         void Clear() { _lostObj = 0; _lostGo = null; _lostItem = null; _lostPs = null; _lostItemId = 0; _downSeen = false; }
 
-        public string Stats { get { return "DRONE_STATS losses " + _losses + " recovered " + _recovered + " returned " + _returned + " abandoned " + _abandoned + " notFound " + _missed + (_lostGo != null ? " (one lying)" : ""); } }
+        public string Stats { get { return "DRONE_STATS losses " + _losses + " shared " + _shared + " passengerRefusals " + _passengerRefusals + " recovered " + _recovered + " returned " + _returned + " abandoned " + _abandoned + " notFound " + _missed + (_lostGo != null ? " (one lying)" : ""); } }
 
         public void Dispose()
         {

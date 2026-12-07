@@ -235,6 +235,7 @@ namespace TS2MP.Plugin
             }
             world.ProposalResultHook = OnProposalResult;
             SleepPresenter.PassengerSeated = () => _ride != null && _ride.Stage == RideStage.Seated;   // M4.3.3 sleep presentation context
+            DroneRecovery.PassengerRiding = () => _ride != null;   // W9.1 (WP6): original in-vehicle drone refusal for a multiplayer passenger
             if (_host && world.Host != null) { world.Host.LivePark = LivePark; world.Host.Shop = this; }
             InstallLegsHook();
             _log.Info("VEHICLE_INIT role=" + node.Role + " api=" + (_ok ? "ok" : "MISSING") + " travelHooks=" + (_hooks ? TravelHooks.Patched + " methods" : "off")
@@ -3422,6 +3423,7 @@ namespace TS2MP.Plugin
         public void Dispose()
         {
             if (ReferenceEquals(_legsOwner, this)) _legsOwner = null;   // the postfix becomes a no-op (vanilla legs)
+            DroneRecovery.PassengerRiding = null;
             if (ReferenceEquals(Current, this)) Current = null;
             HostTxnHooks.Release("Tutorial.BuyVan");
             _node.MessageReceived -= OnMessage;

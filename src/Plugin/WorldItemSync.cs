@@ -57,7 +57,7 @@ namespace TS2MP.Plugin
         object _itemsGm, _sceneGm; int _shownRegion = Regions.None; uint _shownRev; bool _forceReconcile;
 
         // client transaction (one Player-2 transaction at a time, shares AppliedTxn with storage transfers)
-        sealed class Txn { public uint Id, Txn_; public ItemOp Op; public object Item; public object Inv; public uint WorldId; public Component Pick; public double At; public bool Lost; public Vector3 Pos; public Quaternion Rot; }
+        sealed class Txn { public uint Id, Txn_; public ItemOp Op; public object Item; public object Inv; public uint WorldId; public Component Pick; public double At; public bool Lost; public Vector3 Pos; public Quaternion Rot; public Component LostDrone; }
         Txn _txn;
         // accepted client pickup waiting for the original coroutine to add the item
         object _awaitItem; int _awaitAmount; uint _awaitTxn; double _awaitUntil;
@@ -300,6 +300,41 @@ namespace TS2MP.Plugin
             return true;
         }
 
+        // W9.1 (WP7): a crashed / signal-lost drone's ORIGINAL drop object (DroneManager.ActivateDrone out of range) becomes one
+        // shared registry item of the current region: the other PC shows the item's original drop_object, either player claims it
+        // once through the normal pickup transaction (into the picker's backpack; never duplicated). Host: committed directly
+        // (origin P1). Player 2: drop transaction on its host-owned record (the drone was counted as owned while lying), bound on
+        // accept. Ordinary drone drops stay refused (Shareable / AllowDrop unchanged).
+        bool IsDrone(int itemId) { var it = ItemOf(itemId); return it != null && _itemDrone(it) && _itemDrop(it) as GameObject != null; }
+
+        internal bool RegisterLostDrone(Component pick, object item, out string why)
+        {
+            why = null;
+            if (!_ok || pick == null || item == null) { why = "shared items inactive"; return false; }
+            int itemId = _pickId(pick); int region = _world.LocalRegion;
+            if (!IsDrone(itemId)) { why = "item " + itemId + " is no drone with an original drop_object (the other PC could not show it)"; return false; }
+            if (region == Regions.None) { why = "region unknown (loading)"; return false; }
+            var p = pick.transform.position; var q = pick.transform.rotation;
+            if (_host)
+            {
+                var t0 = new ItemTxnRequest { Op = ItemOp.Drop, Txn = 0, ItemId = itemId, Region = region, Pos = new Vec3(p.x, p.y, p.z), Rot = Quat16.From(q.x, q.y, q.z, q.w) };
+                var code = _world.Host.ItemTransaction(_me, t0, _world.Clock, out why); _world.FlushOutbox();
+                if (code != ProposalCode.Accepted) { why = code + (why != null ? " (" + why + ")" : ""); return false; }
+                uint wid = _world.Host.Items.LastApplied;
+                Bind(wid, itemId, pick, true); _drops++;
+                _log.Info("DRONE crashed drone of Player 1 (item " + itemId + ") is shared world item #" + wid + " in " + Regions.Name(region) + " - both players see it, either may recover it once");
+                return true;
+            }
+            var p2 = Player2Sync.Instance;
+            if (_txn != null || p2 == null || !p2.Restored || !p2.PrepareTransfer()) { why = "another Player-2 transaction in flight"; return false; }
+            uint txn = p2.AppliedTxn + 1;
+            var t = new ItemTxnRequest { Op = ItemOp.Drop, Txn = txn, ItemId = itemId, Region = region, Pos = new Vec3(p.x, p.y, p.z), Rot = Quat16.From(q.x, q.y, q.z, q.w) };
+            _txn = new Txn { Op = ItemOp.Drop, Txn_ = txn, Item = item, Inv = null, At = Now, Pos = p, Rot = q, LostDrone = pick };
+            _txn.Id = _world.SendProposal(new StateEntry { Scope = StateScope.Session, ScopeArg = 0, Key = WorldKeys.ItemTxn, Value = t.Encode() });
+            _log.Info("DRONE crashed drone of Player 2 (item " + itemId + ") proposed as a shared world item (#" + txn + ", proposal " + _txn.Id + ")");
+            return true;
+        }
+
         // W6B.3 host: is this original object currently a live registry item (bound and still in the host registry)?
         public bool HostHasContents(GameObject go)
         {
@@ -390,6 +425,18 @@ namespace TS2MP.Plugin
         void Apply(Txn t, string why)
         {
             var p2 = Player2Sync.Instance;
+            if (t.Op == ItemOp.Drop && t.LostDrone != null)
+            {
+                // W9.1 (WP7): the crashed drone's ORIGINAL drop object already lies in this world - bind it, no counters change
+                uint lw = FindCommitted(t.Txn_);
+                if (p2 != null) p2.AppliedTxn = t.Txn_;
+                bool alive = t.LostDrone;
+                if (lw != 0 && alive) { Bind(lw, _pickId(t.LostDrone), t.LostDrone, true); _drops++; }
+                _log.Info("DRONE crashed drone of Player 2 " + why + ": shared world item #" + lw + (alive ? "" : " (local object already gone)") + " - both players see it, either may recover it once");
+                if (DroneRecovery.Instance != null) DroneRecovery.Instance.SharedRegistered(lw != 0);
+                _forceReconcile = true;
+                return;
+            }
             if (t.Op == ItemOp.Drop)
             {
                 uint wid = FindCommitted(t.Txn_);
@@ -524,7 +571,7 @@ namespace TS2MP.Plugin
                 case ItemOp.Drop:
                     if (slot == 1) return ProposalCode.Accepted;           // the host's original drop already happened
                     if (_world.GameManagerObject == null) return ProposalCode.Busy;   // host scene loading: client retries later
-                    if (!Shareable(ItemOf(t.ItemId))) return ProposalCode.Invalid;
+                    if (!Shareable(ItemOf(t.ItemId)) && !IsDrone(t.ItemId)) return ProposalCode.Invalid;   // W9.1: a crashed drone (RegisterLostDrone) is the only drone drop
                     return p2 != null ? p2.HostP2ItemTxn(ItemOp.Drop, t.Txn, t.ItemId, 2, 0) : ProposalCode.NotAuthorized;
                 case ItemOp.Pickup:
                 {

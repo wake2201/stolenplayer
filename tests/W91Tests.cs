@@ -24,6 +24,8 @@ static class W91Tests
         Run("10 Continue label kept over the Gley localization Refresh (first death)", LabelGlue);
         Run("11 respawn snaps the spray blur / gas dither filters to the original fade end state", SprayGlue);
         Run("12 stale officers: sight / hearing / alert / taser refused until the original Destroy; new pursuits unaffected", StaleCopGlue);
+        Run("14 drone refused for the passenger too (original warning cant_launch_drone_location)", DronePassenger);
+        Run("15 crashed drone = one shared world item (original drop object, host-committed, either player recovers once)", DroneShared);
         Run("13 versions: mod 0.34.1, protocol 45, release timestamps per version (BepInEx cache)", Versions);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9.1 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
@@ -187,6 +189,26 @@ static class W91Tests
         Expect(g.Contains("if (o == null || !o || !((Behaviour)o).isActiveAndEnabled) { _drop.Add(kv.Key); continue; }"), "released when the original Destroy removed the officer");
         Expect(Src("Plugin", "DeathSync.cs").Contains("_guard.MarkStaleCops(snap)"), "marked at the respawn's pursuit end");
         Expect(!g.Contains("StartPoliceChase\", new[] { typeof(int), _aiT }) != null) return false"), "new pursuits not blocked by the stale set");
+    }
+
+    static void DronePassenger()
+    {
+        var d = Src("Plugin", "DroneRecovery.cs");
+        Expect(d.Contains("\"cant_launch_drone_location\""), "same original warning key as DroneManager.ActivateDrone IL_00b3");
+        Expect(d.Contains("if (PassengerRefuses(__instance))"), "passenger check in the ActivateDrone prefix");
+        Expect(Src("Plugin", "VehicleSync.cs").Contains("DroneRecovery.PassengerRiding = () => _ride != null;"), "riding = passenger seat of the original car");
+        Expect(Src("Plugin", "VehicleSync.cs").Contains("DroneRecovery.PassengerRiding = null;"), "released on dispose");
+    }
+
+    static void DroneShared()
+    {
+        var d = Src("Plugin", "DroneRecovery.cs");
+        var w = Src("Plugin", "WorldItemSync.cs");
+        Expect(d.Contains("wis.RegisterLostDrone(found.GetComponent(_pickT), _preItem, out why)"), "crashed drone's original drop object registered");
+        Expect(d.Contains("internal void SharedRegistered(bool ok)"), "client keeps the lost state until the host accepted");
+        Expect(w.Contains("if (!Shareable(ItemOf(t.ItemId)) && !IsDrone(t.ItemId)) return ProposalCode.Invalid;"), "host accepts only drone drops of a drone item");
+        Expect(w.Contains("if (t.Op == ItemOp.Drop && t.LostDrone != null)"), "client binds its existing object (no second spawn)");
+        int a = w.IndexOf("internal bool RegisterLostDrone"); Expect(a > 0 && w.IndexOf("internal bool RegisterLostDrone", a + 1) < 0, "one registration method");
     }
 
     static void Versions()

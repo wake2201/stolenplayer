@@ -27,6 +27,7 @@ static class W91Tests
         Run("14 drone refused for the passenger too (original warning cant_launch_drone_location)", DronePassenger);
         Run("15 crashed drone = one shared world item (original drop object, host-committed, either player recovers once)", DroneShared);
         Run("16 observer engine audio: original audio object activated; damage: minVelocity filter + pipeline diagnostics", VehicleAudioDamage);
+        Run("17 jail: player cell door + lock shared (census path ids), associate local, arrest re-imprisons, P2 beside the spawn", JailCell);
         Run("13 versions: mod 0.34.1, protocol 45, release timestamps per version (BepInEx cache)", Versions);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9.1 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
@@ -223,6 +224,27 @@ static class W91Tests
         Expect(d.Contains("\"VDAMAGE car \" + id + \" bound: VehicleDamage \""), "per-car pipeline diagnostics");
         Expect(d.Contains("holder impact on car") && d.Contains("observer replays") && d.Contains("refused: committed holder is Player"), "report / replay / refusal logged (bounded)");
     }
+
+    static void JailCell()
+    {
+        var c = Src("Plugin", "WorldCensus.cs");
+        Expect(c.Contains("AddDoors(cellDoor(c) as Component, doorT, cell, _cellObjs)"), "player cell door collected as a SHARED cell object");
+        Expect(c.Contains("AddDoors(aDoor(c) as Component, doorT, _personal, null)") && c.Contains("AddDoors(aBail(c) as Component, doorT, _personal, null)"), "only the story associate stays local");
+        Expect(c.Contains("if (cell.Contains(d.GetInstanceID())) { _cellObjs.Add(lp); break; }"), "the cell's own lock is shared with it");
+        Expect(c.Contains("!_personal.Contains(comp.GetInstanceID())"), "census path identity (no name matching) for every non-personal object");
+        var w = Src("Plugin", "WorldObjectSync.cs");
+        Expect(w.Contains("Reimprison(census, now);\n            Reconcile(census, true);"), "arrest arrival re-imprisons BEFORE reconciling");
+        Expect(w.Contains("Propose(kind, id.Hash, 0, ObjectOp.Set)") && w.Contains("Propose(kind, id.Hash, ObjectStateRules.LockLocked, ObjectOp.Set)"), "closed door + relocked lock as original transitions");
+        Expect(ObjectStateRules.CheckTransition(ObjectKind.Lockpick, ObjectStateRules.LockUnlocked, ObjectStateRules.LockLocked, ObjectOp.Set) == null, "relock is an allowed original transition");
+        Expect(ObjectStateRules.CheckTransition(ObjectKind.Door, ObjectStateRules.DoorOpen, 0, ObjectOp.Set) == null, "closing is allowed");
+        var d = Src("Plugin", "DeathSync.cs");
+        Expect(d.Contains("WorldObjectSync.JailArrestAt = Time.realtimeSinceStartup;"), "only an arrest (original SelectJail started) re-imprisons");
+        Expect(d.Contains("if (_world.LocalSlot != 2)") && d.Contains("_vehicles.RespawnSpot(cand, anchor, exclude, 0f, out feet)"), "Player 2 takes a validated free spot beside the original cell spawn");
+        Expect(d.Contains("cand.x < cell.min.x + 0.3f"), "inside the cell trigger bounds");
+        Expect(Campaign_IsJailSlot(), "confiscation slots stay the arrested player's own (ItemJail = PlayerOwnP1)");
+    }
+
+    static bool Campaign_IsJailSlot() { return CampaignPolicy.IsJailSlot("ItemJail0") && CampaignPolicy.IsJailSlot("ItemJail29") && !CampaignPolicy.IsJailSlot("ItemJail"); }
 
     static void Versions()
     {

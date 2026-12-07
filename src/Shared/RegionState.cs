@@ -71,7 +71,7 @@ namespace TS2MP.Shared
         // digest gate (OnScene) still refuses a region whose census differs between the instances (it then stays local).
         // W9 (WP11.2): + Jail (93); the personal imprisonment objects there stay local (WorldCensus.PersonalJailObjects).
         public static bool SupportedNamespace(int ns) { return ns == 99 || ns == 97 || ns == 0 || ns == 93; }
-        public const string SharedRegionNames = "Madison Street, Hillville, hideout, Jail (cell doors personal)";
+        public const string SharedRegionNames = "Madison Street, Hillville, hideout, Jail (player cell shared, story associate cell local)";
         public static bool SupportedNamespace(ObjectKind k, int ns) { return SupportedKind(k) && SupportedNamespace(ns); }
         public static ObjectLifetime Lifetime(ObjectKind k) { return SupportedKind(k) ? ObjectLifetime.RegionLife : ObjectLifetime.Campaign; }
 

@@ -360,9 +360,35 @@ namespace TS2MP.Plugin
             return 0;
         }
 
+        // W9.1 (WP14.1/14.5): an arrest (original SelectJail, DeathSync.JailPostfix) loads a fresh Jail scene with the player
+        // cell closed and locked. Normally the jail region epoch is new as well (nobody else inside -> registry cleared, the
+        // original reload). If the teammate is still in the jail and the shared cell stands open, the arrival re-imprisons:
+        // closed door + locked lock are committed like the original Door close / Lockpick relock (CheckTransition allows both)
+        // BEFORE this PC reconciles, so the arrested player is never released by the teammate's earlier escape. Nobody is moved.
+        internal static double JailArrestAt = -1;
+        void Reimprison(WorldCensus census, double now)
+        {
+            if (_region != 93 || JailArrestAt < 0 || now - JailArrestAt > 180) return;
+            JailArrestAt = -1;
+            int n = 0;
+            foreach (var c in census.JailCellObjects)
+            {
+                if (c == null) continue;
+                bool door = c.GetType().Name == "Door"; var kind = door ? ObjectKind.Door : ObjectKind.Lockpick;
+                WorldObjectId id; if (!census.TryObjectId(c, kind, out id) || id.Namespace != _region) continue;
+                byte cur = Committed(kind, id.Hash);
+                if (door && cur != 0 && (cur & ObjectStateRules.DoorBroken) == 0) { Propose(kind, id.Hash, 0, ObjectOp.Set); n++; }
+                else if (!door && cur != ObjectStateRules.LockLocked && cur != ObjectStateRules.LockPadlock) { Propose(kind, id.Hash, ObjectStateRules.LockLocked, ObjectOp.Set); n++; }
+            }
+            _reimprisons++;
+            _log.Info("WOBJ Jail arrival by arrest (epoch " + _rec.Epoch + "): " + (n == 0 ? "player cell already closed and locked in the shared state" : n + " cell object(s) closed / relocked for the new prisoner (teammate's earlier escape does not release them)"));
+        }
+        long _reimprisons;
+
         void BecomeReady(WorldCensus census, double now)
         {
             _phase = Phase.Ready; _reconciledEpoch = _rec.Epoch;
+            Reimprison(census, now);
             Reconcile(census, true);
             _log.Info("WOBJ " + Regions.Name(_region) + " ready: epoch " + _rec.Epoch + ", " + _rec + "; furniture leaves in the scene " + _furnitureInScene + "; committed doors " + _com[KI(ObjectKind.Door)].Count + ", locks " + _com[0].Count + ", windows " + _com[1].Count + ", broken objects " + _com[KI(ObjectKind.Breakable)].Count + ", open parcel lockers " + _com[KI(ObjectKind.ParcelLocker)].Count + ", disabled cameras " + _com[KI(ObjectKind.SecurityCamera)].Count);
         }

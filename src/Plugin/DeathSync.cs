@@ -836,7 +836,12 @@ namespace TS2MP.Plugin
             var d = _inst; if (d == null) return;
             try
             {
-                if (d._gmDisableSoundSafe(__instance)) return;
+                if (d._gmDisableSoundSafe(__instance))
+                {
+                    WorldObjectSync.JailArrestAt = Time.realtimeSinceStartup;   // W9.1 WP14: arrival re-imprisons
+                    d._jailArrivalAt = Now; d._jailSeenAt = -1; d._jailGmOld = __instance as UnityEngine.Object;
+                    return;
+                }
                 d._failures++; d._ep.Failed();
                 d._log.Warn("JAIL failure " + d.Slot + ": the original jail transition did not start loading");
             }
@@ -844,6 +849,56 @@ namespace TS2MP.Plugin
         }
 
         bool _gmDisableSoundSafe(object gm) { try { return _gmDisableSound(gm); } catch { return true; } }
+
+        // W9.1 (WP14.2): the original has ONE prisoner spawn (GameManager.Start IL_0c9b..IL_0ccc: Player -> jailSpawn) and one
+        // player cell with a JailCellTrigger; the scene has no second legitimate cell assignment (the other cell belongs to the
+        // story associate, ActivateAssociateJail). Both PCs therefore keep the original cell. Player 1 keeps the original spawn;
+        // Player 2 is moved 1 s after its arrival to the nearest free spot INSIDE the same cell (the cell trigger's collider
+        // bounds, W7 RespawnSpot test: free capsule, ground, >= 1.2 m from the teammate) so the two never overlap. Nothing
+        // found -> the original spawn stays. Only after an arrest of this player; the teammate is never moved.
+        double _jailArrivalAt = -1, _jailSeenAt = -1; UnityEngine.Object _jailGmOld; long _jailPlaced;
+        void JailArrival(UnityEngine.Object gm, object ps)
+        {
+            if (Now - _jailArrivalAt > 180) { _jailArrivalAt = -1; _log.Info("JAIL placement " + Slot + ": no jail arrival within 180 s"); return; }
+            if (gm == null || ReferenceEquals(gm, _jailGmOld) || ps == null || !_psInJail(ps) || _world.LocalRegion != 93) return;
+            if (_jailSeenAt < 0) { _jailSeenAt = Now; return; }
+            if (Now - _jailSeenAt < 1.0) return;
+            _jailArrivalAt = -1; _jailSeenAt = -1;
+            var me = ((Component)ps).transform; var anchor = me.position;
+            if (_world.LocalSlot != 2) { _log.Info("JAIL arrival " + Slot + ": original cell spawn " + Fmt(anchor) + " kept (Player 2 takes a free spot beside it)"); return; }
+            Bounds cell; bool haveCell = CellBounds(out cell);
+            var exclude = new List<Vec3>();
+            for (int ri = 0; ri < 2; ri++)
+            {
+                float rad = ri == 0 ? 0.9f : 1.3f;
+                for (int a = 0; a < 8; a++)
+                {
+                    var dir = Quaternion.AngleAxis(a * 45f, Vector3.up) * me.right;
+                    var cand = anchor + dir * rad;
+                    if (haveCell && (cand.x < cell.min.x + 0.3f || cand.x > cell.max.x - 0.3f || cand.z < cell.min.z + 0.3f || cand.z > cell.max.z - 0.3f)) continue;
+                    Vector3 feet;
+                    if (!_vehicles.RespawnSpot(cand, anchor, exclude, 0f, out feet)) continue;
+                    if (!_vehicles.SpawnPlace(feet)) break;
+                    _jailPlaced++;
+                    _log.Info("JAIL arrival " + Slot + ": placed at " + Fmt(feet) + " beside the original cell spawn " + Fmt(anchor) + " (" + (haveCell ? "inside the cell trigger bounds" : "cell bounds unknown") + "; the two prisoners never overlap)");
+                    return;
+                }
+            }
+            _log.Info("JAIL arrival " + Slot + ": no free spot beside the cell spawn " + Fmt(anchor) + (haveCell ? " inside the cell" : "") + ": original spawn kept");
+        }
+
+        static bool CellBounds(out Bounds b)
+        {
+            b = default(Bounds);
+            var cellT = AccessTools.TypeByName("JailCellTrigger"); var f = cellT != null ? AccessTools.Field(cellT, "sensor") : null;
+            if (f == null) return false;
+            foreach (var o in UnityEngine.Object.FindObjectsOfType(cellT))
+            {
+                var s = f.GetValue(o) as Component; if (s == null) continue;
+                foreach (var col in s.GetComponents<Collider>()) { if (col == null) continue; b = col.bounds; return true; }
+            }
+            return false;
+        }
 
         // W7.2: the caught screen's Quit To Menu button (GameManager.LoadMenu) is the "Home" action during a session: personal
         // rollback, then the original SelectHideout transition (the safe original hideout load; it saves the live state first,
@@ -902,6 +957,7 @@ namespace TS2MP.Plugin
                 _sanityPending = false;
                 try { SanityAfterRespawn(ps); } catch (Exception ex) { _log.Error("RESPAWN sanity failed", ex); }
             }
+            if (_jailArrivalAt > 0) { try { JailArrival(gm, ps); } catch (Exception ex) { _jailArrivalAt = -1; _log.Error("JAIL placement failed (original jail spawn kept)", ex); } }
             if (!_ep.Open) return;
             if (_ep.Chosen && gm != null && !ReferenceEquals(gm, _epGm))
             {

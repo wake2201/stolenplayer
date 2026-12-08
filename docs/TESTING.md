@@ -151,6 +151,63 @@ Setup: both instances need plugin **0.3.1** (older builds are refused with `Prot
 
 Known/expected: shared calendar, rent and bank interest advance only from the host's clock (see PROGRESS "Known limitations"). Send back both `plugin.log` files and the times you noted in rows 6, 10, 12, 14.
 
+## 66. W9.3 + consolidated two-PC checklist — complete vehicle state, plus the untested W9.1 / W9.2 regressions (release `TS2-Multiplayer-0.36.0.zip` on BOTH PCs, protocol 47)
+Preconditions: delete `BepInEx\cache` on both PCs, install 0.36.0 on BOTH PCs (0.35.x cannot join: protocol 47), both logs show `PLUGIN_INIT … mod=0.36.0 protocol=47` and `VSTATE original vehicle state mirror: audio roles 8 (bound), lights on, one-shots engine on/off on crash on EVP clips on` and `VDAMAGE vehicle damage shared as the original ImpactDeformable state`. Use a COPY / test campaign, never a genuine save. Rows marked A/B: run twice — **A = P1 drives / acts, P2 observes**, **B = P2 drives / acts, P1 observes**. Everything is **NOT TESTED** until you run it. Send both `LogOutput.log` files (search `VSTATE`, `VDAMAGE`, `VEHICLE_STATS`).
+Original repair / reset facts used by W9.3 — **verified by code / asset research:** no in-place repair exists (`ImpactDeformable.Repair` only in unused demo scripts), dents disappear only when MainScene recreates the car (travel, campaign load), deformation is never saved, the only crash cost is `CarController.OnCollisionEnter` on the driver's PC. **Needs gameplay confirmation:** that travelling with a dented car shows it clean at the destination in single-player too (rows 19–20), and the exact moment the empty-tank refill charges (row 21).
+
+### A. Vehicle audio, lights, one-shots (W9.3)
+| # | Step | Expected | A | B |
+|---|---|---|---|---|
+| 1 | Driver drives around, other player stands outside 5–15 m away | Observer hears the driver's engine rise / fall with the driver's revs, plus turbo (both cars) and transmission whine (Ranger only); stops when the engine stops | NOT TESTED | NOT TESTED |
+| 2 | Same with the other player as passenger (row 1 = outside; this row = inside) | Passenger hears the same original engine / tire / drag sounds from the car they sit in; no doubled engine | NOT TESTED | NOT TESTED |
+| 3 | Engine start (E in the driver seat) and engine stop (exit) | Observer hears the original start sound once (Ranger + Shadowhawk) and the stop sound once (Ranger; the Shadowhawk has no original stop clip = silent on both PCs) | NOT TESTED | NOT TESTED |
+| 4 | Parked, engine running: press / release throttle repeatedly (revving) | Observer's engine pitch / volume follow each rev within ~0.1 s although the car does not move; log `VEHICLE_STATS` shows sends while parked | NOT TESTED | NOT TESTED |
+| 5 | Accelerate through all gears, then coast / brake to a stop | Observer hears the same gear-change pitch drops as the driver (original EVP gear / RPM model, not a speed curve) | NOT TESTED | NOT TESTED |
+| 6 | Drive on asphalt, then on grass / dirt; hard braking and a handbrake turn | Tire rolling / offroad sound on loose ground, skid sound when braking / sliding, handbrake sound once per pull — on both PCs | NOT TESTED | NOT TESTED |
+| 7 | Scrape a wall / fence slowly | Body-drag scrape sound on the observer while scraping, stops afterwards | NOT TESTED | NOT TESTED |
+| 8 | Crash into a wall at > 25 km/h | Observer sees / hears the original crash effect once at the contact point (no double effect); driver pays the original repair cost once, observer pays nothing (money identical on both PCs) | NOT TESTED | NOT TESTED |
+| 9 | Night: driver toggles headlights (original light key) with the engine running, then stops the engine | Observer sees headlights + lit lamp glass exactly when the driver does; off after engine stop. Brake / reverse / indicator lights do not exist in the original game | NOT TESTED | NOT TESTED |
+| 10 | Driver exits and walks away; other player takes over the car (handoff) and drives | Sounds now come from the new driver's PC; no stuck engine sound, no extra start / stop sound at the handoff | NOT TESTED | NOT TESTED |
+
+### B. Damage and resets (W9.3)
+| # | Step | Expected | A | B |
+|---|---|---|---|---|
+| 11 | Crash the car front-first into a wall (> 30 km/h) | Same dent shape on both PCs within ~0.5 s; log `VDAMAGE … holder deformation on car …` (driver) | NOT TESTED | NOT TESTED |
+| 12 | Five or more crashes on different sides | All dents visible on both PCs (no 32-impact limit, nothing disappears) | NOT TESTED | NOT TESTED |
+| 13 | Observer runs / drives another car into the parked dented car | Observer's collisions do not dent the car (log `observerCollisionsSkipped`); only the simulating PC's crashes count | NOT TESTED | NOT TESTED |
+| 14 | Damaged car: driver exits, other player becomes driver and crashes again | Old dents stay, new dents added, both PCs identical | NOT TESTED | NOT TESTED |
+| 15 | Damaged car: P2 leaves via F8 / quits, re-joins | After the rejoin P2 sees all existing dents (log `VDAMAGE car … shows generation …`); P1's car is NOT repaired | NOT TESTED | NOT TESTED |
+| 16 | Damaged car parked in the region: the observer travels away and back alone | Car still dented for both (a local scene load never repairs) | NOT TESTED | NOT TESTED |
+| 17 | Driver drives the dented car to another region (travel menu) | At the destination the car is clean on both PCs (original MainScene recreation = genuine reset; log `genuine original reset … clean generation`) | NOT TESTED | NOT TESTED |
+| 18 | Crash immediately after arriving in the new region | New dents appear on both PCs; no old dent comes back | NOT TESTED | NOT TESTED |
+| 19 | Single-player comparison (no mod session): travel with a dented car | Confirms the original behaviour of row 17 (clean on arrival) | NOT TESTED | — |
+| 20 | Both players look at the car after row 17 / 18 | Identical shape, no flicker | NOT TESTED | NOT TESTED |
+| 21 | Drive until the tank is empty | Original refill (60) and its fee charged once on the driver's PC only; shared money identical; no charge on the observer, none after reconnect | NOT TESTED | NOT TESTED |
+
+### C. Vehicle regression (doors, cargo, fuel, switching, travel, respawn, wanted)
+| # | Step | Expected | A | B |
+|---|---|---|---|---|
+| 22 | Open / close each door and the Ranger rear hatch (fast and slow hold-E) | Same door state on both PCs, each door sound once per PC (no duplicates) | NOT TESTED | NOT TESTED |
+| 23 | Load / unload heavy cargo and the car box | Unchanged behaviour (H2 / M4.3.2b); cargo travels with the car | NOT TESTED | NOT TESTED |
+| 24 | Fuel gauge after driving, handoff, travel | Per-car fuel kept and identical after handoff / travel | NOT TESTED | NOT TESTED |
+| 25 | Hideout: switch between Ranger and Shadowhawk | Each car's sounds / lights / dents belong to that car only | NOT TESTED | NOT TESTED |
+| 26 | Joint travel (driver + passenger) to another region | Both arrive seated; clean car (row 17); audio resumes | NOT TESTED | NOT TESTED |
+| 27 | Die / respawn, then enter the car again | Entry works; no stale engine sound before the engine starts | NOT TESTED | NOT TESTED |
+| 28 | Police chase while both sit in one car | Shared wanted level unchanged (W9.1 WP13) | NOT TESTED | NOT TESTED |
+| 29 | Performance: drive 2 min with both PCs in the same region; note FPS with and without the other player's car in view | No visible FPS drop; `VEHICLE_STATS sent=…B` about ≤ 1.3 KB/s per driven car; `VDAMAGE_STATS diff avg` < 1000 us | NOT TESTED | NOT TESTED |
+| 30 | Disconnect while the other player's engine is running | Engine / tire sounds and headlights of the observed car stop at once | NOT TESTED | NOT TESTED |
+
+### D. W9.1 / W9.2 regressions (never tested externally)
+| # | Step | Expected | Result |
+|---|---|---|---|
+| 31 | Connection: F8 host → Continue; P2 F8 join with address / port / code; wrong code once | Join works; wrong code refused cleanly; logs without `ERROR` | NOT TESTED |
+| 32 | Progression: earn XP, level up, learn one skill on each PC (TESTING §65 rows 2–8) | One shared XP / level / points / skills on both PCs, each purchase charged once | NOT TESTED |
+| 33 | Money: P1 sells, P2 buys, bank deposit / withdrawal (§65 rows 11–14) | One shared cash balance + bank, identical on both PCs | NOT TESTED |
+| 34 | Hearts: each player dies once (bank 100 000 → 95 000 → 90 250 …), regeneration bar, hideout refill (§65 rows 15–18) | Hearts per player, penalties once, bar + Continue label correct | NOT TESTED |
+| 35 | Drone: launch as passenger (refused), crash the drone, pick it up with the other player (§65 row 19) | Original refusal text; one shared crashed drone | NOT TESTED |
+| 36 | Jail: both arrested, one escapes while the other is still inside; P2 hardcore confiscation + rejoin (§65 rows 21–22) | Teammate's escape kept; P2's confiscated items survive a rejoin | NOT TESTED |
+| 37 | Residents hear noise / heart HUD position / Continue label (§64) | As described in §64 | NOT TESTED |
+
 ## 65. W9.2 checklist — one shared progression, economy, hearts, drone, vehicles, jail, wanted, session (release `TS2-Multiplayer-0.35.0.zip` on BOTH PCs, protocol 46)
 Preconditions: delete `BepInEx\cache` on both PCs, install 0.35.0 on BOTH PCs (0.34.x cannot join: protocol 46), both logs show `PLUGIN_INIT … mod=0.35.0 protocol=46`. Use a COPY / test campaign, never a genuine save. Rows marked A/B: run twice — **A = P1 acts, P2 observes**, **B = P2 acts, P1 observes**. Mark PASS / FAIL / NOT TESTED; send both `LogOutput.log` files.
 

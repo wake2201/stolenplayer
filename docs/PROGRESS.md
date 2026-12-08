@@ -1,5 +1,31 @@
 ﻿# PROGRESS
 
+## W9.3 — Complete vehicle state synchronization (original systems first) — **BUILT — AUTOMATED TESTS PASSED — READY FOR TWO-PC QA**, 2026-12-08
+Mod **0.36.0, protocol 47** (both PCs must run 0.36.0). Plan + audit + phase log: `docs/milestones/W9.3_EXECUTION_PLAN.md`. Commits: `f8f5c41` (phases 1–2 audio / lights / one-shots), `c32aed5` (phase 3 damage), `7c16b4e` (phase 4 lifecycle), docs / release commit. Manual QA: `docs/TESTING.md` §66 (30 W9.3 rows A/B + 7 W9.1 / W9.2 regression rows). Map: `docs/CODEBASE_MAP.md` §36.
+
+| Phase | Content | Status |
+|---|---|---|
+| 0 | Audit (scene assets + IL): ImpactDeformable is the real damage, **EVP.VehicleDamage exists on no car** (W9 damage sync never ran), no in-place repair in the original, EVP audio role mapping per car, headlights only | done |
+| 1 | Snapshot audio block (8 original EVP sources: playing / pitch / volume) + LightsOn; revving while parked is sent; observer plays the same original sources; headlights via the original SetActive + emission | AUTOMATED TESTS PASSED → READY FOR TWO-PC QA |
+| 2 | Original one-shots as events: engine on (`!startingcar`) / off, handbrake, crash effect (`ImpactParticle`), EVP `PlayOneTime` clips; dedup window + expiry + limiter | AUTOMATED TESTS PASSED → READY FOR TWO-PC QA |
+| 3 | Damage = complete ImpactDeformable sparse vertex state, host book, generation only on a genuine travel reset (Examples A–D), observer collisions never deform, not persisted, no charges | AUTOMATED TESTS PASSED → READY FOR TWO-PC QA |
+| 4 | Lifecycle / bidirectional audit; fix: stale engine edge after a handoff | AUTOMATED TESTS PASSED |
+| 5 | Integration: docs, versions, release | done |
+
+**Status per subsystem:** audio mirror, one-shots, lights, deformation = IMPLEMENTED BUT UNVERIFIED (PENDING MANUAL QA). Not synchronized because the original has no such state: brake / reverse / indicator / hazard lights, in-place repair. DESIGN COMPROMISE (necessary): the observer's dashboard RPM gauge (driven by the paused EVP audio's simulated RPM) is not mirrored; a dent made in the first ~0.25 s after arriving with a car, before the host's new generation, can be dropped (the host then resends its state). Alarm sound / flashing of player cars not mirrored (no evidence it triggers on player cars).
+
+### Performance (offline: sizes measured with the real codecs, CPU with .NET Framework on this PC — no in-game Mono / FPS measurement)
+- Stream: 39 B without sound (parked, engine off), **58 B** Shadowhawk / **61 B** Ranger while driving (6 / 7 sources), max 64 B; 20 Hz cap → ≤ 1.28 KB/s payload per driven car (was 0.78 KB/s); parked + engine running: sends only on an audible change (pitch ≥ 0.01, volume ≥ 1.2 %) or the 2 s heartbeat.
+- Events: 21 B each, ≤ 10 per car per second (typ. a few per minute).
+- Damage: per deformation ≤ 4 Hz Delta, ~7.3 B per changed vertex + 24 B header; Full state (reconnect / region entry) e.g. 500 dented vertices = 3.6 KB in 5 messages, once. Holder diff 0.14 ms (20 000 vertices, first diff) – 0.71 ms (unchanged re-diff) offline, only after an original deformation; observer upload = one original `ImmediateApplyChanges` per frame with new data.
+- Per frame: `ObservedAudioFrame` loops ≤ 2 observed cars × 8 sources (no allocation); `CarController.Update` postfix = one reference compare loop over ≤ 3 cars; holder `ReadAudio` 8 `isPlaying` reads per held car. GC: no per-frame allocation added (events / deltas allocate only when sent). FPS impact expected negligible; PENDING real measurement (TESTING §66 row 29).
+
+### Release
+`build/release/TS2-Multiplayer-0.36.0.zip` — 1,201,021 bytes, SHA-256 `9670035823b4458ee2d5d83b833463fd32c441c26081be0dfb7da0e87e1c64fa`, plugin `TS2MP.Plugin.dll` SHA-256 `7c9133cf90005880ff1f82f5f023155d7e020178c1cba3e73c678051fcefa4b4`, manifest + versions verified by the package test (`versions pinned: manifest 0.36.0 / protocol 47`). `tools/build.ps1 -Test`: **ALL 57 SUITES PASSED** (new W93 18); warnings pre-existing CS0649 `Player2Sync.ClientHold`, CS0414 `Launcher._yes`. Not installed into the game folder. Note: the baseline `-Test` run of this milestone regenerated `TS2-Multiplayer-0.35.0.zip` from the unchanged commit `19d7f6d` (new SHA-256 `78e78dc0…5a6c4e`, content = 0.35.0 plugin); the originally published 0.35.0 hash `46c2a8c1…854d74` is no longer reproducible from disk.
+
+### PENDING MANUAL QA
+Everything in §66; nothing above is gameplay-verified on two PCs. Deferred (not W9.3 failures): police / pedestrian / resident / jail-guard AI synchronization.
+
 ## W9.2 — Core gameplay finalization — **BUILT — AUTOMATED TESTS PASSED — READY FOR TWO-PC QA**, 2026-12-08
 Mod **0.35.0, protocol 46** (both PCs must run 0.35.0). Plan + phase log: `docs/milestones/W9.2_EXECUTION_PLAN.md`. Commits: `6f23438` (phase 1 progression), `2972acf` (phases 2–7), docs/version/release commit. Manual QA: `docs/TESTING.md` §65 (31 rows). Map: `docs/CODEBASE_MAP.md` §35.
 

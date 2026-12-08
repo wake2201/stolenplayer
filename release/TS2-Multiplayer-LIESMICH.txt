@@ -1,4 +1,4 @@
-TS2-Multiplayer 0.35.0 - Koop-Mod für Thief Simulator 2 (2 Spieler, Direktverbindung)
+TS2-Multiplayer 0.36.0 - Koop-Mod für Thief Simulator 2 (2 Spieler, Direktverbindung)
 ========================================================================================
 
 INSTALLATION
@@ -83,6 +83,10 @@ BEKANNTE EINSCHRÄNKUNGEN
   Scheibe einschlagen). Von NPCs geöffnete Türen und zerbrechliche Möbel bleiben lokal; der zufällige Inhalt von
   Aktenschränken kann sich auf beiden PCs unterscheiden. Story-Schlösser und Missionsfenster kann Spieler 2 noch
   nicht benutzen.
+- Fahrzeuge (neu in 0.36.0): Motor-, Turbo-, Reifen- und Schleifgeräusche, Starten/Abstellen, Handbremse, Crash-Effekt,
+  Scheinwerfer und Blechschäden des Autos, das der andere Spieler fährt, erscheinen auf beiden PCs so, wie sein Spiel
+  sie berechnet. Wie im Originalspiel verschwinden Blechschäden, wenn das Auto in eine andere Region fährt; sie werden
+  nicht gespeichert. Noch nicht im Spiel abgenommen.
 - Einige ungespeicherte Erwerbungen von Spieler 1 haben eine Einschränkung bei der Dauerhaftigkeit.
 
 Protokolle: %LOCALAPPDATA%\TS2MP\logs (der Beitrittscode steht in keinem Protokoll).

@@ -181,3 +181,14 @@ Completion column: auto flags (polled or method-driven) and external trigger cla
 | 78 | `story72_end` | Keep making money | complete_money_amount | unlock_hillville, unlock_associate, unlock_achievement, unlock_achievement_hardcore | MadisonSt, MainScene |
 | 79 | `story73_end` | Do whatever you want | terminal | unlock_hillville, unlock_associate |  |
 | 80 | `story73_freemode` | Free mode | terminal | unlock_hillville, unlock_associate, unlock_quickBuy |  |
+
+## Developer start paths per index (W9.3.1, `src/Shared/StoryCatalog.cs` `StoryLaunch`)
+INFERRED from the table above + item catalog; runtime starts are PENDING MANUAL QA (TESTING §67 D).
+
+| Kind | Indices | How |
+|---|---|---|
+| Original New Game with intro (host only) | 0 (and staged 1, 2) | `MainMenu.StartNewGame`, `skipIntro` false → `CurrentLocation` -1 (IntroHouse); Player 2 cannot join the intro |
+| Staged (start earlier, play forward) | 20←19, 27/28←26, 39←38, 47←46, 59←58, 73/74←72 | the step needs a physical object / heist / arrest state an earlier step creates in play |
+| Story-item seed (host inventory only) | 35 (378 earrings ×1), 42 (17 gold bracelet ×1), 52 (229 locked laptop ×1), 75 (239 gold bar ×7) | original inventory key `Item_<id>` (same path as the W6A.4 drone prerequisite) |
+| Separate scenario | 80 free mode | `FreeMode` = 1 saves only: "Kopie meines Spielstands" |
+| Direct seed | all other indices | W6A.3 seed: StartNewGame skip intro + `Story` / `StoryBackup` |

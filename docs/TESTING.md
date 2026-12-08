@@ -151,6 +151,43 @@ Setup: both instances need plugin **0.3.1** (older builds are refused with `Prot
 
 Known/expected: shared calendar, rent and bank interest advance only from the host's clock (see PROGRESS "Known limitations"). Send back both `plugin.log` files and the times you noted in rows 6, 10, 12, 14.
 
+## 67. W9.3.1 checklist — Player-2 load of the host world, lifecycle markers, developer test options, story start paths (release `TS2-Multiplayer-0.36.1.zip` on BOTH PCs, protocol 47)
+Preconditions: delete `BepInEx\cache` on both PCs, install 0.36.1 on BOTH PCs (0.36.0 and 0.36.1 both speak protocol 47, but run the same version), both logs show `PLUGIN_INIT … mod=0.36.1 protocol=47`. Two separate PCs preferred (the crash happened with two instances on one PC). Send back both `plugin.log` files and the client's `lifecycle.log`.
+
+### A. Player 2 loads the host world (the crash)
+| # | Step | Expected | Result |
+|---|---|---|---|
+| 1 | Host: F10 → story index 18 → Standard options → Start. Wait for `HOST BEREIT` | Host log `LOAD_GATE installed (host …)`, `CLIENT_LOAD_BEGIN … [host]`, `CLIENT_SCENE_LOADED … [host]`, `CLIENT_WORLD_READY … [host]` | NOT TESTED |
+| 2 | Player 2: F10 → Testkampagne beitreten | Client log in this order: `CLIENT_CAMPAIGN_RECEIVED`, `CLIENT_SAVE_VERIFIED`, `CLIENT_LOAD_BEGIN`, `CLIENT_SCENE_LOADED`, `CLIENT_PLAYER_READY`, `CLIENT_WORLD_READY`; later `CLIENT_VEHICLE_BIND`, `CLIENT_DAMAGE_READY`, `CLIENT_PROGRESSION_READY` | NOT TESTED |
+| 3 | Player 2's loading screen | Original loading screen + minigame, no mod text, no freeze; world appears; no crash | NOT TESTED |
+| 4 | If it still crashes | Note the LAST line of `lifecycle.log`; repeat once with `[Diagnostics] VehicleDamageSync = false`, once with `VehicleStateSync = false` (BepInEx\config\…cfg, client only) and report which run survives | NOT TESTED |
+| 5 | Player 2 quits to the main menu and joins again | Same marker sequence again (`CLIENT_MENU`, then LOAD_BEGIN …); no crash | NOT TESTED |
+
+### B. W9.3 vehicle state after the load (regression)
+| # | Step | Expected | Result |
+|---|---|---|---|
+| 6 | Host drives, revs, switches the headlights; Player 2 watches | Original engine / turbo / tire sounds and lights on Player 2 (as §66 A) | NOT TESTED |
+| 7 | Host dents the car, Player 2 joins late | Player 2 sees the same dents after `CLIENT_WORLD_READY` (no dents before); clean car: log `VDAMAGE_STATS … cleanSkips` > 0, no visual change | NOT TESTED |
+
+### C. Developer test options (host decides)
+| # | Step | Expected | Result |
+|---|---|---|---|
+| 8 | Host F10: Standard, start | Cash 2,000,000, bank 0, cash refills below 1,000,000, all skills; Player 2 F10 join section shows NO option buttons; client log `TEST_OPTIONS from the host: …` with the host's values | NOT TESTED |
+| 9 | Host F10: "Herzen, Geld und XP testen", start a fresh scenario | Cash 25,000, bank 100,000 once; no refill; no skill grants on either PC; deaths take the bank percentage | NOT TESTED |
+| 10 | Host F10: "Normaler Fortschritt" | Cash / bank as the new game sets them, no refill, no skills | NOT TESTED |
+| 11 | Custom values (e.g. cash 5000, bank empty) | Seeded once; reload of the same test save does not seed again (`TEST_ECONOMY already seeded`) | NOT TESTED |
+| 12 | Options buttons after the host is prepared | Disabled with "Gesperrt …" | NOT TESTED |
+
+### D. Story start paths (F10 selector)
+| # | Step | Expected | Result |
+|---|---|---|---|
+| 13 | Click one row, then Start once | Exactly one start (one `TEST_CAMPAIGN prepared` line); the selected row is highlighted | NOT TESTED |
+| 14 | Select 80 | Start disabled, reason "Freier Modus … separates Szenario" next to the button | NOT TESTED |
+| 15 | Select 0 → Start | Original New Game with intro on the host; Player 2 join refused with the intro reason; `TEST_STORY original MainMenu.StartNewGame WITH intro` | NOT TESTED |
+| 16 | Select 20 / 27 / 47 / 74 → Start | Host starts at 19 / 26 / 46 / 72 (`TEST_STORY staged launch`); playing forward reaches the selected step | NOT TESTED |
+| 17 | Select 35 / 42 / 52 / 75 → Start | Host inventory holds earrings / gold bracelet / locked laptop / 7 gold bars; Player 2 gets no copy; the step completes through Blackbay / the hideout laptop | NOT TESTED |
+| 18 | A direct-seed step (e.g. 18, 41, 72) | Unchanged from W6A (scenario check OK, Player 2 joins) | NOT TESTED |
+
 ## 66. W9.3 + consolidated two-PC checklist — complete vehicle state, plus the untested W9.1 / W9.2 regressions (release `TS2-Multiplayer-0.36.0.zip` on BOTH PCs, protocol 47)
 Preconditions: delete `BepInEx\cache` on both PCs, install 0.36.0 on BOTH PCs (0.35.x cannot join: protocol 47), both logs show `PLUGIN_INIT … mod=0.36.0 protocol=47` and `VSTATE original vehicle state mirror: audio roles 8 (bound), lights on, one-shots engine on/off on crash on EVP clips on` and `VDAMAGE vehicle damage shared as the original ImpactDeformable state`. Use a COPY / test campaign, never a genuine save. Rows marked A/B: run twice — **A = P1 drives / acts, P2 observes**, **B = P2 drives / acts, P1 observes**. Everything is **NOT TESTED** until you run it. Send both `LogOutput.log` files (search `VSTATE`, `VDAMAGE`, `VEHICLE_STATS`).
 Original repair / reset facts used by W9.3 — **verified by code / asset research:** no in-place repair exists (`ImpactDeformable.Repair` only in unused demo scripts), dents disappear only when MainScene recreates the car (travel, campaign load), deformation is never saved, the only crash cost is `CarController.OnCollisionEnter` on the driver's PC. **Needs gameplay confirmation:** that travelling with a dented car shows it clean at the destination in single-player too (rows 19–20), and the exact moment the empty-tank refill charges (row 21).

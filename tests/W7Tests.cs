@@ -267,7 +267,7 @@ static class W7Tests
     {
         Expect(RespawnRules.MaxCandidates <= 400 && CheckpointRing.Capacity <= 8, "bounded respawn search, bounded memory");
         Expect(PlayerStateCodec.WireSize * 20 == 720, "player state 720 B/s at 20 Hz (+40 B/s for life + lean)");
-        Expect(ProtocolInfo.ProtocolVersion == 47 && ProtocolInfo.ModVersion == "0.36.0", "protocol 44 / mod 0.34.0 (W9: life / bank keys, life bits)");
+        Expect(ProtocolInfo.ProtocolVersion == 47 && ProtocolInfo.ModVersion == "0.36.1", "protocol 44 / mod 0.34.0 (W9: life / bank keys, life bits)");
     }
 
     // ---------------------------------------------------------------- 13

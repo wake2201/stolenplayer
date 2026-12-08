@@ -1,5 +1,29 @@
 ﻿# PROGRESS
 
+## W9.3.1 — Critical client crash fix & complete developer menu — **BUILT — AUTOMATED TESTS PASSED — CRASH FIX PENDING TWO-PC VERIFICATION**, 2026-12-08
+Mod **0.36.1, protocol 47** (wire: optional 10 B Welcome trailer for a test host only; older readers ignore it). Plan + crash evidence + phase log: `docs/milestones/W9.3.1_EXECUTION_PLAN.md`. Commits: `09d15bb` (phases 1–3), `4b5caee` (phase 4), `282fbc6` (phase 5), docs / release commit. Manual QA: `docs/TESTING.md` §67. Map: `docs/CODEBASE_MAP.md` §37.
+
+| Area | Status |
+|---|---|
+| Crash root cause | **NOT ESTABLISHED** (native Unity worker-thread crash inside the original async load, no dump, no event-log entry; hypotheses H1–H4 in the plan) |
+| Load gate (subsystems paused while loading; W9.3 mesh / audio only in the ready world; no `UpdateMeshFilter`) | IMPLEMENTED BUT UNVERIFIED — corrected defects: mod-initiated `ImpactDeformable` init + clean uploads before the world was ready |
+| Lifecycle markers + `lifecycle.log` + `[Diagnostics]` switches | AUTOMATED TESTS PASSED |
+| Developer test options (host-decided, Welcome trailer, seed once, Player 2 grants nothing) | AUTOMATED TESTS PASSED → PENDING MANUAL QA |
+| Story start paths 0–80 (intro, staged, item seeds, free mode separate) | AUTOMATED TESTS PASSED → PENDING MANUAL QA (item seeds / staged starts inferred from asset data) |
+| Log strings (shared progression wording) | done |
+
+### Performance
+- Per frame: `LoadGate.Tick` = one time compare (≤ 4 Hz: two reflection getters while SceneLoaded / Ready), `Suspended` / `Ready` = field reads; no allocation. While loading the mod does LESS than before (gameplay Update / FixedUpdate / LateUpdate / HUD skipped).
+- Markers: one log line + ≤ 48-line file write per stage change (≈ 10 per load), never per frame.
+- Network: +10 B once per test-host Welcome; nothing per frame. Damage: a clean car no longer uploads its mesh on bind (fewer uploads than 0.36.0).
+- FPS: not measured in game (no runtime here).
+
+### Release
+`build/release/TS2-Multiplayer-0.36.1.zip` — 1,209,495 bytes, SHA-256 `e06f30957b29fa9428acc93fdd2b378918061230f9fe9a7ed12ba362361ddacf`, plugin `TS2MP.Plugin.dll` SHA-256 `a9f6db6d56d501fe298aee1e238cf36367cdffafbf33b3a411201e6bd145cb86`. Incident: the phase 1–5 `-Test` runs (which imply `-Package`) rebuilt the 0.36.0 ZIP from in-progress code; 0.36.0 was rebuilt from its own commit `1e42c58` (new SHA-256 `d2950587abfb336ca8ea1b024124c6d61075efc8fdf6afafaea6d135cb8c1237`, same size 1,201,021 B; the original `96700358…1c64fa` file no longer exists), the overwritten file is kept in `build/release/_superseded-0.36.0-rebuilt-from-w931-worktree/`.
+
+### PENDING MANUAL QA
+Everything in §67 (and §66 still open). The crash is corrected only if Player 2 loads the host world on two PCs without crashing.
+
 ## W9.3 — Complete vehicle state synchronization (original systems first) — **BUILT — AUTOMATED TESTS PASSED — READY FOR TWO-PC QA**, 2026-12-08
 Mod **0.36.0, protocol 47** (both PCs must run 0.36.0). Plan + audit + phase log: `docs/milestones/W9.3_EXECUTION_PLAN.md`. Commits: `f8f5c41` (phases 1–2 audio / lights / one-shots), `c32aed5` (phase 3 damage), `7c16b4e` (phase 4 lifecycle), docs / release commit. Manual QA: `docs/TESTING.md` §66 (30 W9.3 rows A/B + 7 W9.1 / W9.2 regression rows). Map: `docs/CODEBASE_MAP.md` §36.
 

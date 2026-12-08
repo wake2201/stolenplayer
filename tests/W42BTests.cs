@@ -850,7 +850,7 @@ static class W42BTests
         var plugin = Src("Plugin.cs");
         Expect(plugin.Contains("_settings.DataDir = testDataDir;"), "every TS2MP record of a test process lives in <testcampaign>");
         var devm = StripComments(Src("DevTestMode.cs"));
-        Expect(devm.Contains("MoneyFloor = 1000000") && devm.Contains("static bool Isolated() { return SaveGuard.Armed && SaveGuard.RuntimeCheck(); }"), "test money >= 1,000,000, only while isolated");
+        Expect(new DevTestOptions().StartCash >= 1000000 && devm.Contains("TopUpActive") && devm.Contains("static bool Isolated() { return SaveGuard.Armed && SaveGuard.RuntimeCheck(); }"), "test money >= 1,000,000 by default (W9.3.1 host options), only while isolated");
         Expect(!devm.Contains("SendProposal") && !devm.Contains("P2Report"), "no money transaction over the network (Player 2's balance reaches its test record via the normal report)");
     }
 

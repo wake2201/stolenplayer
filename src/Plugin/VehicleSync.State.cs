@@ -44,9 +44,14 @@ namespace TS2MP.Plugin
         long _audioPlays, _audioStops, _lightApplies;
         static readonly int EmissionId = Shader.PropertyToID("_EmissionColor");
 
+        // W9.3.1 diagnostic switch (BepInEx [Diagnostics] VehicleStateSync, default true): false = no W9.3 audio / lights / one-shot
+        // hooks at all (isolates the feature in a two-PC test; vehicles then sound / light like the original on each PC).
+        internal static bool StateSyncEnabled = true;
+
         void InstallStateHooks()
         {
             _stateOwner = this;
+            if (!StateSyncEnabled) { _log.Warn("VSTATE disabled by config [Diagnostics] VehicleStateSync = false: vehicle audio / lights / one-shots stay local (diagnostic isolation)"); return; }
             try
             {
                 var cc = AccessTools.TypeByName("CarController");
@@ -262,6 +267,7 @@ namespace TS2MP.Plugin
 
         void Replay(LocalCar lc, VehicleEvent e)
         {
+            if (!LoadGate.Ready || !StateSyncEnabled || lc.T == null) return;   // W9.3.1
             _replayingEv = true;
             try
             {
@@ -313,7 +319,7 @@ namespace TS2MP.Plugin
         // ---------------------------------------------------------------- observer: continuous audio
         void ObservedAudioFrame(double now)
         {
-            if (_observedBodies.Count == 0) return;
+            if (_observedBodies.Count == 0 || !LoadGate.Ready || !StateSyncEnabled) return;   // W9.3.1: only in the gameplay world; diagnostic switch
             float k = Mathf.Clamp01(Time.unscaledDeltaTime * 20f);
             for (int i = 0; i < _local.Count; i++)
             {
@@ -332,7 +338,7 @@ namespace TS2MP.Plugin
                     {
                         if (!s.gameObject.activeInHierarchy) ActivateAudioObj(lc, s);
                         s.pitch = tp; s.volume = tv; s.loop = true;   // ProcessContinuousAudio: loop + Play when not playing
-                        if (s.isActiveAndEnabled) { s.Play(); _audioPlays++; }
+                        if (s.isActiveAndEnabled && s.clip != null) { s.Play(); _audioPlays++; }
                         continue;
                     }
                     s.pitch = Mathf.Lerp(s.pitch, tp, k); s.volume = Mathf.Lerp(s.volume, tv, k);
@@ -350,7 +356,7 @@ namespace TS2MP.Plugin
         static void CarUpdatePostfix(object __instance)
         {
             var o = _stateOwner;
-            if (o == null || o._observedBodies.Count == 0) return;
+            if (o == null || o._observedBodies.Count == 0 || !LoadGate.Ready) return;
             for (int i = 0; i < o._local.Count; i++)
             {
                 var lc = o._local[i];

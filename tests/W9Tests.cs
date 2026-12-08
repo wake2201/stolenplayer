@@ -403,7 +403,7 @@ static class W9Tests
     static void DevAndWallet()
     {
         var d = Src("Plugin", "DevTestMode.cs");
-        Expect(d.Contains("if (TopUpActive && _money != null") && d.Contains("bool skillsOk = SkillsActive &&") && d.Contains("MoneyTopUpEnabled && !EconomyQa") && d.Contains("SkillUnlockEnabled && !EconomyQa"), "top-up / unlock gated (config + W9.1 economy QA)");
+        Expect(d.Contains("if (TopUpActive && _money != null") && d.Contains("_skillsOk && SkillsActive") && d.Contains("_options.AutoRefill = MoneyTopUpEnabled; _options.AllSkills = SkillUnlockEnabled;") && d.Contains("!_client && Options.AutoRefill"), "top-up / unlock gated (config defaults + W9.3.1 host options, never on Player 2)");
         var p = Src("Plugin", "Plugin.cs");
         Expect(p.Contains("\"DevTestMoneyTopUp\"") && p.Contains("\"DevTestSkillUnlock\""), "config keys");
         Expect(p.IndexOf("_life = new LifeSync(", StringComparison.Ordinal) < p.IndexOf("_wallet = new WalletSync(", StringComparison.Ordinal), "LifeSync claims the bank before WalletSync installs its client policy");

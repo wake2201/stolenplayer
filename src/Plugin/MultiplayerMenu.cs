@@ -301,7 +301,7 @@ namespace TS2MP.Plugin
                 return;
             }
             _lc.IsolationArmed(now);
-            if (test) { try { Directory.CreateDirectory(dataDir); } catch { } _runner.EnableTestCampaign(dataDir, "Player 2"); }
+            if (test) { try { Directory.CreateDirectory(dataDir); } catch { } DevTestMode.HostOptions = node.HostTestOptions; _runner.EnableTestCampaign(dataDir, "Player 2"); _log.Info("TEST_OPTIONS from the host: " + (node.HostTestOptions != null ? node.HostTestOptions.LogText + " (host-authoritative; Player 2 applies no grant of its own)" : "none sent (older host): Player 2 applies no grant of its own")); }
             _log.Info("JOIN save isolation armed and verified; building client systems" + (test ? " (multiplayer test campaign)" : ""));
             _pendingClient = null;
             if (!_runner.AttachSession(node))
@@ -407,6 +407,7 @@ namespace TS2MP.Plugin
             node.HostGate = () => _gateNow;                                   // W6A.5: one readiness state (JoinGate)
             node.HostGateFatal = () => JoinGate.Fatal(_scenarioState);         // invalid story test: permanent refusal, client stops
             node.TestCampaign = _lc.TestPrepared && SaveGuard.DevHost && _runner.TestCampaignActive;   // W4.2B.2: told to Player 2 in Welcome
+            node.TestOptions = node.TestCampaign ? DevTestMode.Options.Clone() : null;   // W9.3.1: the host decides the developer test options
             _hostGateReason = "Host startet"; _gateNow = _hostGateReason;
             if (!node.Start())
             {

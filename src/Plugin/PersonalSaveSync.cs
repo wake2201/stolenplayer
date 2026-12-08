@@ -285,7 +285,7 @@ namespace TS2MP.Plugin
             var live = CaptureXp(); if (live == null) return;
             bool drift = !ProgressRules.SameShared(live, sp.Xp);
             if (!ProgressRules.ShouldApply(sp.Rev, _appliedRev, drift)) return;
-            if (!drift) { _appliedRev = sp.Rev; _xpFirst = false; return; }
+            if (!drift) { _appliedRev = sp.Rev; _xpFirst = false; LoadGate.Once(LifecycleMarkers.ProgressionReady, "shared progression rev " + sp.Rev + " already in place"); return; }
             if (_xpFirst && !_backupDone) Backup(p2, live, sp.Xp);
             bool newSkills = false; foreach (var i in sp.Xp.Learned) if (!live.Learned.Contains(i)) { newSkills = true; break; }
             string why = sp.Rev != _appliedRev ? "shared progression rev " + sp.Rev + " from the host" : "local drift corrected to shared rev " + sp.Rev + " (original load / local level-up)";
@@ -293,6 +293,7 @@ namespace TS2MP.Plugin
             if (!ApplyXp(ProgressRules.ForClient(sp.Xp, live.CatWeek), why)) return;
             _appliedRev = sp.Rev; _xpFirst = false;
             AfterApply(newSkills || !SameSkills(live, sp.Xp));
+            LoadGate.Once(LifecycleMarkers.ProgressionReady, "shared progression rev " + sp.Rev + " applied after the original skill / player initialisation");
         }
 
         static bool SameSkills(PersonalXp a, PersonalXp b)

@@ -386,6 +386,17 @@ namespace TS2MP.Shared
     }
 
     // Holder-side diff: quantized current offsets vs. what the book already holds -> changed entries, sorted by index.
+    // W9.3.1: application rules of the observer / reconstruct path (pure).
+    public static class DeformApplyRules
+    {
+        // An empty authoritative state on a mesh nothing has deformed (fresh original object) is already shown: no vertex write,
+        // no ImmediateApplyChanges (which rebuilds the mesh upload and replaces the shared MeshCollider mesh).
+        public static bool SkipUpload(int stateEntries, bool localMeshClean) { return stateEntries == 0 && localMeshClean; }
+
+        // Entries are applied only on a bound, initialised mesh of exactly the state's vertex count and only in range.
+        public static bool Applicable(int stateVertexCount, int meshVertexCount, int index) { return meshVertexCount > 0 && (stateVertexCount == 0 || stateVertexCount == meshVertexCount) && index >= 0 && index < meshVertexCount; }
+    }
+
     public static class DeformDiff
     {
         // cur[i * 3 + k] = quantized current offset; known = the state the book / mirror holds (updated in place).

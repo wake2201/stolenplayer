@@ -147,7 +147,7 @@ static class W93Tests
         var st = Src("Plugin", "VehicleSync.State.cs");
         string body = Between(st, "void ObservedAudioFrame(double now)", "void StopMirroredAudio(");
         Expect(body.Contains("bool live = lc.HasSnap && now - lc.FollowRecv < 3.0 && Time.timeScale > 0f;"), "stale stream (> 3 s) / paused game -> silent");
-        Expect(body.Contains("if (!s.isPlaying)") && body.Contains("if (s.isActiveAndEnabled) { s.Play(); _audioPlays++; }") && body.IndexOf(".Play()", StringComparison.Ordinal) == body.LastIndexOf(".Play()", StringComparison.Ordinal), "Play only when not already playing (no repeated Play)");
+        Expect(body.Contains("if (!s.isPlaying)") && body.Contains("if (s.isActiveAndEnabled && s.clip != null) { s.Play(); _audioPlays++; }") && body.IndexOf(".Play()", StringComparison.Ordinal) == body.LastIndexOf(".Play()", StringComparison.Ordinal), "Play only when not already playing (no repeated Play)");
         Expect(body.Contains("s.pitch = Mathf.Lerp(s.pitch, tp, k); s.volume = Mathf.Lerp(s.volume, tv, k);"), "pitch / volume eased between samples");
         Expect(!body.Contains("AudioListener") && !body.Contains("outputAudioMixerGroup"), "player volume settings untouched (source values only)");
         var v = Src("Plugin", "VehicleSync.cs");

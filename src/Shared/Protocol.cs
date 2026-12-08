@@ -100,6 +100,7 @@ namespace TS2MP.Shared
         public byte PlayerSlot = 2;
         public byte[] HostProof = new byte[0];  // N1: HMAC proof of the join code (empty when the host runs without a code: loopback only)
         public bool TestCampaign;               // W4.2B.2: the host plays the isolated multiplayer TEST campaign (client uses its test sandbox + test conveniences)
+        public DevTestOptions DevOptions;       // W9.3.1: host-decided developer test options, optional trailer (older readers ignore it)
 
         public void Write(NetDataWriter w)
         {
@@ -111,6 +112,7 @@ namespace TS2MP.Shared
             w.Put(PlayerSlot);
             w.PutBytesWithLength(HostProof ?? new byte[0]);
             w.Put((byte)(TestCampaign ? 1 : 0));
+            if (TestCampaign && DevOptions != null) DevOptions.Write(w);
         }
 
         // Reader positioned after the MsgType byte.
@@ -127,6 +129,7 @@ namespace TS2MP.Shared
             if (x.HostProof == null || (x.HostProof.Length != 0 && x.HostProof.Length != JoinAuth.ProofBytes)) return false;
             byte flags; if (!r.TryGetByte(out flags) || flags > 1) return false;
             x.TestCampaign = flags == 1;
+            if (x.TestCampaign && r.AvailableBytes > 0) { DevTestOptions o; if (!DevTestOptions.TryRead(r, out o)) return false; x.DevOptions = o; }
             welcome = x;
             return true;
         }

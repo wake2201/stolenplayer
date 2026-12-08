@@ -70,6 +70,9 @@ namespace TS2MP.Plugin
             settings.DevMenuKey = devKey == settings.MenuKey ? KeyCode.F10 : devKey;
             DevTestMode.MoneyTopUpEnabled = Config.Bind("Developer", "DevTestMoneyTopUp", true, "Developer test campaign only: keep the test money >= 1,000,000 (host). false = real economy (bank, death penalty and XP tests without automatic grants).").Value;
             DevTestMode.SkillUnlockEnabled = Config.Bind("Developer", "DevTestSkillUnlock", true, "Developer test campaign only: learn all skills on every world load. false = real XP / skill progression.").Value;
+            // W9.3.1: diagnostic isolation of the W9.3 vehicle state (default on = intended behaviour; off only to bisect a two-PC problem)
+            VehicleSync.StateSyncEnabled = Config.Bind("Diagnostics", "VehicleStateSync", true, "W9.3 vehicle audio / headlight / one-shot mirror on the observer. false = each PC keeps its own original vehicle audio and lights (diagnostic isolation only).").Value;
+            DamageSync.Enabled = Config.Bind("Diagnostics", "VehicleDamageSync", true, "W9.3 shared ImpactDeformable vehicle damage. false = damage stays local per PC (diagnostic isolation only).").Value;
             int hostPort;
             settings.HostPort = NetConfig.TryParsePort(Config.Bind("Network", "HostPort", NetConfig.DefaultPort, "Default UDP port for Host Game (forward exactly this UDP port in the router). Can also be changed in the F8 menu.").Value.ToString(), out hostPort) ? hostPort : NetConfig.DefaultPort;
             settings.DataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TS2MP");
@@ -256,7 +259,7 @@ namespace TS2MP.Plugin
             _settings.DataDir = testDataDir;
             if (_devTest == null)
             {
-                try { _devTest = new DevTestMode(_log, "F8 multiplayer test campaign, " + who); }
+                try { _devTest = new DevTestMode(_log, "F8 multiplayer test campaign, " + who, who == "Player 2"); }
                 catch (Exception ex) { _log.Error("DEVTEST init failed (test conveniences off; isolation stays active)", ex); _devTest = null; }
             }
             _testCampaign = true;
@@ -291,6 +294,7 @@ namespace TS2MP.Plugin
             _args = args;
             _log = log;
             _settings = settings;
+            LoadGate.Init(log, settings.LogDir);
             if (!saveSafe)
             {
                 _log.Error("SAVE_GUARD_FAILED: client save protection could not be verified. Quitting this instance to protect the real saves.");
@@ -308,7 +312,7 @@ namespace TS2MP.Plugin
             node.JoinKey = args.JoinKey;
             _node = node;
             log.StateProvider = delegate { return _node != null ? _node.StateText : "state -"; };
-            if (node.Start()) BuildSystems(node);
+            if (node.Start()) { LoadGate.Attach(node.Role == Role.Client); BuildSystems(node); }
             if (args.DevTest) { try { _devTest = new DevTestMode(log); } catch (Exception ex) { log.Error("DEVTEST init failed (test conveniences off; isolation stays active)", ex); _devTest = null; } }
             _menu = new MultiplayerMenu(this, log, settings, null, true);
             StartPerf();
@@ -319,6 +323,7 @@ namespace TS2MP.Plugin
         {
             _log = log;
             _settings = settings;
+            LoadGate.Init(log, settings.LogDir);
             log.StateProvider = delegate { return _node != null ? _node.StateText : "state -"; };
             _menu = new MultiplayerMenu(this, log, settings, saveGuardHarmony, false);
             StartPerf();
@@ -338,6 +343,7 @@ namespace TS2MP.Plugin
         {
             if (_node != null && _node != node) { _log.Error("SESSION attach refused: another session is active"); return false; }
             _node = node;
+            LoadGate.Attach(node.Role == Role.Client);   // W9.3.1: before the systems (their first frames already see the gate)
             BuildSystems(node);
             return _sync != null && _world != null;
         }
@@ -431,6 +437,7 @@ namespace TS2MP.Plugin
             if (_node == null && _world == null) return;
             _log.Info("SESSION_END (" + why + ")");
             DisposeSystems();
+            LoadGate.Detach();
             if (_node != null) { _node.Dispose(); _node = null; }
         }
 
@@ -514,6 +521,13 @@ namespace TS2MP.Plugin
                 }
             }
             if (_node != null) _node.Tick();
+            // W9.3.1 load gate: while the original async loader integrates MainScene only transport, menu and campaign bootstrap run
+            LoadGate.Tick(_world != null ? _world.GameManagerObject : null);
+            if (LoadGate.Suspended)
+            {
+                if (_campaign != null && _world != null) { try { _campaign.Update(); } catch (Exception ex) { _log.Error("CAMPAIGN update exception (bootstrap disabled)", ex); _campaign.Dispose(); _campaign = null; } }
+                return;
+            }
             if (_sync != null)
             {
                 try { _sync.Update(); }
@@ -662,7 +676,7 @@ namespace TS2MP.Plugin
         // M5.0: observed cars are kinematic bodies moved in the physics step.
         void FixedUpdate()
         {
-            if (_vehicles == null) return;
+            if (_vehicles == null || LoadGate.Suspended) return;
             long t0 = _frameStats != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             try { _vehicles.FixedStep(); }
             catch (Exception ex) { _log.Error("VEHICLE fixed step exception (vehicle sync disabled)", ex); _vehicles.Dispose(); _vehicles = null; }
@@ -672,7 +686,7 @@ namespace TS2MP.Plugin
         // M4.2: client proposals are applied here, after this frame's UI events (host's own travel click wins a same-frame tie).
         void LateUpdate()
         {
-            if (_world == null) return;
+            if (_world == null || LoadGate.Suspended) return;
             long t0 = _frameStats != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             LateBody();
             if (_frameStats != null) _frameTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
@@ -704,6 +718,7 @@ namespace TS2MP.Plugin
         void OnGUI()
         {
             if (_menu != null) _menu.OnGUI();
+            if (LoadGate.Suspended) return;   // W9.3.1: no HUD drawing over the original loading screen
             // W7.2 name tag (UI.ShowPlayerNames): requested player-facing label, game font, Repaint only
             if (_labels != null && _world != null && Event.current.type == EventType.Repaint)
             {

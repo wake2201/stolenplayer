@@ -327,6 +327,7 @@ namespace TS2MP.Plugin
             byte[] body = r.GetRemainingBytes();
             if (!CampaignSnapshot.TryDecode(new NetDataReader(body), out snap, out err)) { _log.Error("CAMPAIGN snapshot malformed (" + err + "): ignored; the join times out safely"); return; }
             if (!InMainMenu()) { _log.Info("CAMPAIGN snapshot #" + snap.Id.ToString("X8") + " ignored: world already loaded (applied only in the main menu, before Continue)"); return; }
+            LoadGate.Mark(LifecycleMarkers.CampaignReceived, "host campaign #" + snap.Id.ToString("X8") + " story " + snap.HostStory + ", " + snap.Data.Count + " keys, region " + Regions.Name(snap.Plan.Region));
             Apply(snap);
         }
 
@@ -344,6 +345,7 @@ namespace TS2MP.Plugin
             { _log.Error("CAMPAIGN verification failed after the sandbox write (CurrentLocation " + loc + "/" + snap.Plan.Region + ", Story " + story + "/" + snap.HostStory + "): Continue stays blocked"); return; }
             _applied = true; _plan = snap.Plan; _placePending = true; _placeRegion = Regions.None; _hasLast = false;
             _allowContinue = true;
+            LoadGate.Mark(LifecycleMarkers.SaveVerified, "sandbox save written + verified (CurrentLocation " + loc + ", Story " + story + ")");
             _log.Info("CAMPAIGN host campaign #" + snap.Id.ToString("X8") + " written to the sandbox (profile " + snap.Profile + ", history " + snap.HistoryId + ", story " + snap.HostStory
                 + ", " + snap.Data.Count + " keys, " + ((Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency).ToString("0.0") + " ms) and verified; spawn plan " + snap.Plan);
             if (_autoContinue && !_autoDone) { _autoDone = true; ContinueOriginal(); }

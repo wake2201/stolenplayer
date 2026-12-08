@@ -585,6 +585,7 @@ namespace TS2MP.Plugin
             if (_host) { EnsureHostFleet(vm); SyncHostUnlock("scene bound"); }
             _reconcile = true;
             _log.Info("VEHICLE_BIND " + string.Join(" ", parts.ToArray()));
+            LoadGate.Once(LifecycleMarkers.VehicleBind, "original cars bound: " + string.Join(" ", parts.ToArray()));
         }
 
         // ======================================================================== registry view / persistence

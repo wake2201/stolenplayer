@@ -221,7 +221,8 @@ static class W92Tests
     static bool DevTestMode_QaConstants()
     {
         var d = Src("Plugin", "DevTestMode.cs");
-        return d.Contains("QaBank = 100000, QaCash = 25000") && d.Contains("TopUpActive { get { return MoneyTopUpEnabled && !EconomyQa; } }") && d.Contains("SkillsActive { get { return SkillUnlockEnabled && !EconomyQa; } }");
+        var q = DevTestOptions.HeartsMoneyXp();   // W9.3.1: the W9.1 toggle became the host preset "Herzen, Geld und XP testen"
+        return q.StartBank == 100000 && q.StartCash == 25000 && !q.AutoRefill && !q.AllSkills && d.Contains("TopUpActive { get { return !_client && Options.AutoRefill; } }") && d.Contains("SkillsActive { get { return !_client && Options.AllSkills; } }");
     }
 
     static void SharedCash()

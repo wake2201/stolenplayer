@@ -31,7 +31,7 @@ namespace TS2MP.Plugin
         static DamageSync _inst; static bool _applying;
         readonly SessionNode _node; readonly InstanceLog _log; readonly WorldSync _world; readonly VehicleSync _veh; readonly bool _host;
         Harmony _h; Type _idT;
-        FieldInfo _fVerts, _fCache, _fCacheVerts; MethodInfo _mUpdateFilter, _mApply;
+        FieldInfo _fVerts, _fCache, _fCacheVerts, _fMesh; MethodInfo _mApply;
         readonly DeformBook _book = new DeformBook();       // host
         readonly DeformMirror _mirror = new DeformMirror(); // client
         readonly NetDataWriter _w = new NetDataWriter();
@@ -39,7 +39,7 @@ namespace TS2MP.Plugin
         sealed class CarDef
         {
             public ushort Id; public Component Car, Def; public Vector3[] Orig; public int N;
-            public bool Dirty, Upload; public double NextSend, NextRequest;
+            public bool Dirty, Upload, Clean; public double NextSend, NextRequest;
             public short[] Cur;
             public ushort ShownGen; public int ShownRegion = Regions.None; public bool Shown;
         }
@@ -48,24 +48,28 @@ namespace TS2MP.Plugin
         readonly Dictionary<ushort, double> _nextResync = new Dictionary<ushort, double>();
         UnityEngine.Object _scene; double _nextPoll, _nextStats;
         long _deltasSent, _entriesSent, _deltasRecv, _fullsSent, _fullsRecv, _requests, _applied, _uploads, _refused, _stale, _resets, _blocked, _bytes, _lastStatSum = -1;
-        long _diffTicks; int _diffs;
+        long _diffTicks, _cleanSkips; int _diffs;
 
         internal static bool Active { get { return _inst != null; } }
         public bool Ready { get { return _h != null; } }
         static double Now { get { return Time.realtimeSinceStartup; } }
 
+        // W9.3.1 diagnostic switch (BepInEx [Diagnostics] VehicleDamageSync, default true): false = damage stays local per PC.
+        internal static bool Enabled = true;
+
         public DamageSync(SessionNode node, InstanceLog log, WorldSync world, VehicleSync veh)
         {
             _node = node; _log = log; _world = world; _veh = veh; _host = node.Role == Role.Host;
+            if (!Enabled) { _log.Warn("VDAMAGE disabled by config [Diagnostics] VehicleDamageSync = false: vehicle damage stays local per PC (diagnostic isolation)"); return; }
             try
             {
                 _idT = AccessTools.TypeByName("ImpactDeformable");
                 var mc = AccessTools.TypeByName("MeshCache");
                 if (_idT == null || mc == null || _veh == null) { _log.Warn("VDAMAGE ImpactDeformable / MeshCache not found: vehicle damage stays local"); return; }
-                _fVerts = AccessTools.Field(_idT, "deformedVertices"); _fCache = AccessTools.Field(_idT, "meshCache"); _fCacheVerts = AccessTools.Field(mc, "Vertices");
-                _mUpdateFilter = AccessTools.Method(_idT, "UpdateMeshFilter", Type.EmptyTypes); _mApply = AccessTools.Method(_idT, "ImmediateApplyChanges", Type.EmptyTypes);
+                _fVerts = AccessTools.Field(_idT, "deformedVertices"); _fCache = AccessTools.Field(_idT, "meshCache"); _fCacheVerts = AccessTools.Field(mc, "Vertices"); _fMesh = AccessTools.Field(_idT, "deformedMesh");
+                _mApply = AccessTools.Method(_idT, "ImmediateApplyChanges", Type.EmptyTypes);
                 var coll = AccessTools.Method(_idT, "ProcessCollision", new[] { typeof(Collision) });
-                if (_fVerts == null || _fCache == null || _fCacheVerts == null || _mUpdateFilter == null || _mApply == null || coll == null
+                if (_fVerts == null || _fCache == null || _fCacheVerts == null || _mApply == null || coll == null
                     || _fVerts.FieldType != typeof(Vector3[]) || _fCacheVerts.FieldType != typeof(Vector3[]))
                 { _log.Warn("VDAMAGE ImpactDeformable layout changed: vehicle damage stays local"); return; }
                 _h = new Harmony("com.ts2mp.multiplayer.vdamage");
@@ -93,7 +97,7 @@ namespace TS2MP.Plugin
         static void AppliedPostfix(Component __instance)
         {
             var i = _inst; if (i == null || _applying || __instance == null) return;
-            CarDef cd; if (i._byDef.TryGetValue(__instance, out cd)) cd.Dirty = true;
+            CarDef cd; if (i._byDef.TryGetValue(__instance, out cd)) { cd.Dirty = true; cd.Clean = false; }
         }
 
         bool Simulated(ushort id, out bool simulated)
@@ -126,31 +130,68 @@ namespace TS2MP.Plugin
             }
         }
 
+        // W9.3.1: bind only an ImpactDeformable the ORIGINAL Awake already initialised (Awake -> UpdateMeshFilter: deformedMesh =
+        // MeshFilter.mesh instance, meshCache, deformedVertices). The mod never runs UpdateMeshFilter itself (0.36.0 did: an early
+        // call on an object whose Awake had not run instantiated its mesh outside the original order). Not initialised yet ->
+        // not cached, retried at the next 4 Hz poll; a destroyed object -> binding dropped.
         CarDef Bind(ushort id, Component car, int region, double now)
         {
             CarDef cd;
-            if (_cars.TryGetValue(id, out cd) && ReferenceEquals(cd.Car, car)) { if (!cd.Shown) Reconstruct(cd, region, now); return cd.Def != null ? cd : null; }
-            if (cd != null && cd.Def != null) _byDef.Remove(cd.Def);
+            if (_cars.TryGetValue(id, out cd) && ReferenceEquals(cd.Car, car))
+            {
+                if (cd.Def != null && !Alive(cd.Def)) { Drop(cd); return null; }
+                if (cd.Def != null && !cd.Shown) Reconstruct(cd, region, now);
+                return cd.Def != null ? cd : null;
+            }
+            if (cd != null) Drop(cd);
             cd = new CarDef { Id = id, Car = car };
-            _cars[id] = cd;
+            Component def = null; string why = null;
             try
             {
-                var def = car.GetComponent(_idT) ?? car.GetComponentInChildren(_idT, true);
-                if (def != null)
+                def = car.GetComponent(_idT) ?? car.GetComponentInChildren(_idT, true);
+                if (def == null) why = "MISSING (no damage on this car)";
+                else if (!Initialised(def)) { def = null; why = "not initialised by its original Awake yet"; }
+                else
                 {
-                    _mUpdateFilter.Invoke(def, null);   // the original lazy init (deformedVertices, meshCache)
                     var cache = _fCache.GetValue(def);
                     var orig = cache != null ? _fCacheVerts.GetValue(cache) as Vector3[] : null;
                     var dv = _fVerts.GetValue(def) as Vector3[];
                     if (orig != null && dv != null && orig.Length == dv.Length && orig.Length <= DeformMsg.MaxVertices)
-                    { cd.Def = def; cd.Orig = orig; cd.N = orig.Length; cd.Cur = new short[cd.N * 3]; _byDef[def] = cd; }
+                    { cd.Def = def; cd.Orig = orig; cd.N = orig.Length; cd.Cur = new short[cd.N * 3]; cd.Clean = true; _byDef[def] = cd; }
+                    else why = "vertex arrays inconsistent (" + (orig != null ? orig.Length : -1) + " / " + (dv != null ? dv.Length : -1) + ")";
                 }
             }
-            catch (Exception ex) { _log.Warn("VDAMAGE car " + id + " ImpactDeformable bind failed: " + ex.Message); }
-            _log.Info("VDAMAGE car " + id + " bound: ImpactDeformable " + (cd.Def == null ? "MISSING (no damage on this car)" : cd.N + " vertices"));
+            catch (Exception ex) { why = "bind failed: " + ex.Message; }
+            if (cd.Def == null && def == null && why != null && why.StartsWith("not initialised", StringComparison.Ordinal))
+            {
+                if (_waitLogged.Add(id)) _log.Info("VDAMAGE car " + id + " ImpactDeformable " + why + ": retried (nothing written)");
+                return null;   // not cached: the original Awake runs when the object activates
+            }
+            _cars[id] = cd; _waitLogged.Remove(id);
+            _log.Info("VDAMAGE car " + id + " bound: ImpactDeformable " + (cd.Def == null ? why : cd.N + " vertices (original Awake initialised it)"));
             if (cd.Def == null) return null;
+            LoadGate.Once(LifecycleMarkers.DamageReady, "car " + id + " ImpactDeformable " + cd.N + " vertices bound (state applied only in the gameplay world)");
             Reconstruct(cd, region, now);
             return cd;
+        }
+
+        readonly HashSet<ushort> _waitLogged = new HashSet<ushort>();
+
+        bool Initialised(Component def)
+        {
+            if (!Alive(def)) return false;
+            var b = def as Behaviour; if (b != null && !b.isActiveAndEnabled) return false;
+            if (_fMesh != null && !(_fMesh.GetValue(def) is Mesh)) return false;
+            return _fCache.GetValue(def) != null && _fVerts.GetValue(def) is Vector3[];
+        }
+
+        static bool Alive(object o) { var u = o as UnityEngine.Object; return u != null && u; }
+
+        void Drop(CarDef cd)
+        {
+            if (cd.Def != null) _byDef.Remove(cd.Def);
+            cd.Def = null; cd.Upload = false;
+            _cars.Remove(cd.Id);
         }
 
         DeformState StateOf(ushort id) { DeformState s; if (_host ? _book.TryGet(id, out s) : _mirror.TryGet(id, out s)) return s; return null; }
@@ -159,6 +200,7 @@ namespace TS2MP.Plugin
         // if that state belongs to THIS region (Example A); a travelling car's new region has a new, clean generation (Example B).
         void Reconstruct(CarDef cd, int region, double now)
         {
+            if (!LoadGate.Ready) return;   // W9.3.1: mesh state only in the gameplay world (retried by the next poll: Shown stays false)
             var s = StateOf(cd.Id);
             if (s == null || s.Gen == 0)
             {
@@ -172,21 +214,29 @@ namespace TS2MP.Plugin
 
         void ApplyFull(CarDef cd, DeformState s)
         {
+            if (!LoadGate.Ready) return;
+            if (!Alive(cd.Def)) { Drop(cd); return; }
+            // W9.3.1: an empty state on a mesh that nothing deformed is already shown - no write, no upload (no mesh / collider
+            // rebuild just to confirm a clean car).
+            if (DeformApplyRules.SkipUpload(s.Offsets.Count, cd.Clean))
+            { cd.Shown = true; cd.ShownGen = s.Gen; cd.ShownRegion = s.Region; _cleanSkips++; return; }
             var dv = _fVerts.GetValue(cd.Def) as Vector3[];
             if (dv == null || dv.Length != cd.N) return;
             Array.Copy(cd.Orig, dv, cd.N);
-            foreach (var e in s.Offsets.Values) dv[e.Index] = cd.Orig[e.Index] + Off(e);
-            cd.Upload = true; cd.Shown = true; cd.ShownGen = s.Gen; cd.ShownRegion = s.Region;
+            foreach (var e in s.Offsets.Values) if (e.Index < cd.N) dv[e.Index] = cd.Orig[e.Index] + Off(e);
+            cd.Upload = true; cd.Shown = true; cd.ShownGen = s.Gen; cd.ShownRegion = s.Region; cd.Clean = s.Offsets.Count == 0;
             _applied++;
             if (_applied <= 10 || _applied % 50 == 0) _log.Info("VDAMAGE car " + cd.Id + " shows generation " + s.Gen + " (" + s.Offsets.Count + " deformed vertices, rev " + s.Rev + ")");
         }
 
         void ApplyEntries(CarDef cd, List<DeformEntry> entries)
         {
+            if (!LoadGate.Ready) { cd.Shown = false; return; }   // the mirror keeps the entries; the next poll in the world reconstructs the full state
+            if (!Alive(cd.Def)) { Drop(cd); return; }
             var dv = _fVerts.GetValue(cd.Def) as Vector3[];
             if (dv == null || dv.Length != cd.N) return;
             foreach (var e in entries) if (e.Index < cd.N) dv[e.Index] = cd.Orig[e.Index] + Off(e);
-            cd.Upload = true;
+            cd.Upload = true; cd.Clean = false;
         }
 
         static Vector3 Off(DeformEntry e) { return new Vector3(e.X / DeformEntry.Scale, e.Y / DeformEntry.Scale, e.Z / DeformEntry.Scale); }
@@ -196,6 +246,7 @@ namespace TS2MP.Plugin
         {
             cd.Upload = false;
             if (cd.Def == null) return;
+            if (!Alive(cd.Def)) { cd.Upload = false; return; }   // Bind drops it at the next poll (no change of _cars while it is enumerated)
             _applying = true;
             try { _mApply.Invoke(cd.Def, null); _uploads++; }
             catch (Exception ex) { _log.Warn("VDAMAGE upload failed: " + ex.Message); }
@@ -303,6 +354,7 @@ namespace TS2MP.Plugin
             var r = _mirror.OnHost(m);
             if (r == DeformMirror.Result.NeedFull) { double at; if (!_nextResync.TryGetValue(m.Car, out at) || Now >= at) { _nextResync[m.Car] = Now + 1; SendRequest(m.Car); } return; }
             if (r != DeformMirror.Result.Applied && r != DeformMirror.Result.Replaced) return;
+            if (!LoadGate.Ready) return;   // W9.3.1: cached in the mirror; the bound car reconstructs it once the world is ready
             CarDef cd; if (!_cars.TryGetValue(m.Car, out cd) || cd.Def == null) return;
             DeformState s; _mirror.TryGet(m.Car, out s);
             if (s.Region != _world.LocalRegion) return;
@@ -353,7 +405,7 @@ namespace TS2MP.Plugin
             {
                 return "VDAMAGE_STATS deltas sent " + _deltasSent + " (" + _entriesSent + " vertices) recv " + _deltasRecv + " fulls sent " + _fullsSent + " recv " + _fullsRecv + " requests " + _requests
                     + " applied " + _applied + " uploads " + _uploads + " resets " + _resets + " refused " + _refused + " stale " + _stale + " observerCollisionsSkipped " + _blocked
-                    + " bytes " + _bytes + " diff avg " + (_diffs > 0 ? (_diffTicks * 1e6 / System.Diagnostics.Stopwatch.Frequency / _diffs).ToString("0") : "0") + " us";
+                    + " cleanSkips " + _cleanSkips + " bytes " + _bytes + " diff avg " + (_diffs > 0 ? (_diffTicks * 1e6 / System.Diagnostics.Stopwatch.Frequency / _diffs).ToString("0") : "0") + " us";
             }
         }
 

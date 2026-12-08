@@ -394,14 +394,17 @@ namespace TS2MP.Plugin
             _portText = Digits(GUILayout.TextField(_portText ?? "", 5, GUILayout.Width(80)));
             GUILayout.EndHorizontal();
             DevStorySelector();
-            EconomyQaToggle();
-            GUI.enabled = a.Enabled || _lc.TestPrepared;
+            DevOptionsSection();
+            var selStep = StoryCatalog.Get(_devStory);
+            bool refused = selStep != null && selStep.Support == StepSupport.Unsupported;   // W9.3.1 (WP3): an unsupported step cannot be started (no click that silently fails)
+            GUI.enabled = (a.Enabled || _lc.TestPrepared) && !refused;
             if (GUILayout.Button(_devStory < 0 ? "Testkampagne starten (Kopie meines Spielstands)" : "Testkampagne starten – " + DevScenario.Label(_devStory), GUILayout.Height(34))) StartHost(true);
             GUI.enabled = true;
             if (!a.Enabled && !_lc.TestPrepared) GUILayout.Label(a.Reason);
+            if (refused) GUILayout.Label("Start gesperrt: Story-Index " + selStep.Index + " ist nicht unterstützt – " + selStep.Reason);
             GUILayout.Label(_devStory < 0
                 ? "Lädt eine isolierte KOPIE deines Spielstands automatisch (mit seinem eigenen Story-Stand, auch Freier Modus)."
-                : "Startet automatisch: eigener, frischer Test-Spielstand (originales Neues Spiel ohne Intro, NICHT dein echter Spielstand), Story-Index " + _devStory + ", alle Fähigkeiten, Testgeld. Danach lädt die Welt von selbst – im Original-Menü nichts anklicken.");
+                : "Startet automatisch: eigener, frischer Test-Spielstand (originales Neues Spiel ohne Intro, NICHT dein echter Spielstand), Story-Index " + _devStory + ", Testoptionen wie oben. Danach lädt die Welt von selbst – im Original-Menü nichts anklicken.");
             GUILayout.Label("Spieler 2: erst beitreten, wenn F10 / Log „HOST BEREIT“ meldet (der Beitritt wartet sonst automatisch).");
         }
 
@@ -444,16 +447,64 @@ namespace TS2MP.Plugin
             GUILayout.Label("Host:", GUILayout.Width(40)); _joinHost = GUILayout.TextField(_joinHost ?? "", 253, GUILayout.Width(220));
             GUILayout.Label("Port:", GUILayout.Width(36)); _joinPort = Digits(GUILayout.TextField(_joinPort ?? "", 5, GUILayout.Width(60)));
             GUILayout.EndHorizontal();
-            EconomyQaToggle();
             if (GUILayout.Button("Testkampagne beitreten")) StartJoin(JoinKind.Developer);
+            GUILayout.Label("Szenario und Testoptionen bestimmt der Host; sie kommen beim Beitritt automatisch mit (keine Einstellung auf diesem PC).");
             GUILayout.Label("Kein Code nötig: Test-Host und Test-Beitritt verwenden einen festen Entwickler-Schlüssel. Normale F8-Hosts lehnen ihn ab.");
         }
 
-        // W9.1 (WP2.2): economy / progression QA scenario (both PCs choose it before host / join; process-sticky like the campaign)
-        void EconomyQaToggle()
+        // W9.3.1 (WP4): the host's developer test options (replace the W9.1 economy QA toggle). Host only: chosen before
+        // the start, sent to Player 2 with Welcome; locked once the test host is prepared (seeds run once per fresh scenario).
+        string _optCash, _optBank;
+        void DevOptionsSection()
         {
-            if (GUILayout.Button((DevTestMode.EconomyQa ? "Wirtschafts-QA: AN" : "Wirtschafts-QA: AUS") + " (Bank " + DevTestMode.QaBank.ToString("N0") + " $, Bargeld " + DevTestMode.QaCash.ToString("N0") + " $ einmalig, kein Auffüllen, keine geschenkten Fähigkeiten)"))
-            { bool v = !DevTestMode.EconomyQa; DevTestMode.EconomyQa = v; _log.Info("TEST_ECONOMY economy / progression QA scenario " + (v ? "selected" : "deselected") + " in the developer menu"); }
+            var o = DevTestMode.Options;
+            bool locked = _lc.TestPrepared || _devHosting;
+            GUILayout.Label("— Testoptionen (nur Host; Spieler 2 übernimmt sie) —");
+            GUILayout.Label("Aktuell: " + (o.PresetName ?? "eigene Werte") + " – " + o.GermanText);
+            GUI.enabled = !locked;
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("Standard", GUILayout.Width(110))) SetOptions(DevTestOptions.Defaults());
+            if (GUILayout.Button("Herzen, Geld und XP testen", GUILayout.Width(210))) SetOptions(DevTestOptions.HeartsMoneyXp());
+            if (GUILayout.Button("Normaler Fortschritt", GUILayout.Width(160))) SetOptions(DevTestOptions.Normal());
+            GUILayout.EndHorizontal();
+            o = DevTestMode.Options;
+            if (_optCash == null) _optCash = AmountText(o.StartCash);
+            if (_optBank == null) _optBank = AmountText(o.StartBank);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("Start-Bargeld $:", GUILayout.Width(120));
+            string c = Digits(GUILayout.TextField(_optCash, 9, GUILayout.Width(110)));
+            GUILayout.Label("Start-Bankguthaben $:", GUILayout.Width(150));
+            string b = Digits(GUILayout.TextField(_optBank, 9, GUILayout.Width(110)));
+            GUILayout.EndHorizontal();
+            GUILayout.Label("Leeres Feld = unverändert (Wert des Spielstands). Einmalig beim frischen Szenario gesetzt.");
+            if (c != _optCash || b != _optBank)
+            {
+                _optCash = c; _optBank = b;
+                var n = o.Clone(); n.StartCash = ParseAmount(c); n.StartBank = ParseAmount(b);
+                SetOptions(n, false);
+            }
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("Bargeld automatisch auffüllen: " + (o.AutoRefill ? "AN" : "AUS"), GUILayout.Width(260))) { var n = o.Clone(); n.AutoRefill = !o.AutoRefill; SetOptions(n, false); }
+            if (GUILayout.Button("Alle Fähigkeiten: " + (o.AllSkills ? "AN" : "AUS"), GUILayout.Width(200))) { var n = o.Clone(); n.AllSkills = !o.AllSkills; SetOptions(n, false); }
+            GUILayout.EndHorizontal();
+            GUI.enabled = true;
+            if (locked) GUILayout.Label("Gesperrt: der Test-Host ist vorbereitet; Änderungen gelten erst für das nächste frische Szenario.");
+        }
+
+        void SetOptions(DevTestOptions n, bool refreshText = true)
+        {
+            if (n == null || !n.Valid || n.Same(DevTestMode.Options)) return;
+            DevTestMode.Options = n;
+            if (refreshText) { _optCash = null; _optBank = null; }
+            _log.Info("TEST_OPTIONS host selected " + (n.PresetName ?? "custom") + ": " + n.LogText);
+        }
+
+        static string AmountText(int v) { return v == DevTestOptions.Keep ? "" : v.ToString(System.Globalization.CultureInfo.InvariantCulture); }
+        static int ParseAmount(string s)
+        {
+            long v;
+            if (string.IsNullOrEmpty(s) || !long.TryParse(s, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out v)) return DevTestOptions.Keep;
+            return DevTestOptions.ClampAmount(v > int.MaxValue ? int.MaxValue : (int)v);
         }
 
         GUIStyle _row, _rowSel;

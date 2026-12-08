@@ -73,12 +73,14 @@ static class W91Tests
     static void EconomyQa()
     {
         var d = Src("Plugin", "DevTestMode.cs");
-        Expect(d.Contains("QaBank = 100000, QaCash = 25000") && d.Contains("QaSeedKey = \"TS2MP_EconQaSeed\""), "seed values + marker");
-        Expect(d.Contains("MoneyTopUpEnabled && !EconomyQa") && d.Contains("SkillUnlockEnabled && !EconomyQa"), "conveniences off in QA");
-        Expect(d.Contains("\"BankBalance\", QaBank") && d.Contains("_setMoney(ps, QaCash)") && d.Contains("if (seeded == 1)"), "bank + cash seeded once");
-        Expect(d.Contains("if (EconomyQa && !_qaSeedChecked && !(wal != null && wal.IsClient)) SeedEconomy(ps);"), "host only");
+        // W9.3.1: the W9.1 toggle became the host preset "Herzen, Geld und XP testen" (src/Shared/DevTestOptions.cs)
+        var q = DevTestOptions.HeartsMoneyXp();
+        Expect(q.StartBank == 100000 && q.StartCash == 25000 && DevTestOptions.SeedMarkerKey == "TS2MP_DevSeed", "seed values + marker");
+        Expect(!q.AutoRefill && !q.AllSkills && d.Contains("Options.AutoRefill") && d.Contains("Options.AllSkills"), "conveniences off in QA");
+        Expect(d.Contains("\"BankBalance\", o.StartBank") && d.Contains("_setMoney(ps, o.StartCash)") && !q.SeedDue(1), "bank + cash seeded once");
+        Expect(d.Contains("if (_client || (wal != null && wal.IsClient)) return;"), "host only");
         var m = Src("Plugin", "MultiplayerMenu.Dev.cs");
-        Expect(m.Contains("EconomyQaToggle();") && !m.Contains("GUILayout.Toggle("), "F10 button in host + join sections, no checkbox");
+        Expect(m.Contains("DevOptionsSection();") && !m.Contains("GUILayout.Toggle("), "F10 buttons in the host section, no checkbox");
     }
 
     static void BankLogs()

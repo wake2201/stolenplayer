@@ -82,6 +82,10 @@ namespace TS2MP.Shared
         // W4.2B.2: host = this session plays the isolated multiplayer test campaign (sent in Welcome); client = the host said so.
         public bool TestCampaign;
         public bool HostTestCampaign { get; private set; }
+        // W9.3.1: host = the developer test options it decided (sent with Welcome when TestCampaign); client = what the host sent
+        // (null = an older host / no test campaign). The host is the only authority: Player 2 never chooses its own.
+        public DevTestOptions TestOptions;
+        public DevTestOptions HostTestOptions { get; private set; }
         // N1.2 client: true = send ClientReady right after a valid Welcome (launcher dev mode, reconnects). False = stop in
         // ConnState.Preparing and raise Welcomed; the owner arms save isolation and then calls ConfirmReady() or AbortPreparation().
         public bool AutoReady = true;
@@ -537,7 +541,7 @@ namespace TS2MP.Shared
             }
             _joining = peer; _joiningInstance = clientInstance; _joiningSince = Now;
             var w = new NetDataWriter();
-            new Welcome { SessionId = SessionId, HostInstanceId = InstanceId, GameVersion = GameVersion, PlayerSlot = 2, HostProof = hostProof ?? new byte[0], TestCampaign = TestCampaign }.Write(w);
+            new Welcome { SessionId = SessionId, HostInstanceId = InstanceId, GameVersion = GameVersion, PlayerSlot = 2, HostProof = hostProof ?? new byte[0], TestCampaign = TestCampaign, DevOptions = TestCampaign ? TestOptions : null }.Write(w);
             peer.Send(w, ChannelReliable, DeliveryMethod.ReliableOrdered);
             _log.Info("WELCOME sent to " + clientInstance + " (slot 2" + (hostProof != null ? ", join code verified" : "") + "), waiting for ClientReady");
         }
@@ -686,10 +690,11 @@ namespace TS2MP.Shared
             RemoteInstanceId = wel.HostInstanceId;
             RemoteSessionId = wel.SessionId;
             HostTestCampaign = wel.TestCampaign;
+            HostTestOptions = wel.TestCampaign ? wel.DevOptions : null;
             HostWaitReason = null;
             ConnectAttempts = 0;
             LastFailure = ConnectFailure.None;
-            _log.Info("WELCOME client side: host=" + wel.HostInstanceId + " slot=" + wel.PlayerSlot + " mod=" + wel.HostModVersion + " game=" + wel.GameVersion + (wel.TestCampaign ? " MULTIPLAYER TEST CAMPAIGN" : "") + (JoinKey != null ? " (host proved the join code)" : ""));
+            _log.Info("WELCOME client side: host=" + wel.HostInstanceId + " slot=" + wel.PlayerSlot + " mod=" + wel.HostModVersion + " game=" + wel.GameVersion + (wel.TestCampaign && wel.DevOptions != null ? " (host test options: " + wel.DevOptions.LogText + ")" : "") + (wel.TestCampaign ? " MULTIPLAYER TEST CAMPAIGN" : "") + (JoinKey != null ? " (host proved the join code)" : ""));
             if (AutoReady) { SendReady(); return; }
             SetState(ConnState.Preparing, "host " + wel.HostInstanceId + " welcomed us; preparing before ClientReady");
             if (Welcomed != null) Welcomed();

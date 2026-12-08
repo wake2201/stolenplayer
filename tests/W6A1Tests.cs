@@ -170,7 +170,7 @@ static class W6A1Tests
             write = body.IndexOf("for (int k = 0; k < keys.Count; k++) _spSet(keys[k], vals[k]);", StringComparison.Ordinal);
         Expect(guard > 0 && start > guard && write > start, "sandbox verified -> original new game -> index written");
         int sets = 0, at = 0; while ((at = body.IndexOf("_spSet(", at, StringComparison.Ordinal)) >= 0) { sets++; at++; }
-        Expect(sets == 1 && body.Contains("DevScenario.SeedKeys(plan.Story, keys, vals);"), "W6A.4: only DevScenario.SeedKeys (index + verified prerequisites) are written (" + sets + ")");
+        Expect(sets == 1 && body.Contains("DevScenario.SeedKeys(plan.Story, keys, vals, plan.Launch);"), "W6A.4: only DevScenario.SeedKeys (index + verified prerequisites) are written (" + sets + ")");
         foreach (var bad in new[] { "AdvanceStory(", "InitiateStory(", "_advance(", "_initiate(", "debtAm", "moneyAm", "AddXP", "StartPoliceChase", "_deduct", "_Call", "mission_" })
             Expect(body.IndexOf(bad, StringComparison.Ordinal) < 0, "story preparation never touches " + bad);
         var cb = Strip(Src("Shared", "Campaign.cs"));

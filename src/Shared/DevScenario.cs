@@ -30,6 +30,8 @@ namespace TS2MP.Shared
     public sealed class DevPlan
     {
         public DevMode Mode; public int Story = -1; public string DataDir, MoveAsideTo; public bool SeedFromReal;
+        public int Selected = -1; public StoryLaunch Launch;   // W9.3.1: selected step + how it starts (Story = the seeded index)
+        public bool Intro { get { return Launch != null && Launch.Intro; } }
     }
 
     // W6A.4: one verified story-test prerequisite = the ORIGINAL persisted state an authentic save has after the step that
@@ -168,6 +170,7 @@ namespace TS2MP.Shared
     {
         public const string StoryFolder = "story";
         public const int SeedLocation = 99;   // MainMenu.StartNewGame IL_001a..IL_0021 (skip intro: Madison Street)
+        public const int IntroLocation = -1;  // MainMenu.StartNewGame without skipIntro (IntroHouse)
 
         public static string StoryDataDir(string dataDir)
         {
@@ -185,9 +188,9 @@ namespace TS2MP.Shared
                 plan = new DevPlan { Mode = DevMode.SaveCopy, DataDir = SaveIsolation.TestCampaignDataDir(dataDir), SeedFromReal = true };
                 return null;
             }
-            string r = StoryCatalog.Refusal(story);
-            if (r != null) return r;
-            var p = new DevPlan { Mode = DevMode.StorySeed, Story = story, DataDir = StoryDataDir(dataDir), SeedFromReal = false };
+            var launch = StoryLaunch.For(story);
+            if (!launch.Startable) return "Schritt " + story + " nicht startbar: " + launch.Note;
+            var p = new DevPlan { Mode = DevMode.StorySeed, Story = launch.LaunchIndex, Selected = story, Launch = launch, DataDir = StoryDataDir(dataDir), SeedFromReal = false };
             if (storyDirExists)
             {
                 string why;
@@ -213,13 +216,25 @@ namespace TS2MP.Shared
 
         // Prefs of the seed right before the scene loads (after the original StartNewGame and the index write).
         // W6A.4: seed prefs incl. prerequisites (get = SPrefs.GetInt of the seed).
-        public static string VerifySeed(int expectedStory, Func<string, int> get)
+        public static string VerifySeed(int expectedStory, Func<string, int> get) { return VerifySeed(expectedStory, get, null); }
+        public static string VerifySeed(int expectedStory, Func<string, int> get, StoryLaunch launch)
         {
+            if (launch != null && launch.Intro) return VerifyIntro(get("Story"), get("FreeMode"), get("CurrentLocation"));
+            if (launch != null && launch.Kind == LaunchKind.ItemSeed && get("Item_" + launch.ItemId) != launch.ItemCount) return "Story-Gegenstand Item_" + launch.ItemId + " = " + get("Item_" + launch.ItemId) + " (erwartet " + launch.ItemCount + ").";
             string bad = VerifySeedPrefs(expectedStory, get("Story"), get("StoryBackup"), get("FreeMode"), get("CurrentLocation"));
             if (bad != null) return bad;
             foreach (var p in ScenarioPrereqs.For(expectedStory))
                 for (int i = 0; i < p.SeedKeys.Length; i++)
                     if (get(p.SeedKeys[i]) != p.SeedValues[i]) return "Voraussetzung " + p.Id + ": " + p.SeedKeys[i] + " = " + get(p.SeedKeys[i]) + " (erwartet " + p.SeedValues[i] + ").";
+            return null;
+        }
+
+        // W9.3.1: original New Game with the intro (StartNewGame, skipIntro false: DeleteAll, CurrentLocation -1, Story untouched = 0).
+        public static string VerifyIntro(int story, int freeMode, int currentLocation)
+        {
+            if (freeMode != 0) return "FreeMode = " + freeMode + " (erwartet 0).";
+            if (story != 0) return "Story = " + story + " (erwartet 0, Intro).";
+            if (currentLocation != IntroLocation) return "CurrentLocation = " + currentLocation + " (erwartet " + IntroLocation + ", Intro).";
             return null;
         }
 
@@ -242,11 +257,15 @@ namespace TS2MP.Shared
         }
 
         // Seed keys of the scenario (story index + prerequisites), applied after the original StartNewGame, before the load.
-        public static void SeedKeys(int index, System.Collections.Generic.List<string> keys, System.Collections.Generic.List<int> values)
+        public static void SeedKeys(int index, System.Collections.Generic.List<string> keys, System.Collections.Generic.List<int> values) { SeedKeys(index, keys, values, null); }
+
+        // W9.3.1: + the item of an ItemSeed launch (host inventory only).
+        public static void SeedKeys(int index, System.Collections.Generic.List<string> keys, System.Collections.Generic.List<int> values, StoryLaunch launch)
         {
             keys.Clear(); values.Clear();
             keys.Add("Story"); values.Add(index); keys.Add("StoryBackup"); values.Add(index);
             foreach (var p in ScenarioPrereqs.For(index)) for (int i = 0; i < p.SeedKeys.Length; i++) { keys.Add(p.SeedKeys[i]); values.Add(p.SeedValues[i]); }
+            if (launch != null && launch.Kind == LaunchKind.ItemSeed && launch.LaunchIndex == index) { keys.Add("Item_" + launch.ItemId); values.Add(launch.ItemCount); }
         }
 
         // W6A.4 full scenario check (host world). null = valid; else the first failing requirement. Pending (retry) vs final is the

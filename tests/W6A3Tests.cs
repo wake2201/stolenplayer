@@ -102,7 +102,9 @@ static class W6A3Tests
     {
         Expect(MenuRouting.DevCopyRefusal(false) != null && MenuRouting.DevCopyRefusal(true) == null, "copy mode without a save refused");
         DevPlan p;
-        foreach (int u in new[] { 0, 1, 2, 20, 27, 35, 80 }) Expect(DevScenario.Plan(u, Data, false, Real, GameDir, "1", out p) != null && p == null, "unsupported index " + u + " refused before anything changes");
+        foreach (int u in new[] { 80, 81 }) Expect(DevScenario.Plan(u, Data, false, Real, GameDir, "1", out p) != null && p == null, "index " + u + " without a start path refused before anything changes");
+        // W9.3.1 (WP3): steps a direct seed cannot reach start through their launch plan (intro / staged / item seed)
+        foreach (int u in new[] { 0, 1, 2, 20, 27, 35 }) { Expect(DevScenario.Plan(u, Data, false, Real, GameDir, "1", out p) == null && p.Selected == u && p.Story == StoryLaunch.For(u).LaunchIndex, "index " + u + " planned via its launch kind " + StoryLaunch.For(u).Kind); }
         Expect(DevScenario.Plan(81, Data, false, Real, GameDir, "1", out p) != null && DevScenario.Plan(18, null, false, Real, GameDir, "1", out p) != null, "out of range / no data folder refused");
         Expect(DevScenario.VerifySeedPrefs(18, 18, 18, 1, 99) != null && DevScenario.VerifySeedPrefs(18, 3, 18, 0, 99) != null && DevScenario.VerifySeedPrefs(18, 18, 3, 0, 99) != null && DevScenario.VerifySeedPrefs(18, 18, 18, 0, -1) != null, "seed prefs: free mode / wrong Story / StoryBackup / intro location refused");
         var noSkip = new Dictionary<string, int>(); StartNewGame(noSkip, false); noSkip["Story"] = 18; noSkip["StoryBackup"] = 18;

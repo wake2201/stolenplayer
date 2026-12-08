@@ -116,4 +116,67 @@ namespace TS2MP.Shared
             return s.Support == StepSupport.Unsupported ? "Step " + index + " (" + s.Key + ") is not supported: " + s.Reason : null;
         }
     }
+
+    // W9.3.1 (WP3): how the F10 selector starts a step. The StoryStep support above describes a DIRECT seed at that index; a step
+    // a direct seed cannot reach gets a verified alternative instead of a refusal:
+    //   Seed        - W6A.3 story seed at the index (original StartNewGame skip-intro + Story / StoryBackup).
+    //   IntroNewGame- index 0: the ORIGINAL New Game with the intro (StartNewGame, skipIntro false: CurrentLocation -1,
+    //                 IntroHouse). The intro is single-player in the original (Player 2 cannot load IntroHouse through
+    //                 Continue): host only, joins are refused with the reason.
+    //   Staged      - the step needs an object / scene an earlier step produces in play (box carried home, a heist in
+    //                 progress, a stolen car, the jail after an arrest): the seed starts at LaunchIndex and the tester plays
+    //                 forward into the selected step. Nothing is faked.
+    //   ItemSeed    - the step only needs the story item an earlier step put into the inventory: seed at the index + the
+    //                 original inventory key Item_<id> (the path the W6A.4 drone prerequisite uses: ItemID.Start reads
+    //                 SPrefs Item_<id>). Host inventory only: a unique story object is never duplicated for Player 2.
+    //   Refused     - not a story step (80 free mode = separate scenario: "Kopie meines Spielstands" of a free-mode save).
+    public enum LaunchKind : byte { Refused, Seed, IntroNewGame, Staged, ItemSeed }
+
+    public sealed class StoryLaunch
+    {
+        public readonly int Selected, LaunchIndex; public readonly LaunchKind Kind; public readonly string Note;
+        public readonly int ItemId, ItemCount;
+        StoryLaunch(int selected, int launch, LaunchKind kind, string note, int itemId = 0, int itemCount = 0)
+        { Selected = selected; LaunchIndex = launch; Kind = kind; Note = note; ItemId = itemId; ItemCount = itemCount; }
+
+        public bool Startable { get { return Kind != LaunchKind.Refused; } }
+        public bool HostOnly { get { return LaunchIndex == 0; } }   // the intro: single-player in the original
+        public bool Intro { get { return LaunchIndex == 0 && Kind != LaunchKind.Refused; } }
+
+        // Effective support shown in F10: Supported only for a direct seed of a Supported step.
+        public StepSupport Support
+        {
+            get
+            {
+                if (Kind == LaunchKind.Refused) return StepSupport.Unsupported;
+                var s = StoryCatalog.Get(Selected);
+                return Kind == LaunchKind.Seed && s != null ? s.Support : StepSupport.Limited;
+            }
+        }
+
+        static readonly int[,] StagedFrom = { { 1, 0 }, { 2, 0 }, { 20, 19 }, { 27, 26 }, { 28, 26 }, { 39, 38 }, { 47, 46 }, { 59, 58 }, { 73, 72 }, { 74, 72 } };
+        // index, item id, count - ITEM IDs (docs/game-atlas/data/item_catalog.json): 378 diamond_earrings, 17 bracelet_gold,
+        // 229 conf_laptop_locked, 239 gold_bar (value 50,000: 7 bars = the 350k of step 73).
+        static readonly int[,] Items = { { 35, 378, 1 }, { 42, 17, 1 }, { 52, 229, 1 }, { 75, 239, 7 } };
+
+        public static StoryLaunch For(int index)
+        {
+            var s = StoryCatalog.Get(index);
+            if (s == null) return new StoryLaunch(index, -1, LaunchKind.Refused, "Kein Story-Schritt (0-" + (StoryCatalog.Count - 1) + ").");
+            if (index == 80) return new StoryLaunch(index, -1, LaunchKind.Refused, "Freier Modus ist kein Story-Schritt: separates Szenario – „Kopie meines Spielstands“ mit einem Freier-Modus-Spielstand.");
+            if (index == 0) return new StoryLaunch(0, 0, LaunchKind.IntroNewGame, "Originales Neues Spiel MIT Intro (IntroHouse). Das Intro ist im Original Einzelspieler: nur Host, Spieler 2 kann nicht beitreten.");
+            for (int i = 0; i < StagedFrom.GetLength(0); i++)
+                if (StagedFrom[i, 0] == index)
+                {
+                    int from = StagedFrom[i, 1];
+                    return new StoryLaunch(index, from, LaunchKind.Staged, "Gestaffelt: Start bei Index " + from + " (" + StoryCatalog.Get(from).Key + "), dann im Spiel bis Index " + index + " weiterspielen – " + s.Reason
+                        + (from == 0 ? " Nur Host (Intro)." : ""));
+                }
+            for (int i = 0; i < Items.GetLength(0); i++)
+                if (Items[i, 0] == index)
+                    return new StoryLaunch(index, index, LaunchKind.ItemSeed, "Story-Gegenstand " + Items[i, 1] + " × " + Items[i, 2] + " im Host-Inventar (originaler Schlüssel Item_" + Items[i, 1] + "; nur Host, keine Kopie für Spieler 2).", Items[i, 1], Items[i, 2]);
+            return new StoryLaunch(index, index, LaunchKind.Seed, s.Reason);
+        }
+    }
+
 }

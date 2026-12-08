@@ -26,6 +26,8 @@ static class W931Tests
         Run("10 W9.3 lifecycle glue: no UpdateMeshFilter invoke, bind waits for the original Awake, damage + audio only when Ready, diagnostic switches", W93Glue);
         Run("11 dev options glue: Player 2 grants nothing (no skill hook, no money), host options sent with Welcome, F10 host-only section, no Wirtschafts-QA toggle", OptionsGlue);
         Run("12 story selector glue: unsupported step cannot be started, reason shown next to the button", SelectorGlue);
+        Run("13 launch plans 0..80: intro 0, staged 1 2 20 27 28 39 47 59 73 74, item seeds 35 42 52 75, free mode 80 refused, all others direct seed", LaunchPlans);
+        Run("14 launch seeds: item key in the seed + verification, intro verification (CurrentLocation -1, Story 0), staged plan seeds the earlier index", LaunchSeeds);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9.3.1 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         else Console.WriteLine("W9.3.1 TESTS PASSED (" + _passed + ")");
@@ -228,9 +230,57 @@ static class W931Tests
     {
         var dev = Src("Plugin", "MultiplayerMenu.Dev.cs");
         string host = Between(dev, "void DevHostSection(", "void DevStorySelector(");
-        Expect(host.Contains("bool refused = selStep != null && selStep.Support == StepSupport.Unsupported;") && host.Contains("&& !refused;"), "Start disabled for unsupported steps");
-        Expect(host.Contains("if (refused) GUILayout.Label(\"Start gesperrt:"), "reason shown");
+        Expect(host.Contains("bool refused = selLaunch != null && !selLaunch.Startable;") && host.Contains("&& !refused;"), "Start disabled for steps without a start path");
+        Expect(host.Contains("if (refused) GUILayout.Label(\"Start gesperrt: Story-Index \" + _devStory + \" – \" + selLaunch.Note);"), "reason shown");
+        Expect(dev.Contains("SupportMark[(int)StoryLaunch.For(s.Index).Support]"), "rows show the effective support");
+        string load = Between(dev, "void DevAutoLoad(DevPlan plan)", "void DevHostTick(");
+        Expect(load.Contains("_setSkipIntro(mm, !intro);") && load.Contains("ScenarioInvalid(") && load.Contains("DevScenario.SeedKeys(plan.Story, keys, vals, plan.Launch);") && load.Contains("DevScenario.VerifySeed(plan.Story, _spGet, plan.Launch)"), "intro via the original New Game (host only), launch-aware seed + verification");
     }
+
+    static void LaunchPlans()
+    {
+        var staged = new Dictionary<int, int> { { 1, 0 }, { 2, 0 }, { 20, 19 }, { 27, 26 }, { 28, 26 }, { 39, 38 }, { 47, 46 }, { 59, 58 }, { 73, 72 }, { 74, 72 } };
+        var items = new Dictionary<int, int[]> { { 35, new[] { 378, 1 } }, { 42, new[] { 17, 1 } }, { 52, new[] { 229, 1 } }, { 75, new[] { 239, 7 } } };
+        for (int i = 0; i < StoryCatalog.Count; i++)
+        {
+            var l = StoryLaunch.For(i);
+            Expect(l.Selected == i && l.Note != null, "plan " + i);
+            if (i == 80) Expect(!l.Startable && l.Support == StepSupport.Unsupported && l.Note.Contains("separates Szenario"), "80 free mode refused (separate scenario)");
+            else if (i == 0) Expect(l.Kind == LaunchKind.IntroNewGame && l.Intro && l.HostOnly && l.LaunchIndex == 0, "0 = intro");
+            else if (staged.ContainsKey(i)) Expect(l.Kind == LaunchKind.Staged && l.LaunchIndex == staged[i] && StoryCatalog.Get(staged[i]).Support != StepSupport.Unsupported || staged[i] == 0, "staged " + i);
+            else if (items.ContainsKey(i)) Expect(l.Kind == LaunchKind.ItemSeed && l.LaunchIndex == i && l.ItemId == items[i][0] && l.ItemCount == items[i][1] && l.Support == StepSupport.Limited, "item seed " + i);
+            else Expect(l.Kind == LaunchKind.Seed && l.LaunchIndex == i && l.Support == StoryCatalog.Get(i).Support && StoryCatalog.Get(i).Support != StepSupport.Unsupported, "direct seed " + i);
+            Expect(l.Startable == (i != 80), "only 80 is refused (" + i + ")");
+        }
+        Expect(!StoryLaunch.For(81).Startable && !StoryLaunch.For(-1).Startable, "out of range");
+        Expect(StoryLaunch.For(1).HostOnly && StoryLaunch.For(2).HostOnly && !StoryLaunch.For(20).HostOnly, "intro stages host only");
+    }
+
+    static void LaunchSeeds()
+    {
+        var keys = new List<string>(); var vals = new List<int>();
+        var l75 = StoryLaunch.For(75);
+        DevScenario.SeedKeys(75, keys, vals, l75);
+        int at = keys.IndexOf("Item_239");
+        Expect(at > 0 && vals[at] == 7 && keys[0] == "Story" && vals[0] == 75, "gold bars in the seed");
+        var prefs = new Dictionary<string, int>(); for (int k = 0; k < keys.Count; k++) prefs[keys[k]] = vals[k];
+        prefs["CurrentLocation"] = DevScenario.SeedLocation; prefs["FreeMode"] = 0;
+        Func<string, int> get = k => prefs.ContainsKey(k) ? prefs[k] : 0;
+        Expect(DevScenario.VerifySeed(75, get, l75) == null, "item seed verified");
+        prefs["Item_239"] = 0;
+        Expect(DevScenario.VerifySeed(75, get, l75) != null, "missing item refused");
+        DevScenario.SeedKeys(18, keys, vals, StoryLaunch.For(18));
+        Expect(!keys.Exists(k => k.StartsWith("Item_2", StringComparison.Ordinal) || k == "Item_378"), "no story item for a direct seed");
+        Expect(DevScenario.VerifyIntro(0, 0, -1) == null && DevScenario.VerifyIntro(3, 0, 99) != null && DevScenario.VerifyIntro(0, 1, -1) != null, "intro verification");
+        var ip = new Dictionary<string, int> { { "CurrentLocation", -1 } };
+        Expect(DevScenario.VerifySeed(0, k => ip.ContainsKey(k) ? ip[k] : 0, StoryLaunch.For(0)) == null, "intro seed check through VerifySeed");
+        DevPlan p;
+        string data = Dir("TS2MP"), real = Dir("real"), game = Dir("game");
+        Expect(DevScenario.Plan(47, data, false, real, game, "1", out p) == null && p.Story == 46 && p.Selected == 47 && !p.Intro, "staged plan seeds 46 for 47");
+        Expect(DevScenario.Plan(1, data, false, real, game, "1", out p) == null && p.Story == 0 && p.Intro, "stage 1 = intro");
+        Expect(DevScenario.Plan(80, data, false, real, game, "1", out p) != null && p == null, "80 refused");
+    }
+    static string Dir(string n) { return Path.Combine(Path.GetTempPath(), "ts2mp-w931", n); }
 
     static string Between(string s, string a, string b)
     {

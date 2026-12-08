@@ -123,19 +123,30 @@ namespace TS2MP.Plugin
                     return;
                 }
                 // Original new game inside the verified sandbox (MainMenu.StartNewGame, skip-intro branch IL_001a..IL_002c).
-                bool prev = _skipIntro(mm);
-                _setSkipIntro(mm, true);
+                // W9.3.1 (WP3): index 0 = the original New Game WITH the intro (skipIntro false, IntroHouse, CurrentLocation -1).
+                bool prev = _skipIntro(mm), intro = plan.Intro;
+                _setSkipIntro(mm, !intro);
                 try { _startNewGame.Invoke(mm, null); } finally { _setSkipIntro(mm, prev); }
+                if (intro)
+                {
+                    _appliedStory = 0;
+                    string ib = DevScenario.VerifySeed(0, _spGet, plan.Launch);
+                    ScenarioInvalid(ib != null ? "Intro-Spielstand ungültig: " + ib : "Intro (Index 0) ist im Original Einzelspieler – Spieler 2 kann nicht beitreten. Für Koop einen Index ab 3 wählen.");
+                    if (ib != null) { _devError = "Intro-Spielstand ungültig: " + ib; _log.Error("TEST_STORY intro seed invalid: " + ib); }
+                    else _log.Info("TEST_STORY original MainMenu.StartNewGame WITH intro in the sandbox (selected " + DevScenario.Label(plan.Selected) + ", launched at index 0, CurrentLocation -1); host only: Player 2 joins are refused (the intro is single-player in the original)");
+                    return;
+                }
                 // Before the scene's StoryManager.BeginStory / ItemID.Start / DroneManager.<FindDrone> read them (the scene loads
                 // asynchronously): story index + the verified prerequisites of earlier steps (DevScenario.SeedKeys, ScenarioPrereqs).
                 var keys = new System.Collections.Generic.List<string>(); var vals = new System.Collections.Generic.List<int>();
-                DevScenario.SeedKeys(plan.Story, keys, vals);
+                DevScenario.SeedKeys(plan.Story, keys, vals, plan.Launch);
                 for (int k = 0; k < keys.Count; k++) _spSet(keys[k], vals[k]);
                 _fbppSave();
                 _appliedStory = plan.Story; StartScenarioCheck(plan.Story);
-                string bad = DevScenario.VerifySeed(plan.Story, _spGet);
+                string bad = DevScenario.VerifySeed(plan.Story, _spGet, plan.Launch);
                 if (bad != null) { _devError = "Story-Testspielstand ungültig: " + bad; ScenarioInvalid("Spielstand: " + bad); _log.Error("TEST_STORY seed invalid: " + bad); }
-                else _log.Info("TEST_STORY seed: original MainMenu.StartNewGame (skip intro) in the sandbox, then " + string.Join(", ", keys.Select((kk, ii) => kk + " = " + vals[ii]).ToArray()) + " (" + DevScenario.Label(plan.Story) + "), FreeMode 0, CurrentLocation " + DevScenario.SeedLocation + "; loading MainScene");
+                if (bad == null && plan.Launch != null && plan.Selected != plan.Story) _log.Info("TEST_STORY staged launch: selected " + DevScenario.Label(plan.Selected) + ", seeded at " + DevScenario.Label(plan.Story) + " - play forward into the selected step (" + plan.Launch.Note + ")");
+                if (bad == null) _log.Info("TEST_STORY seed: original MainMenu.StartNewGame (skip intro) in the sandbox, then " + string.Join(", ", keys.Select((kk, ii) => kk + " = " + vals[ii]).ToArray()) + " (" + DevScenario.Label(plan.Story) + "), FreeMode 0, CurrentLocation " + DevScenario.SeedLocation + "; loading MainScene");
             }
             catch (Exception ex)
             {
@@ -395,13 +406,13 @@ namespace TS2MP.Plugin
             GUILayout.EndHorizontal();
             DevStorySelector();
             DevOptionsSection();
-            var selStep = StoryCatalog.Get(_devStory);
-            bool refused = selStep != null && selStep.Support == StepSupport.Unsupported;   // W9.3.1 (WP3): an unsupported step cannot be started (no click that silently fails)
+            var selLaunch = _devStory >= 0 ? StoryLaunch.For(_devStory) : null;
+            bool refused = selLaunch != null && !selLaunch.Startable;   // W9.3.1 (WP3): a step without a start path cannot be started (no click that silently fails)
             GUI.enabled = (a.Enabled || _lc.TestPrepared) && !refused;
             if (GUILayout.Button(_devStory < 0 ? "Testkampagne starten (Kopie meines Spielstands)" : "Testkampagne starten – " + DevScenario.Label(_devStory), GUILayout.Height(34))) StartHost(true);
             GUI.enabled = true;
             if (!a.Enabled && !_lc.TestPrepared) GUILayout.Label(a.Reason);
-            if (refused) GUILayout.Label("Start gesperrt: Story-Index " + selStep.Index + " ist nicht unterstützt – " + selStep.Reason);
+            if (refused) GUILayout.Label("Start gesperrt: Story-Index " + _devStory + " – " + selLaunch.Note);
             GUILayout.Label(_devStory < 0
                 ? "Lädt eine isolierte KOPIE deines Spielstands automatisch (mit seinem eigenen Story-Stand, auch Freier Modus)."
                 : "Startet automatisch: eigener, frischer Test-Spielstand (originales Neues Spiel ohne Intro, NICHT dein echter Spielstand), Story-Index " + _devStory + ", Testoptionen wie oben. Danach lädt die Welt von selbst – im Original-Menü nichts anklicken.");
@@ -413,7 +424,7 @@ namespace TS2MP.Plugin
             if (_stepLabels == null)
             {
                 _stepLabels = new string[StoryCatalog.Count];
-                foreach (var s in StoryCatalog.Steps) _stepLabels[s.Index] = SupportMark[(int)s.Support] + DevScenario.Label(s.Index);   // W6A.3: index and original objective together
+                foreach (var s in StoryCatalog.Steps) _stepLabels[s.Index] = SupportMark[(int)StoryLaunch.For(s.Index).Support] + DevScenario.Label(s.Index);   // W9.3.1: effective support of the start path   // W6A.3: index and original objective together
             }
             GUILayout.BeginHorizontal();
             GUILayout.Label("Story-Index:", GUILayout.Width(90));
@@ -428,7 +439,8 @@ namespace TS2MP.Plugin
             else
             {
                 GUILayout.Label("Gewählt: " + _stepLabels[sel.Index]);
-                GUILayout.Label(sel.Support == StepSupport.Supported ? "Unterstützt." : (sel.Support == StepSupport.Limited ? "Eingeschränkt: " : "NICHT unterstützt: ") + sel.Reason);
+                var ln = StoryLaunch.For(sel.Index);
+                GUILayout.Label(ln.Support == StepSupport.Supported ? "Unterstützt (direkter Start)." + (sel.Reason.Length > 0 ? " " + sel.Reason : "") : (ln.Support == StepSupport.Limited ? "Eingeschränkt: " : "NICHT startbar: ") + (ln.Kind == LaunchKind.Seed ? sel.Reason : ln.Note));
                 GUILayout.Label("Ausgangslage = originales Neues Spiel auf diesem Index: frühere Schritte werden nicht nachgespielt (keine Gegenstände, Aufgaben, Schuldenabzüge oder Zähler früherer Schritte).");
             }
             GUILayout.Label("Legende: OK unterstützt · ~ eingeschränkt · X nicht unterstützt");

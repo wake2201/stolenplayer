@@ -40,7 +40,7 @@ static class W72Tests
         Run("24 versions: mod 0.34.0, protocol 44 (W9), keys registered", Versions);
         Run("25 drone crash: loss = flight off AND unassigned (landing keeps the drone), lost drone counted once until picked up", DroneRules_);
         Run("26 glue: crashed drone exact object allowed once for Player 2 only, original pickup / in-range branch mirrored once", DroneGlue);
-        Run("27 observer engine audio: original source + Engine ranges by speed; name tags / blip not tied to the debug overlay", AudioAndLabels);
+        Run("27 observer engine audio: original sources mirrored (W9.3 supersedes the speed ranges); name tags / blip not tied to the debug overlay", AudioAndLabels);
         Run("28 cat: own weekly reward flag travels with the personal XP (rejoin never re-arms it), allowlisted", Cat);
         Console.WriteLine(_failed == 0 ? "W72 TESTS PASSED (" + _passed + ")" : "W72 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         return _failed == 0 ? 0 : 1;
@@ -398,7 +398,7 @@ static class W72Tests
     // ---------------------------------------------------------------- 24
     static void Versions()
     {
-        Expect(ProtocolInfo.ModVersion == "0.35.0" && ProtocolInfo.ProtocolVersion == 46, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
+        Expect(ProtocolInfo.ModVersion == "0.36.0" && ProtocolInfo.ProtocolVersion == 47, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
         Expect(WorldKeys.PersonalReq == "pcp" && WorldKeys.P2XpReport == "p2xpRep" && WorldKeys.P2Xp == "p2xp", "keys");
     }
 
@@ -431,11 +431,11 @@ static class W72Tests
     // ---------------------------------------------------------------- 27
     static void AudioAndLabels()
     {
-        Expect(VehicleAudioRules.Ratio(0) == 0f && VehicleAudioRules.Ratio(15) == 0.5f && VehicleAudioRules.Ratio(90) == 1f && VehicleAudioRules.Ratio(float.NaN) == 0f && VehicleAudioRules.Ratio(-3) == 0f, "speed ratio");
-        var v = Src("Plugin", "VehicleSync.cs");
-        Expect(v.Contains("void BindEngineAudio(LocalCar lc)") && v.Contains("\"VehicleAudio\"") && v.Contains("\"idlePitch\"") && v.Contains("\"maxVolume\""), "original engine source + ranges");
-        Expect(v.Contains("lc.EngOn = (s.Flags & VehicleStateFlags.EngineOn) != 0;") && Between(v, "void EngineAudioFrame(", "// M5.0 observer wheel visuals").Contains("if (!lc.EngOn) { if (src.isPlaying) src.Stop();"), "plays only while the holder reports the engine on");
-        Expect(Between(v, "void ExitObserved(LocalCar lc)", "lc.Observed = false;").Contains("lc.EngSrc.Stop()"), "stopped when the car is simulated locally again");
+        // W9.3 supersedes the W7.2 speed approximation: the observer mirrors the holder's original EVP sources (VehicleSync.State.cs)
+        var v = Src("Plugin", "VehicleSync.cs"); var st = Src("Plugin", "VehicleSync.State.cs");
+        Expect(st.Contains("void BindAudio(LocalCar lc)") && st.Contains("\"EVP.VehicleAudio\"") && st.Contains("nf(\"Engine\", \"audioSource\")"), "original engine source (and the other EVP roles)");
+        Expect(v.Contains("lc.AudTarget = (s.Flags & VehicleStateFlags.HasAudio) != 0 ? s.Audio : default(VehicleAudioState);") && st.Contains("if (!t.Playing(r)) { if (s.isPlaying) { s.Stop(); _audioStops++; } continue; }"), "plays only what the holder's original plays");
+        Expect(Between(v, "void ExitObserved(LocalCar lc)", "lc.Observed = false;").Contains("StopMirroredAudio(lc);"), "stopped when the car is simulated locally again");
         var pl = Src("Plugin", "Plugin.cs");
         Expect(pl.Contains("Config.Bind(\"UI\", \"ShowPlayerNames\", true,") && pl.Contains("Config.Bind(\"UI\", \"ShowPlayerBlip\", true,"), "[UI] ShowPlayerNames / ShowPlayerBlip default true");
         string g = Between(pl, "void OnGUI()", "if (_node == null || !ShowDebugOverlay) return;");

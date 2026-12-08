@@ -326,12 +326,13 @@ static class W92Tests
     static void VehicleAudio()
     {
         var v = Src("Plugin", "VehicleSync.cs");
-        int a = v.IndexOf("void EngineAudioFrame(", StringComparison.Ordinal), b = v.IndexOf("void ActivateAudioObj(", StringComparison.Ordinal);
-        Expect(a > 0 && b > a, "engine audio frame + audio object bridge present");
-        var body = v.Substring(a, b - a);
+        // W9.3: the observer audio frame mirrors the holder's original sources (supersedes the W7.2 / W9.2 speed approximation)
+        var st = Src("Plugin", "VehicleSync.State.cs");
+        int a = st.IndexOf("void ObservedAudioFrame(", StringComparison.Ordinal), b = st.IndexOf("void StopMirroredAudio(", StringComparison.Ordinal);
+        Expect(a > 0 && b > a && v.Contains("void ActivateAudioObj("), "observer audio frame + audio object bridge present");
+        var body = st.Substring(a, b - a);
         Expect(!body.Contains("_host") && !body.Contains("LocalSlot"), "no role gate: P1 hears P2's car and P2 hears P1's car");
-        Expect(body.Contains("if (!lc.EngOn) { if (src.isPlaying) src.Stop();") && body.Contains("ActivateAudioObj(lc, src)"), "stops with the engine, activates the inactive original audio object");
-        Expect(VehicleAudioRules.Ratio(0f) == 0f && VehicleAudioRules.Ratio(15f) == 0.5f && VehicleAudioRules.Ratio(99f) == 1f && VehicleAudioRules.Ratio(float.NaN) == 0f, "pitch ratio bounded");
+        Expect(body.Contains("if (!t.Playing(r)) { if (s.isPlaying) { s.Stop(); _audioStops++; } continue; }") && body.Contains("ActivateAudioObj(lc, s)"), "stops with the holder's source, activates the inactive original audio object");
     }
 
     static void JailReimprison()

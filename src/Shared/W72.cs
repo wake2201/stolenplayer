@@ -41,17 +41,3 @@ namespace TS2MP.Shared
         public static int ReportCount(int amountNow, bool flyingThis, bool lostThis) { return flyingThis || lostThis ? amountNow + 1 : amountNow; }
     }
 }
-
-namespace TS2MP.Shared
-{
-    // Part 6 observer engine audio: rendered speed (m/s) -> 0..1 between the original Engine idle and max pitch / volume.
-    public static class VehicleAudioRules
-    {
-        public const float FullSpeed = 30f;   // ~108 km/h: max pitch (the original reaches maxRpm in the top gears)
-        public static float Ratio(float speed)
-        {
-            if (float.IsNaN(speed) || speed <= 0f) return 0f;
-            return speed >= FullSpeed ? 1f : speed / FullSpeed;
-        }
-    }
-}

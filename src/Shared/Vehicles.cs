@@ -447,7 +447,7 @@ namespace TS2MP.Shared
     }
 
     [Flags]
-    public enum VehicleStateFlags : byte { None = 0, EngineOn = 1, Driven = 2, Moving = 4, Tpp = 8 }   // Moving: protocol 8 (M4.2.2); Tpp: protocol 10 (M4.3)
+    public enum VehicleStateFlags : byte { None = 0, EngineOn = 1, Driven = 2, Moving = 4, Tpp = 8, HasAudio = 16, LightsOn = 32 }   // Moving: protocol 8 (M4.2.2); Tpp: protocol 10 (M4.3); HasAudio / LightsOn: protocol 47 (W9.3)
 
     // Movement snapshot of one vehicle from its holder. 38 bytes incl. message type (M4.2: + fuel, centi-units).
     public struct VehicleSnapshot
@@ -461,7 +461,10 @@ namespace TS2MP.Shared
         public VehicleStateFlags Flags;
         public float Fuel;           // the holder's SaveGame.gasTankLeft for this car (M4.2 per-vehicle fuel)
         public float Steer;          // M5.0 front-wheel steer angle of the holder's EVP controller (degrees, +-127), observer wheel visuals only
-        public const int WireSize = 39;
+        public VehicleAudioState Audio; // W9.3: the holder's original EVP continuous sources (only with VehicleStateFlags.HasAudio)
+        public const int WireSize = 39;   // base size; + Audio.WireSize with HasAudio (<= 64 B)
+        public const int MaxWireSize = WireSize + 1 + 3 * VehicleAudioRoles.Count;
+        public int Size { get { return WireSize + ((Flags & VehicleStateFlags.HasAudio) != 0 ? Audio.WireSize : 0); } }
         public const float MaxSteer = 127f;
 
         static short Q(float v) { return (short)Math.Round(Math.Max(-1f, Math.Min(1f, v)) * 32767f); }
@@ -476,23 +479,26 @@ namespace TS2MP.Shared
             w.Put((byte)Flags);
             w.Put((ushort)Math.Round(Math.Max(0f, Math.Min(TravelRules.MaxFuel, Fuel)) * 100f));
             w.Put((sbyte)Math.Round(float.IsNaN(Steer) ? 0f : Math.Max(-MaxSteer, Math.Min(MaxSteer, Steer))));
+            if ((Flags & VehicleStateFlags.HasAudio) != 0) Audio.Write(w);
         }
 
         // Reader positioned after the message type byte.
         public static bool TryRead(NetDataReader r, out VehicleSnapshot s)
         {
             s = default(VehicleSnapshot);
-            if (r.AvailableBytes != WireSize - 1) return false;
+            if (r.AvailableBytes < WireSize - 1 || r.AvailableBytes > MaxWireSize - 1) return false;
             s.Id = r.GetUShort(); s.Seq = r.GetUInt(); s.TimeMs = r.GetUInt(); s.Region = r.GetInt();
             s.Pos = new Vec3(r.GetFloat(), r.GetFloat(), r.GetFloat());
             float x = DQ(r.GetShort()), y = DQ(r.GetShort()), z = DQ(r.GetShort()), w = DQ(r.GetShort());
             s.Flags = (VehicleStateFlags)r.GetByte();
             s.Fuel = r.GetUShort() / 100f;
             s.Steer = r.GetSByte();
+            if ((s.Flags & VehicleStateFlags.HasAudio) != 0) { VehicleAudioState a; if (!VehicleAudioState.TryRead(r, out a)) return false; s.Audio = a; }
+            else if (r.AvailableBytes != 0) return false;
             float n = x * x + y * y + z * z + w * w;
             if (n < 0.9f || n > 1.1f) return false;
             s.Rot = new Quat(x, y, z, w).Normalized();
-            if (s.Id == VehicleIds.None || ((byte)s.Flags & 0xF0) != 0 || !Regions.IsKnown(s.Region) || s.Fuel > TravelRules.MaxFuel) return false;
+            if (s.Id == VehicleIds.None || ((byte)s.Flags & 0xC0) != 0 || !Regions.IsKnown(s.Region) || s.Fuel > TravelRules.MaxFuel) return false;
             return Finite(s.Pos.X) && Finite(s.Pos.Y) && Finite(s.Pos.Z)
                 && Math.Abs(s.Pos.X) <= SnapshotValidation.MaxCoordinate && Math.Abs(s.Pos.Y) <= SnapshotValidation.MaxCoordinate && Math.Abs(s.Pos.Z) <= SnapshotValidation.MaxCoordinate;
         }
@@ -589,15 +595,21 @@ namespace TS2MP.Shared
     {
         public double RateHz = 20, HeartbeatSeconds = 2;
         public float MoveEpsilon = 0.02f, AngleEpsilon = 0.5f;
-        double _lastSend = -1; Vec3 _lastPos; Quat _lastRot; VehicleStateFlags _lastFlags; int _lastRegion = int.MinValue;
+        double _lastSend = -1; Vec3 _lastPos; Quat _lastRot; VehicleStateFlags _lastFlags; int _lastRegion = int.MinValue; VehicleAudioState _lastAudio;
+        public long AudioSends;   // W9.3: sends caused only by an audio change (revving while parked)
 
-        public bool ShouldSend(double now, Vec3 pos, Quat rot, VehicleStateFlags flags, int region)
+        public bool ShouldSend(double now, Vec3 pos, Quat rot, VehicleStateFlags flags, int region) { return ShouldSend(now, pos, rot, flags, region, default(VehicleAudioState)); }
+
+        // W9.3: an audible change of the original sources (playing set, pitch >= ~0.01, volume >= ~1.2 %) is a change too.
+        public bool ShouldSend(double now, Vec3 pos, Quat rot, VehicleStateFlags flags, int region, VehicleAudioState audio)
         {
             if (_lastSend >= 0 && now - _lastSend < 1.0 / RateHz - 0.002) return false;   // tolerance: 60 fps frames sum to just under 50 ms
             bool changed = _lastSend < 0 || region != _lastRegion || flags != _lastFlags
                 || Vec3.Distance(pos, _lastPos) > MoveEpsilon || Quat.AngleDegrees(rot, _lastRot) > AngleEpsilon;
-            if (!changed && now - _lastSend < HeartbeatSeconds) return false;
-            _lastSend = now; _lastPos = pos; _lastRot = rot; _lastFlags = flags; _lastRegion = region;
+            bool audible = !changed && VehicleAudioState.Changed(audio, _lastAudio);
+            if (!changed && !audible && now - _lastSend < HeartbeatSeconds) return false;
+            if (audible) AudioSends++;
+            _lastSend = now; _lastPos = pos; _lastRot = rot; _lastFlags = flags; _lastRegion = region; _lastAudio = audio;
             return true;
         }
 

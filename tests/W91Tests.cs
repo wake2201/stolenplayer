@@ -31,7 +31,7 @@ static class W91Tests
         Run("18 heart HUD above the minimap (not inside / below), above the wanted stars when they overlap, left at the top edge", HeartLayout);
         Run("19 shared vehicle wanted level: highest of the occupants, never added / lowered, same car + region only, 2 wire bits", Wanted);
         Run("20 resident reaction bridge: 26 B report, bounded host log, watermark replay, no loop, census identity", NpcHear);
-        Run("13 versions: current mod 0.35.0, protocol 46 (W9.1 shipped 0.34.1 / 45), release timestamps per version (BepInEx cache)", Versions);
+        Run("13 versions: current mod 0.36.0, protocol 47 (W9.1 shipped 0.34.1 / 45), release timestamps per version (BepInEx cache)", Versions);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9.1 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         return _failed == 0 ? 0 : 1;
@@ -219,7 +219,7 @@ static class W91Tests
     static void VehicleAudioDamage()
     {
         var v = Src("Plugin", "VehicleSync.cs");
-        Expect(v.Contains("if (!src.gameObject.activeInHierarchy) ActivateAudioObj(lc, src);"), "observer activates the original audio object (CarController.Update IL_0190)");
+        Expect(Src("Plugin", "VehicleSync.State.cs").Contains("if (!s.gameObject.activeInHierarchy) ActivateAudioObj(lc, s);"), "observer activates the original audio object (CarController.Update IL_0190), now for every mirrored EVP source (W9.3)");
         Expect(v.Contains("for (var t = src.transform; t != null && t != lc.T; t = t.parent)"), "only the engine source's own parents below the car root");
         Expect(v.Contains("\" audioObjOn=\" + _audioObjActivations"), "counted in VEHICLE_STATS");
         var d = Src("Plugin", "DamageSync.cs");
@@ -318,7 +318,7 @@ static class W91Tests
 
     static void Versions()
     {
-        Expect(ProtocolInfo.ModVersion == "0.35.0" && ProtocolInfo.ProtocolVersion == 46, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
+        Expect(ProtocolInfo.ModVersion == "0.36.0" && ProtocolInfo.ProtocolVersion == 47, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
         var p = File.ReadAllText(Path.Combine(Root(), "tools", "package.ps1"));
         Expect(p.Contains("VersionStamp"), "ZIP entry timestamps derived from the version (BepInEx chainloader cache keys on the DLL write time)");
     }

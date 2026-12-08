@@ -124,8 +124,9 @@ namespace TS2MP.Plugin
             public bool SavedKinematic; public RigidbodyInterpolation SavedInterp; public CollisionDetectionMode SavedDetect;
             public List<Behaviour> Paused; public List<Collider> WheelCols; public bool SavedLoadTrunk;
             public WheelVis[] Wheels; public Vector3 WheelLastPos; public bool WheelHasPos; public float SteerTarget, Steer;
-            // W7.2 observer engine audio: the car's own EVP engine AudioSource + the original Engine pitch / volume ranges
-            public AudioSource EngSrc; public float EngIdleP, EngMaxP, EngIdleV, EngMaxV, EngSpeed; public bool EngOn, EngBound;
+            // W9.3 original state mirror: EVP.VehicleAudio + its sources in VehicleAudioRoles order (both roles), the holder's
+            // latest audio / lights state (observer), stream clock of the newest accepted snapshot, holder edge memory
+            public Component Va; public AudioSource[] Aud; public bool AudBound; public VehicleAudioState AudTarget; public bool LightsTarget, HasSnap, EngineSeen, HandbrakeWas; public uint LastSnapMs;
             // M5.0 doors: original Door components (car_door_L, car_door_R; H3: + the Ranger rear hatch) and their replicated state
             public Component[] Doors; public bool DoorsBound; public readonly DoorReplica DoorRep = new DoorReplica();
             // M4.3 passenger seat: remote avatar anchor (original associateSitPos, Codename root) and the local first-person
@@ -238,6 +239,7 @@ namespace TS2MP.Plugin
             DroneRecovery.PassengerRiding = () => _ride != null;   // W9.1 (WP6): original in-vehicle drone refusal for a multiplayer passenger
             if (_host && world.Host != null) { world.Host.LivePark = LivePark; world.Host.Shop = this; }
             InstallLegsHook();
+            if (_ok) InstallStateHooks();   // W9.3
             _log.Info("VEHICLE_INIT role=" + node.Role + " api=" + (_ok ? "ok" : "MISSING") + " travelHooks=" + (_hooks ? TravelHooks.Patched + " methods" : "off")
                 + " carFields=" + string.Join(",", _vmCars.Select(k => k.Key).ToArray()) + " travelMenuKey=" + _cfg.TravelMenuKey
                 + " jointTravel=" + (_hooks ? TravelHooks.SelectByDest.Count + " destinations, passengerMenuGuard=" + (TravelHooks.TownSelectionPatched ? "on" : "OFF") : "off"));
@@ -473,6 +475,7 @@ namespace TS2MP.Plugin
             CollisionFrame(now, gm);
             PushOutFrame(gm);
             WheelFrame();
+            ObservedAudioFrame(now);   // W9.3
             GroundFrame(now);
             DoorFrame(region);
             SeatFrame();
@@ -1291,7 +1294,7 @@ namespace TS2MP.Plugin
                     if (col != null && col.GetComponent(_carBoxT) != null) { col.enabled = true; lc.Blocked.RemoveAt(k); }
                 }
             BindWheels(lc);
-            BindEngineAudio(lc);
+            BindAudio(lc);
             lc.Observed = true; lc.IsProxy = true;
             ApplyParkPose(lc, region);
             GhostIfAroundPlayer(lc, ps);
@@ -1312,8 +1315,7 @@ namespace TS2MP.Plugin
                 if (!lc.Rb.isKinematic) { lc.Rb.velocity = Vector3.zero; lc.Rb.angularVelocity = Vector3.zero; }
             }
             if (lc.WheelCols != null) foreach (var wc in lc.WheelCols) if (wc != null) wc.enabled = true;
-            if (lc.EngSrc != null && lc.EngSrc.isPlaying) lc.EngSrc.Stop();   // the re-enabled original VehicleAudio drives it again
-            lc.EngSrc = null; lc.EngBound = false; lc.EngSpeed = 0f;
+            StopMirroredAudio(lc);   // W9.3: the re-enabled original VehicleAudio drives its sources again
             if (lc.Paused != null) foreach (var bh in lc.Paused) if (bh != null) bh.enabled = true;
             if (_setLoadTrunk != null && lc.Car != null) _setLoadTrunk(lc.Car, lc.SavedLoadTrunk);
             RestoreColliders(lc);
@@ -1537,45 +1539,8 @@ namespace TS2MP.Plugin
             _pushOuts++;
         }
 
-        // W7.2 observer engine audio. Observed mode pauses EVP.VehicleAudio (its OnDisable stops every source) together with the
-        // VehicleController it reads (DoEngineAudio IL_0009..IL_0036: m_vehicle.wheelData angularVelocity), so re-enabling it
-        // would play a stale RPM. Bridge: the SAME engine AudioSource (VehicleAudio.engine.audioSource, original clip / 3D
-        // settings) plays while the holder reports the engine on (snapshot EngineOn), pitch / volume between the original
-        // Engine idlePitch..maxPitch / idleVolume..maxVolume by the rendered speed (VehicleAudioRules). Tyres, wind, impacts
-        // stay silent on the observer (no simulated contacts). Exit -> stopped; the original VehicleAudio takes over again.
-        void BindEngineAudio(LocalCar lc)
-        {
-            lc.EngSrc = null; lc.EngBound = true; lc.EngSpeed = 0f;
-            try
-            {
-                foreach (var bh in lc.Paused)
-                {
-                    if (bh == null || bh.GetType().Name != "VehicleAudio") continue;
-                    var ef = AccessTools.Field(bh.GetType(), "engine"); var eng = ef != null ? ef.GetValue(bh) : null;
-                    if (eng == null) break;
-                    var et = eng.GetType();
-                    lc.EngSrc = AccessTools.Field(et, "audioSource").GetValue(eng) as AudioSource;
-                    lc.EngIdleP = (float)AccessTools.Field(et, "idlePitch").GetValue(eng); lc.EngMaxP = (float)AccessTools.Field(et, "maxPitch").GetValue(eng);
-                    lc.EngIdleV = (float)AccessTools.Field(et, "idleVolume").GetValue(eng); lc.EngMaxV = (float)AccessTools.Field(et, "maxVolume").GetValue(eng);
-                    break;
-                }
-            }
-            catch (Exception ex) { lc.EngSrc = null; if (_warned.Add(91000 + lc.Kind)) _log.Warn("OBSERVED " + CarName(lc.Id) + ": engine audio not bound (" + ex.Message + "): observer stays silent"); }
-            if (lc.EngSrc != null && _warned.Add(92000 + lc.Kind)) _log.Info("OBSERVED " + CarName(lc.Id) + ": engine audio on the original source (pitch " + lc.EngIdleP.ToString("0.00") + ".." + lc.EngMaxP.ToString("0.00") + ")");
-        }
-
-        void EngineAudioFrame(LocalCar lc, float dist, float dt)
-        {
-            var src = lc.EngSrc;
-            if (!lc.EngOn) { if (src.isPlaying) src.Stop(); lc.EngSpeed = 0f; return; }
-            float v = dt > 1e-4f ? Mathf.Abs(dist) / dt : 0f;
-            lc.EngSpeed = Mathf.Lerp(lc.EngSpeed, v, Mathf.Clamp01(dt * 4f));   // smooth the 20 Hz snapshot steps
-            float r = VehicleAudioRules.Ratio(lc.EngSpeed);
-            src.pitch = Mathf.Lerp(lc.EngIdleP, lc.EngMaxP, r); src.volume = Mathf.Lerp(lc.EngIdleV, lc.EngMaxV, r);
-            if (!src.gameObject.activeInHierarchy) ActivateAudioObj(lc, src);
-            if (!src.isPlaying) { src.loop = true; src.Play(); }
-        }
-
+        // W7.2 observer engine audio (speed approximation) is SUPERSEDED by W9.3 (VehicleSync.State.cs): the holder's original
+        // EVP sources are mirrored on the observer's paused VehicleAudio sources (playing / pitch / volume per role).
         // W9.1 (WP5): CarController.Start IL_0145..IL_0150 deactivates vehicleAudioObj (= skidAudioSource.transform.parent, the
         // holder of every EVP source); only CarController.Update IL_014c..IL_019c re-activates it, and only while THIS instance
         // runs the engine (engine_running). A car never started on this PC since the scene load (P2 drives, P1 only watched)
@@ -1606,7 +1571,6 @@ namespace TS2MP.Plugin
                 if (Mathf.Abs(d) > 5f) d = 0f;   // teleport, not rolling
                 lc.WheelLastPos = pos; lc.WheelHasPos = true;
                 lc.Steer = Mathf.MoveTowards(lc.Steer, lc.SteerTarget, 180f * dt);
-                if (lc.EngSrc != null) EngineAudioFrame(lc, d, dt);
                 for (int k = 0; k < lc.Wheels.Length; k++)
                 {
                     var w = lc.Wheels[k];
@@ -2890,8 +2854,10 @@ namespace TS2MP.Plugin
                 float speed = lc.Rb != null ? Mathf.Max(lc.Rb.velocity.magnitude, lc.Rb.angularVelocity.magnitude * 1.5f) : 0f;
                 bool moving = lc.Latch.Update(speed, now);
                 bool tpp = driver != 0 && DriverTpp(lc);
+                var audio = ReadAudio(lc);   // W9.3: what the original VehicleAudio computed this frame
                 var flags = (engine ? VehicleStateFlags.EngineOn : VehicleStateFlags.None) | (driver != 0 ? VehicleStateFlags.Driven : VehicleStateFlags.None)
-                    | (moving ? VehicleStateFlags.Moving : VehicleStateFlags.None) | (tpp ? VehicleStateFlags.Tpp : VehicleStateFlags.None);
+                    | (moving ? VehicleStateFlags.Moving : VehicleStateFlags.None) | (tpp ? VehicleStateFlags.Tpp : VehicleStateFlags.None)
+                    | (audio.Mask != 0 ? VehicleStateFlags.HasAudio : VehicleStateFlags.None) | (ReadLights(lc) ? VehicleStateFlags.LightsOn : VehicleStateFlags.None);
                 float fuel = lc.Fuel >= 0 ? Math.Min(lc.Fuel, TravelRules.MaxFuel) : 0f;
                 float steer = 0f;
                 if (_evpSteer != null && _drivetrain != null) { var dtr = _drivetrain(lc.Car); if (dtr != null) { try { steer = _evpSteer(dtr); } catch { steer = 0f; } } }
@@ -2904,10 +2870,11 @@ namespace TS2MP.Plugin
                     if (lc.Park.ShouldCommit(now, pos, rot, fuel, (byte)flags)
                         && fleet.SetPark(lc.Id, new ParkRecord { Region = region, HasPose = true, Pos = pos, Rot = rot, Fuel = lc.Fuel >= 0 ? fuel : -1f }, _world.Host.Outbox)) _commits++;
                 }
+                HolderEvents(lc, engine, now);   // W9.3 engine on / off + handbrake one-shots (before LastEngine moves on)
                 lc.LastEngine = engine;
-                if (!_node.IsConnected || !lc.Policy.ShouldSend(now, pos, rot, flags, region)) continue;
+                if (!_node.IsConnected || !lc.Policy.ShouldSend(now, pos, rot, flags, region, audio)) continue;
                 uint seq; _seqById.TryGetValue(lc.Id, out seq); _seqById[lc.Id] = ++seq;
-                var s = new VehicleSnapshot { Id = lc.Id, Seq = seq, TimeMs = (uint)(now * 1000.0), Region = region, Pos = pos, Rot = rot, Flags = flags, Fuel = fuel, Steer = steer };
+                var s = new VehicleSnapshot { Id = lc.Id, Seq = seq, TimeMs = (uint)(now * 1000.0), Region = region, Pos = pos, Rot = rot, Flags = flags, Fuel = fuel, Steer = steer, Audio = audio };
                 _w.Reset(); s.Write(_w);
                 _node.Send(_w, DeliveryMethod.Sequenced, SessionNode.ChannelVehicle);
                 _sent++; _sentBytes += _w.Length;
@@ -2935,6 +2902,7 @@ namespace TS2MP.Plugin
         // ======================================================================== remote snapshots
         void OnMessage(NetPeer peer, byte type, NetPacketReader r)
         {
+            if (type == (byte)MsgType.VehicleEvent) { OnVehicleEvent(r); return; }   // W9.3
             if (type != (byte)MsgType.VehicleState) return;
             _recv++; _recvBytes += r.AvailableBytes + 1;
             VehicleSnapshot s;
@@ -2963,7 +2931,8 @@ namespace TS2MP.Plugin
             {
                 if (lc.Id != s.Id) continue;
                 // the original object of this car follows (observed); if it is not observed yet, reconcile presents it
-                lc.Follow.Add(s, Now); lc.FollowRecv = Now; lc.Remote.Note(s, Now); lc.SteerTarget = s.Steer; lc.EngOn = (s.Flags & VehicleStateFlags.EngineOn) != 0;
+                lc.Follow.Add(s, Now); lc.FollowRecv = Now; lc.Remote.Note(s, Now); lc.SteerTarget = s.Steer;
+                lc.AudTarget = (s.Flags & VehicleStateFlags.HasAudio) != 0 ? s.Audio : default(VehicleAudioState); lc.LightsTarget = (s.Flags & VehicleStateFlags.LightsOn) != 0; lc.LastSnapMs = s.TimeMs; lc.HasSnap = true;
                 if (!lc.Observed) _reconcile = true;
                 return;
             }
@@ -3002,7 +2971,7 @@ namespace TS2MP.Plugin
             catch (Exception ex) { _log.Warn("INTERACT_RAY failed: " + ex.Message); }
         }
 
-        void OnRemoteConnected(string id) { foreach (var lc in _local) lc.Policy.Reset(); _remotePark.Clear(); }
+        void OnRemoteConnected(string id) { foreach (var lc in _local) lc.Policy.Reset(); _remotePark.Clear(); _evFilter.Clear(); }
 
         void OnRemoteDisconnected(string reason)
         {
@@ -3012,7 +2981,8 @@ namespace TS2MP.Plugin
             if (_ride != null) ForceExitRide("disconnected", true);
             _enterResume = null;
             if (_host && _world.Host != null) _world.Host.Motion.Clear();
-            foreach (var lc in _local) { lc.Follow.Clear(); lc.FollowRecv = -100; lc.Remote.Clear(); lc.DoorRep.Pending = 0; }
+            foreach (var lc in _local) { lc.Follow.Clear(); lc.FollowRecv = -100; lc.Remote.Clear(); lc.DoorRep.Pending = 0; if (lc.Observed) StopMirroredAudio(lc); }
+            _evFilter.Clear();   // W9.3: no one-shot replay across a reconnect
             if (_host) { foreach (var lc in _local) lc.Policy.Reset(); return; }
             _viewRev = uint.MaxValue;
             if (_gate.Pending)
@@ -3401,7 +3371,7 @@ namespace TS2MP.Plugin
                 + " entryPromptShown=" + _hintShows + " exitBlocked=" + _exitBlocked + " canInteractKept=" + _canInteractKept + " logOnlyFeedback=" + _quiet
                 + " seat+foot avg=" + (_frames > 0 ? (_rideFootTicks * 1e6 / Stopwatch.Frequency / _frames).ToString("0.0") : "0") + "us"
                 + " | handoff req/granted/denied/entered=" + _takeRequests + "/" + _takeGranted + "/" + _takeDenied + "/" + _takeEntered + " solidSwitches=" + _solidSwitches + " seatFrames=" + _seatPosed
-                + ShopStats
+                + ShopStats + StateStats
                 + (_host ? " fleetWrites=" + _fleetWrites + "/" + (_writer != null ? _writer.Writes + " fail=" + _writer.Failures : "-") + " reservations=" + _world.Host.Travel.Pending
                     + " decisions/commits/rollbacks=" + _world.Host.Travel.Decisions + "/" + _world.Host.Travel.Commits + "/" + _world.Host.Travel.Rollbacks : "")
                 + " | joint holds/departures/departFailed/seated/onFoot/recovered/menuBlocked=" + _jHolds + "/" + _jDepartures + "/" + _jDepartFailed + "/" + _jSeated + "/" + _jOnFoot + "/" + _jRecovered + "/" + _jTownBlocked
@@ -3447,6 +3417,7 @@ namespace TS2MP.Plugin
         public void Dispose()
         {
             if (ReferenceEquals(_legsOwner, this)) _legsOwner = null;   // the postfix becomes a no-op (vanilla legs)
+            UninstallStateHooks();   // W9.3: original audio / lights / one-shots again purely local
             DroneRecovery.PassengerRiding = null;
             if (ReferenceEquals(Current, this)) Current = null;
             HostTxnHooks.Release("Tutorial.BuyVan");

@@ -1359,7 +1359,7 @@ namespace TS2MP.Shared
             {
                 // W9 hearts / death / bank: a client may only speak for itself; the host plugin decides (LifeSync)
                 if (p.ScopeArg != senderSlot || senderSlot != 2) code = ProposalCode.NotAuthorized;
-                else if (p.Key == WorldKeys.Xp || p.Key == WorldKeys.XpAck) code = XpHook != null ? XpHook(senderSlot, p) : ProposalCode.NotAuthorized;
+                else if (p.Key == WorldKeys.Xp || p.Key == WorldKeys.XpAck || p.Key == WorldKeys.SkillOp) code = XpHook != null ? XpHook(senderSlot, p) : ProposalCode.NotAuthorized;
                 else code = W9Hook != null ? W9Hook(senderSlot, p) : ProposalCode.NotAuthorized;
                 LastNote = p.Key + " by P" + senderSlot + " -> " + code;
             }

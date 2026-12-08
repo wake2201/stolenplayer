@@ -260,6 +260,8 @@ namespace TS2MP.Shared
         public const string XpQueue = "w9xpQ";        // W9.1 Session scope (arg 2): host-committed XpQueue <= 324 B (Player 2's undelivered shared XP)
         public const string NpcHear = "w9hear";       // W9.1 Session scope (arg = sender slot 2): client proposal NpcHeard 26 B (resident reaction), never stored
         public const string NpcHearLog = "w9hearLog"; // W9.1 Session scope (arg 0): host-committed NpcHearLog <= 426 B (last 16 resident reactions)
+        public const string Prog = "w9prog";        // W9.2 Session scope (arg 0): host-committed SharedProgress (canonical shared XP / level / points / skills)
+        public const string SkillOp = "w9skill";    // W9.2 Session scope (arg = sender slot 2): client proposal SkillOp 7 B (learn / upgrade a shared skill), never stored
         public static bool IsW9(string k) { return k != null && k.Length > 2 && k[0] == 'w' && k[1] == '9'; }
         public const string StorageTxn = "storageTxn";   // Session scope (arg 0): client proposal, one storage transfer (StorageTxnRequest; 14 B = with storage kind, W3)
         public const string SleepShow = "sleepShow";     // Region scope (arg = region): committed co-op sleep presentation event (SleepShowState)

@@ -1,6 +1,7 @@
 // W9.1 (WP3) shared cooperative XP rewards (pure logic, offline-tested in tests/W91Tests.cs).
-// Product decision (user, W9.1): an XP-granting cooperative action of EITHER player gives the ORIGINAL amount to BOTH
-// players exactly once each; skill spending stays personal; the weekly cat reward stays personal (CatAI.TouchCat).
+// W9.2 (supersedes W9.1 'two accounts'): ONE shared progression (src/Shared/Progression.cs). An original reward of EITHER
+// player adds its ORIGINAL amount ONCE to the single shared XP total (the host's PlayerScript); Player 2 mirrors it.
+// The weekly cat reward (CatAI.TouchCat) keeps its per-player eligibility (own 'catty1') and adds to the shared total.
 // Verified original XP writers (Cecil scan of every stfld PlayerScript::currentXPPoints in Assembly-CSharp 1.27c):
 //   ItemID.Item_Picked (loot pickup)             ReadNote.BeginRead -> GameManager.AddXP(xpAdd) (note discovery)
 //   Mission_Item.MissionComplete1 (side mission) ContractUIObj.ClaimReward / JobOffer.ClaimRewards (contracts / jobs)
@@ -20,7 +21,7 @@ using System.IO;
 
 namespace TS2MP.Shared
 {
-    public enum XpSource : byte { Unknown = 0, Pickup = 1, Note = 2, Mission = 3, Contract = 4, Job = 5, Hack = 6, Sale = 7, Heavy = 8, CarTheft = 9 }
+    public enum XpSource : byte { Unknown = 0, Pickup = 1, Note = 2, Mission = 3, Contract = 4, Job = 5, Hack = 6, Sale = 7, Heavy = 8, CarTheft = 9, Cat = 10 }
 
     public static class XpRules
     {
@@ -55,7 +56,7 @@ namespace TS2MP.Shared
             r = default(XpReport);
             if (b == null || b.Length != 17) return false;
             r.Id = BitConverter.ToUInt64(b, 0); r.Amount = BitConverter.ToInt32(b, 8); r.Source = (XpSource)b[12]; r.Key = BitConverter.ToUInt32(b, 13);
-            return r.Id != 0 && XpRules.ValidAmount(r.Amount) && XpRules.Shared(r.Source) && b[12] <= (byte)XpSource.CarTheft;
+            return r.Id != 0 && XpRules.ValidAmount(r.Amount) && XpRules.Shared(r.Source) && b[12] <= (byte)XpSource.Cat;
         }
     }
 

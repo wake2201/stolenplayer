@@ -34,13 +34,17 @@ namespace TS2MP.Plugin
         Action<object, int> _setLvl, _setSkillXp, _setSpecial, _setScore, _setExtra; Action<object, float> _setXp, _setMaxXp;
         Func<object, string> _siPref, _siName; Func<object, bool> _siLearned, _siExtra; Func<object, int> _siUpgrade; Action<object, bool> _siSetLearned; Action<object, int> _siSetUpgrade;
         Func<string, int> _getInt; Action<string, int> _setInt; Action<string, float> _setFloat; Action<object, string> _warn;
+        Action<object> _updBars, _checkSkills; Func<object, int> _invSpecial; Action<object, int> _setInvSpecial; Func<object, bool> _siSpecialSkill;
         Func<object, object> _invQuitAsk, _invGameButtons; Func<object, object> _psInv; Func<object, bool> _gmLoaded;
         // Player 1 durable progression
         string _progPath; int _progProfile = int.MinValue; bool _progBound; ProgressRecord _prog; FleetWriter _progWriter; double _nextProg;
         // Player 2 (client)
-        PersonalXp _sentXp; uint _xpId; double _nextXp; bool _xpApply; object _xpScene; bool _xpFirst = true;
+        double _nextXp; object _xpScene; bool _xpFirst = true;
+        // W9.2 shared progression: host publication / client mirror
+        PersonalXp _pubXp; uint _pubRev, _appliedRev; double _pendSince = -1; long _published, _drifts; bool _backupDone;
+        internal static Action SkillsChanged;   // ProgressionSync: refresh the open original skill page
         GameObject _hiddenSaveTab; bool _quitRelabelled; double _nextMenu;
-        long _progWrites, _progApplied, _xpReports, _xpApplied, _xpStale, _refusedSaves, _quitNoSave, _corrupt;
+        long _progWrites, _progApplied, _xpApplied, _refusedSaves, _quitNoSave, _corrupt;
         static double Now { get { return Time.realtimeSinceStartup; } }
         public bool Ready { get { return _ok; } }
 
@@ -64,6 +68,8 @@ namespace TS2MP.Plugin
                 _siPref = Fast.Getter<string>(si, "skill_pref"); _siName = Fast.Getter<string>(si, "skill_name"); _siLearned = Fast.Getter<bool>(si, "isLearned");
                 _siExtra = Fast.Getter<bool>(si, "is_extra_skill"); _siUpgrade = Fast.Getter<int>(si, "currentUpgrade");
                 _siSetLearned = Fast.Setter<bool>(si, "isLearned"); _siSetUpgrade = Fast.Setter<int>(si, "currentUpgrade");
+                _updBars = Fast.Call0(ps, "UpdateXPBars"); _checkSkills = Fast.Call0(inv, "CheckSkills"); _siSpecialSkill = Fast.Getter<bool>(si, "is_special_skill");
+                _invSpecial = Fast.Getter<int>(inv, "specialSkillsLearned"); _setInvSpecial = Fast.Setter<int>(inv, "specialSkillsLearned");
                 _invQuitAsk = Fast.Getter<object>(inv, "QuitAsk"); _invGameButtons = Fast.Getter<object>(inv, "GameButtons");
                 var gi = sp != null ? AccessTools.Method(sp, "GetInt", new[] { typeof(string) }) : null; var sti = sp != null ? AccessTools.Method(sp, "SetInt", new[] { typeof(string), typeof(int) }) : null;
                 var stf = sp != null ? AccessTools.Method(sp, "SetFloat", new[] { typeof(string), typeof(float) }) : null;
@@ -153,6 +159,31 @@ namespace TS2MP.Plugin
             return true;
         }
 
+        // W9.2: after a shared-progression apply - the original consequences of the changed state: XP bar / level text
+        // (PlayerScript.UpdateXPBars, read-only), the special-skill counter the original keeps beside the learned flags
+        // (SkillPage.LearnSkill IL_00c1..IL_00d3, saved as "SpecialSkillsLearned"), skill effects (Inventory.CheckSkills, as at
+        // the end of SkillPage.LearnSkill IL_018a) and the open original skill page.
+        internal void AfterApply(bool skillsChanged)
+        {
+            var ps = Ps(); if (ps == null) return;
+            try { if (_updBars != null) _updBars(ps); } catch (Exception ex) { _log.Warn("PROGRESS UpdateXPBars failed (" + ex.Message + ")"); }
+            if (!skillsChanged) return;
+            var inv = _psInv != null ? _psInv(ps) : null;
+            try
+            {
+                var list = Skills(ps);
+                if (inv != null && list != null && _siSpecialSkill != null && _setInvSpecial != null && _invSpecial != null)
+                {
+                    int n = 0;
+                    for (int i = 0; i < list.Count; i++) { var s = list[i]; if (s != null && _siSpecialSkill(s) && _siLearned(s)) n++; }
+                    if (_invSpecial(inv) != n) { _setInvSpecial(inv, n); _setInt("SpecialSkillsLearned", n); }
+                }
+                if (inv != null && _checkSkills != null) _checkSkills(inv);
+            }
+            catch (Exception ex) { _log.Warn("PROGRESS skill effects refresh failed (" + ex.Message + ")"); }
+            try { if (SkillsChanged != null) SkillsChanged(); } catch (Exception ex) { _log.Warn("PROGRESS skill page refresh failed (" + ex.Message + ")"); }
+        }
+
         // ======================================================================== Player 1 durable progression (host)
         void HostFrame()
         {
@@ -169,14 +200,33 @@ namespace TS2MP.Plugin
             if (!SceneLoaded() || Ps() == null) return;   // after the original Start methods loaded the keys
             if (!_progBound) { BindProgress(); return; }
             if (Now < _nextProg) return;
-            _nextProg = Now + 2.0;
+            _nextProg = Now + 0.5;
             var x = CaptureXp();
-            if (x == null || (_prog != null && _prog.Xp != null && _prog.Xp.SameContent(x))) return;
+            if (x == null) return;
+            Publish(x);
+            if (_prog != null && _prog.Xp != null && _prog.Xp.SameContent(x)) return;
             var rec = new ProgressRecord { Profile = _progProfile, Rev = (_prog != null ? _prog.Rev : 0) + 1, Xp = x };
             var bytes = rec.Encode(); if (bytes == null) return;
             _progWriter.Queue(bytes); _prog = rec; _progWrites++;
             _setInt(LifeRules.ProgressMarkKey, (int)rec.Rev);   // persisted by the next original save together with the XP keys
         }
+
+        // W9.2 (WP1): the host's live progression IS the shared campaign progression -> committed "w9prog" for Player 2.
+        // Only a settled state is published (a pending original level-up is held back <= ProgressRules.HoldSeconds).
+        void Publish(PersonalXp x)
+        {
+            if (_pubXp != null && ProgressRules.SameShared(x, _pubXp)) { _pendSince = -1; return; }
+            if (ProgressRules.LevelUpPending(x)) { if (_pendSince < 0) _pendSince = Now; if (!ProgressRules.MayPublish(x, Now - _pendSince)) return; }
+            _pendSince = -1;
+            var sp = new SharedProgress { Rev = ++_pubRev, Xp = x };
+            byte[] d; if (!sp.TryEncode(out d)) { _pubRev--; return; }
+            _world.Host.CommitW9(0, WorldKeys.Prog, d); _world.FlushOutbox();
+            _pubXp = x; _published++;
+            if (_published <= 20 || _published % 50 == 0) _log.Info("PROGRESS shared progression rev " + _pubRev + " published: " + x);
+        }
+
+        // W9.2: publish on the next frame (a shared skill purchase / XP grant just changed the canonical state)
+        internal void PublishSoon() { _nextProg = 0; }
 
         // Once per profile: a record newer than the loaded save (rev > watermark) is applied; otherwise the save is current.
         void BindProgress()
@@ -210,55 +260,63 @@ namespace TS2MP.Plugin
         internal static void NoteP1Shared(int itemId, int delta) { }
 
         // ======================================================================== Player 2 (client)
-        bool OnResult(uint id, ProposalCode code)
-        {
-            if (id == 0 || id != _xpId) return false;
-            _xpId = 0;
-            if (code == ProposalCode.Stale)
-            {
-                // the host record is newer (P2Book.Older): take it instead of re-sending this PC's older value
-                _xpStale++; _xpApply = true; _sentXp = null;
-                _log.Info("PERSONAL P2 XP report older than the host record: the host-owned XP is applied");
-            }
-            else if (code != ProposalCode.Accepted && code != ProposalCode.Unchanged) { _sentXp = null; _log.Warn("PERSONAL P2 XP report -> " + code + " (sent again)"); }
-            return true;
-        }
+        // W9.2 (WP1): Player 2 no longer owns or reports progression ("p2xpRep" / book "p2xp" retired: the book value stays as
+        // the untouched pre-W9.2 backup). It mirrors the host-committed canonical "w9prog" whenever the host revision changes
+        // or its live state drifted (the original Start methods loading the sandbox keys after a scene change, a local
+        // level-up), keeping its own weekly cat key.
+        bool OnResult(uint id, ProposalCode code) { return false; }
 
-        // W9.1 (WP3): the host-owned Player-2 XP of this connection is in place (shared XP grants may be applied on top)
-        internal bool XpBaseApplied { get { return !_xpFirst && !_xpApply; } }
+        // the canonical shared progression of this connection is in place (shared XP reports may be sent)
+        internal bool XpBaseApplied { get { return !_xpFirst; } }
         internal void ReportXpSoon() { _nextXp = 0; }
 
         void ClientFrame()
         {
             var p2 = Player2Sync.Instance;
-            if (p2 == null || !_node.IsConnected) return;
+            if (p2 == null || !_node.IsConnected || !_xpOk) return;
             double now = Now;
-            // a new scene: the first restore of this connection takes the host XP; later scenes keep the sandbox value the
-            // original saved at the travel (it contains every reported change)
             var gm = _world.GameManagerObject;
-            if (!ReferenceEquals(gm, _xpScene)) { _xpScene = gm; if (_xpFirst) _xpApply = true; _sentXp = null; }
-            if (!p2.Restored) return;
-            if (_xpApply)
-            {
-                var e = _world.Registry.Get(StateScope.Session, 2, WorldKeys.P2Xp);
-                PersonalXp hx;
-                if (e != null && PersonalXp.TryParse(e.Value, out hx)) { if (ApplyXp(hx, _xpFirst ? "host-owned Player-2 XP, first scene of this connection" : "host-owned Player-2 XP (newer than this PC's report)")) { _xpApply = false; _xpFirst = false; _sentXp = hx; } }
-                else if (_xpFirst) { _xpApply = false; _xpFirst = false; _log.Info("PERSONAL no host-owned Player-2 XP yet: this PC's XP is reported and becomes persistent"); }
-                else _xpApply = false;
-                if (_xpApply) return;
-            }
-            if (_xpId == 0 && now >= _nextXp && _xpOk)
-            {
-                _nextXp = now + 2.0;
-                var x = CaptureXp();
-                if (x != null && (_sentXp == null || !_sentXp.SameContent(x)))
-                {
-                    byte[] d;
-                    if (x.TryEncode(out d)) { _xpId = _world.SendProposal(new StateEntry { Scope = StateScope.Session, ScopeArg = 2, Key = WorldKeys.P2XpReport, Value = d }); if (_xpId != 0) { _sentXp = x; _xpReports++; } }
-                }
-            }
+            if (!ReferenceEquals(gm, _xpScene)) { _xpScene = gm; _nextXp = 0; }   // new scene: check at once after its load
+            if (!p2.Restored || !SceneLoaded() || Ps() == null || now < _nextXp) return;
+            _nextXp = now + 0.5;
+            var e = _world.Registry.Get(StateScope.Session, 0, WorldKeys.Prog);
+            SharedProgress sp;
+            if (e == null || !SharedProgress.TryParse(e.Value, out sp)) return;
+            var live = CaptureXp(); if (live == null) return;
+            bool drift = !ProgressRules.SameShared(live, sp.Xp);
+            if (!ProgressRules.ShouldApply(sp.Rev, _appliedRev, drift)) return;
+            if (!drift) { _appliedRev = sp.Rev; _xpFirst = false; return; }
+            if (_xpFirst && !_backupDone) Backup(p2, live, sp.Xp);
+            bool newSkills = false; foreach (var i in sp.Xp.Learned) if (!live.Learned.Contains(i)) { newSkills = true; break; }
+            string why = sp.Rev != _appliedRev ? "shared progression rev " + sp.Rev + " from the host" : "local drift corrected to shared rev " + sp.Rev + " (original load / local level-up)";
+            if (sp.Rev == _appliedRev) _drifts++;
+            if (!ApplyXp(ProgressRules.ForClient(sp.Xp, live.CatWeek), why)) return;
+            _appliedRev = sp.Rev; _xpFirst = false;
+            AfterApply(newSkills || !SameSkills(live, sp.Xp));
         }
 
+        static bool SameSkills(PersonalXp a, PersonalXp b)
+        {
+            if (a.Learned.Count != b.Learned.Count || a.Upgrades.Count != b.Upgrades.Count || a.XPPoints != b.XPPoints || a.SpecialPoints != b.SpecialPoints || a.ExtraPoints != b.ExtraPoints) return false;
+            foreach (var i in a.Learned) if (!b.Learned.Contains(i)) return false;
+            foreach (var kv in a.Upgrades) { int v; if (!b.Upgrades.TryGetValue(kv.Key, out v) || v != kv.Value) return false; }
+            return true;
+        }
+
+        // Migration (first canonical apply on this PC for this record): the previous own values are kept as a backup file,
+        // never merged (ProgressRules.MigrationSummary).
+        void Backup(Player2Sync p2, PersonalXp live, PersonalXp canonical)
+        {
+            _backupDone = true;
+            try
+            {
+                var path = Path.Combine(p2.DataDir, "progress-p2-premigration-" + p2.ClientRecordId + ".dat");
+                byte[] d;
+                if (!File.Exists(path) && live.TryEncode(out d)) { File.WriteAllBytes(path, d); _log.Info("PROGRESS Player-2 pre-W9.2 progression backed up to " + Path.GetFileName(path) + ": " + ProgressRules.MigrationSummary(canonical, live)); }
+                else _log.Info("PROGRESS joining the shared progression: " + ProgressRules.MigrationSummary(canonical, live));
+            }
+            catch (Exception ex) { _log.Warn("PROGRESS backup of the previous Player-2 progression failed (" + ex.Message + "); the shared progression is applied anyway"); }
+        }
         // ======================================================================== pause menu (session only)
         static bool QuitPrefix(ref bool __0)
         {
@@ -364,7 +422,7 @@ namespace TS2MP.Plugin
         {
             get
             {
-                return "PERSONAL_STATS " + (_host ? "P1 progression writes " + _progWrites + " applied " + _progApplied + " rev " + (_prog != null ? _prog.Rev.ToString() : "-") : "P2 xpReports " + _xpReports + " stale " + _xpStale)
+                return "PERSONAL_STATS " + (_host ? "P1 progression writes " + _progWrites + " applied " + _progApplied + " rev " + (_prog != null ? _prog.Rev.ToString() : "-") + " shared rev " + _pubRev + " published " + _published : "P2 shared rev applied " + _appliedRev + " drifts " + _drifts)
                     + " xpApplied " + _xpApplied + " refusedSaves " + _refusedSaves + " quitNoSave " + _quitNoSave + " corrupt " + _corrupt;
             }
         }

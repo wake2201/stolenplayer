@@ -1,13 +1,14 @@
-// W9.1 (WP3) shared cooperative XP (rules, sources and IL facts: src/Shared/SharedXp.cs).
-//   Capture (both roles): prefix + postfix around each verified original XP writer; delta = currentXPPoints after - before
-//     (outermost call only). The original amount is never invented.
-//   Host (Player 1): own reward -> XpLedger.Decide(1): Granted -> queued for Player 2; Duplicate (one-time object already
-//     rewarded, e.g. a note Player 2 read first) -> the own delta is taken back. Player-2 report "w9xp" -> Decide(2):
-//     Granted -> P1 gets it through the original GameManager.AddXP (original "+N XP" text) and it is queued for Player 2.
-//   Player 2: own delta taken back in the same frame, report kept in "sharedxp-p2-<record>.dat" until the host answers;
-//     committed queue "w9xpQ" entries with seq > applied are applied exactly once (teammate rewards through the original
-//     AddXP, own rewards silently: the original already showed "+N XP"), the watermark is written, then "w9xpAck".
-//   Host ledger "sharedxp-<profile>.dat" (FleetWriter, flushed before the queue is published).
+// W9.1 (WP3) / W9.2 (WP1) shared XP rewards into ONE shared progression (rules: src/Shared/SharedXp.cs, Progression.cs).
+//   Capture (both roles): prefix + postfix around each verified original XP writer (12 + CatAI.TouchCat); delta =
+//     currentXPPoints after - before (outermost call only). The original amount is never invented.
+//   Host (Player 1): own reward -> XpLedger.Decide(1): Granted -> it already is in the shared total (the host's
+//     PlayerScript); Duplicate (one-time object already rewarded, e.g. a note Player 2 read first) -> taken back.
+//     Player-2 report "w9xp" -> Decide(2) (only while the host has a loaded world, else Busy = sent again later):
+//     Granted -> the original GameManager.AddXP adds it ONCE to the shared total; Player 2 sees it via "w9prog".
+//   Player 2: own delta taken back in the same frame (the shared total comes back in "w9prog"), report kept in
+//     "sharedxp-p2-<record>.dat" until the host answers (a replayed id gets the stored answer: never counted twice).
+//   W9.1 queue "w9xpQ" / ack "w9xpAck" retired in W9.2 (there is no second account to deliver to).
+//   Host ledger "sharedxp-<profile>.dat" (FleetWriter).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -26,10 +27,10 @@ namespace TS2MP.Plugin
         Func<object, object> _gmPs; Func<object, float> _xp; Action<object, float> _setXp; MethodInfo _refresh, _addXp;
         static int _depth; static bool _applying;
         // host
-        XpLedger _led; FleetWriter _writer; int _profile = int.MinValue; string _path; bool _pubDirty = true;
+        XpLedger _led; FleetWriter _writer; int _profile = int.MinValue; string _path;
         // client
-        XpClientState _cs; string _csPath; int _csRecord; uint _repId; ulong _repFor; double _repAt, _nextAck, _nextApply; uint _ackSent;
-        long _captured, _granted, _dups, _applied, _reverted, _reports;
+        XpClientState _cs; string _csPath; int _csRecord; uint _repId; ulong _repFor; double _repAt;
+        long _captured, _granted, _dups, _reverted, _reports;
         static double Now { get { return Time.realtimeSinceStartup; } }
         public bool Ready { get { return _ok; } }
 
@@ -47,6 +48,7 @@ namespace TS2MP.Plugin
             new KeyValuePair<string, XpSource>("VanHeavyItems.SaveXPForItems", XpSource.Heavy),
             new KeyValuePair<string, XpSource>("Inventory.FindHeavyInShopAndDestroy", XpSource.Heavy),
             new KeyValuePair<string, XpSource>("PlayerScript.OpenTownSelectionNoDelay", XpSource.CarTheft),
+            new KeyValuePair<string, XpSource>("CatAI.TouchCat", XpSource.Cat),   // W9.2: own weekly eligibility, shared total
         };
         static readonly Dictionary<MethodBase, XpSource> _src = new Dictionary<MethodBase, XpSource>();
 
@@ -129,11 +131,12 @@ namespace TS2MP.Plugin
                 XpGrant g; var dec = _led.Decide(1, NewId(), amount, s, key, out g);
                 if (dec == XpDecision.Duplicate) { Revert(ps, amount); _dups++; _log.Info("XP P1 +" + amount + " " + XpRules.SourceName(s) + " (" + where + ") REVOKED: this one-time object was already rewarded to both players"); Persist(); return; }
                 if (dec != XpDecision.Granted) return;
-                _granted++; Persist(); _pubDirty = true;
-                _log.Info("XP SHARED P1 -> both: +" + amount + " " + XpRules.SourceName(s) + " (" + where + "), P1 kept the original grant, Player 2 queued seq " + g.Seq + " | totals toP1 " + _led.ToP1 + " toP2 " + _led.ToP2);
+                _led.Ack(_led.P2Seq);   // W9.2: no second account - nothing is queued for Player 2 (it mirrors "w9prog")
+                _granted++; Persist(); PublishSoon();
+                _log.Info("XP SHARED P1 +" + amount + " " + XpRules.SourceName(s) + " (" + where + ") -> shared total (original grant on the host, Player 2 mirrors it) | shared rewards " + _granted);
                 return;
             }
-            // Player 2: the host decides; the XP comes back through the queue (own delta taken back now: no double count)
+            // Player 2: the host decides; the XP comes back in the shared progression (own delta taken back now: no double count)
             if (!ClientBound()) { _log.Info("XP P2 +" + amount + " (" + where + ") before the delivery state is bound: personal only"); return; }
             Revert(ps, amount);
             var r = new XpReport { Id = NewId(), Amount = amount, Source = s, Key = key };
@@ -187,7 +190,6 @@ namespace TS2MP.Plugin
             }
             if (_led == null) { _led = XpLedger.Fresh(profile); Persist(); }
             _log.Info("XP ledger bound (profile " + profile + "): P2 seq " + _led.P2Seq + " acked " + _led.P2Acked + ", pending " + _led.Pending.Count + ", one-time keys " + _led.KeyCount + ", totals toP1 " + _led.ToP1 + " toP2 " + _led.ToP2);
-            _pubDirty = true;
             return true;
         }
 
@@ -200,40 +202,37 @@ namespace TS2MP.Plugin
         ProposalCode HostProposal(byte slot, StateEntry p)
         {
             if (slot != 2) return ProposalCode.NotAuthorized;
+            if (p.Key == WorldKeys.SkillOp) return SkillHook != null ? SkillHook(slot, p.Value) : ProposalCode.NotAuthorized;   // W9.2 (ProgressionSync)
             if (!HostBound()) return ProposalCode.Busy;
             if (p.Key == WorldKeys.Xp)
             {
                 XpReport r; if (!XpReport.TryParse(p.Value, out r)) return ProposalCode.Invalid;
+                // W9.2: the shared total lives in the host's loaded PlayerScript - without it the report waits (Busy: Player 2
+                // keeps it in its durable unsent list and sends it again), it is never decided and then lost.
+                if (Ps() == null) return ProposalCode.Busy;
                 XpGrant g; var dec = _led.Decide(2, r.Id, r.Amount, r.Source, r.Key, out g);
                 if (dec == XpDecision.Granted)
                 {
-                    Persist(); _granted++; _pubDirty = true;
-                    var ps = Ps();
-                    if (ps != null) Give(r.Amount, true);
-                    else _log.Warn("XP P2 reward +" + r.Amount + " granted while Player 1 has no loaded world: P1 part not applied (no scene)");
-                    _log.Info("XP SHARED P2 -> both: +" + r.Amount + " " + XpRules.SourceName(r.Source) + " (" + r.Id.ToString("X16") + "), P1 via original AddXP, Player 2 queued seq " + g.Seq + " | totals toP1 " + _led.ToP1 + " toP2 " + _led.ToP2);
+                    _led.Ack(_led.P2Seq);
+                    Persist(); _granted++;
+                    Give(r.Amount, true);   // original GameManager.AddXP on the shared total ("+N XP" on the host)
+                    PublishSoon();
+                    _log.Info("XP SHARED P2 +" + r.Amount + " " + XpRules.SourceName(r.Source) + " (" + r.Id.ToString("X16") + ") -> shared total via the original AddXP on the host | shared rewards " + _granted);
                     return ProposalCode.Accepted;
                 }
                 if (dec == XpDecision.Duplicate) { _dups++; Persist(); _log.Info("XP P2 +" + r.Amount + " " + XpRules.SourceName(r.Source) + " (" + r.Id.ToString("X16") + ") refused: one-time object already rewarded to both players"); return ProposalCode.Unchanged; }
                 if (dec == XpDecision.Replayed) return ProposalCode.Unchanged;
                 return ProposalCode.Invalid;
             }
-            if (p.Key == WorldKeys.XpAck)
-            {
-                if (p.Value == null || p.Value.Length != 4) return ProposalCode.Invalid;
-                uint seq = BitConverter.ToUInt32(p.Value, 0);
-                if (_led.Ack(seq)) { Persist(); _pubDirty = true; return ProposalCode.Accepted; }
-                return ProposalCode.Unchanged;
-            }
+            if (p.Key == WorldKeys.XpAck) return ProposalCode.Unchanged;   // W9.1 queue retired (W9.2)
             return ProposalCode.NotAuthorized;
         }
 
-        void HostFrame()
-        {
-            if (!HostBound() || !_pubDirty) return;
-            _pubDirty = false;
-            _world.Host.CommitW9(2, WorldKeys.XpQueue, _led.Window().ToBytes()); _world.FlushOutbox();
-        }
+        internal static Func<byte, byte[], ProposalCode> SkillHook;   // W9.2 ProgressionSync host handler (same w9 XP dispatch)
+
+        static void PublishSoon() { var pss = PersonalSaveSync.Instance; if (pss != null) pss.PublishSoon(); }
+
+        void HostFrame() { HostBound(); }
 
         // ---- client ----
         bool ClientBound()
@@ -285,24 +284,6 @@ namespace TS2MP.Plugin
                 if (_repId != 0) { _repFor = r.Id; _reports++; _repAt = now + 5; } else _repAt = now + 1;
             }
             else if (_repId != 0 && now >= _repAt) { _repId = 0; _repAt = now; }   // lost answer: the host replays its stored decision
-            if (now < _nextApply || Ps() == null) return;
-            _nextApply = now + 0.25;
-            var e = _world.Registry.Get(StateScope.Session, 2, WorldKeys.XpQueue);
-            XpQueue q; if (e == null || !XpQueue.TryParse(e.Value, out q)) return;
-            var todo = _cs.ToApply(q);
-            foreach (var g in todo)
-            {
-                Give(g.Amount, g.Origin != 2);
-                _cs.Applied = g.Seq; _applied++;
-                _log.Info("XP SHARED applied on Player 2: +" + g.Amount + " " + XpRules.SourceName(g.Source) + " (seq " + g.Seq + ", earned by P" + g.Origin + ")");
-            }
-            if (todo.Count > 0) { PersistClient(); if (pss != null) pss.ReportXpSoon(); }
-            uint top = 0; foreach (var g in q.Items) if (g.Seq <= _cs.Applied && g.Seq > top) top = g.Seq;
-            if (top != 0 && (top != _ackSent || now >= _nextAck))
-            {
-                _nextAck = now + 3; _ackSent = top;
-                _world.SendProposal(new StateEntry { Scope = StateScope.Session, ScopeArg = 2, Key = WorldKeys.XpAck, Value = BitConverter.GetBytes(top) });
-            }
         }
 
         public void Update()
@@ -311,7 +292,7 @@ namespace TS2MP.Plugin
             if (_host) HostFrame(); else ClientFrame();
         }
 
-        public string Stats { get { return "XP_STATS captured " + _captured + " granted " + _granted + " dups " + _dups + " reverted " + _reverted + " applied " + _applied + " reports " + _reports + (_led != null ? " | ledger seq " + _led.P2Seq + " acked " + _led.P2Acked + " pending " + _led.Pending.Count + " toP1 " + _led.ToP1 + " toP2 " + _led.ToP2 : "") + (_cs != null ? " | applied " + _cs.Applied + " unsent " + _cs.Unsent.Count : ""); } }
+        public string Stats { get { return "XP_STATS captured " + _captured + " granted " + _granted + " dups " + _dups + " reverted " + _reverted + " reports " + _reports + (_led != null ? " | ledger rewards " + _led.P2Seq + " oneTimeKeys " + _led.KeyCount : "") + (_cs != null ? " | unsent " + _cs.Unsent.Count : ""); } }
 
         public void Dispose()
         {

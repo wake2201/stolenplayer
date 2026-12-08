@@ -772,6 +772,7 @@ namespace TS2MP.Plugin
                 if (ProposalResultHook13 != null && ProposalResultHook13(id, code)) return; // W7.2 personal checkpoints
                 if (ProposalResultHook14 != null && ProposalResultHook14(id, code)) return; // W9 LifeSync (death / bank / home)
                 if (ProposalResultHook15 != null && ProposalResultHook15(id, code)) return; // W9.1 shared XP reports
+                if (ProposalResultHook16 != null && ProposalResultHook16(id, code)) return; // W9.2 shared skill purchases
                 if (_sleep.IsStart(id))
                 {
                     _sleep.StartResult(ok);
@@ -854,6 +855,7 @@ namespace TS2MP.Plugin
         internal Func<uint, ProposalCode, bool> ProposalResultHook11;  // W2B ParcelSync (parcelCode)
         internal Func<uint, ProposalCode, bool> ProposalResultHook12;  // W6A StorySync (storyAdvance)
         internal Func<uint, ProposalCode, bool> ProposalResultHook13;  // W7.2 PersonalSaveSync (pcp / p2xpRep)
+        internal Func<uint, ProposalCode, bool> ProposalResultHook16;  // W9.2 ProgressionSync (w9skill)
         internal Func<uint, ProposalCode, bool> ProposalResultHook15;  // W9.1 SharedXpSync (w9xp)
         internal Func<uint, ProposalCode, bool> ProposalResultHook14;  // W9 LifeSync (w9death / w9bankOp / w9home)
         // M4.3.3 hotfix: bounded recovery when an expected entry (Player-2 record) is missing on the client.

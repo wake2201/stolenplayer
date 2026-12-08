@@ -20,7 +20,7 @@ static class W91Tests
         Run("06 shared XP: one-time note key rewarded once (second reader Duplicate, no XP twice), random-id rewards independent", XpKeys);
         Run("07 shared XP: ack trims the queue, window <= 32, client applies each seq once (ascending), watermark survives restart", XpDelivery);
         Run("08 shared XP codecs: report 17 B, queue, ledger + client file round trip, corrupt / foreign refused", XpCodecs);
-        Run("09 shared XP glue: 12 original sources hooked, cat excluded, P2 delta taken back, teammate via original AddXP, keys w9", XpGlue);
+        Run("09 shared XP glue (W9.2): 12 original sources + cat hooked, P2 delta taken back, P2 reward via original AddXP on the host, keys w9", XpGlue);
         Run("10 Continue label kept over the Gley localization Refresh (first death)", LabelGlue);
         Run("11 respawn snaps the spray blur / gas dither filters to the original fade end state", SprayGlue);
         Run("12 stale officers: sight / hearing / alert / taser refused until the original Destroy; new pursuits unaffected", StaleCopGlue);
@@ -160,14 +160,14 @@ static class W91Tests
         var s = Src("Plugin", "SharedXpSync.cs");
         foreach (var h in new[] { "ItemID.Item_Picked", "ReadNote.BeginRead", "Mission_Item.MissionComplete1", "ContractUIObj.ClaimReward", "JobOffer.ClaimRewards", "ATM_Minigame_Manager.Victory", "Payphone.Success", "BlackBay_Object.SellIt", "CarController.HeavyItemPlaced", "VanHeavyItems.SaveXPForItems", "Inventory.FindHeavyInShopAndDestroy", "PlayerScript.OpenTownSelectionNoDelay" })
             Expect(s.Contains("\"" + h + "\""), "hook " + h);
-        Expect(!s.Contains("\"CatAI.TouchCat\""), "weekly cat reward stays personal");
+        Expect(s.Contains("\"CatAI.TouchCat\""), "W9.2: the weekly cat reward (own eligibility) adds to the shared total");
         Expect(s.Contains("Revert(ps, amount);") && s.Contains("_cs.Unsent.Add(r); PersistClient();"), "P2 delta taken back and kept durable before sending");
-        Expect(s.Contains("Give(g.Amount, g.Origin != 2);") && s.Contains("_addXp.Invoke(_world.GameManagerObject"), "teammate rewards through the original AddXP, own silently");
+        Expect(!s.Contains("Give(g.Amount") && s.Contains("_addXp.Invoke(_world.GameManagerObject") && s.Contains("Give(r.Amount, true);"), "W9.2: P2 rewards added once to the shared total via the original AddXP on the host; no queue apply on P2");
         Expect(s.Contains("if (_depth != 1) return;") && s.Contains("if (i == null || _applying) return;"), "outermost only, own grants never re-captured");
-        Expect(s.Contains("pss != null && !pss.XpBaseApplied"), "queue applied only after the host-owned XP of the connection");
+        Expect(s.Contains("pss != null && !pss.XpBaseApplied"), "reports sent only after the shared progression of the connection is in place");
         Expect(WorldKeys.IsW9(WorldKeys.Xp) && WorldKeys.IsW9(WorldKeys.XpAck) && WorldKeys.IsW9(WorldKeys.XpQueue), "w9 keys");
         var wt = Src("Shared", "WorldTime.cs");
-        Expect(wt.Contains("p.Key == WorldKeys.Xp || p.Key == WorldKeys.XpAck) code = XpHook != null"), "host dispatch (own slot 2 only, inherited check)");
+        Expect(wt.Contains("p.Key == WorldKeys.Xp || p.Key == WorldKeys.XpAck || p.Key == WorldKeys.SkillOp) code = XpHook != null"), "host dispatch (own slot 2 only, inherited check)");
         Expect(Src("Plugin", "Plugin.cs").Contains("new SharedXpSync(node, log, _world)"), "built with the session systems");
     }
 

@@ -230,6 +230,7 @@ namespace TS2MP.Plugin
         WantedShare _wanted;     // W9.1 (WP13) shared vehicle wanted level
         NpcHearSync _npcHear;    // W9.1 (WP11) resident reaction bridge
         SharedXpSync _xpShare;   // W9.1 (WP3) shared cooperative XP rewards
+        ProgressionSync _progress;   // W9.2 (WP1) shared skill purchases
         CatSync _cat;            // W9 (WP12) one hideout cat (owner simulates, observer presents)
         LifeSync _life;          // W9 hearts, exactly-once death penalty on the shared bank, regeneration, shared bank authority
         bool _deathErr;
@@ -373,6 +374,7 @@ namespace TS2MP.Plugin
             try { if (_vehicles != null && _sync != null) { _wanted = new WantedShare(log, _world, _sync, _vehicles); if (!_wanted.Ready) { _wanted.Dispose(); _wanted = null; } } } catch (Exception ex) { log.Error("WANTED init failed (wanted levels stay individual)", ex); _wanted = null; }
             try { _npcHear = new NpcHearSync(node, log, _world); if (!_npcHear.Ready) { _npcHear.Dispose(); _npcHear = null; } } catch (Exception ex) { log.Error("NPCHEAR init failed (residents stay per PC)", ex); _npcHear = null; }
             try { _xpShare = new SharedXpSync(node, log, _world); if (!_xpShare.Ready) { _xpShare.Dispose(); _xpShare = null; } } catch (Exception ex) { log.Error("XP init failed (XP stays personal)", ex); _xpShare = null; }
+            try { _progress = new ProgressionSync(node, log, _world); if (!_progress.Ready) { _progress.Dispose(); _progress = null; } } catch (Exception ex) { log.Error("PROGRESS init failed (shared skill purchases disabled)", ex); _progress = null; }
             try { _wallet = new WalletSync(node, log, _world); }
             catch (Exception ex) { log.Error("WALLET init failed (shared money disabled)", ex); _wallet = null; }
             try { _p2 = new Player2Sync(node, log, _world, _settings.DataDir); }
@@ -438,7 +440,7 @@ namespace TS2MP.Plugin
         void DisposeSystems()
         {
             Release(ref _doors, "WOBJ"); Release(ref _campaign, "CAMPAIGN"); Release(ref _cargo, "CARGO"); Release(ref _heavy, "HEAVY"); Release(ref _loot, "WLOOT"); Release(ref _mirror, "MIRROR");
-            Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _damage, "VDAMAGE"); Release(ref _wanted, "WANTED"); Release(ref _npcHear, "NPCHEAR"); Release(ref _xpShare, "XP"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _story, "STORY"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
+            Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _damage, "VDAMAGE"); Release(ref _wanted, "WANTED"); Release(ref _npcHear, "NPCHEAR"); Release(ref _progress, "PROGRESS"); Release(ref _xpShare, "XP"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _story, "STORY"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
             Release(ref _vehicles, "VEHICLE"); Release(ref _world, "WORLD"); Release(ref _sync, "SYNC");
         }
 
@@ -491,6 +493,7 @@ namespace TS2MP.Plugin
             if (_cat != null) _log.Info("PERF " + _cat.Stats);
             if (_damage != null) _log.Info("PERF " + _damage.Stats);
             if (_xpShare != null) _log.Info("PERF " + _xpShare.Stats);
+            if (_progress != null) _log.Info("PERF " + _progress.Stats);
             if (_labels != null) _log.Info("PERF " + _labels.Stats);
             if (_drone != null) _log.Info("PERF " + _drone.Stats);
             _modCost.Reset(); _gc0 = g0; _gc1 = g1; _gc2 = g2; _netOut0 = outB; _netIn0 = inB;

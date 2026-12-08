@@ -1,5 +1,29 @@
 ﻿# PROGRESS
 
+## W9.2 — Core gameplay finalization — **BUILT — AUTOMATED TESTS PASSED — READY FOR TWO-PC QA**, 2026-12-08
+Mod **0.35.0, protocol 46** (both PCs must run 0.35.0). Plan + phase log: `docs/milestones/W9.2_EXECUTION_PLAN.md`. Commits: `6f23438` (phase 1 progression), `2972acf` (phases 2–7), docs/version/release commit. Manual QA: `docs/TESTING.md` §65 (31 rows). Map: `docs/CODEBASE_MAP.md` §35.
+
+| Phase | Content | Status |
+|---|---|---|
+| 1 | ONE shared progression (XP / level / normal + special + extra points / skills / upgrades): host-canonical `w9prog`, P2 skill purchases = host transaction `w9skill` with the original gates, P2 pre-migration backup | AUTOMATED TESTS PASSED → READY FOR TWO-PC QA |
+| 2 | Cash + bank: already one shared balance (W4.1B / W9); W9.1 "cash per player" was a documentation error; unique purchases charged once | audit, AUTOMATED TESTS PASSED |
+| 3 | Hearts / regeneration bar (3 px + edge) / cooldown survives death / refill / respawn cleanup / Continue | AUTOMATED TESTS PASSED → READY FOR TWO-PC QA |
+| 4 | Drone: driver (original rule) + passenger (mod) refused with `cant_launch_drone_location`; crash → one shared item | audit, AUTOMATED TESTS PASSED |
+| 5 | Vehicles: observer engine audio both ways | AUTOMATED TESTS PASSED; **INCOMPLETE**: tyre / skid / impact sounds not on the observer; damage component state needs the runtime log |
+| 6 | Jail: arrest keeps a teammate's escape while they are inside the cell; P2 hardcore confiscation in the host record (v4) | AUTOMATED TESTS PASSED → READY FOR TWO-PC QA |
+| 7 | Shared vehicle wanted level: committed seat + fresh snapshot, never lowered, no stale restore | audit, AUTOMATED TESTS PASSED |
+| 8 | Persistence / reconnect / regression | audit, AUTOMATED TESTS PASSED |
+| 9 | Version, docs, workflow rule (AGENTS / CLAUDE), release | done |
+
+### Performance (offline analysis — no in-game FPS measurement)
+Host `PersonalSaveSync.HostFrame` 2 Hz capture + `SameShared` compare (no commit without change; ~70 B commit per change). P2 `ClientFrame` 2 Hz registry read + compare. `ProgressionSync`: event-driven (skill clicks only); `RefreshPage` only on a progression change. Jail rule: once per Jail arrival. P2 confiscation: once per arrest (30 SPrefs reads), +1..121 B in the existing report only when non-empty. No new per-frame work. FPS impact expected negligible; PENDING real measurement.
+
+### Release
+`build/release/TS2-Multiplayer-0.35.0.zip` — 1,192,626 bytes, SHA-256 `46c2a8c1b96c176d9a022ce24100f28298dab3a3f9e61ed5d9138d3732854d74`, plugin `TS2MP.Plugin.dll` SHA-256 `3badf9d5327f9d25f245439a754bd9640e8851762b5fe6b4ede13efcc8c1eee5`, manifest verified (package test). `tools/build.ps1 -Test`: ALL 56 SUITES PASSED (W92 23); warnings pre-existing CS0649 `Player2Sync.ClientHold`, CS0414 `Launcher._yes`. Not installed into the game folder.
+
+### PENDING MANUAL QA
+Everything in §65; nothing above is gameplay-verified on two PCs. Deferred (not W9.2 failures): police / pedestrian / resident / jail-guard AI synchronization.
+
 ## W9.1 — Critical gameplay and synchronization repair — **BUILT — PARTIAL — READY FOR MANUAL TWO-PC QA**, 2026-12-08
 Mod **0.34.1, protocol 45** (both PCs must run 0.34.1). Commits: `dd2192e` (WP2/8/9/10), `151ed47` (WP3/17a), `63ed796` (WP6/7), `bd404b0` (WP5), `0d8c630` (WP14), `ce7ff9d` (WP1), `3f718f7` (WP13 + WP11 partial), docs/release commit. Manual QA: `docs/TESTING.md` §64. Map: `docs/CODEBASE_MAP.md` §34. Source logs: host `C:\Users\wake\Downloads\LogOutput.log`, client `D:\Thief Simulator 2\BepInEx\LogOutput.log`.
 

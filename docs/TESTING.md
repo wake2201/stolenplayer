@@ -151,6 +151,45 @@ Setup: both instances need plugin **0.3.1** (older builds are refused with `Prot
 
 Known/expected: shared calendar, rent and bank interest advance only from the host's clock (see PROGRESS "Known limitations"). Send back both `plugin.log` files and the times you noted in rows 6, 10, 12, 14.
 
+## 65. W9.2 checklist — one shared progression, economy, hearts, drone, vehicles, jail, wanted, session (release `TS2-Multiplayer-0.35.0.zip` on BOTH PCs, protocol 46)
+Preconditions: delete `BepInEx\cache` on both PCs, install 0.35.0 on BOTH PCs (0.34.x cannot join: protocol 46), both logs show `PLUGIN_INIT … mod=0.35.0 protocol=46`. Use a COPY / test campaign, never a genuine save. Rows marked A/B: run twice — **A = P1 acts, P2 observes**, **B = P2 acts, P1 observes**. Mark PASS / FAIL / NOT TESTED; send both `LogOutput.log` files.
+
+| # | Area | Step | Expected | A | B |
+|---|---|---|---|---|---|
+| 1 | Session | F8 host → P1 Continue; P2 F8 join (address / port / code) | P2 enters; no `ERROR`; P2 log `PROGRESS Player-2 pre-W9.2 progression backed up to progress-p2-premigration-….dat` (first join) or `PROGRESS joining the shared progression` | | |
+| 2 | Progression | Open the skill page (Tab → skills) on both PCs | Same level, XP bar, normal / special / extra points, learned skills on both | | |
+| 3 | Progression | Earn XP (steal / sell / cat) | ONE shared gain: both bars move by the same original amount once; log `PROGRESS shared progression rev …` on the host | | |
+| 4 | Progression | Reach a level-up | Both PCs show the new level and +1 skill point (P2: bar / text update, no popup — known) | | |
+| 5 | Skills | Learn a skill with enough points (skill page open on the other PC too) | Learned once on both; points −required on both; other PC's open page refreshes | | |
+| 6 | Skills | Both players click the same last skill at the same moment | Learned once, points deducted once; the loser sees no change (no sound) | | |
+| 7 | Skills | Try a skill without enough points / missing prerequisite / level too low | Nothing happens on either PC (P1: original page refuses; P2: host log `PROGRESS P2 … refused by the original gate: …`) | | |
+| 8 | Upgrades | Buy an extra-skill upgrade (extra points) | Upgrade level +1 on both, extra points −required once | | |
+| 9 | Persistence | Host saves, quit both, restart, host + join | XP / level / points / skills identical to before on both PCs | | |
+| 10 | Reconnect | P2 quits to menu mid-session, rejoins | Progression unchanged (no double / lost XP); P2 log shows rev applied | | |
+| 11 | Cash | P1 earns money, P2 spends at a shop, P1 earns again | One shared cash balance, equal on both PCs after each step | | |
+| 12 | Bank | P2 deposits / withdraws at the Darkbank | Cash ↔ bank move exactly once on both PCs | | |
+| 13 | Economy QA | `DevTestMoneyTopUp=true` test campaign: bank 100,000; P1 dies with hearts; P2 dies with hearts; P1 dies without hearts | Bank 95,000 → 90,250 → 81,225 on both PCs; cash never charged | | |
+| 14 | Purchases | Both buy the same hideout upgrade / vehicle | Charged once; the second buyer is refused (nothing charged) | | |
+| 15 | Hearts HUD | Look at the HUD with and without wanted stars (screenshot) | Hearts above the minimap, clear of the stars, crisp at 1080p / 1440p | | |
+| 16 | Regeneration | Lose a heart, wait / play ~10 min | Thin bar below the hearts fills to ~50 % after 10 min; hidden at full hearts; same on both PCs | | |
+| 17 | Regeneration | Die again while a heart regenerates | Bar continues (not reset); the next heart starts a fresh 20 min only after the first completes | | |
+| 18 | Hideout refill | Travel to the hideout alive | Only that player's hearts refill; NOT via the death menu / reconnect | | |
+| 19 | Death | Die (caught / killed) → Continue (label "Continue"/"Weiter" on the first death) | Respawn in place, spray / gas / taser cleared immediately, no old officer tases again; one penalty, no rollback | | |
+| 20 | Drone | Driver tries to launch the drone | Original warning `cant_launch_drone_location`, no drone | | |
+| 21 | Drone | Passenger tries to launch the drone | Same warning; log `passengerRefusals` | | |
+| 22 | Drone | Crash the drone; the OTHER player picks it up | One drone in the world on both PCs; it goes into the picker's backpack once; gone on both | | |
+| 23 | Vehicle audio | Start / drive the car; the other player stands outside / sits as passenger | Observer hears the engine pitch follow the speed; stops when the engine stops. Tyre / skid / impact sounds on the observer: not reproduced (known) | | |
+| 24 | Vehicle damage | Crash hard into a wall | Note `VDAMAGE_STATS` on both (bound / enabled / impacts) — research row | | |
+| 25 | Rear hatch | Open / close the Ranger rear hatch | Same state on both PCs | | |
+| 26 | Jail | Get arrested (one player) | Cell door + lock closed on both PCs; P2 beside the spawn, not in a wall | | |
+| 27 | Jail | Player A unlocks the cell door and stays inside; Player B gets arrested | Door stays open/unlocked (A's escape kept); log `teammate is inside the shared cell … not reset` | | |
+| 28 | Jail | A has left the cell (or the jail); B gets arrested | Cell closed + locked for B as in the original | | |
+| 29 | Hardcore jail | Hardcore test campaign: P2 gets arrested with items; P2 quits + rejoins before collecting them; goes to the jail | Confiscated items lie in the jail again for P2 (log `P2INV … confiscation restored`) | | |
+| 30 | Wanted | Get stars while both sit in the same car; then exit | Teammate raised to the higher level once (never lowered); after exit the stars stay until the original escape / arrest; no stars return after a respawn | | |
+| 31 | Performance | 10 min normal play | No noticeable FPS drop; send logs with `PROGRESS_STATS`, `XP_STATS`, `WANTED_STATS`, `WORLD_STATS` | | |
+
+Known limitations (not W9.2 defects): police, pedestrians, residents and jail guards are simulated per PC (deferred NPC milestone); observer car sounds = engine loop only; P2 sees no level-up popup for a shared level-up; vehicle damage component state is decided by the row-24 log.
+
 ## 64. W9.1 checklist — HUD, XP, audio, drone, jail, wanted, residents (release `TS2-Multiplayer-0.34.1.zip` on BOTH PCs, protocol 45)
 Preconditions: delete `BepInEx\cache` on both PCs, install 0.34.1, both logs show `PLUGIN_INIT … mod=0.34.1 protocol=45`. Use a copy / test campaign, never a genuine save. Run every row twice: **A = P1 acts, P2 observes** and **B = P2 acts, P1 observes**. Mark each PASS / FAIL / NOT TESTED.
 

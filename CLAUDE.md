@@ -13,7 +13,7 @@ Read `AGENTS.md` (shared rules) and `docs/PROJECT_PLAN.md` (roadmap and mileston
 6. Update the relevant entries in project documentation, not all documents by default.
 7. End with a compact, evidence-based completion report and **STOP** for human testing/approval.
 
-A consolidated milestone prompt (W7 onwards) may authorize several work packages: do them in order without stopping between them, one local commit per package, one release and one final report (AGENTS.md "Consolidated milestones"). Never push.
+A consolidated milestone prompt (W7 onwards) may authorize several work packages: do them in order without stopping between them, one local commit per package, one release and one final report (AGENTS.md "Consolidated milestones"). Since W9.2 such milestones are phased: execution plan in `docs/milestones/`, each phase investigate → design → implement → test → review → commit + plan update, then the next phase without pausing; a final integration phase (AGENTS.md "Phased consolidated milestones"). Never push.
 
 If a fundamental assumption fails, stop and report the blocker; do not quietly replace the design with fake gameplay or unrequested alternatives.
 

@@ -30,7 +30,6 @@ namespace TS2MP.Plugin
     {
         internal static LifeSync Instance;
         internal static Func<byte, byte[], ProposalCode> NpcHook;     // W9.1 WP11: NpcHearSync host handler (same w9 dispatch)
-        internal static Func<byte, byte[], ProposalCode> DamageHook;   // W9 WP13.2: DamageSync host handler (same w9 dispatch)
         static byte _bits = (byte)LifeBits.Busy;
         internal static byte LocalBits { get { return _bits; } }
 
@@ -242,7 +241,6 @@ namespace TS2MP.Plugin
                 }
                 if (p.Key == WorldKeys.BankOp) return HostBankOp(slot, p.Value);
                 if (p.Key == WorldKeys.Home) return HostHome(slot, p.Value);
-                if (p.Key == WorldKeys.Damage) return DamageHook != null ? DamageHook(slot, p.Value) : ProposalCode.NotAuthorized;   // W9 WP13.2 (DamageSync)
                 if (p.Key == WorldKeys.NpcHear) return NpcHook != null ? NpcHook(slot, p.Value) : ProposalCode.NotAuthorized;   // W9.1 WP11 (NpcHearSync)
                 return ProposalCode.NotAuthorized;   // w9life / w9bank are host-committed only
             }

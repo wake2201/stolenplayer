@@ -29,6 +29,13 @@ static class W93Tests
         Run("10 event limiter: <= 10 per car per second (FixedUpdate bumps), per car, window resets", EventLimiter);
         Run("11 one-shot glue: engine on only if !startingcar, engine off on the true->false edge, handbrake rising edge, crash = canImpact edge, PlayOneTime clips by identity", OneShotGlue);
         Run("12 replay glue: original calls (PlayOneShot, handbrake Play, ImpactParticle + pitch 0.9..1.1, PlayOneTime) under a replay guard; holder-only capture", ReplayGlue);
+        // phase 3: ImpactDeformable state
+        Run("13 VehicleDeform codec: type 20, index deltas, <= 1024 B per 100 entries, bounds / part / length validation, mm quantization", DeformCodec);
+        Run("14 host book: generation 1 on first sight, holder-only deltas both directions, sparse zero entries, travel = new clean generation, rollover", BookGenerations);
+        Run("15 Examples A-D: reconnect reconstructs 250 dents (no window), driver change keeps damage, genuine reset clean on both PCs, delayed old damage refused", ExamplesAtoD);
+        Run("16 client mirror: Full parts assemble in order, delta needs the same generation, own holder changes kept, disconnect clears", MirrorRules);
+        Run("17 holder diff: only changed vertices, deepened dents, restored vertices as zero entries", HolderDiff);
+        Run("18 damage glue: original fields / upload, observer collisions skipped, no generation from local recreation, host holder validation, no charges / persistence", DamageGlue);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9.3 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         else Console.WriteLine("W9.3 TESTS PASSED (" + _passed + ")");
@@ -239,6 +246,146 @@ static class W93Tests
         Expect(ev.Contains("FleetView.SenderSimulates(rec, _other, _region)") && ev.Contains("c.Observed && c.Active"), "only from the committed holder, only on an observed car");
         Expect(st.Contains("_node.Send(_ew, DeliveryMethod.ReliableUnordered, SessionNode.ChannelVehicle);"), "reliable, deduplicated by sequence");
         Expect(Src("Plugin", "VehicleSync.cs").Contains("if (type == (byte)MsgType.VehicleEvent) { OnVehicleEvent(r); return; }"), "dispatch");
+    }
+
+    // ---------------------------------------------------------------- phase 3: ImpactDeformable state
+    static List<DeformEntry> Dents(params int[] idx)
+    {
+        var l = new List<DeformEntry>();
+        foreach (var i in idx) l.Add(new DeformEntry { Index = i, X = (short)(-i % 300), Y = 12, Z = (short)(i % 7 == 0 ? 0 : -45) });
+        return l;
+    }
+    static DeformMsg Delta(ushort car, ushort gen, int region, int n, List<DeformEntry> e) { return new DeformMsg { Kind = DeformKind.Delta, Car = car, Gen = gen, Region = region, VertexCount = n, Part = 0, Parts = 1, Entries = e }; }
+    static byte[] DBytes(DeformMsg m, List<DeformEntry> src, int start, int count) { var w = new NetDataWriter(); m.Write(w, src, start, count); return w.CopyData(); }
+    static bool DRead(byte[] b, out DeformMsg m) { var r = new NetDataReader(b); r.GetByte(); return DeformMsg.TryRead(r, out m); }
+
+    static void DeformCodec()
+    {
+        var e = Dents(3, 4, 900, 20000, 20001);
+        var m = Delta(Ranger, 7, Verwood, 30000, e);
+        var b = DBytes(m, e, 0, e.Count);
+        Expect(b[0] == (byte)MsgType.VehicleDeform && (byte)MsgType.VehicleDeform == 20 && b.Length == DeformMsg.Size(e, 0, e.Count), "type 20, size formula (" + b.Length + " B)");
+        DeformMsg r;
+        Expect(DRead(b, out r) && r.Kind == DeformKind.Delta && r.Gen == 7 && r.Region == Verwood && r.VertexCount == 30000 && r.Entries.Count == 5 && r.Entries[3].Index == 20000 && r.Entries[2].X == e[2].X && r.Entries[4].Z == e[4].Z, "round trip (index deltas)");
+        var full = new List<DeformEntry>(); for (int i = 0; i < DeformMsg.MaxEntries; i++) full.Add(new DeformEntry { Index = i * 250, X = 32767, Y = -32768, Z = 1 });
+        int worst = DeformMsg.Size(full, 0, full.Count);
+        Expect(worst <= 1024, "100 entries <= 1024 B even with 2-byte gaps (" + worst + " B)");
+        var bad = DBytes(Delta(Ranger, 7, Verwood, 900, e), e, 0, e.Count);
+        Expect(!DRead(bad, out r), "index beyond the vertex count refused");
+        var pad = new byte[b.Length + 1]; Array.Copy(b, pad, b.Length);
+        Expect(!DRead(pad, out r), "trailing bytes refused");
+        var req = DBytes(new DeformMsg { Kind = DeformKind.Request, Car = Hawk, Region = Regions.None, Part = 0, Parts = 1 }, new List<DeformEntry>(), 0, 0);
+        Expect(DRead(req, out r) && r.Kind == DeformKind.Request && r.Entries.Count == 0 && req.Length == DeformMsg.HeaderSize, "request (" + req.Length + " B)");
+        var fp = DBytes(new DeformMsg { Kind = DeformKind.Full, Car = Hawk, Gen = 2, Region = Madison, VertexCount = 30000, Part = 3, Parts = 3 }, e, 0, 1);
+        Expect(!DRead(fp, out r), "part index outside the part count refused");
+        Expect(DeformEntry.Q(0.0126f) == 13 && DeformEntry.Q(-40f) == short.MinValue && DeformEntry.Q(float.NaN) == 0, "mm quantization, clamped");
+    }
+
+    static void BookGenerations()
+    {
+        var book = new DeformBook();
+        Expect(book.NoteRegion(Ranger, Verwood), "first sight: generation 1");
+        DeformState s; book.TryGet(Ranger, out s);
+        Expect(s.Gen == 1 && s.Region == Verwood && s.Offsets.Count == 0, "clean");
+        Expect(book.ApplyDelta(1, 1, Delta(Ranger, 1, Verwood, 5000, Dents(10, 11, 12))) == DeformVerdict.Accepted && s.Offsets.Count == 3 && s.VertexCount == 5000, "holder P1 dents");
+        Expect(book.ApplyDelta(2, 2, Delta(Ranger, 1, Verwood, 5000, Dents(13))) == DeformVerdict.Accepted && s.Offsets.Count == 4, "P2 -> P1 direction: holder P2 dents, host validates");
+        Expect(!book.NoteRegion(Ranger, Verwood) && s.Offsets.Count == 4, "same region (local reload, handoff, reconnect): no reset");
+        var zero = new List<DeformEntry> { new DeformEntry { Index = 10 } };
+        Expect(book.ApplyDelta(1, 1, Delta(Ranger, 1, Verwood, 5000, zero)) == DeformVerdict.Accepted && !s.Offsets.ContainsKey(10), "zero offset = vertex back at its original (sparse)");
+        Expect(book.ApplyDelta(2, 1, Delta(Ranger, 1, Verwood, 5000, Dents(20))) == DeformVerdict.NotHolder, "non-holder refused");
+        Expect(book.ApplyDelta(1, 1, Delta(Ranger, 1, Verwood, 4999, Dents(20))) == DeformVerdict.VertexMismatch, "other mesh refused");
+        Expect(book.ApplyDelta(1, 1, Delta(Hawk, 1, Verwood, 5000, Dents(20))) == DeformVerdict.NoBook, "unknown car refused");
+        Expect(book.NoteRegion(Ranger, Madison) && s.Gen == 2 && s.Region == Madison && s.Offsets.Count == 0 && s.VertexCount == 0, "car travelled = genuine original reset: generation 2, clean");
+        Expect(!book.NoteRegion(Ranger, Regions.None) && !book.NoteRegion(Ranger, 12345) && s.Gen == 2, "unplaced / unknown region ignored");
+        var w = new DeformState(); w.Reset(ushort.MaxValue, Verwood);
+        Expect(DeformState.NextGen(ushort.MaxValue) == 1 && DeformState.NextGen(1) == 2, "rollover skips 0 (= unknown)");
+    }
+
+    static void ExamplesAtoD()
+    {
+        // host book + client mirror wired like DamageSync (host -> client Full / Delta, client -> host Delta)
+        var book = new DeformBook(); var mirror = new DeformMirror();
+        Func<ushort, List<DeformMsg>> full = car =>
+        {
+            DeformState s; book.TryGet(car, out s); var l = s.List(); var res = new List<DeformMsg>();
+            int parts = Math.Max(1, (l.Count + DeformMsg.MaxEntries - 1) / DeformMsg.MaxEntries);
+            for (int p = 0; p < parts; p++)
+            {
+                int st = p * DeformMsg.MaxEntries, n = Math.Max(0, Math.Min(DeformMsg.MaxEntries, l.Count - st));
+                var b = DBytes(new DeformMsg { Kind = DeformKind.Full, Car = car, Gen = s.Gen, Region = s.Region, VertexCount = s.VertexCount, Rev = s.Rev, Part = (ushort)p, Parts = (ushort)parts }, l, st, n);
+                DeformMsg m; Expect(DRead(b, out m), "full part decodes"); res.Add(m);
+            }
+            return res;
+        };
+        book.NoteRegion(Ranger, Verwood);
+        var many = new List<DeformEntry>(); for (int i = 0; i < 250; i++) many.Add(new DeformEntry { Index = i * 3, X = 5, Y = -7, Z = 9 });
+        Expect(book.ApplyDelta(1, 1, Delta(Ranger, 1, Verwood, 9000, many)) == DeformVerdict.Accepted, "P1 drives: 250 deformed vertices (more than any impact window)");
+        // Example A: P2 reconnects / reloads -> clean local object reconstructs the complete state, the host book is untouched
+        mirror.Clear();
+        var fparts = full(Ranger);
+        Expect(fparts.Count == 3, "3 parts");
+        DeformMirror.Result last = DeformMirror.Result.Ignored; foreach (var p in fparts) last = mirror.OnHost(p);
+        DeformState c; mirror.TryGet(Ranger, out c); DeformState h; book.TryGet(Ranger, out h);
+        Expect(last == DeformMirror.Result.Replaced && c.Offsets.Count == 250 && c.Gen == 1 && h.Offsets.Count == 250 && h.Gen == 1, "A: complete state reconstructed, P2's clean object did not repair P1's car");
+        // Example C: driver change P1 -> P2 without a genuine reset -> damage stays, P2 continues the same generation
+        Expect(!book.NoteRegion(Ranger, Verwood) && book.ApplyDelta(2, 2, Delta(Ranger, 1, Verwood, 9000, Dents(4000))) == DeformVerdict.Accepted && h.Offsets.Count == 251, "C: driver change keeps the damage; new holder adds to it");
+        // Example B: genuine original reset (the car travels with its driver: MainScene recreation) -> both PCs clean
+        Expect(book.NoteRegion(Ranger, Hideout), "B: new generation");
+        foreach (var p in full(Ranger)) last = mirror.OnHost(p);
+        mirror.TryGet(Ranger, out c);
+        Expect(last == DeformMirror.Result.Replaced && c.Gen == 2 && c.Offsets.Count == 0 && c.Region == Hideout && h.Offsets.Count == 0, "B: repaired state on both PCs");
+        // Example D: a delayed damage message of the old generation after the reset -> refused, no dent on the repaired car
+        Expect(book.ApplyDelta(2, 2, Delta(Ranger, 1, Verwood, 9000, Dents(77))) == DeformVerdict.StaleGeneration && h.Offsets.Count == 0, "D: old generation refused");
+        Expect(book.ApplyDelta(2, 2, Delta(Ranger, 2, Verwood, 9000, Dents(77))) == DeformVerdict.WrongRegion, "D: old region refused");
+        Expect(mirror.OnHost(Delta(Ranger, 1, Verwood, 9000, Dents(77))) == DeformMirror.Result.NeedFull && c.Offsets.Count == 0, "D: client ignores an old-generation host delta, asks for the Full");
+    }
+
+    static void MirrorRules()
+    {
+        var m = new DeformMirror();
+        Expect(m.OnHost(Delta(Hawk, 1, Madison, 100, Dents(1))) == DeformMirror.Result.NeedFull, "delta before any Full -> request");
+        var f0 = new DeformMsg { Kind = DeformKind.Full, Car = Hawk, Gen = 4, Region = Madison, VertexCount = 100, Part = 0, Parts = 2, Entries = Dents(1, 2) };
+        var f1 = new DeformMsg { Kind = DeformKind.Full, Car = Hawk, Gen = 4, Region = Madison, VertexCount = 100, Part = 1, Parts = 2, Entries = Dents(3) };
+        Expect(m.OnHost(f0) == DeformMirror.Result.Partial, "partial");
+        DeformState s; Expect(!m.TryGet(Hawk, out s), "nothing replaced before the last part");
+        Expect(m.OnHost(f1) == DeformMirror.Result.Replaced && m.TryGet(Hawk, out s) && s.Offsets.Count == 3, "assembled");
+        Expect(m.OnHost(new DeformMsg { Kind = DeformKind.Full, Car = Hawk, Gen = 4, Region = Madison, VertexCount = 100, Part = 1, Parts = 2, Entries = Dents(9) }) == DeformMirror.Result.NeedFull, "orphan part -> request");
+        Expect(m.OnHost(Delta(Hawk, 4, Madison, 100, Dents(50))) == DeformMirror.Result.Applied && s.Offsets.Count == 4, "delta of the same generation");
+        Expect(m.OnOwn(Hawk, 4, Madison, 100, Dents(60)) && s.Offsets.Count == 5, "own holder changes kept for a local reload");
+        Expect(!m.OnOwn(Hawk, 3, Madison, 100, Dents(61)), "own change of another generation not kept");
+        m.Clear(); Expect(!m.TryGet(Hawk, out s), "disconnect clears; the host's Full follows the reconnect");
+    }
+
+    static void HolderDiff()
+    {
+        int n = 6; var cur = new short[n * 3];
+        var known = new SortedDictionary<int, DeformEntry>();
+        Expect(DeformDiff.Changes(cur, n, known).Count == 0, "clean car: nothing to send");
+        cur[3 * 2 + 1] = -30; cur[3 * 5] = 4;
+        var ch = DeformDiff.Changes(cur, n, known);
+        Expect(ch.Count == 2 && ch[0].Index == 2 && ch[0].Y == -30 && ch[1].Index == 5, "new dents only, sorted");
+        foreach (var e in ch) known[e.Index] = e;
+        Expect(DeformDiff.Changes(cur, n, known).Count == 0, "unchanged after commit");
+        cur[3 * 2 + 1] = -31; cur[3 * 5] = 0;
+        ch = DeformDiff.Changes(cur, n, known);
+        Expect(ch.Count == 2 && ch[0].Y == -31 && ch[1].Zero, "deepened dent + vertex restored (zero entry)");
+    }
+
+    static void DamageGlue()
+    {
+        var d = Src("Plugin", "DamageSync.cs");
+        Expect(d.Contains("AccessTools.Field(_idT, \"deformedVertices\")") && d.Contains("AccessTools.Field(mc, \"Vertices\")") && d.Contains("AccessTools.Method(_idT, \"ImmediateApplyChanges\", Type.EmptyTypes)"), "original fields / upload method");
+        Expect(Between(d, "static bool CollisionPrefix(Component __instance)", "static void AppliedPostfix(").Contains("if (i.Simulated(cd.Id, out sim) && !sim) { i._blocked++; return false; }"), "observer collisions never deform (no independent observer damage)");
+        Expect(Between(d, "static void AppliedPostfix(Component __instance)", "bool Simulated(").Contains("if (i == null || _applying || __instance == null) return;"), "replayed state never re-reported");
+        string rec = Between(d, "void Reconstruct(CarDef cd, int region, double now)", "void ApplyFull(");
+        Expect(rec.Contains("if (s.Region != region) return;") && !rec.Contains("NoteRegion") && !rec.Contains("Reset("), "a fresh local object never starts a generation (Example A)");
+        string gens = Between(d, "void HostGenerations()", "void HostDelta(");
+        Expect(gens.Contains("if (kv.Value.Reserved) continue;") && gens.Contains("_book.NoteRegion(kv.Key, kv.Value.Region)"), "generation only from the committed car region (genuine travel reset)");
+        Expect(Between(d, "void HostDelta(DeformMsg m)", "void SendFull(").Contains("_book.ApplyDelta(_world.RemoteSlot, _veh.HolderOf(m.Car), m)"), "host validates the committed holder");
+        Expect(d.Contains("foreach (var kv in _book.All) SendFull(kv.Key, kv.Value);"), "reconnect = Full state, nothing reset");
+        Expect(!d.Contains("moneyAm") && !d.Contains("SpawnCostRepair") && !d.Contains("SPrefs") && !d.Contains("FBPP"), "no charges, no persistence (original non-persistent deformation)");
+        Expect(d.Contains("_node.Send(_w, DeliveryMethod.ReliableOrdered, SessionNode.ChannelReliable);"), "reliable ordered (parts in order)");
+        Expect(!Src("Plugin", "VehicleSync.cs").Contains("VehicleDamage"), "no EVP.VehicleDamage special case left");
     }
 
     // ---------------------------------------------------------------- helpers

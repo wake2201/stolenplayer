@@ -26,7 +26,7 @@ static class W91Tests
         Run("12 stale officers: sight / hearing / alert / taser refused until the original Destroy; new pursuits unaffected", StaleCopGlue);
         Run("14 drone refused for the passenger too (original warning cant_launch_drone_location)", DronePassenger);
         Run("15 crashed drone = one shared world item (original drop object, host-committed, either player recovers once)", DroneShared);
-        Run("16 observer engine audio: original audio object activated; damage: minVelocity filter + pipeline diagnostics", VehicleAudioDamage);
+        Run("16 observer engine audio: original audio object activated; damage: ImpactDeformable pipeline diagnostics (W9.3)", VehicleAudioDamage);
         Run("17 jail: player cell door + lock shared (census path ids), associate local, arrest re-imprisons, P2 beside the spawn", JailCell);
         Run("18 heart HUD above the minimap (not inside / below), above the wanted stars when they overlap, left at the top edge", HeartLayout);
         Run("19 shared vehicle wanted level: highest of the occupants, never added / lowered, same car + region only, 2 wire bits", Wanted);
@@ -222,10 +222,9 @@ static class W91Tests
         Expect(Src("Plugin", "VehicleSync.State.cs").Contains("if (!s.gameObject.activeInHierarchy) ActivateAudioObj(lc, s);"), "observer activates the original audio object (CarController.Update IL_0190), now for every mirrored EVP source (W9.3)");
         Expect(v.Contains("for (var t = src.transform; t != null && t != lc.T; t = t.parent)"), "only the engine source's own parents below the car root");
         Expect(v.Contains("\" audioObjOn=\" + _audioObjActivations"), "counted in VEHICLE_STATS");
-        var d = Src("Plugin", "DamageSync.cs");
-        Expect(d.Contains("if (v.sqrMagnitude <= mv * mv) { _small++; return; }"), "only impacts the original deforms with (minVelocity) fill the window");
-        Expect(d.Contains("\"VDAMAGE car \" + id + \" bound: VehicleDamage \""), "per-car pipeline diagnostics");
-        Expect(d.Contains("holder impact on car") && d.Contains("observer replays") && d.Contains("refused: committed holder is Player"), "report / replay / refusal logged (bounded)");
+        var d = Src("Plugin", "DamageSync.cs");   // W9.3: ImpactDeformable state (the W9.1 VehicleDamage diagnostics proved the old path dead)
+        Expect(d.Contains("\"VDAMAGE car \" + id + \" bound: ImpactDeformable \""), "per-car pipeline diagnostics");
+        Expect(d.Contains("holder deformation on car") && d.Contains("deformation of car \" + m.Car + \" refused: \""), "report / refusal logged (bounded)");
     }
 
     static void JailCell()

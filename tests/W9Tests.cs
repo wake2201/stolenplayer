@@ -41,8 +41,8 @@ static class W9Tests
         Run("25 glue: dev-test money top-up / skill unlock configurable; Darkbank host transaction policy", DevAndWallet);
         Run("27 jail objects (WP11.2): Jail shared, personal cell doors / associate cell / their locks stay local (census exclusion)", JailObjects);
         Run("28 cat (WP12): owner rule (host preferred), anim / event bits, snapshot cat block round trip + validation", Cat);
-        Run("29 vehicle damage (WP13.2): log generations, bounded window, replay index / restore, codec bounds", Damage);
-        Run("30 glue: cat / damage / drone policy / VehicleDamage stays enabled on observed cars", W9Glue2);
+        Run("29 vehicle damage: W9 EVP impact log retired by W9.3 (EVP.VehicleDamage on no car), ImpactDeformable instead", Damage);
+        Run("30 glue: cat / damage (W9.3 ImpactDeformable) / drone policy", W9Glue2);
         Run("26 versions: mod 0.34.0, protocol 44, W9 keys", Versions);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
@@ -445,28 +445,14 @@ static class W9Tests
         s.Cat = false; w = new NetDataWriter(); PlayerStateCodec.Write(w, s); Expect(w.CopyData().Length == PlayerStateCodec.WireSize, "no block without the cat bit");
     }
 
-    static DamageReport Hit(ushort car, byte gen, float v) { return new DamageReport { Car = car, Gen = gen, Hit = new DamageImpact { Pos = new Vec3(1, 0, 2), Vel = new Vec3(0, 0, v) } }; }
-
+    // W9.3: the W9 EVP impact log (DamageLog, "w9dmg" / "w9dmgLog") is retired - EVP.VehicleDamage exists on no car (W9.3 plan §0.2).
+    // Its successor, the ImpactDeformable state book, is covered by W93Tests 13-20; this check pins the retirement.
     static void Damage()
     {
-        var l = new DamageLog();
-        Expect(l.Apply(Hit(1, 1, 5), false) && l.Gen == 1 && l.Seq == 1 && l.Items.Count == 1, "first impact");
-        Expect(l.Apply(Hit(1, 1, 6), true) && l.Seq == 2, "second");
-        Expect(!l.Apply(Hit(1, 0, 6), true) && l.Seq == 2, "older generation refused (stale)");
-        Expect(l.Apply(Hit(1, 2, 0), true) && l.Gen == 2 && l.Seq == 0 && l.Items.Count == 0, "reset report: new empty generation");
-        for (int i = 0; i < 40; i++) l.Apply(Hit(1, 2, 1 + i), true);
-        Expect(l.Items.Count == DamageLog.MaxItems && l.Seq == 40 && l.FirstSeq == 9 && l.Encode().Length <= 1024, "bounded window (" + l.Encode().Length + " B)");
-        DamageLog d; Expect(DamageLog.TryDecode(l.Encode(), out d) && d.Gen == 2 && d.Seq == 40 && d.Items.Count == 32 && d.Items[31].Vel.Z == 40, "round trip");
-        bool restore;
-        Expect(d.ReplayFrom(false, 0, 0, out restore) == 0 && !restore, "fresh car object: replay the window");
-        Expect(d.ReplayFrom(true, 2, 38, out restore) == 30 && !restore, "two new impacts");
-        Expect(d.ReplayFrom(true, 2, 40, out restore) == 32 && !restore, "up to date");
-        Expect(d.ReplayFrom(true, 1, 3, out restore) == 0 && restore, "other generation: restore originals first");
-        Expect(d.ReplayFrom(true, 2, 5, out restore) == 0 && restore, "window gap: restore + replay");
-        Expect(DamageLog.Newer(1, 255) && !DamageLog.Newer(255, 1), "generation wrap");
-        DamageReport r; var bad = Hit(1, 1, 1); bad.Hit.Pos = new Vec3(0, 50, 0);
-        Expect(!DamageReport.TryParse(bad.ToBytes(), out r) && DamageReport.TryParse(Hit(1, 1, 1).ToBytes(), out r) && r.Hit.Vel.Z == 1 && Hit(1, 1, 1).ToBytes().Length == DamageReport.WireSize, "codec + bounds");
-        Expect(!DamageReport.TryParse(Hit(0, 1, 1).ToBytes(), out r), "car 0 refused");
+        var ws = Src("Shared", "WorldState.cs");
+        Expect(!ws.Contains("public const string DamageLog") && !ws.Contains("public const string Damage ") && ws.Contains("\"w9dmg\" / \"w9dmgLog\" (W9 EVP impact replay) retired in protocol 47"), "retired keys documented, not registered");
+        var d = Src("Plugin", "DamageSync.cs");
+        Expect(!d.Contains("EVP.VehicleDamage\")") && d.Contains("AccessTools.TypeByName(\"ImpactDeformable\")"), "the real damage component");
     }
 
     static void W9Glue2()
@@ -477,11 +463,10 @@ static class W9Tests
         var ps = Src("Plugin", "PlayerSync.cs");
         Expect(ps.Contains("CatSync.Fill(ref s);") && ps.Contains("if (s.Cat) CatSync.OnRemote(s, s.SceneHash == _sceneHash && _localPresent);"), "cat block on the player snapshot");
         var d = Src("Plugin", "DamageSync.cs");
-        Expect(d.Contains("\"m_sumImpactPosition\"") && d.Contains("_process.Invoke(cs.Vd, null)") && d.Contains("_replaying = true") && d.Contains("_veh.HolderOf(d.Car) != slot"), "original ProcessImpact replay, re-entry guard, holder-only reports");
-        Expect(Src("Plugin", "VehicleSync.cs").Contains("if (t.Name == \"VehicleDamage\" && DamageSync.Active) continue;"), "VehicleDamage not paused (OnDisable would restore / OnEnable re-baseline)");
+        Expect(d.Contains("_applying = true;") && d.Contains("_veh.HolderOf(m.Car)") && d.Contains("static bool CollisionPrefix(Component __instance)"), "W9.3: original ImmediateApplyChanges upload under a guard, holder-only deltas, observer collisions skipped");
         var dr = Src("Plugin", "DroneRecovery.cs");
         Expect(dr.Contains("if (!_downSeen)") && dr.Contains("_abandoned++") && dr.Contains("if (DeathSync.LocalDown) _downSeen = true;"), "drone: free return only after a death transition");
-        Expect(Src("Plugin", "LifeSync.cs").Contains("if (p.Key == WorldKeys.Damage) return DamageHook != null"), "damage proposals via the w9 dispatch");
+        Expect(!Src("Plugin", "LifeSync.cs").Contains("DamageHook"), "W9.3: no damage proposal path any more (VehicleDeform messages)");
     }
     // ---------------------------------------------------------------- helpers
     static int Count(string s, string what) { int n = 0, i = 0; while ((i = s.IndexOf(what, i, StringComparison.Ordinal)) >= 0) { n++; i += what.Length; } return n; }

@@ -253,8 +253,7 @@ namespace TS2MP.Shared
         public const string BankOp = "w9bankOp";      // Session scope (arg = sender slot): client proposal BankOp 9 B (Darkbank deposit / withdrawal), never stored
         public const string Bank = "w9bank";          // Session scope (arg 0): host-committed BankView 8 B (shared bank balance)
         public const string Home = "w9home";          // Session scope (arg = sender slot): client proposal, 4 B nonce: legitimate hideout arrival (heart refill), never stored
-        public const string Damage = "w9dmg";         // Session scope (arg = sender slot): client proposal DamageReport 27 B (W9 WP13.2), never stored
-        public const string DamageLog = "w9dmgLog";   // Session scope (arg = car id): host-committed DamageLog <= 772 B (impact replay window)
+        // "w9dmg" / "w9dmgLog" (W9 EVP impact replay) retired in protocol 47: EVP.VehicleDamage exists on no car; W9.3 VehicleDeform (MsgType 20) carries the ImpactDeformable state
         public const string Xp = "w9xp";              // W9.1 Session scope (arg = sender slot 2): client proposal XpReport 17 B, never stored
         public const string XpAck = "w9xpAck";        // W9.1 Session scope (arg = sender slot 2): client proposal, 4 B applied grant seq, never stored
         public const string XpQueue = "w9xpQ";        // W9.1 Session scope (arg 2): host-committed XpQueue <= 324 B (Player 2's undelivered shared XP)

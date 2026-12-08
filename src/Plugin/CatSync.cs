@@ -2,14 +2,14 @@
 //   Start: tag "Cat", random meow timer, FindRandomPoint; Update: meow timer -> meowSource.PlayOneShot(random meowClips) unless
 //   GM.car_lights_on; walking -> Animator "walking" true, RichAI maxSpeed 0.75 until reachedDestination / reachedEndOfPath ->
 //   BeginIdle; idling -> maxSpeed 0, "sitting" (or "sleeping" while car_lights_on) until idleTime ran out -> FindRandomPoint.
-//   TouchCat (player interaction): own CatPref week check -> personal XP once per week (+ ultraMeow) - stays personal on each PC.
+//   TouchCat (player interaction): own CatPref week check -> XP once per week (+ ultraMeow); W9.2: the XP goes into the ONE shared total (SharedXpSync XpSource.Cat).
 // Owner (CatRules.IsOwner: the host while it is in the hideout, else Player 2): runs the ORIGINAL CatAI unchanged and appends
 //   the cat block (pose, Animator bools, meow / petting counters) to its 20 Hz player snapshot (16 B, only in the hideout).
 // Observer: the original CatAI and its RichAI are disabled (no second random walk / meow decision), the same cat object follows
 //   the owner's pose (smoothed), the original Animator bools are set, meows / purrs play the original clips. No owner block for
 //   CatRules.StaleSeconds (owner left / disconnected) -> the original components are re-enabled from the current pose.
-// Petting stays the original personal interaction on each PC (TouchCat works with the component disabled; CatPref / XP are
-// personal: W7.2 PersonalXp.CatWeek).
+// Petting stays the original interaction on each PC (TouchCat works with the component disabled; the weekly CatPref is
+// personal per PC, the XP is shared since W9.2: SharedXpSync XpSource.Cat).
 using System;
 using HarmonyLib;
 using TS2MP.Shared;

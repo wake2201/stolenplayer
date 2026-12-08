@@ -207,6 +207,9 @@ static class W931Tests
         Expect(s.Contains("internal static bool StateSyncEnabled = true;"), "state switch");
         var p = Src("Plugin", "Plugin.cs");
         Expect(p.Contains("Config.Bind(\"Diagnostics\", \"VehicleStateSync\", true") && p.Contains("Config.Bind(\"Diagnostics\", \"VehicleDamageSync\", true"), "config switches default on");
+        // WP7: log lines describe the W9.2 shared progression (no "P2 queue" / personal skill spending / Player-2 book XP)
+        var xp = Src("Plugin", "SharedXpSync.cs"); var ps = Src("Plugin", "PersonalSaveSync.cs");
+        Expect(!xp.Contains("P2 queue") && !xp.Contains("personal: weekly cat reward, skill spending") && !ps.Contains("Player-2 book XP"), "outdated progression log text removed");
     }
 
     static void OptionsGlue()

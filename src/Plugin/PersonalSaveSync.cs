@@ -7,9 +7,9 @@
 //     revision watermark "TS2MP_ProgRev" in the save memory -> a quit to the main menu without an original save loses no
 //     XP / level / skill points / skills: at the next session start a record newer than the loaded save is applied once,
 //     after the scene finished loading (GameManager.loadedMap, i.e. after the original Start methods read the keys).
-//   Player 2: XP reported on change ("p2xpRep", every 2 s check), stored host-owned and persistent ("p2xp", P2Book), applied
-//     on the client at the first restore of every connection. The host refuses an OLDER report (P2Book.Older: lower level /
-//     XP or fewer learned skills) with Stale; the client then takes the host record instead of re-sending its stale value.
+//   Player 2 (W9.2): owns no progression. The host's live progression IS the shared campaign progression, committed as
+//     "w9prog" (revision + XP / level / points / skills); Player 2 mirrors it after its original skill / player
+//     initialisation (W9.3.1 marker CLIENT_PROGRESSION_READY). "p2xpRep" / book "p2xp" are retired (old value kept as backup).
 //   Pause menu during a session: manual saves refused (quicksave key / quit-with-save -> the original "cant_save_now"
 //     warning; save slots), the save tab hidden, quit = one action back to the main menu WITHOUT saving (the original
 //     QuitGame(false) path; the established menu-return lifecycle ends the session).
@@ -86,7 +86,7 @@ namespace TS2MP.Plugin
                 PatchPause(inv, ps, gm);
                 if (!_host) world.ProposalResultHook13 = OnResult;
                 _ok = true; Instance = this;
-                _log.Info("PERSONAL personal progression ready (" + (_host ? "host: Player-1 durable progression record + Player-2 book XP" : "client: Player-2 XP via the host") + (_xpOk ? "" : ", XP not mirrored")
+                _log.Info("PERSONAL shared progression + pause rules ready (" + (_host ? "host: durable progression record, publishes the shared progression w9prog" : "client: mirrors the host's shared progression w9prog") + (_xpOk ? "" : ", XP not mirrored")
                     + "); death never rolls back progression (W9); pause menu: manual saves refused, quit = back to the main menu without saving");
             }
             catch (Exception ex) { _log.Error("PERSONAL init failed (personal progression disabled)", ex); _ok = false; if (_h != null) { _h.UnpatchSelf(); _h = null; } }

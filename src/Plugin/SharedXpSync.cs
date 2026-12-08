@@ -78,8 +78,8 @@ namespace TS2MP.Plugin
                 Instance = this; _ok = true;
                 if (_host) { if (world.Host != null) world.Host.XpHook = HostProposal; }
                 else world.ProposalResultHook15 = OnResult;
-                _log.Info("XP shared cooperative rewards ready (" + (_host ? "host: durable ledger, P2 queue" : "client: reports to the host, applies the committed queue once") + "): " + n + "/" + Hooks.Length + " original XP sources hooked"
-                    + (miss.Count > 0 ? " (missing: " + string.Join(", ", miss.ToArray()) + ")" : "") + "; personal: weekly cat reward, skill spending");
+                _log.Info("XP shared cooperative rewards ready (" + (_host ? "host: durable ledger, Player 2 reports added once to the shared total" : "client: own delta taken back, reported to the host, shared total arrives in w9prog") + "): " + n + "/" + Hooks.Length + " original XP sources hooked"
+                    + (miss.Count > 0 ? " (missing: " + string.Join(", ", miss.ToArray()) + ")" : "") + "; one shared progression (cat reward: own weekly eligibility, shared total; skill spending = host transactions w9skill)");
             }
             catch (Exception ex) { _log.Error("XP init failed (XP stays personal)", ex); if (_h != null) { _h.UnpatchSelf(); _h = null; } _ok = false; }
         }

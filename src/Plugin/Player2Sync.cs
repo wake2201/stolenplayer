@@ -61,6 +61,14 @@ namespace TS2MP.Plugin
         // ---- client ----
         P2ClientSync _sync; object _sceneGm; string _pendingPath; readonly Dictionary<int, int> _unknown = new Dictionary<int, int>();
         P2Inventory _restored;   // W4.1B: record applied to this scene (legacy money/bank reported unchanged, counter fallback)
+        // W9.2 (WP7): Player 2's hardcore confiscation (original ItemJail0..29), adopted from the first restored record, then
+        // replaced on each own arrest (DeathSync.JailPostfix -> NoteJail); reported with the backpack (P2Inventory v4).
+        List<int> _jail;
+        internal void NoteJail(List<int> ids)
+        {
+            _jail = ids;
+            _log.Info("P2INV own arrest: confiscation list " + (ids.Count == 0 ? "empty (nothing confiscated)" : ids.Count + " item(s) [" + string.Join(",", ids.ConvertAll(i => i.ToString()).ToArray()) + "]") + " -> host record with the next report");
+        }
         long _bbBlocked, _pendingWrites; double _pendingWriteMaxMs, _captureMaxMs;
 
         static double Now { get { return Time.realtimeSinceStartup; } }
@@ -735,6 +743,7 @@ namespace TS2MP.Plugin
             foreach (var kv in rec.Items) if (!known.Contains(kv.Key)) _unknown[kv.Key] = kv.Value;
             // W4.1B: money = the shared balance mirror (never the legacy personal rec.Money); legacy bank frozen at the record value
             _restored = rec;
+            if (_jail == null) { _jail = new List<int>(rec.Jail); if (_jail.Count > 0) _log.Info("P2INV hardcore jail confiscation restored from the host record: " + _jail.Count + " item(s) (ItemJail0..29 in the sandbox from the campaign snapshot)"); }
             var wal = WalletSync.Instance;
             if (wal != null) { wal.ClientRestore(ps, rec); _set("Money", _money(ps)); var wl = WorldLootSync.Instance; if (wl != null) wl.OnRecordRestored(rec); }
             else _log.Warn("WALLET mirror unavailable: Player 2's money is not shared in this scene (changes are not reported)");
@@ -765,6 +774,7 @@ namespace TS2MP.Plugin
             if (lost > 0 && !(flying && did == lost)) { int c; s.Items.TryGetValue(lost, out c); s.Items[lost] = DroneRecoveryRules.ReportCount(c, false, true); }
             if (flying != _flightCounted) { _flightCounted = flying; _log.Info("P2INV drone item " + did + (flying ? " in flight: counted as owned in reports (original item_amount is 0 until landing)" : " flight over: reports use the original item_amount again")); }
             s.BatonLife = _baton(ps); s.CrowbarLife = _crowbar(ps);
+            if (_jail != null) s.Jail.AddRange(_jail); else if (_restored != null) s.Jail.AddRange(_restored.Jail);
             // W4.1B: legacy personal money / bank stay exactly as restored (dormant); the shared-money counters come from the
             // mirror after one more observation of the live field (a purchase is never reported without its money change)
             var r0 = _restored;

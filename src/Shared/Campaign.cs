@@ -384,6 +384,8 @@ namespace TS2MP.Shared
                 foreach (var kv in p2.Items) s.Data.Ints["Item_" + kv.Key] = kv.Value;
                 s.Data.Ints["Money"] = p2.Money; s.Data.Ints["BankBalance"] = p2.Bank;
                 s.Data.Ints["BatonLife"] = p2.BatonLife; s.Data.Ints["CrowbarLife"] = p2.CrowbarLife;
+                // W9.2 (WP7): Player 2's own hardcore confiscation (host-owned record) in place of Player 1's ItemJail0..29
+                for (int k = 0; k < P2Inventory.MaxJail; k++) s.Data.Ints["ItemJail" + k] = k < p2.Jail.Count ? p2.Jail[k] : 0;
             }
             // Position keys for the original load path: CurrentLocation (GameManager.Start), Saved_Pos = 1 + XPlayer..ZPlayer
             // (SaveGame.LoadPlayerPosition in Madison / Hillville). Regions with a fixed original spawn ignore the coordinates.

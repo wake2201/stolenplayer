@@ -23,6 +23,24 @@ static class W92Tests
         Run("08 client mirror: rev change or drift -> apply, own cat key kept, settled state only (level-up pending held <= 3 s)", Mirror);
         Run("09 migration: canonical = host campaign; P2 values never added, P2-only skills not carried over (summary)", Migration);
         Run("10 glue: P2 never reports its progression, host publishes w9prog, P2 purchase = host transaction, page refresh, XP Busy without world", ProgressGlue);
+        // phase 2: shared cash / bank
+        Run("11 QA bank 100000 -> 95000 -> 90250 -> 81225 (P1 / P2 hearts independent), empty bank 0, cash never charged", BankPenalty);
+        Run("12 shared cash: P1 +500, P2 -1000, P1 +2000 -> one balance 11500 on both PCs (host moneyAm + P2 counter)", SharedCash);
+        Run("13 shared bank: deposit / withdrawal move cash <-> bank exactly (sum kept), overdraw refused, replayed nonce = stored answer", BankOps);
+        Run("14 money writers: every original moneyAm writer classified, permanent unlocks host transactions (charged once), QA scenario no grants", MoneyWriters);
+        // phase 3: hearts / regeneration / HUD / respawn
+        Run("15 cooldown survives a death: 12 of 20 min done, death -> still 8 min left; then the next heart starts a fresh 20 min", CooldownSurvives);
+        Run("16 regeneration bar = authoritative timer (20 min left 0 %, 10 min 50 %), hidden at full hearts; no regen while down / paused / busy / pursuit", RegenBar);
+        Run("17 hideout refill: only the returning living player, never via death menu / reconnect / same scene / other regions", Refill);
+        Run("18 respawn glue: in-place respawn, status cleanup (spray / gas / taser / bleeding), Continue label, stale officers, HUD single instance", RespawnGlue);
+        // phase 4 drone, phase 5 vehicles
+        Run("19 drone: driver refused by the original in-vehicle rule, passenger by the mod with cant_launch_drone_location; crash -> one shared item, recovery by either player", DroneLifecycle);
+        Run("20 vehicles: observer engine audio role-independent (P1->P2 and P2->P1), inactive audio object activated, stopped with the engine", VehicleAudio);
+        // phase 6 jail
+        Run("21 jail: a new arrest re-imprisons unless the teammate is still inside the shared cell (escape progress kept)", JailReimprison);
+        Run("22 jail: P2 hardcore confiscation in the host record (v4 only when non-empty, v3 unchanged, fits the value limit), snapshot keys", JailConfiscation);
+        // phase 7 wanted
+        Run("23 wanted: highest level only for a committed shared seat in this region, never lowered, down / other car / stale ignored", WantedShared);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9.2 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         else Console.WriteLine("W9.2 TESTS PASSED (" + _passed + ")");
@@ -187,6 +205,179 @@ static class W92Tests
         Expect(Src("Plugin", "Plugin.cs").Contains("new ProgressionSync(node, log, _world)"), "built with the session systems");
     }
 
+    // ---------------------------------------------------------------- phase 2
+    static void BankPenalty()
+    {
+        var l = LifeLedger.Fresh(5); int bank = 100000;
+        var a = l.Death(1, 0x11, bank); bank = a.BankAfter; Expect(bank == 95000 && a.Pct == 5, "P1 first: " + a);
+        var b = l.Death(1, 0x12, bank); bank = b.BankAfter; Expect(bank == 90250 && b.Pct == 5, "P1 second");
+        var c = l.Death(1, 0x13, bank); bank = c.BankAfter; Expect(bank == 81225 && c.Pct == 10 && c.HeartsAfter == 0, "P1 third: 10 % at zero hearts");
+        var d = l.Death(1, 0x13, bank); Expect(d.Replayed && d.BankAfter == 81225, "repeated callback / Continue: no second charge");
+        var p2 = l.Death(2, 0x21, bank); Expect(p2.Pct == 5 && p2.HeartsBefore == 2, "P2 hearts independent of P1");
+        var z = LifeLedger.Fresh(6).Death(1, 0x31, 0); Expect(z.BankAfter == 0 && z.Pct == 5, "empty bank: 0 deducted (cash is never a fallback)");
+        Expect(LifeRules.PenaltyPct(0) == 10 && LifeRules.PenaltyPct(2) == 5 && LifeRules.PenaltyPct(1) == 5, "max 10 %");
+        Expect(DevTestMode_QaConstants(), "economy QA scenario 100000 bank / 25000 cash, no top-up / no skill grants");
+    }
+    static bool DevTestMode_QaConstants()
+    {
+        var d = Src("Plugin", "DevTestMode.cs");
+        return d.Contains("QaBank = 100000, QaCash = 25000") && d.Contains("TopUpActive { get { return MoneyTopUpEnabled && !EconomyQa; } }") && d.Contains("SkillsActive { get { return SkillUnlockEnabled && !EconomyQa; } }");
+    }
+
+    static void SharedCash()
+    {
+        // Host moneyAm IS the shared balance; Player 2's display = balance + (own counter - counter already in the balance).
+        var w = new WalletState { RecId = 1, Balance = 10000, P2Wallet = 0 };
+        w.Balance += 500;                                   // P1 finds 500 (host original writer)
+        Expect(WalletRules.Display(w, 0) == 10500 && w.Balance == 10500, "P1 +500 -> both 10500");
+        int p2 = -1000;                                     // P2 buys for 1000 (counted locally, reported with the record)
+        Expect(WalletRules.Display(w, p2) == 9500, "P2 sees 9500 at once");
+        w.Balance += p2; w.P2Wallet = p2;                   // host folds the report into the shared balance
+        Expect(w.Balance == 9500 && WalletRules.Display(w, p2) == 9500, "host 9500, P2 9500 (not 8500)");
+        w.Balance += 2000;                                  // P1 sells for 2000
+        Expect(w.Balance == 11500 && WalletRules.Display(w, p2) == 11500, "both 11500");
+    }
+
+    static void BankOps()
+    {
+        int cash, bank; string why;
+        Expect(BankRules.Decide(new BankOp { Nonce = 1, Kind = BankOpKind.Deposit, Amount = 4000 }, 10000, 100000, out cash, out bank, out why) && cash == 6000 && bank == 104000, "deposit");
+        Expect(BankRules.Decide(new BankOp { Nonce = 2, Kind = BankOpKind.Withdraw, Amount = 1000 }, cash, bank, out cash, out bank, out why) && cash == 7000 && bank == 103000 && cash + bank == 110000, "withdrawal keeps the sum");
+        Expect(!BankRules.Decide(new BankOp { Nonce = 3, Kind = BankOpKind.Deposit, Amount = 8000 }, cash, bank, out cash, out bank, out why), "deposit > cash refused");
+        Expect(!BankRules.Decide(new BankOp { Nonce = 4, Kind = BankOpKind.Withdraw, Amount = 200000 }, 7000, 103000, out cash, out bank, out why), "withdrawal > bank refused (never negative)");
+        var n = new NonceSet(8); n.Add(2, true); bool acc; Expect(n.TryGet(2, out acc) && acc, "replayed nonce -> stored answer, applied once");
+        BankOp o; Expect(BankOp.TryParse(new BankOp { Nonce = 9, Kind = BankOpKind.Deposit, Amount = 5 }.ToBytes(), out o) && o.Amount == 5, "codec");
+    }
+
+    static void MoneyWriters()
+    {
+        int n = 0; foreach (var w in WalletPolicy.Writers) { n++; Expect(!string.IsNullOrEmpty(w.Evidence) && !string.IsNullOrEmpty(w.Reason), "writer " + w.Type + "." + w.Method + " documented"); }
+        Expect(n >= 40, "the 40 original writer methods are all classified (" + n + ")");
+        bool garage = false, addition = false, van = false, bank = false;
+        foreach (var w in WalletPolicy.With(MoneyPolicy.HostTxn)) { garage |= w.Method == "BuyGarage"; addition |= w.Method == "BuyAddition"; van |= w.Method == "BuyVan"; bank |= w.Type == "Darkbank"; }
+        Expect(garage && addition && van && bank, "permanent unlocks + bank = host transactions (charged once on the shared balance)");
+        Expect(Src("Shared", "Hideout.cs").Contains("never Unchanged: a client treats") && Src("Shared", "Hideout.cs").Contains("already owned\"; return ProposalCode.Stale;"), "an owned unique unlock is refused (no second payment)");
+    }
+
+    // ---------------------------------------------------------------- phase 3
+    static void CooldownSurvives()
+    {
+        var l = LifeLedger.Fresh(8);
+        l.Death(1, 1, 0);
+        Expect(l.P1.Hearts == 1 && l.P1.RegenLeftMs == LifeRules.RegenMs, "first death starts 20 min");
+        for (int i = 0; i < 12 * 60; i++) l.Tick(1, 1000);
+        Expect(l.P1.RegenLeftMs == 8 * 60 * 1000, "12 eligible minutes -> 8 left: " + l.P1);
+        l.Death(1, 2, 0);
+        Expect(l.P1.Hearts == 0 && l.P1.RegenLeftMs == 8 * 60 * 1000, "second death keeps 8:00 (never reset / extended): " + l.P1);
+        for (int i = 0; i < 8 * 60; i++) l.Tick(1, 1000);
+        Expect(l.P1.Hearts == 1 && l.P1.RegenLeftMs == LifeRules.RegenMs, "heart back, the next missing heart starts a fresh 20 min: " + l.P1);
+        Expect(l.P2.Hearts == LifeRules.MaxHearts && l.P2.RegenLeftMs == 0, "Player 2 untouched (independent cooldown)");
+        Expect(RegenRules.Step(5.0) == 0 && RegenRules.Step(1.0) == 1000, "a load gap > 2 s never counts");
+    }
+
+    static void RegenBar()
+    {
+        var r = new LifeRecord { Hearts = 1, RegenLeftMs = LifeRules.RegenMs };
+        Expect(Math.Abs(LifeView.Of(r, true).Progress) < 0.001f, "20 min left = empty bar");
+        r.RegenLeftMs = LifeRules.RegenMs / 2; Expect(Math.Abs(LifeView.Of(r, true).Progress - 0.5f) < 0.001f, "10 min left = 50 %");
+        var full = LifeView.Of(new LifeRecord { Hearts = 2, RegenLeftMs = 0 }, true);
+        Expect(!HeartHudRules.ShowProgress(full), "hidden at full hearts");
+        Expect(HeartHudRules.ShowProgress(LifeView.Of(r, false)), "shown while a heart is missing (dimmed when not counting)");
+        Expect(!RegenRules.Eligible(LifeBits.Down, true, true) && !RegenRules.Eligible(LifeBits.Paused, true, true) && !RegenRules.Eligible(LifeBits.Busy, true, true) && !RegenRules.Eligible(LifeBits.Pursuit, true, true), "dead / menu / loading / pursuit do not count");
+        Expect(RegenRules.Eligible((LifeBits)0, true, true) && !RegenRules.Eligible((LifeBits)0, false, true), "live play counts, a disconnected P2 does not");
+        var hud = Src("Plugin", "HeartHud.cs");
+        Expect(hud.Contains("v.RegenLeftMs - ((v.Flags & 2) != 0 ? (int)((Now - _lastAt) * 1000.0) : 0)"), "bar = authoritative timer, smoothed only while counting");
+        Expect(hud.Contains("barH = Mathf.Max(3f"), "readable bar");
+    }
+
+    static void Refill()
+    {
+        Expect(HomeRules.Legit(99, HomeRules.Hideout, false, true), "travel Madison -> hideout alive = refill");
+        Expect(!HomeRules.Legit(99, HomeRules.Hideout, true, true), "death-screen Hideout action: no refill");
+        Expect(!HomeRules.Legit(Regions.None, HomeRules.Hideout, false, true), "reconnect / first scene: no refill");
+        Expect(!HomeRules.Legit(HomeRules.Hideout, HomeRules.Hideout, false, true), "same-scene reload: no refill");
+        Expect(!HomeRules.Legit(99, 97, false, true) && !HomeRules.Legit(99, HomeRules.Hideout, false, false), "other region / dead: no refill");
+        var l = LifeLedger.Fresh(9); l.Death(1, 1, 0); l.Death(2, 2, 0);
+        Expect(l.Refill(2) && l.P2.Hearts == 2 && l.P2.RegenLeftMs == 0 && l.P1.Hearts == 1, "only the returning player (P2) refilled");
+    }
+
+    static void RespawnGlue()
+    {
+        var d = Src("Plugin", "DeathSync.cs");
+        Expect(d.Contains("_psSetTazed(ps, 0f);") && d.Contains("_psHeal(ps);") && d.Contains("string status = ClearStatus(ps);"), "taser / bleeding / spray / gas undone at respawn");
+        Expect(d.Contains("SnapFilter(ps, \"blurHole\", \"Size\", 1f, false)"), "spray blur snapped to the original end state (not an eventual fade)");
+        Expect(d.Contains("\"LocRefreshPostfix\"") && DeathMenuRules.LoadSaveKey == "Continue", "Continue label on the first death");
+        Expect(Src("Plugin", "PursuitGuard.cs").Contains("GetTazed"), "stale officers cannot taze the recovered player");
+        Expect(Src("Plugin", "Plugin.cs").Split(new[] { "new HeartHud(" }, StringSplitOptions.None).Length == 2, "one HUD instance");
+    }
+
+
+    static void DroneLifecycle()
+    {
+        var d = Src("Plugin", "DroneRecovery.cs");
+        Expect(d.Contains("static bool PassengerRefuses(object dm)") && d.Contains("\"cant_launch_drone_location\""), "passenger launch refused with the original warning key");
+        Expect(d.Contains("is_in_vehicle") || d.Contains("IL_00b3"), "driver refusal documented as the original ActivateDrone in-vehicle rule");
+        Expect(d.Contains("RegisterLostDrone("), "crash -> shared world item");
+        Expect(DroneRecoveryRules.IsLoss(true, true, false, false) && !DroneRecoveryRules.IsLoss(true, true, true, true), "loss = active + assigned before, neither after");
+        Expect(DroneRecoveryRules.ReportCount(0, false, true) == 1 && DroneRecoveryRules.ReportCount(2, false, false) == 2, "a crashed drone stays owned until picked up (never duplicated)");
+        Expect(Src("Plugin", "WorldItemSync.cs").Contains("internal bool RegisterLostDrone(Component pick, object item, out string why)"), "host registers one shared lost-drone item (either player picks it up)");
+    }
+
+    static void VehicleAudio()
+    {
+        var v = Src("Plugin", "VehicleSync.cs");
+        int a = v.IndexOf("void EngineAudioFrame(", StringComparison.Ordinal), b = v.IndexOf("void ActivateAudioObj(", StringComparison.Ordinal);
+        Expect(a > 0 && b > a, "engine audio frame + audio object bridge present");
+        var body = v.Substring(a, b - a);
+        Expect(!body.Contains("_host") && !body.Contains("LocalSlot"), "no role gate: P1 hears P2's car and P2 hears P1's car");
+        Expect(body.Contains("if (!lc.EngOn) { if (src.isPlaying) src.Stop();") && body.Contains("ActivateAudioObj(lc, src)"), "stops with the engine, activates the inactive original audio object");
+        Expect(VehicleAudioRules.Ratio(0f) == 0f && VehicleAudioRules.Ratio(15f) == 0.5f && VehicleAudioRules.Ratio(99f) == 1f && VehicleAudioRules.Ratio(float.NaN) == 0f, "pitch ratio bounded");
+    }
+
+    static void JailReimprison()
+    {
+        Expect(JailRules.Decide(true, 2, true, 93, 0.5, true) == ReimprisonVerdict.TeammateInCell, "teammate inside the cell -> state kept");
+        Expect(JailRules.Decide(true, 2, true, 93, 0.5, false) == ReimprisonVerdict.Imprison, "teammate escaped the cell -> new prisoner locked in");
+        Expect(JailRules.Decide(true, 2, true, 99, 0.5, true) == ReimprisonVerdict.Imprison, "teammate in another region -> imprison");
+        Expect(JailRules.Decide(true, 2, false, 93, 0.5, true) == ReimprisonVerdict.Imprison, "teammate disconnected -> imprison");
+        Expect(JailRules.Decide(true, 2, true, 93, 10, true) == ReimprisonVerdict.Imprison && JailRules.Decide(true, 2, true, 93, -1, true) == ReimprisonVerdict.Imprison, "stale / unknown position -> imprison");
+        Expect(JailRules.Decide(false, 2, true, 93, 0.5, true) == ReimprisonVerdict.NotArrest && JailRules.Decide(true, 200, true, 93, 0.5, true) == ReimprisonVerdict.NotArrest, "no arrest / outside the window -> nothing");
+        var min = new Vec3(0, 0, 0); var max = new Vec3(3, 3, 4);
+        Expect(JailRules.InsideCell(new Vec3(1, 0.1f, 2), min, max, 0.3f) && !JailRules.InsideCell(new Vec3(5, 0, 2), min, max, 0.3f) && !JailRules.InsideCell(new Vec3(1, 10, 2), min, max, 0.3f), "cell bounds test");
+        var w = Src("Plugin", "WorldObjectSync.cs");
+        Expect(w.Contains("JailRules.Decide(") && w.Contains("ReimprisonVerdict.TeammateInCell") && w.Contains("DeathSync.CellBounds(out cell)"), "Reimprison consults the rule before closing / relocking");
+    }
+
+    static void JailConfiscation()
+    {
+        var r = new P2Inventory { Id = 7, Rev = 3 }; r.Set(12, 2);
+        byte[] d; Expect(r.TryEncode(out d) && d[0] == 3, "empty confiscation keeps v3");
+        r.Jail.AddRange(new[] { 41, 42, 99 });
+        Expect(r.TryEncode(out d) && d[0] == 4, "non-empty -> v4");
+        P2Inventory r2; Expect(P2Inventory.TryParse(d, out r2) && r2.SameContent(r) && r2.Jail.Count == 3 && r2.Jail[2] == 99, "v4 round trip");
+        var c = r.Clone(); c.Jail[0] = 5; Expect(!c.SameContent(r) && r.Jail[0] == 41, "clone deep, compare includes jail");
+        var bad = (byte[])d.Clone(); bad[bad.Length - 4 * 3 - 1] = 31; Expect(!P2Inventory.TryParse(bad, out r2), "count > 30 rejected");
+        var big = new P2Inventory(); for (int i = 1; i <= P2Inventory.MaxItems; i++) big.Set(i, 1); for (int k = 0; k < P2Inventory.MaxJail; k++) big.Jail.Add(500 + k);
+        Expect(big.TryEncode(out d) && d.Length <= StateEntry.MaxValueBytes && big.JailTrimmed > 0 && big.Jail.Count > 0, "full backpack: list trimmed to the registry value limit (" + d.Length + " B, trimmed " + big.JailTrimmed + ")");
+        var camp = Src("Shared", "Campaign.cs");
+        Expect(camp.Contains("s.Data.Ints[\"ItemJail\" + k] = k < p2.Jail.Count ? p2.Jail[k] : 0;"), "snapshot carries P2's own ItemJail0..29 (P1's stay excluded)");
+        Expect(CampaignPolicy.Classify("ItemJail3") == CampaignKeyClass.PlayerOwnP1, "host ItemJail keys never sent");
+        var ds = Src("Plugin", "DeathSync.cs");
+        Expect(ds.Contains("if (d._world.LocalSlot == 2) d.NoteP2Confiscation(__instance);") && Src("Plugin", "Player2Sync.cs").Contains("s.Jail.AddRange(_jail)"), "P2 arrest -> list -> next report");
+    }
+
+    static void WantedShared()
+    {
+        var r = new VehicleRecord { Region = 99, Driver = 1, Passenger = 2, Holder = 1 };
+        Expect(WantedRules.SharedSeat(r, 1, 99) && WantedRules.SharedSeat(r, 2, 99), "driver + passenger share");
+        Expect(!WantedRules.SharedSeat(r, 1, 97), "other region");
+        r.Passenger = 0; Expect(!WantedRules.SharedSeat(r, 1, 99), "teammate not seated (exited) -> no share");
+        Expect(WantedRules.RaiseTo(true, true, true, false, 1, 3, 5) == 3 && WantedRules.RaiseTo(true, true, true, false, 3, 1, 5) == 0, "highest wins, never lowered");
+        Expect(WantedRules.RaiseTo(true, true, true, true, 0, 3, 5) == 0 && WantedRules.RaiseTo(false, true, true, false, 0, 3, 5) == 0, "down teammate / other car ignored");
+        var ps = Src("Plugin", "PlayerSync.cs");
+        Expect(ps.Contains("return _node.IsConnected && _remotePresent && Now - _lastRecvAt <= 3.0 && _remoteSceneHash == _sceneHash;"), "teammate level only from a fresh same-scene snapshot (no stale restore)");
+        Expect(Src("Plugin", "WantedShare.cs").Contains("DeathSync.LocalDown"), "no raise while this player is down / respawning");
+    }
     static string Root()
     {
         var dir = AppDomain.CurrentDomain.BaseDirectory;

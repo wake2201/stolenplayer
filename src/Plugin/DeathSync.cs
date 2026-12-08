@@ -829,6 +829,16 @@ namespace TS2MP.Plugin
             return true;
         }
 
+        // W9.2 (WP7): SelectJail IL_0086 clears ItemJail0..29 on every arrest, hardcore IL_0206 writes the confiscated item_IDs.
+        // Player 2's sandbox keys are replaced by the campaign snapshot on a rejoin, so the list goes into the host-owned record.
+        void NoteP2Confiscation(object gm)
+        {
+            var p2 = Player2Sync.Instance; if (p2 == null || _prefInt == null) return;
+            var ids = new List<int>();
+            for (int k = 0; k < P2Inventory.MaxJail; k++) { int id = _prefInt("ItemJail" + k); if (id > 0) ids.Add(id); }
+            p2.NoteJail(ids);
+        }
+
         static bool IsHardcore(object gm) { try { var f = AccessTools.Field(gm.GetType(), "isHardcore"); return f != null && (bool)f.GetValue(gm); } catch { return false; } }
 
         static void JailPostfix(object __instance)
@@ -840,6 +850,7 @@ namespace TS2MP.Plugin
                 {
                     WorldObjectSync.JailArrestAt = Time.realtimeSinceStartup;   // W9.1 WP14: arrival re-imprisons
                     d._jailArrivalAt = Now; d._jailSeenAt = -1; d._jailGmOld = __instance as UnityEngine.Object;
+                    if (d._world.LocalSlot == 2) d.NoteP2Confiscation(__instance);
                     return;
                 }
                 d._failures++; d._ep.Failed();
@@ -887,7 +898,7 @@ namespace TS2MP.Plugin
             _log.Info("JAIL arrival " + Slot + ": no free spot beside the cell spawn " + Fmt(anchor) + (haveCell ? " inside the cell" : "") + ": original spawn kept");
         }
 
-        static bool CellBounds(out Bounds b)
+        internal static bool CellBounds(out Bounds b)
         {
             b = default(Bounds);
             var cellT = AccessTools.TypeByName("JailCellTrigger"); var f = cellT != null ? AccessTools.Field(cellT, "sensor") : null;

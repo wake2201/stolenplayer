@@ -33,6 +33,12 @@ namespace TS2MP.Shared
         // Money / Bank (v1/v2) are Player 2's legacy personal balances: kept untouched, never restored, never added (src/Shared/Wallet.cs).
         public int Wallet, Spend;
         public readonly SortedDictionary<int, int> Items = new SortedDictionary<int, int>();   // item_ID -> backpack count (> 0)
+        // W9.2 (WP7): hardcore jail confiscation of Player 2 (original GameManager.SelectJail ItemJail0..29 = item_IDs, slot order;
+        // JailItems.LoadItems re-creates them in the Jail scene). Host-owned like the backpack so a rejoin keeps them. v4 only
+        // when non-empty (an empty list keeps the v3 encoding).
+        public readonly List<int> Jail = new List<int>();
+        public const int MaxJail = 30;
+        public int JailTrimmed;   // diagnostics: confiscation slots dropped by TryEncode (value limit)
 
         public int CountOf(int id) { int c; return Items.TryGetValue(id, out c) ? c : 0; }
         public void Set(int id, int c) { if (c > 0) Items[id] = c; else Items.Remove(id); }
@@ -46,6 +52,7 @@ namespace TS2MP.Shared
         {
             var c = new P2Inventory { Id = Id, Rev = Rev, AppliedTxn = AppliedTxn, Money = Money, Bank = Bank, BatonLife = BatonLife, CrowbarLife = CrowbarLife, Wallet = Wallet, Spend = Spend };
             foreach (var kv in Items) c.Items[kv.Key] = kv.Value;
+            c.Jail.AddRange(Jail);
             return c;
         }
 
@@ -53,14 +60,17 @@ namespace TS2MP.Shared
         {
             if (o == null || Money != o.Money || Bank != o.Bank || BatonLife != o.BatonLife || CrowbarLife != o.CrowbarLife || Wallet != o.Wallet || Spend != o.Spend || Items.Count != o.Items.Count) return false;
             foreach (var kv in Items) if (o.CountOf(kv.Key) != kv.Value) return false;
+            if (Jail.Count != o.Jail.Count) return false;
+            for (int k = 0; k < Jail.Count; k++) if (Jail[k] != o.Jail[k]) return false;
             return true;
         }
 
         public void Write(NetDataWriter w)
         {
-            w.Put((byte)3); w.Put(Id); w.Put(Rev); w.Put(AppliedTxn); w.Put(Money); w.Put(Bank); w.Put(BatonLife); w.Put(CrowbarLife); w.Put(Wallet); w.Put(Spend);
+            w.Put(Jail.Count > 0 ? (byte)4 : (byte)3); w.Put(Id); w.Put(Rev); w.Put(AppliedTxn); w.Put(Money); w.Put(Bank); w.Put(BatonLife); w.Put(CrowbarLife); w.Put(Wallet); w.Put(Spend);
             w.Put((ushort)Items.Count);
             foreach (var kv in Items) { w.Put(kv.Key); w.Put((ushort)Math.Min(kv.Value, ushort.MaxValue)); }
+            if (Jail.Count > 0) { w.Put((byte)Jail.Count); foreach (var id in Jail) w.Put(id); }
         }
 
         public bool TryEncode(out byte[] data)
@@ -68,6 +78,10 @@ namespace TS2MP.Shared
             data = null;
             if (Items.Count > MaxItems) return false;
             foreach (var kv in Items) if (kv.Value <= 0 || kv.Value > ushort.MaxValue) return false;
+            if (Jail.Count > MaxJail) return false;
+            foreach (var id in Jail) if (id <= 0) return false;
+            // the registry value limit wins over the confiscation list (backpack first): trailing slots that do not fit are dropped
+            while (Jail.Count > 0 && HeaderV3 + 6 * Items.Count + 1 + 4 * Jail.Count > StateEntry.MaxValueBytes) { Jail.RemoveAt(Jail.Count - 1); JailTrimmed++; }
             var w = new NetDataWriter(); Write(w); data = w.CopyData(); return true;
         }
 
@@ -83,9 +97,9 @@ namespace TS2MP.Shared
             {
                 if (r.AvailableBytes < HeaderV1) return false;
                 byte ver = r.GetByte();
-                if (ver < 1 || ver > 3) return false;
+                if (ver < 1 || ver > 4) return false;
                 if (ver == 2 && r.AvailableBytes < HeaderV2 - 1) return false;
-                if (ver == 3 && r.AvailableBytes < HeaderV3 - 1) return false;
+                if (ver >= 3 && r.AvailableBytes < HeaderV3 - 1) return false;
                 var i = new P2Inventory();
                 if (ver >= 2) i.Id = r.GetInt();
                 i.Rev = r.GetUInt(); i.AppliedTxn = r.GetUInt(); i.Money = r.GetInt(); i.Bank = r.GetInt(); i.BatonLife = r.GetInt(); i.CrowbarLife = r.GetInt();
@@ -97,6 +111,13 @@ namespace TS2MP.Shared
                     int id = r.GetInt(), c = r.GetUShort();
                     if (c == 0 || i.Items.ContainsKey(id)) return false;
                     i.Items[id] = c;
+                }
+                if (ver == 4)
+                {
+                    if (r.AvailableBytes < 1) return false;
+                    int j = r.GetByte();
+                    if (j < 1 || j > MaxJail || r.AvailableBytes < 4 * j) return false;
+                    for (int k = 0; k < j; k++) { int id = r.GetInt(); if (id <= 0) return false; i.Jail.Add(id); }
                 }
                 inv = i; return true;
             }
@@ -111,7 +132,7 @@ namespace TS2MP.Shared
             return TryRead(r, out inv) && r.AvailableBytes == 0;
         }
 
-        public override string ToString() { return "id " + Id + " rev " + Rev + " txn " + AppliedTxn + " wallet " + Wallet + " spend " + Spend + " (legacy money " + Money + " bank " + Bank + ") tools " + BatonLife + "/" + CrowbarLife + " items " + Items.Count; }
+        public override string ToString() { return "id " + Id + " rev " + Rev + " txn " + AppliedTxn + " wallet " + Wallet + " spend " + Spend + " (legacy money " + Money + " bank " + Bank + ") tools " + BatonLife + "/" + CrowbarLife + " items " + Items.Count + (Jail.Count > 0 ? " jail-confiscated " + Jail.Count : ""); }
     }
 
     // Original storage types (Inventory.storage_Type, verified IL Inventory.MoveItemToStorage): 0 = car storage (CarBox,

@@ -369,7 +369,19 @@ namespace TS2MP.Plugin
         void Reimprison(WorldCensus census, double now)
         {
             if (_region != 93 || JailArrestAt < 0 || now - JailArrestAt > 180) return;
+            // W9.2 (WP7): a teammate still inside the shared cell keeps their escape progress (JailRules).
+            Bounds cell; bool haveCell = DeathSync.CellBounds(out cell);
+            var feet = PlayerSync.RemoteFeet;
+            bool inside = haveCell && JailRules.InsideCell(feet, new Vec3(cell.min.x, cell.min.y, cell.min.z), new Vec3(cell.max.x, cell.max.y, cell.max.z), 0.3f);
+            double age = PlayerSync.RemoteFeetAt < 0 ? -1 : now - PlayerSync.RemoteFeetAt;
+            var verdict = JailRules.Decide(true, now - JailArrestAt, _node.IsConnected, RegionDirectory.RegionOf(_world.Registry, _world.RemoteSlot), age, inside);
             JailArrestAt = -1;
+            if (verdict == ReimprisonVerdict.TeammateInCell)
+            {
+                _reimprisonSkips++;
+                _log.Info("WOBJ Jail arrival by arrest (epoch " + _rec.Epoch + "): teammate is inside the shared cell (position " + feet.X.ToString("F1") + "/" + feet.Z.ToString("F1") + ", " + age.ToString("F1") + " s old) -> cell state kept, their escape progress is not reset");
+                return;
+            }
             int n = 0;
             foreach (var c in census.JailCellObjects)
             {
@@ -383,7 +395,7 @@ namespace TS2MP.Plugin
             _reimprisons++;
             _log.Info("WOBJ Jail arrival by arrest (epoch " + _rec.Epoch + "): " + (n == 0 ? "player cell already closed and locked in the shared state" : n + " cell object(s) closed / relocked for the new prisoner (teammate's earlier escape does not release them)"));
         }
-        long _reimprisons;
+        long _reimprisons, _reimprisonSkips;
 
         void BecomeReady(WorldCensus census, double now)
         {

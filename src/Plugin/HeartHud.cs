@@ -5,7 +5,7 @@
 //   overlap; with no room above it sits left of the minimap top (HeartHudRules.Place). Shown only while that minimap is
 //   visible (RootAlpha > 0, active) and the game is not paused / caught / loading.
 //   Icons: two 2x-supersampled heart textures built once (muted red with a darker outline and soft vertical shading / dark
-//   translucent with a grey outline), the next death's bank percentage in the game font at 12 px, a 2 px regeneration bar
+//   translucent with a grey outline), the next death's bank percentage in the game font at 12 px, a 3 px outlined regeneration bar (W9.2)
 //   under the hearts. No numerical cooldown unless UI.ShowRegenTime. One instance (Plugin.OnGUI), Repaint only, no
 //   per-frame allocations; minimap / stars lookup once per scene (+1 s retry while missing).
 using System;
@@ -27,7 +27,7 @@ namespace TS2MP.Plugin
 
         static readonly Color FillTop = new Color(0.78f, 0.20f, 0.20f, 1f), FillBottom = new Color(0.55f, 0.10f, 0.12f, 1f), FillLine = new Color(0.25f, 0.04f, 0.05f, 1f);
         static readonly Color EmptyFill = new Color(0.08f, 0.08f, 0.09f, 0.55f), EmptyLine = new Color(0.62f, 0.62f, 0.64f, 0.85f);
-        static readonly Color BarBack = new Color(0f, 0f, 0f, 0.40f), BarFill = new Color(0.72f, 0.18f, 0.19f, 0.85f);
+        static readonly Color BarBack = new Color(0.16f, 0.16f, 0.17f, 0.70f), BarEdge = new Color(0f, 0f, 0f, 0.55f), BarFill = new Color(0.72f, 0.18f, 0.19f, 0.85f);
 
         public HeartHud(WorldSync world, bool showTime)
         {
@@ -149,7 +149,7 @@ namespace TS2MP.Plugin
 
             if (!_haveLast || v.Rev != _last.Rev || v.RegenLeftMs != _last.RegenLeftMs || v.Pct != _last.Pct) { _last = v; _haveLast = true; _lastAt = Now; _pct = HeartHudRules.PctText(v); }
             float scale = Mathf.Clamp(Screen.height / 1080f, 0.75f, 2f);
-            float hw = 22f * scale, hh = 20f * scale, gap = 4f * scale, barH = Mathf.Max(2f, 2f * scale);
+            float hw = 22f * scale, hh = 20f * scale, gap = 4f * scale, barH = Mathf.Max(3f, Mathf.Round(3f * scale));   // W9.2: 3 px+ (2 px was hard to read)
             int fs = Mathf.RoundToInt(12 * scale);
             if (_style.fontSize != fs) { _style.fontSize = fs; _shadow.fontSize = fs; }
             float heartsW = LifeRules.MaxHearts * (hw + gap) - gap, textW = 36f * scale;
@@ -172,6 +172,7 @@ namespace TS2MP.Plugin
                 float p = 1f - (float)left2 / LifeRules.RegenMs;
                 float by = y + hh + 3f * scale;
                 var old = GUI.color;
+                GUI.color = BarEdge; GUI.DrawTexture(new Rect(x - 1f, by - 1f, heartsW + 2f, barH + 2f), _bar);   // 1 px dark edge: readable on bright ground
                 GUI.color = BarBack; GUI.DrawTexture(new Rect(x, by, heartsW, barH), _bar);
                 GUI.color = new Color(BarFill.r, BarFill.g, BarFill.b, (v.Flags & 2) != 0 ? BarFill.a : BarFill.a * 0.5f); GUI.DrawTexture(new Rect(x, by, heartsW * Mathf.Clamp01(p), barH), _bar);
                 GUI.color = old;

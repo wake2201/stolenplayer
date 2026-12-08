@@ -59,6 +59,8 @@ namespace TS2MP.Plugin
         readonly SnapshotBuffer _buffer = new SnapshotBuffer();
         bool _hasLast; uint _lastSeq; int _lastRemoteScene;
         double _lastRecvAt = -100;
+        // W9.2 (WP7): last received teammate feet position (any scene) for the jail re-imprisonment rule (JailRules).
+        internal static Vec3 RemoteFeet; internal static double RemoteFeetAt = -1;
         MoveFlags _remoteFlags;
         int _remoteSceneHash;
         byte _remoteStars; bool _remoteDown;   // W9.1 (WP13) teammate's original wanted level / caught state from the snapshot
@@ -398,7 +400,7 @@ namespace TS2MP.Plugin
                 _remoteSceneHash = s.SceneHash;
                 _remoteStars = s.Stars; _remoteDown = (s.Life & LifeFlags.Down) != 0;
                 if (s.SceneHash != _lastRemoteScene) { _buffer.Clear(); _droneBuffer.Clear(); _lastRemoteScene = s.SceneHash; }
-                if (s.Has(MoveFlags.Present)) { _buffer.Add(s, Now); _lastRecvAt = Now; }
+                if (s.Has(MoveFlags.Present)) { _buffer.Add(s, Now); _lastRecvAt = Now; RemoteFeet = s.Pos; RemoteFeetAt = Time.realtimeSinceStartup; }
                 if (s.Cat) CatSync.OnRemote(s, s.SceneHash == _sceneHash && _localPresent);
                 if (s.Has(MoveFlags.Drone) && s.Has(MoveFlags.Present)) { _droneBuffer.Add(DroneRules.AsDroneSample(s), Now); _droneRoll = s.DroneRoll; _remoteDroneItem = s.DroneItem; _droneRecv++; }
                 else if (_droneBuffer.HasData) _droneBuffer.Clear();

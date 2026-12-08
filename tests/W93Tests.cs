@@ -223,6 +223,7 @@ static class W93Tests
         string he = Between(st, "void HolderEvents(LocalCar lc, bool engine, double now)", "void Emit(");
         Expect(he.Contains("if (had && !starting) Emit(lc, VehicleEventKind.EngineStart") && he.Contains("else Emit(lc, VehicleEventKind.EngineStop"), "engine on only after RunCar(startingcar: false); engine off on the edge (ExitRunningCar plays it before engine_running = false)");
         Expect(he.Contains("if (engine != lc.LastEngine && lc.EngineSeen)"), "no event for the state found at binding (scene load / handoff)");
+        Expect(Src("Plugin", "VehicleSync.cs").Contains("lc.EngineSeen = false; lc.HandbrakeWas = false; continue; }"), "edges restart whenever this PC stops simulating the car (handoff back and forth: no stale engine-off)");
         Expect(he.Contains("if (hbPlaying && !lc.HandbrakeWas) Emit(lc, VehicleEventKind.Handbrake"), "handbrake rising edge");
         Expect(st.Contains("static void CrashPrefix(object __instance, out bool __state) { __state = _ccCanImpact != null && __instance != null && _ccCanImpact(__instance); }")
             && st.Contains("if (o == null || !__state || __0 == null || _ccCanImpact(__instance)) return;"), "crash = the original's own canImpact true -> false in this call");

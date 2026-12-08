@@ -560,7 +560,7 @@ namespace TS2MP.Plugin
         {
             JointDropRide("scene reloaded");
             if (_ride != null) ForceExitRide("scene reloaded", false);
-            _local.Clear(); _fuelCar = null; _observedBodies.Clear();
+            _local.Clear(); _fuelCar = null; _observedBodies.Clear(); _runCarStarting.Clear();   // W9.3: RunCar arguments belong to the old car objects
             var vm = _gmVM(gm);
             if (vm == null) { _nextBind = now + 1; return; }   // GameManager.Start not done yet
             _boundGm = gm;
@@ -2843,7 +2843,7 @@ namespace TS2MP.Plugin
             {
                 var lc = _local[i];
                 if (lc.Car == null) { _local.Clear(); _boundGm = null; _fuelCar = null; return; }   // destroyed with its scene: rebind
-                if (!lc.Mine || !lc.Active || lc.IsProxy) { if (lc.LastDriver != 0) DriverChange(lc, 0, region); continue; }
+                if (!lc.Mine || !lc.Active || lc.IsProxy) { if (lc.LastDriver != 0) DriverChange(lc, 0, region); lc.EngineSeen = false; lc.HandbrakeWas = false; continue; }   // W9.3: edges restart when this PC simulates again (no stale engine on / off event after a handoff)
                 bool engine = _engine(lc.Car);
                 byte driver = ReferenceEquals(cur, lc.Car) && _sitting(lc.Car) ? _me : (byte)0;
                 if (driver != lc.LastDriver) DriverChange(lc, driver, region);

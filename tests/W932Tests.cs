@@ -39,6 +39,7 @@ static class W932Tests
         Run("18 jail rules: symmetric keep/move, candidates inside the cell, same floor, P1/P2 opposite sides, narrow cell", JailRules);
         Run("19 jail glue: no P2-only move, no A* snap, ground ray from 1 m, 0.8 m teammate clearance, reject diagnostics", JailGlue);
         Run("20 load episode timing per world loss; P2 death report carries the real region", LoadEpisodeAndDeathRegion);
+        Run("21 integration: 0.36.2 / protocol 48, release packaging never overwrites a published release", VersionAndPackaging);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9.3.2 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         else Console.WriteLine("W9.3.2 TESTS PASSED (" + _passed + ")");
@@ -449,6 +450,19 @@ static class W932Tests
         var life = Src("Plugin", "LifeSync.cs");
         var send = Between(life, "void ClientSendDeath(", "_pendAt = Now; _pendTries++;");
         Expect(send.Contains("Region = _pendRegion") && !send.Contains("Region = 255") && life.Contains("_pendRegion = d.Region;"), "P2 death report carries the real death region");
+    }
+
+
+    // ------------------------------------------------------------------ 8 integration
+    static void VersionAndPackaging()
+    {
+        Expect(ProtocolInfo.ModVersion == "0.36.2" && ProtocolInfo.ProtocolVersion == 48, "mod 0.36.2 / protocol 48 (new messages 21-23)");
+        var pk = File.ReadAllText(Path.Combine(Root(), "tools", "package.ps1"));
+        Expect(pk.Contains("param([switch]$Release, [string]$OutDir)") && pk.Contains("Join-Path $BuildDir 'test-release'") && pk.Contains("RELEASE REFUSED") && pk.Contains("exit 3"), "test builds to build\test-release, -Release refuses existing artifacts");
+        var b = File.ReadAllText(Path.Combine(Root(), "tools", "build.ps1"));
+        int t = b.IndexOf("ALL $ran SUITES PASSED", StringComparison.Ordinal), r = b.IndexOf("package.ps1\" -Release", StringComparison.Ordinal);
+        Expect(t > 0 && r > t, "-Release runs only after every suite passed");
+        Expect(File.ReadAllText(Path.Combine(Root(), "tests", "package-test.ps1")).Contains(@"build\test-release\$name.zip"), "package tests read the test package");
     }
 
     // ------------------------------------------------------------------ helpers

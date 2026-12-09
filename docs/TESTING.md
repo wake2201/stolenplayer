@@ -151,6 +151,47 @@ Setup: both instances need plugin **0.3.1** (older builds are refused with `Prot
 
 Known/expected: shared calendar, rent and bank interest advance only from the host's clock (see PROGRESS "Known limitations"). Send back both `plugin.log` files and the times you noted in rows 6, 10, 12, 14.
 
+## 68. W9.3.2 checklist — pursuit entry, shared wanted, diamonds, drones, falling items, Dog Meat, cameras, jail (release `TS2-Multiplayer-0.36.2.zip` on BOTH PCs, protocol 48)
+Preconditions: delete `BepInEx\cache` on both PCs, install 0.36.2 on BOTH PCs (0.36.1 speaks protocol 47 and is refused), both logs show `PLUGIN_INIT … mod=0.36.2 protocol=48`. P1 = host, P2 = client. A staged test campaign (F10) with money, Dog Meat (several), two drones each and a car is easiest. Send back both complete `LogOutput.log` files and note the clock time of each step.
+
+### A. Vehicle entry during a pursuit, shared wanted level
+| # | P1 | P2 | Expected | Result |
+|---|---|---|---|---|
+| 1 | Gets 1-2 stars (e.g. seen breaking in), runs to the car of P2, gets in as passenger while police chase | Drives (no stars) | P1 sits in the seat (no `ride ended (player busy)`); P2 receives P1's stars (same level, not added); log `WANTED` raise on P2 | NOT TESTED |
+| 2 | — | Gets stars on foot, gets into P1's parked car as passenger while P1 drives | Entry works; both show the higher level | NOT TESTED |
+| 3 | Without stars enters P2's car as passenger while P2 is chased | Driving with stars | P1 enters and inherits the stars | NOT TESTED |
+| 4 | Gets more stars while both sit in the car | — | The new star appears on both PCs (never more than the original maximum) | NOT TESTED |
+| 5 | Leaves the car, escapes | Leaves the car | Stars stay until the original escape / arrest; no new police wave from the exchange (one `Activate_Chase` per raise) | NOT TESTED |
+| 6 | After an arrest / respawn: enters P2's car as passenger | Driving | Entry works; driver handover (P1 takes the wheel while chased) works too | NOT TESTED |
+| 7 | Stand in different places / different cars with different stars | — | No exchange of stars | NOT TESTED |
+
+### B. Diamonds, drones, falling items
+| # | P1 | P2 | Expected | Result |
+|---|---|---|---|---|
+| 8 | Drops a drone from the backpack (normal drop) | Watches | P2 sees the drone fall and land; log no longer says `special original item` for item 89 | NOT TESTED |
+| 9 | — | Picks P1's drone up | Drone goes into P2's backpack, gone on P1's PC, no green diamond left at the place on either PC | NOT TESTED |
+| 10 | Picks up an item with a green loot diamond that P2 dropped earlier | — | The diamond disappears on both PCs (`MARKER … removed with its object` if it applies); no orphan stays | NOT TESTED |
+| 11 | Flies a drone out of range so it crashes from height | Watches near the crash place | P2 sees the drone fall continuously (no 95 m → 46 m jump) and rest where P1 sees it | NOT TESTED |
+| 12 | Both drop two drones each, then both grab the same one at the same time | same | Exactly one player gets it; the other drones stay independent | NOT TESTED |
+| 13 | Changes region and returns / P2 reconnects | — | Lying drones still shown once, correct place, no duplicates | NOT TESTED |
+
+### C. Dog Meat, cameras
+| # | P1 | P2 | Expected | Result |
+|---|---|---|---|---|
+| 14 | Throws Dog Meat near a dog | Watches | P2 sees P1's arm swing, the meat fly and land at the same place; throw + landing sounds; P1's dog eats it, then the meat vanishes on P2 too | NOT TESTED |
+| 15 | — | Throws Dog Meat | Same in the other direction (dogs react only on the thrower's PC — known limitation) | NOT TESTED |
+| 16 | Both stand in a house with rotating security cameras for 1 min | same | Cameras point the same way on both PCs (compare with a call / screenshot); `CAMSWEEP` lines in both logs | NOT TESTED |
+| 17 | Disables a camera (drone module / panel) | Watches | Stays disabled on both PCs; never resumes rotating | NOT TESTED |
+
+### D. Jail, logs
+| # | P1 | P2 | Expected | Result |
+|---|---|---|---|---|
+| 18 | Gets arrested first | Gets arrested afterwards | Both inside the same cell, not overlapping; log `JAIL arrival … placed at …` on P2 (never `no free spot`) | NOT TESTED |
+| 19 | Gets arrested after P2 | Arrested first | Same, P1 is placed beside P2 | NOT TESTED |
+| 20 | — | Dies / is arrested, respawns | P2 log `CLIENT_WORLD_READY … s after the world was lost, episode #n` with a few seconds (not hundreds); host `LIFE TRANSACTION … region <real region>` (not 255) | NOT TESTED |
+| 21 | Regression: money with a NONZERO bank balance on death (5 % / 10 %), two hearts, regeneration, repairs, fuel, doors, cargo, story, F10 | same | Unchanged behaviour (0.36.1 test used bank 0 — not verified) | NOT TESTED |
+| 22 | Logs | Logs | No `ERROR`; `THROW_STATS`, `CAMSWEEP_STATS`, `MARKER_STATS`, `WANTED_STATS`, `WITEM_STATS … motion` present | NOT TESTED |
+
 ## 67. W9.3.1 checklist — Player-2 load of the host world, lifecycle markers, developer test options, story start paths (release `TS2-Multiplayer-0.36.1.zip` on BOTH PCs, protocol 47)
 Preconditions: delete `BepInEx\cache` on both PCs, install 0.36.1 on BOTH PCs (0.36.0 and 0.36.1 both speak protocol 47, but run the same version), both logs show `PLUGIN_INIT … mod=0.36.1 protocol=47`. Two separate PCs preferred (the crash happened with two instances on one PC). Send back both `plugin.log` files and the client's `lifecycle.log`.
 

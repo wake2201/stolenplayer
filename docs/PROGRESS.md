@@ -1,5 +1,34 @@
 ﻿# PROGRESS
 
+## W9.3.2 — Gameplay synchronization & regression hotfix — **BUILT — AUTOMATED TESTS PASSED — PENDING TWO-PC QA**, 2026-12-09
+Mod **0.36.2, protocol 48** (new MsgType 21 ItemMotion, 22 ThrowEvent, 23 CameraSweep). Plan + log audit + phase log: `docs/milestones/W9.3.2_EXECUTION_PLAN.md`. Commits: `70d7182` (1), `142592d` (2), `151288f` (3), `edcc4fd` (4), `befa3ff` (5), `bf2ce4c` (6), `c3eeb2e` (7), integration commit. Manual QA: `docs/TESTING.md` §68. Map: `docs/CODEBASE_MAP.md` §38.
+
+| Area | Root cause (0.36.1 logs / IL) | Status |
+|---|---|---|
+| Entry during a pursuit | mod check `isPoliceChase` after the grant (original SitCar branch has none) | AUTOMATED TESTS PASSED → PENDING MANUAL QA |
+| Shared vehicle wanted | `WantedShare.Update` never called since W9.1 (`3f718f7`) | AUTOMATED TESTS PASSED → PENDING MANUAL QA |
+| Stuck loot diamonds | mod `Destroy` without the original `DestroyMarker` (INFERRED trigger: crashed-drone copies) | AUTOMATED TESTS PASSED → PENDING MANUAL QA |
+| Drone drops / falling motion | drones excluded from `Shareable`; nothing streamed while falling | AUTOMATED TESTS PASSED → PENDING MANUAL QA |
+| Dog Meat throw | not synchronized | IMPLEMENTED BUT UNVERIFIED (dogs per PC: DESIGN COMPROMISE until NPC authority) |
+| Camera sweep | each PC ran `SecurityCamera.Update` on its own clock | IMPLEMENTED BUT UNVERIFIED (census-identified cameras only) |
+| Jail placement | P2-only, 8 directions, A* snap out of the cell, 3 m ray through the ceiling, 1.2 m clearance | AUTOMATED TESTS PASSED → PENDING MANUAL QA |
+| Load timing / death region | `LoadingSince` never reset on world loss (1375.7 s); P2 report sent region 255 | AUTOMATED TESTS PASSED |
+| Packaging | test runs packaged into `build\release` (overwrote 0.36.0 once) | AUTOMATED TESTS PASSED (previous 20 release files byte-identical) |
+
+### Performance
+- ItemMotion: 39 B payload (≈ 68 B on the wire), ≤ 15/s per falling object, only while the original body moves before its first rest (≤ 8 streams, ≤ 30 s); 0 B at rest. Owner: one `ShouldSend` per streamed item per frame; observer: one buffer sample per followed item per frame. No per-frame allocation (writer reused; one `VehiclePoseBuffer` per followed item).
+- ThrowEvent: 31 B reliable per throw / landing sound / gone + ≤ 15 × 39 B/s for the 1-3 s flight; one small object per throw.
+- CameraSweep: owner 10 Hz poll, 3 delegate field reads per camera; 10 + 15 B per camera per direction change and per 2 s (6 cameras ≈ 50 B/s); lists reused.
+- LootMarkers: postfix per `Pickupable.<Start>` step (scene load) + 1 s audit, one null check per tracked pair (≤ 4096).
+- Jail / load / death: event-only.
+- FPS: not measured in game (no runtime here).
+
+### Release
+`build/release/TS2-Multiplayer-0.36.2.zip` — 1,224,291 bytes, 27 files, SHA-256 `1fa792db019fb76d9f423bd6e99a2d51e213988ac0752acc1472984110ebf110` (`.zip.sha256` beside it), plugin `TS2MP.Plugin.dll` SHA-256 `122eb170c9b097ad5806142bbad63425882973afc6e61abff2bff6850f36bba1`. Built by `toolsbuild.ps1 -Test -Release` after ALL 59 SUITES PASSED (W932 21/21, package-test 17/17). The 20 earlier release files in `buildelease` were verified byte-identical before / after.
+
+### PENDING MANUAL QA
+Everything in §68 (and §66 / §67 still open). Nonzero bank death penalty still unverified (the 0.36.1 run used bank 0).
+
 ## W9.3.1 — Critical client crash fix & complete developer menu — **BUILT — AUTOMATED TESTS PASSED — CRASH FIX PENDING TWO-PC VERIFICATION**, 2026-12-08
 Mod **0.36.1, protocol 47** (wire: optional 10 B Welcome trailer for a test host only; older readers ignore it). Plan + crash evidence + phase log: `docs/milestones/W9.3.1_EXECUTION_PLAN.md`. Commits: `09d15bb` (phases 1–3), `4b5caee` (phase 4), `282fbc6` (phase 5), docs / release commit. Manual QA: `docs/TESTING.md` §67. Map: `docs/CODEBASE_MAP.md` §37.
 

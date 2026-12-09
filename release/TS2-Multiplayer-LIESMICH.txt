@@ -1,4 +1,4 @@
-TS2-Multiplayer 0.36.1 - Koop-Mod für Thief Simulator 2 (2 Spieler, Direktverbindung)
+TS2-Multiplayer 0.36.2 - Koop-Mod für Thief Simulator 2 (2 Spieler, Direktverbindung)
 ========================================================================================
 
 INSTALLATION
@@ -90,6 +90,12 @@ BEKANNTE EINSCHRÄNKUNGEN
 - Laden (neu in 0.36.1): Während Spieler 2 die Welt des Hosts lädt (Ladebildschirm), pausiert der Mod alle
   Spielsysteme und arbeitet erst weiter, wenn die Welt fertig geladen ist. Fahrzeuggeräusche und Blechschäden werden
   erst in der fertig geladenen Welt angewendet. Noch nicht im Spiel abgenommen.
+- Neu in 0.36.2 (noch nicht im Spiel abgenommen): Einsteigen als Fahrer oder Beifahrer ist auch während einer
+  Verfolgung möglich; sitzen beide im selben Auto, gilt für beide die höhere Fahndungsstufe. Abgelegte Drohnen sind
+  für beide sichtbar und von beiden aufhebbar; fallende Gegenstände und abstürzende Drohnen fallen auf beiden PCs
+  sichtbar. Geworfenes Hundefutter fliegt und landet auf beiden PCs (Hunde reagieren nur auf dem PC des Werfers).
+  Überwachungskameras schwenken auf beiden PCs gleich. Im Gefängnis stehen beide Spieler in derselben Zelle nebeneinander.
+  Keine hängenbleibenden grünen Rauten mehr über aufgehobenen Gegenständen.
 - Einige ungespeicherte Erwerbungen von Spieler 1 haben eine Einschränkung bei der Dauerhaftigkeit.
 
 Protokolle: %LOCALAPPDATA%\TS2MP\logs (der Beitrittscode steht in keinem Protokoll).

@@ -170,7 +170,7 @@ static class W931Tests
         var nw = new NetDataWriter(); new Welcome { SessionId = "s", HostInstanceId = "h", GameVersion = "1.27c", TestCampaign = true }.Write(nw); nw.Put((byte)9); nw.Put((byte)0);
         var r = new NetDataReader(nw.CopyData()); r.GetByte(); Welcome g;
         Expect(!Welcome.TryRead(r, out g), "garbage trailer refused");
-        Expect(ProtocolInfo.ProtocolVersion == 47, "protocol stays 47 (optional trailer)");
+        Expect(ProtocolInfo.ProtocolVersion >= 47, "W9.3.1 kept protocol 47 (optional trailer; 48 = W9.3.2 messages)");
     }
 
     static void GateGlue()

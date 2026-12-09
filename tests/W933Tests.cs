@@ -27,6 +27,8 @@ static class W933Tests
         Run("07 original IL: DiscoverHabit hours + _spot + spottedPeople, bulk discoveries, BuyTipp price gate + deduction + keys + habit learning", OriginalKnowledgeIl);
         Run("08 routines + RobTips rules: OR merge, spot once, bounded buckets, tip once at the original price from the shared cash, codecs, HostTxn policy", KnowledgeRules);
         Run("09 routines + RobTips glue: original hooks, host merge + charge once, client request before any purchase, original BuyTipp after the commit", KnowledgeGlue);
+        Run("10 original IL: PolicemanAI arrival step (Remove, Destroy, DriveAway); taser branch writes taze fields before GetTazed", OriginalPoliceIl);
+        Run("11 police cleanup: stale officers never enter the taser branch, dynamic officers of the ended pursuit retired with the original arrival step, guards untouched", PoliceRetire);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9.3.3 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         else Console.WriteLine("W9.3.3 TESTS PASSED (" + _passed + ")");
@@ -242,6 +244,47 @@ static class W933Tests
         Expect(k.Contains("HostTxnHooks.Claim(\"BuyTip.BuyTipp\")") && k.Contains("Resources.FindObjectsOfTypeAll(_tipT)") && k.Contains("c.gameObject.scene.IsValid()"), "claim + scene pages only");
         var pl = Src("Plugin", "Plugin.cs");
         Expect(pl.IndexOf("_knowledge = new KnowledgeSync", StringComparison.Ordinal) < pl.IndexOf("_wallet = new WalletSync", StringComparison.Ordinal), "claimed before the wallet installs its policy");
+    }
+
+    // ------------------------------------------------------------------ 10-11 police
+    static void OriginalPoliceIl()
+    {
+        var upd = Method("PolicemanAI", "Update");
+        var ins = upd.Body.Instructions;
+        int remove = -1, destroy = -1, drive = -1;
+        for (int i = 0; i < ins.Count; i++)
+        {
+            var mr = ins[i].Operand as MethodReference; if (mr == null) continue;
+            if (remove < 0 && mr.Name == "Remove" && mr.DeclaringType.Name.StartsWith("List")) remove = i;
+            if (remove >= 0 && destroy < 0 && mr.Name == "Destroy") destroy = i;
+            if (destroy >= 0 && drive < 0 && mr.Name == "DriveAway") drive = i;
+        }
+        Expect(remove > 0 && destroy > remove && drive > destroy, "arrival step: spawned_policemen.Remove, Destroy, CopCar.DriveAway");
+        Expect(Loads(upd, "spawned_policemen") && Loads(upd, "backToCar") && Loads(upd, "goBackToCarPos"), "back-to-car branch");
+        int taze = -1, fields = -1;
+        for (int i = 0; i < ins.Count; i++)
+        {
+            if (fields < 0 && ins[i].OpCode == OpCodes.Stfld && ((FieldReference)ins[i].Operand).Name == "playTazedAnim") fields = i;
+            var mr = ins[i].Operand as MethodReference; if (mr != null && mr.Name == "GetTazed") taze = i;
+        }
+        Expect(fields > 0 && taze > fields, "taser branch writes the player's taze fields before GetTazed (prefix on GetTazed alone is too late)");
+        Expect(Loads(upd, "seesPlayerChase") && Loads(upd, "tryShooting"), "taser / shooting gated by seesPlayerChase / tryShooting");
+    }
+
+    static void PoliceRetire()
+    {
+        Expect(!PursuitRules.Retire(5, false, true) && PursuitRules.Retire(6, false, true), "out of sight: retired after 6 s");
+        Expect(!PursuitRules.Retire(20, true, true) && PursuitRules.Retire(30, true, true), "seen: retired at the latest after 30 s");
+        Expect(!PursuitRules.Retire(100, false, false), "never a jail guard / permanent officer (not in spawned_policemen)");
+        var g = Src("Plugin", "PursuitGuard.cs");
+        var r = Between(g, "void RetireStale()", "static bool Visible(");
+        Expect(r.Contains("list.Contains(cop)") && r.Contains("list.Remove(cop)") && r.Contains("UnityEngine.Object.Destroy(cop.gameObject)") && r.Contains("_driveAway.Invoke(cc, null)"), "original arrival step on dynamic officers only");
+        Expect(r.IndexOf("list.Remove(cop)", StringComparison.Ordinal) < r.IndexOf("Destroy(cop.gameObject)", StringComparison.Ordinal), "original order");
+        var u = Between(g, "static void StaleUpdatePrefix(", "static bool TazePrefix(");
+        Expect(u.Contains("_stale.ContainsKey") && u.Contains("_copSetSeesChase(__instance, false)") && u.Contains("_copSetTry(__instance, false)"), "stale officers never enter the taser branch");
+        Expect(g.Contains("_h.Patch(upd, new HarmonyMethod(AccessTools.Method(typeof(PursuitGuard), \"StaleUpdatePrefix\")))"), "Update prefix installed");
+        Expect(g.Contains("_staleSince[u.GetInstanceID()] = Now;") && g.Contains("RetireStale();"), "timed from the mark, polled at 1 Hz");
+        Expect(Src("Plugin", "DeathSync.cs").Contains("if (cars != null) foreach (var c in cars) { var o = c as UnityEngine.Object; if (o != null) _dismissedCars.Add(o.GetInstanceID()); }"), "dismissed cars never count down a new chase");
     }
 
     // ------------------------------------------------------------------ helpers

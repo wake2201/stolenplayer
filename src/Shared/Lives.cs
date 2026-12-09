@@ -503,6 +503,10 @@ namespace TS2MP.Shared
         public const double StaleSeconds = 180.0;
         public static bool Engaged(bool escapeHome, bool callingCops, bool seesPlayer, bool checkItOut) { return escapeHome || callingCops || seesPlayer || checkItOut; }
         public static bool Refuse(bool callerMarked, double secondsSinceRespawn) { return callerMarked && secondsSinceRespawn >= 0 && secondsSinceRespawn < StaleSeconds; }
+        // W9.3.3: an officer of the ended pursuit is retired with the original arrival step (spawned_policemen.Remove, Destroy,
+        // CopCar.DriveAway) once it walked RetireAfter s out of sight, at the latest after RetireMax s (seen or not).
+        public const double RetireAfter = 6.0, RetireMax = 30.0;
+        public static bool Retire(double secondsStale, bool visible, bool dynamicOfficer) { return dynamicOfficer && secondsStale >= RetireAfter && (!visible || secondsStale >= RetireMax); }
     }
 }
 

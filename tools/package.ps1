@@ -1,5 +1,5 @@
 # N1.2 drag-and-drop release. Run after tools\build.ps1 (called by build.ps1 -Package / -Test).
-# Stages build\release\TS2-Multiplayer-<ver>\ with exactly the files that go into the game folder:
+# Stages build\test-release\TS2-Multiplayer-<ver>\ (build\release only with -Release) with exactly the files that go into the game folder:
 #   winhttp.dll, doorstop_config.ini, .doorstop_version      BepInEx 5.4.23.5 bootstrap (UnityDoorstop), unmodified
 #   BepInEx\core\*.dll                                        BepInEx 5.4.23.5 core, unmodified
 #   BepInEx\plugins\TS2MP\TS2MP.Plugin.dll, LiteNetLib.dll    the mod (= the tested build in build\plugin)
@@ -8,6 +8,10 @@
 # The ZIP has no wrapping folder (extract / copy into the game root). Sorted entries + fixed timestamps: the same build
 # outputs always give the same ZIP bytes. The legacy csc has no /deterministic, so recompiling changes the plugin hash.
 # No launcher, no PowerShell, no developer files, no saves, logs or secrets are packaged.
+# W9.3.2 (release safety): test / package builds go to build\test-release (overwritten freely); only -Release writes the
+# published build\release, and it REFUSES to touch an existing ZIP, .sha256 or staging folder of that version (a test run
+# once overwrote the published 0.36.0 ZIP). -OutDir overrides the folder (package-test uses a temporary one).
+param([switch]$Release, [string]$OutDir)
 . "$PSScriptRoot\common.ps1"
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 
@@ -17,9 +21,15 @@ $proto = [regex]::Match($protocolSrc, 'ProtocolVersion = (\d+);').Groups[1].Valu
 if (-not $ver -or -not $proto) { throw 'cannot read ModVersion / ProtocolVersion from Protocol.cs' }
 
 $name   = "TS2-Multiplayer-$ver"
-$relDir = Join-Path $BuildDir 'release'
+$relDir = if ($OutDir) { $OutDir } elseif ($Release) { Join-Path $BuildDir 'release' } else { Join-Path $BuildDir 'test-release' }
 $stage  = Join-Path $relDir $name
 $zip    = Join-Path $relDir "$name.zip"
+if ($Release) {
+    foreach ($p in @($zip, "$zip.sha256", $stage)) {
+        if (Test-Path -LiteralPath $p) { Write-Host "RELEASE REFUSED: $p already exists - published release artifacts are never overwritten (bump ModVersion or move the old files away by hand)"; exit 3 }
+    }
+}
+New-Item -ItemType Directory -Force $relDir | Out-Null
 $bep    = (Get-BepInExZip).Dir
 $modRel = 'BepInEx\plugins\TS2MP'
 
@@ -91,7 +101,7 @@ if ($expect['BepInEx/plugins/TS2MP/TS2MP.Plugin.dll'] -ne (Get-FileHash (Join-Pa
 
 $zipHash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
 [IO.File]::WriteAllText("$zip.sha256", "$zipHash  $name.zip`n", (New-Object Text.UTF8Encoding($false)))
-Write-Host "PACKAGE OK $zip"
+Write-Host ("PACKAGE OK " + $(if ($Release) { '(RELEASE) ' } else { '(test build, not a release) ' }) + $zip)
 Write-Host "  $($files.Count + 1) files, manifest verified inside the ZIP, sha256 $zipHash"
 Write-Host "  plugin sha256 $($expect['BepInEx/plugins/TS2MP/TS2MP.Plugin.dll'])"
 exit 0

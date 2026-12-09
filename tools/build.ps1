@@ -1,9 +1,11 @@
 ﻿# Builds launcher, plugin and tests with the .NET Framework C# compiler (no .NET SDK needed).
-#   tools\build.ps1 [-GamePath <folder>] [-Deploy] [-Test] [-Package]
+#   tools\build.ps1 [-GamePath <folder>] [-Deploy] [-Test] [-Package] [-Release]
 #   -Deploy   copies plugin + LiteNetLib into <game>\BepInEx\plugins\TS2MP\ (requires BepInEx installed)
-#   -Package  stages build\release\TS2-Multiplayer-<ver>-Windows\ and writes the verified release ZIP (tools\package.ps1)
-#   -Test     runs all offline suites (implies -Package: the installer / package tests use the staged release)
-param([string]$GamePath, [switch]$Deploy, [switch]$Test, [switch]$Package)
+#   -Package  stages build\test-release\TS2-Multiplayer-<ver>\ and writes a verified TEST ZIP there (tools\package.ps1)
+#   -Test     runs all offline suites (implies -Package: the installer / package tests use the staged test package)
+#   -Release  (W9.3.2) after everything else (with -Test: only after all suites passed) writes the published
+#             build\release\TS2-Multiplayer-<ver>.zip + .sha256; refuses if that version was already released
+param([string]$GamePath, [switch]$Deploy, [switch]$Test, [switch]$Package, [switch]$Release)
 . "$PSScriptRoot\common.ps1"
 
 $game    = Resolve-GamePath $GamePath
@@ -146,4 +148,9 @@ if ($Test) {
         $ran++
     }
     Write-Host "ALL $ran SUITES PASSED"
+}
+
+if ($Release) {
+    & "$PSScriptRoot\package.ps1" -Release
+    if ($LASTEXITCODE -ne 0) { throw "release packaging refused or failed (exit $LASTEXITCODE)" }
 }

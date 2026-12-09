@@ -8,12 +8,14 @@ $protocolSrc = Get-Content (Join-Path $repo 'src\Shared\Protocol.cs') -Raw
 $ver = [regex]::Match($protocolSrc, 'ModVersion = "([^"]+)"').Groups[1].Value
 $proto = [regex]::Match($protocolSrc, 'ProtocolVersion = (\d+);').Groups[1].Value
 $name = "TS2-Multiplayer-$ver"
-$zip = Join-Path $repo "build\release\$name.zip"
+$zip = Join-Path $repo "build\test-release\$name.zip"   # W9.3.2: tests never touch the published build\release
 $root = Join-Path $env:TEMP ("ts2mp-package-test-" + (Get-Date -Format yyyyMMdd-HHmmss))
 $script:fail = 0; $script:pass = 0
 function Check($n, $c) { if ($c) { $script:pass++; Write-Host "PASS  $n" } else { $script:fail++; Write-Host "FAIL  $n" } }
 function Sha($f) { (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLowerInvariant() }
-if (-not (Test-Path $zip)) { Write-Host "Release ZIP missing; run tools\build.ps1 -Package first."; exit 2 }
+if (-not (Test-Path $zip)) { Write-Host "Test ZIP missing; run tools\build.ps1 -Package first."; exit 2 }
+$pub = Join-Path $repo 'build\release'
+$pubBefore = @{}; if (Test-Path $pub) { Get-ChildItem $pub -File | ForEach-Object { $pubBefore[$_.Name] = Sha $_.FullName } }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 try {
@@ -65,6 +67,20 @@ try {
 
     & powershell -NoProfile -ExecutionPolicy Bypass -File "$repo\tools\package.ps1" | Out-Null
     Check 'reproducible packaging: rebuilding the ZIP from the same build gives the same bytes' ($LASTEXITCODE -eq 0 -and (Sha $zip) -eq $zipHash)
+
+    # W9.3.2 release safety: -Release writes once and refuses to overwrite (temporary folder, never build\release)
+    $rel = Join-Path $root 'release-guard'
+    & powershell -NoProfile -ExecutionPolicy Bypass -File "$repo\tools\package.ps1" -Release -OutDir $rel | Out-Null
+    $first = $LASTEXITCODE; $relZip = Join-Path $rel "$name.zip"
+    $h1 = if (Test-Path $relZip) { Sha $relZip } else { '' }; $s1 = if (Test-Path "$relZip.sha256") { Sha "$relZip.sha256" } else { '' }
+    (Get-Item $relZip).LastWriteTimeUtc = [DateTime]::new(2020, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+    & powershell -NoProfile -ExecutionPolicy Bypass -File "$repo\tools\package.ps1" -Release -OutDir $rel | Out-Null
+    $second = $LASTEXITCODE
+    Check 'release packaging: first -Release writes ZIP + .sha256' ($first -eq 0 -and $h1 -ne '' -and $s1 -ne '')
+    Check 'release packaging: a second -Release of the same version is refused, ZIP / .sha256 untouched' ($second -eq 3 -and (Sha $relZip) -eq $h1 -and (Sha "$relZip.sha256") -eq $s1 -and (Get-Item $relZip).LastWriteTimeUtc.Year -eq 2020)
+    $pubAfter = @{}; if (Test-Path $pub) { Get-ChildItem $pub -File | ForEach-Object { $pubAfter[$_.Name] = Sha $_.FullName } }
+    $diff = @($pubBefore.Keys | Where-Object { $pubAfter[$_] -ne $pubBefore[$_] }) + @($pubAfter.Keys | Where-Object { -not $pubBefore.ContainsKey($_) })
+    Check "published build\release untouched by the test run ($($pubBefore.Count) files, previous releases + hashes kept)" ($diff.Count -eq 0)
 }
 finally { Write-Host "Package test data kept in $root" }
 Write-Host "RESULT: $script:pass passed, $script:fail failed"

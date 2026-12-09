@@ -266,8 +266,8 @@ namespace TS2MP.Shared
         public const string MissionBookKey = "w93mis";   // arg 0: host-committed MissionBook (every residence mission key, step count, counted step ids, missionsCompleted)
         public const string MissionAccept = "w93acc";    // proposal MissionOpRequest 17 B (Player 2 accepted a mission with the original Accept_Job)
         public const string MissionStep = "w93step";     // proposal MissionOpRequest 17 B (one original Mission_Complete step on Player 2's PC)
-        public const string HabitPrefix = "w93h";        // arg 0, key "w93h" + 8 hex (hash of AI.prefsHabitName): host-committed HabitEntry
-        public const string TipPrefix = "w93t";          // arg 0, key "w93t" + 8 hex (hash of BuyTip.TipPref): host-committed TipEntry (bought)
+        public const string HabitPrefix = "w93h";        // arg 0, keys "w93h0".."w93h7" (bucket = name hash & 7): host-committed HabitBook (merged routine masks)
+        public const string TipPrefix = "w93t";          // arg 0: host-committed TipBook (bought RobTips, TipPref hashes)
         public const string HabitReport = "w93hab";      // proposal HabitEntry (Player 2 discovered routine hours of one resident)
         public const string TipBuy = "w93tip";           // proposal TipBuyRequest (Player 2 buys one RobTips entry; the host charges the shared cash once)
         public static bool IsW933(string k) { return k != null && k.Length > 3 && k[0] == 'w' && k[1] == '9' && k[2] == '3'; }

@@ -212,3 +212,127 @@ namespace TS2MP.Shared
         public static bool RemoveStars(int localKey, int sharedKey) { return sharedKey == 0 && localKey == 1; }
     }
 }
+
+namespace TS2MP.Shared
+{
+    // W9.3.3 shared resident routines (AI.DiscoverHabit / DiscoverAllHabits / DiscoverWhenNotHome write SPrefs "<prefsHabitName>_<h>"
+    // = 1 for h 0..23 and "<prefsHabitName>_spot" = 1). One merged mask per resident: bits 0..23 hours, bit 31 spotted.
+    public struct HabitEntry
+    {
+        public const uint SpotBit = 0x80000000u, HourMask = 0x00FFFFFFu;
+        public string Name; public uint Mask;
+        public bool Spot { get { return (Mask & SpotBit) != 0; } }
+        public static bool ValidName(string n)
+        {
+            if (string.IsNullOrEmpty(n) || n.Length > 48) return false;
+            foreach (var c in n) if (c < 0x20 || c > 0x7E) return false;
+            return true;
+        }
+        public static uint Merge(uint a, uint b) { return (a | b) & (HourMask | SpotBit); }
+        public static bool Adds(uint known, uint report) { return (Merge(known, report) & ~known) != 0; }
+        public override string ToString() { int h = 0; for (int i = 0; i < 24; i++) if ((Mask & (1u << i)) != 0) h++; return Name + " (" + h + "/24 h" + (Spot ? ", spotted" : "") + ")"; }
+    }
+
+    // Records "w93h0".."w93h7" (Session, arg 0, host-committed; bucket = name hash & 7): version, count u8, per entry mask u32 +
+    // name (u8 length + ASCII). Proposal "w93hab": version + one entry (+ nonce u32).
+    public static class HabitBook
+    {
+        public const byte Version = 1; public const int Buckets = 8, MaxBytes = 1000;
+        public static int Bucket(string name) { return (int)(Hash(name) & 7); }
+        public static string Key(int bucket) { return WorldKeys.HabitPrefix + bucket; }
+        public static uint Hash(string s) { unchecked { uint h = 2166136261u; foreach (var c in s ?? "") { h ^= c; h *= 16777619u; } return h; } }
+
+        public static byte[] Encode(IList<HabitEntry> list)
+        {
+            var b = new List<byte>(256) { Version, 0 }; int n = 0;
+            foreach (var e in list)
+            {
+                if (!HabitEntry.ValidName(e.Name)) continue;
+                if (b.Count + 5 + e.Name.Length > MaxBytes || n == 255) break;
+                Put(b, e); n++;
+            }
+            b[1] = (byte)n; return b.ToArray();
+        }
+        public static bool TryDecode(byte[] v, out List<HabitEntry> list)
+        {
+            list = null; if (v == null || v.Length < 2 || v[0] != Version) return false;
+            var r = new List<HabitEntry>(v[1]); int o = 2;
+            for (int i = 0; i < v[1]; i++) { HabitEntry e; if (!Get(v, ref o, out e)) return false; r.Add(e); }
+            if (o != v.Length) return false;
+            list = r; return true;
+        }
+        public static byte[] EncodeReport(HabitEntry e, uint nonce)
+        {
+            var b = new List<byte>(64) { Version }; Put(b, e);
+            b.Add((byte)nonce); b.Add((byte)(nonce >> 8)); b.Add((byte)(nonce >> 16)); b.Add((byte)(nonce >> 24));
+            return b.ToArray();
+        }
+        public static bool TryDecodeReport(byte[] v, out HabitEntry e, out uint nonce)
+        {
+            e = default(HabitEntry); nonce = 0; int o = 1;
+            if (v == null || v.Length < 10 || v[0] != Version || !Get(v, ref o, out e) || o + 4 != v.Length) return false;
+            nonce = MissionOpRequest.GetU(v, o); return true;
+        }
+        static void Put(List<byte> b, HabitEntry e)
+        {
+            uint m = e.Mask & (HabitEntry.HourMask | HabitEntry.SpotBit);
+            b.Add((byte)m); b.Add((byte)(m >> 8)); b.Add((byte)(m >> 16)); b.Add((byte)(m >> 24));
+            b.Add((byte)e.Name.Length); foreach (var c in e.Name) b.Add((byte)c);
+        }
+        static bool Get(byte[] v, ref int o, out HabitEntry e)
+        {
+            e = default(HabitEntry);
+            if (o + 5 > v.Length) return false;
+            uint m = MissionOpRequest.GetU(v, o); int len = v[o + 4]; o += 5;
+            if ((m & ~(HabitEntry.HourMask | HabitEntry.SpotBit)) != 0 || len == 0 || o + len > v.Length) return false;
+            var cs = new char[len]; for (int i = 0; i < len; i++) cs[i] = (char)v[o + i]; o += len;
+            e = new HabitEntry { Name = new string(cs), Mask = m };
+            return HabitEntry.ValidName(e.Name);
+        }
+    }
+
+    // W9.3.3 shared RobTips: record "w93t" (Session, arg 0, host-committed) = version + bought TipPref hashes (u16 count + u32 each).
+    // Proposal "w93tip" = TipBuyRequest (Player 2 bought one tip with the original BuyTipp; the host charges the shared cash once).
+    public struct TipBuyRequest
+    {
+        public const byte Version = 1; public const int WireSize = 13;
+        public uint Tip; public int Price; public uint Nonce;
+        public byte[] ToBytes() { var b = new byte[WireSize]; b[0] = Version; MissionOpRequest.PutU(b, 1, Tip); MissionOpRequest.PutI(b, 5, Price); MissionOpRequest.PutU(b, 9, Nonce); return b; }
+        public static bool TryParse(byte[] b, out TipBuyRequest r)
+        {
+            r = default(TipBuyRequest);
+            if (b == null || b.Length != WireSize || b[0] != Version) return false;
+            r = new TipBuyRequest { Tip = MissionOpRequest.GetU(b, 1), Price = MissionOpRequest.GetI(b, 5), Nonce = MissionOpRequest.GetU(b, 9) };
+            return r.Tip != 0 && r.Price >= 0;
+        }
+    }
+
+    public static class TipBook
+    {
+        public const byte Version = 1; public const int MaxTips = 240;
+        public static uint Id(string tipPref) { uint h = HabitBook.Hash(tipPref); return h == 0 ? 1u : h; }
+        public static byte[] Encode(ICollection<uint> tips)
+        {
+            int n = Math.Min(tips.Count, MaxTips); var b = new byte[3 + 4 * n]; b[0] = Version; b[1] = (byte)n; b[2] = (byte)(n >> 8);
+            int o = 3, k = 0; var sorted = new List<uint>(tips); sorted.Sort();
+            foreach (var t in sorted) { if (k++ == n) break; MissionOpRequest.PutU(b, o, t); o += 4; }
+            return b;
+        }
+        public static bool TryDecode(byte[] v, out HashSet<uint> tips)
+        {
+            tips = null; if (v == null || v.Length < 3 || v[0] != Version) return false;
+            int n = v[1] | (v[2] << 8); if (n > MaxTips || v.Length != 3 + 4 * n) return false;
+            tips = new HashSet<uint>(); for (int i = 0; i < n; i++) tips.Add(MissionOpRequest.GetU(v, 3 + 4 * i));
+            return true;
+        }
+        // Host decision for one purchase: never twice, never below the price, the price is the original's.
+        public static ProposalCode Decide(bool alreadyBought, int originalPrice, int requestPrice, int sharedCash, out string why)
+        {
+            why = null;
+            if (alreadyBought) { why = "already bought (by the other player)"; return ProposalCode.Stale; }
+            if (requestPrice != originalPrice) { why = "price " + requestPrice + " is not the original " + originalPrice; return ProposalCode.Invalid; }
+            if (sharedCash < originalPrice) { why = "shared cash " + sharedCash + " < price " + originalPrice; return ProposalCode.NotAuthorized; }
+            return ProposalCode.Accepted;
+        }
+    }
+}

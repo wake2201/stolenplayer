@@ -212,7 +212,7 @@ namespace TS2MP.Shared
             new MoneyWriter("Darkbank", "DepositMoney", MoneyPolicy.HostTxn, "IL_002d + SPrefs BankBalance", "W9 shared bank: host transaction w9bankOp (LifeSync)"),
             new MoneyWriter("Darkbank", "WithdrawMoney", MoneyPolicy.HostTxn, "IL_002d + SPrefs BankBalance", "W9 shared bank: host transaction w9bankOp (LifeSync)"),
             new MoneyWriter("Tutorial", "BuyVan", MoneyPolicy.HostTxn, "IL_0063", "fleet unlock = host: V1.2 vbuy host transaction (VehicleSync)"),
-            new MoneyWriter("BuyTip", "BuyTipp", MoneyPolicy.Refuse, "IL_0046 (TipPref, habits)", "tips are host campaign knowledge"),
+            new MoneyWriter("BuyTip", "BuyTipp", MoneyPolicy.HostTxn, "IL_0046 (TipPref, habits)", "W9.3.3 shared RobTips: host transaction w93tip (KnowledgeSync), refused only when its hook is missing"),
             new MoneyWriter("Inventory", "EndCheatEdit", MoneyPolicy.Refuse, "IL_021b", "cheat edit"),
             // ---- load / save plumbing ----
             new MoneyWriter("SaveGame", "LoadGame", MoneyPolicy.Load, "IL_0122 = SPrefs Money, IL_02e9 += MoneyMinigame", "the client restore sets the mirror (sandbox value / client minigame money are not deltas)"),

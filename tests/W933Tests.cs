@@ -24,6 +24,9 @@ static class W933Tests
         Run("04 original IL: Mission_Complete counts current_number to required_number_complete, MissionComplete1 rewards once, Accept_Job key, LoadAll star", OriginalMissionIl);
         Run("05 mission book: accept once, steps of both players add up, same target once, reward once, rollback, codec, 51 missions fit", MissionBookCase);
         Run("06 mission glue: original step deferred on Player 2, host counts once + pays once, stars via LoadAll, listed tasks untouched, mission objects usable", MissionGlue);
+        Run("07 original IL: DiscoverHabit hours + _spot + spottedPeople, bulk discoveries, BuyTipp price gate + deduction + keys + habit learning", OriginalKnowledgeIl);
+        Run("08 routines + RobTips rules: OR merge, spot once, bounded buckets, tip once at the original price from the shared cash, codecs, HostTxn policy", KnowledgeRules);
+        Run("09 routines + RobTips glue: original hooks, host merge + charge once, client request before any purchase, original BuyTipp after the commit", KnowledgeGlue);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9.3.3 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         else Console.WriteLine("W9.3.3 TESTS PASSED (" + _passed + ")");
@@ -185,7 +188,64 @@ static class W933Tests
         Expect(Src("Plugin", "Plugin.cs").Contains("_missions = new MissionSync(node, log, _world)") && Src("Plugin", "Plugin.cs").Contains("_missions.Update()"), "wired");
     }
 
+    // ------------------------------------------------------------------ 7-9 routines + RobTips
+    static void OriginalKnowledgeIl()
+    {
+        var dh = Method("AI", "DiscoverHabit");
+        Expect(Stores(dh, "spottedPeople") && Calls(dh, "SPrefs", "SetInt") && Loads(dh, "prefsHabitName") && Loads(dh, "discoveredHabits"), "DiscoverHabit: hours + _spot keys, spottedPeople once");
+        Expect(Loads(Method("AI", "DiscoverAllHabits"), "discoveredHabits") && Loads(Method("AI", "DiscoverWhenNotHome"), "discoveredHabits"), "bulk discoveries write the same array");
+        var buy = Method("BuyTip", "BuyTipp");
+        Expect(Loads(buy, "moneyAm") && Stores(buy, "moneyAm") && Loads(buy, "price") && Calls(buy, "SPrefs", "SetInt") && Calls(buy, "BuyTip", "CheckTip") && Loads(buy, "unlock_cameras") && Calls(buy, "BuyTip", "HabitsLearnIE"), "BuyTipp: price gate, deduction, TipPref, cameras, habit learning");
+        Expect(GameType("BuyTip").Fields.Any(f => f.Name == "TipPref") && GameType("BuyTip").Fields.Any(f => f.Name == "price"), "fields");
+    }
+
+    static void KnowledgeRules()
+    {
+        uint a = 0x7u, b = 0x30u | HabitEntry.SpotBit;
+        Expect(HabitEntry.Merge(a, b) == (0x37u | HabitEntry.SpotBit) && HabitEntry.Adds(a, b) && !HabitEntry.Adds(HabitEntry.Merge(a, b), a), "OR merge, nothing removed, nothing re-reported");
+        Expect(HabitEntry.Merge(0, 0x7F000000u) == 0, "bits 24..30 ignored");
+        Expect(!HabitEntry.ValidName("") && !HabitEntry.ValidName(new string('x', 49)) && HabitEntry.ValidName("Tenant_103"), "names");
+        var list = new List<HabitEntry> { new HabitEntry { Name = "Tenant_103", Mask = 0x00FF00u | HabitEntry.SpotBit }, new HabitEntry { Name = "Dog_207", Mask = 1 } };
+        List<HabitEntry> back; Expect(HabitBook.TryDecode(HabitBook.Encode(list), out back) && back.Count == 2 && back[0].Name == "Tenant_103" && back[0].Spot && back[1].Mask == 1, "bucket round trip");
+        var big = new List<HabitEntry>(); for (int i = 0; i < 200; i++) big.Add(new HabitEntry { Name = "Resident_" + i + "_xxxxxxxxxxxx", Mask = 0xFFFFFFu });
+        Expect(HabitBook.Encode(big).Length <= 1024, "bucket under the registry limit");
+        HabitEntry e; uint nonce;
+        Expect(HabitBook.TryDecodeReport(HabitBook.EncodeReport(list[0], 77), out e, out nonce) && nonce == 77 && e.Name == "Tenant_103", "report round trip");
+        var bad = HabitBook.EncodeReport(list[0], 1); bad[4] = 0x40; Expect(!HabitBook.TryDecodeReport(bad, out e, out nonce), "reserved bits refused");
+        Expect(HabitBook.Key(HabitBook.Bucket("Tenant_103")).StartsWith("w93h") && HabitBook.Key(3) != WorldKeys.HabitReport, "bucket keys distinct from the report");
+        // RobTips: once, original price, shared cash
+        string why;
+        Expect(TipBook.Decide(false, 500, 500, 600, out why) == ProposalCode.Accepted, "first purchase");
+        Expect(TipBook.Decide(true, 500, 500, 600, out why) == ProposalCode.Stale, "second purchase (other player / simultaneous) refused - no double charge");
+        Expect(TipBook.Decide(false, 500, 1, 600, out why) == ProposalCode.Invalid, "price not the original");
+        Expect(TipBook.Decide(false, 500, 500, 499, out why) == ProposalCode.NotAuthorized, "shared cash too low");
+        var tips = new HashSet<uint> { TipBook.Id("tip_103"), TipBook.Id("tip_207") }; HashSet<uint> tb;
+        Expect(TipBook.TryDecode(TipBook.Encode(tips), out tb) && tb.SetEquals(tips) && TipBook.Encode(new HashSet<uint>(Enumerable.Range(1, 300).Select(x => (uint)x))).Length <= 1024, "tip book round trip, bounded");
+        TipBuyRequest tr; Expect(TipBuyRequest.TryParse(new TipBuyRequest { Tip = 5, Price = 500, Nonce = 2 }.ToBytes(), out tr) && tr.Price == 500 && !TipBuyRequest.TryParse(new TipBuyRequest { Tip = 0, Price = 1 }.ToBytes(), out tr), "purchase codec");
+        Expect(WalletPolicyOf("BuyTip.BuyTipp") == MoneyPolicy.HostTxn, "BuyTipp = host transaction (refused if its hook is missing)");
+    }
+
+    static void KnowledgeGlue()
+    {
+        var k = Src("Plugin", "KnowledgeSync.cs");
+        Expect(k.Contains("AccessTools.Method(_aiT, \"DiscoverHabit\", new[] { typeof(int) })") && k.Contains("\"DiscoverAllHabits\"") && k.Contains("\"DiscoverWhenNotHome\"") && k.Contains("\"HabitPostfix\""), "routine hooks on the original discoveries");
+        var hh = Between(k, "ProposalCode HostHabit(", "void Apply(");
+        Expect(hh.Contains("_getInt(e.Name + \"_spot\") == 0") && hh.Contains("_setSpotted(inv, _spotted(inv) + 1)") && hh.Contains("HabitEntry.Merge"), "host: merge, spot reward only when the host key was 0");
+        var ap = Between(k, "void Apply(", "void FlushHabits(");
+        Expect(ap.Contains("_setInt(name + \"_\" + h, 1)") && ap.Contains("a[h] = 1") && !ap.Contains("DiscoverHabit") && ap.Contains("_applying = true"), "apply: keys + loaded arrays, no original discovery (no anim / reward / story)");
+        var ht = Between(k, "ProposalCode HostTip(", "ProposalCode Remember(");
+        Expect(ht.Contains("TipBook.Decide(_getInt(pref) == 1 || _tips.Contains(r.Tip)") && ht.Contains("_setMoney(ps, before - _tipPrice(tip))") && ht.Contains("_answered.TryGetValue(r.Nonce"), "host charges once (replay answered from memory)");
+        var cb = Between(k, "bool ClientBuy(", "ProposalCode HostTip(");
+        Expect(cb.Contains("WorldKeys.TipBuy") && cb.Contains("return false;") && cb.Contains("_tips.Contains(id) || _getInt(pref) == 1"), "client: request first, never a local purchase, bought tips refused");
+        var ro = Between(k, "void RunOriginalBuy(", "public void Update()");
+        Expect(ro.Contains("_setMoney(ps, before + price)") && ro.Contains("finally { _resume = false; if (_money(ps) != before) _setMoney(ps, before); }"), "original BuyTipp after the commit, own deduction netted out");
+        Expect(k.Contains("HostTxnHooks.Claim(\"BuyTip.BuyTipp\")") && k.Contains("Resources.FindObjectsOfTypeAll(_tipT)") && k.Contains("c.gameObject.scene.IsValid()"), "claim + scene pages only");
+        var pl = Src("Plugin", "Plugin.cs");
+        Expect(pl.IndexOf("_knowledge = new KnowledgeSync", StringComparison.Ordinal) < pl.IndexOf("_wallet = new WalletSync", StringComparison.Ordinal), "claimed before the wallet installs its policy");
+    }
+
     // ------------------------------------------------------------------ helpers
+    static MoneyPolicy WalletPolicyOf(string tm) { foreach (var w in WalletPolicy.Writers) if (w.Type + "." + w.Method == tm) return w.Policy; throw new Exception("no writer " + tm); }
     static bool Stores(MethodDefinition m, string field) { return m.Body.Instructions.Any(i => i.OpCode == OpCodes.Stfld && ((FieldReference)i.Operand).Name == field); }
     static bool Loads(MethodDefinition m, string field) { return m.Body.Instructions.Any(i => (i.OpCode == OpCodes.Ldfld || i.OpCode == OpCodes.Ldflda) && ((FieldReference)i.Operand).Name == field); }
     static bool Calls(MethodDefinition m, string type, string name)

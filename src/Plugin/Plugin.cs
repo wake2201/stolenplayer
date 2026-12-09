@@ -228,6 +228,7 @@ namespace TS2MP.Plugin
         ParcelSync _parcels;     // W2B shared parcel-locker codes
         StorySync _story;        // W6A shared story progression
         MissionSync _missions;   // W9.3.3 shared residence missions (all original missions, host campaign) + original stars
+        KnowledgeSync _knowledge; // W9.3.3 shared resident routines + RobTips
         DeathSync _death;        // W6C.1 multiplayer death / arrest: Respawn instead of the checkpoint reload
         PersonalSaveSync _personal;   // W7.2 personal checkpoints / rollback, session pause menu (no save, quit to menu)
         DamageSync _damage;      // W9 (WP13.2) vehicle damage by original impact replay
@@ -371,6 +372,7 @@ namespace TS2MP.Plugin
             try { _story = new StorySync(node, log, _world); if (!_story.Ready) { _story.Dispose(); _story = null; } else _story.Players = _sync; }
             catch (Exception ex) { log.Error("STORY init failed (shared story disabled)", ex); _story = null; }
             try { _missions = new MissionSync(node, log, _world); if (!_missions.Ready) { _missions.Dispose(); _missions = null; } } catch (Exception ex) { log.Error("MISSION init failed (missions stay per PC)", ex); _missions = null; }
+            try { _knowledge = new KnowledgeSync(node, log, _world); if (!_knowledge.Ready) { _knowledge.Dispose(); _knowledge = null; } } catch (Exception ex) { log.Error("KNOW init failed (routines / RobTips stay per PC)", ex); _knowledge = null; }
             try { if (_sync != null && (ShowPlayerNames || ShowPlayerBlip)) _labels = new PlayerLabels(log, _sync, _world, node.Role == Role.Host, ShowPlayerNames, ShowPlayerBlip); }
             catch (Exception ex) { log.Error("LABELS init failed (no name tag / blip)", ex); _labels = null; }
             try { _drone = new DroneRecovery(log, node.Role == Role.Host); if (!_drone.Ready) { _drone.Dispose(); _drone = null; } }
@@ -455,7 +457,7 @@ namespace TS2MP.Plugin
         void DisposeSystems()
         {
             Release(ref _doors, "WOBJ"); Release(ref _campaign, "CAMPAIGN"); Release(ref _cargo, "CARGO"); Release(ref _heavy, "HEAVY"); Release(ref _loot, "WLOOT"); Release(ref _mirror, "MIRROR");
-            Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _lootMarkers, "MARKER"); Release(ref _throw, "THROW"); Release(ref _camSweep, "CAMSWEEP"); Release(ref _damage, "VDAMAGE"); Release(ref _wanted, "WANTED"); Release(ref _npcHear, "NPCHEAR"); Release(ref _progress, "PROGRESS"); Release(ref _xpShare, "XP"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _story, "STORY"); Release(ref _missions, "MISSION"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
+            Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _lootMarkers, "MARKER"); Release(ref _throw, "THROW"); Release(ref _camSweep, "CAMSWEEP"); Release(ref _damage, "VDAMAGE"); Release(ref _wanted, "WANTED"); Release(ref _npcHear, "NPCHEAR"); Release(ref _progress, "PROGRESS"); Release(ref _xpShare, "XP"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _story, "STORY"); Release(ref _missions, "MISSION"); Release(ref _knowledge, "KNOW"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
             Release(ref _vehicles, "VEHICLE"); Release(ref _world, "WORLD"); Release(ref _sync, "SYNC");
         }
 
@@ -503,6 +505,7 @@ namespace TS2MP.Plugin
             if (_parcels != null) _log.Info("PERF " + _parcels.Stats);
             if (_story != null) _log.Info("PERF " + _story.Stats);
             if (_missions != null) _log.Info("PERF " + _missions.Stats);
+            if (_knowledge != null) _log.Info("PERF " + _knowledge.Stats);
             if (_death != null) _log.Info("PERF " + _death.Stats);
             if (_personal != null) _log.Info("PERF " + _personal.Stats);
             if (_life != null) _log.Info("PERF " + _life.Stats);
@@ -649,6 +652,11 @@ namespace TS2MP.Plugin
             {
                 try { _missions.Update(); }
                 catch (Exception ex) { _log.Error("MISSION update exception (shared missions disabled)", ex); _missions.Dispose(); _missions = null; }
+            }
+            if (_knowledge != null)
+            {
+                try { _knowledge.Update(); }
+                catch (Exception ex) { _log.Error("KNOW update exception (shared routines / RobTips disabled)", ex); _knowledge.Dispose(); _knowledge = null; }
             }
             if (_death != null)
             {

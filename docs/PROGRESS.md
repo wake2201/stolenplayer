@@ -24,7 +24,7 @@ Mod **0.36.2, protocol 48** (new MsgType 21 ItemMotion, 22 ThrowEvent, 23 Camera
 - FPS: not measured in game (no runtime here).
 
 ### Release
-`build/release/TS2-Multiplayer-0.36.2.zip` — 1,224,291 bytes, 27 files, SHA-256 `1fa792db019fb76d9f423bd6e99a2d51e213988ac0752acc1472984110ebf110` (`.zip.sha256` beside it), plugin `TS2MP.Plugin.dll` SHA-256 `122eb170c9b097ad5806142bbad63425882973afc6e61abff2bff6850f36bba1`. Built by `toolsbuild.ps1 -Test -Release` after ALL 59 SUITES PASSED (W932 21/21, package-test 17/17). The 20 earlier release files in `buildelease` were verified byte-identical before / after.
+`build/release/TS2-Multiplayer-0.36.2.zip` — 1,224,291 bytes, 27 files, SHA-256 `1fa792db019fb76d9f423bd6e99a2d51e213988ac0752acc1472984110ebf110` (`.zip.sha256` beside it), plugin `TS2MP.Plugin.dll` SHA-256 `122eb170c9b097ad5806142bbad63425882973afc6e61abff2bff6850f36bba1`. Built by `tools\build.ps1 -Test -Release` after ALL 59 SUITES PASSED (W932 21/21, package-test 17/17). The 20 earlier release files in `build\release` were verified byte-identical before / after.
 
 ### PENDING MANUAL QA
 Everything in §68 (and §66 / §67 still open). Nonzero bank death penalty still unverified (the 0.36.1 run used bank 0).

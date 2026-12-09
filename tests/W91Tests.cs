@@ -243,8 +243,9 @@ static class W91Tests
         Expect(ObjectStateRules.CheckTransition(ObjectKind.Door, ObjectStateRules.DoorOpen, 0, ObjectOp.Set) == null, "closing is allowed");
         var d = Src("Plugin", "DeathSync.cs");
         Expect(d.Contains("WorldObjectSync.JailArrestAt = Time.realtimeSinceStartup;"), "only an arrest (original SelectJail started) re-imprisons");
-        Expect(d.Contains("if (_world.LocalSlot != 2)") && d.Contains("_vehicles.RespawnSpot(cand, anchor, exclude, 0f, out feet)"), "Player 2 takes a validated free spot beside the original cell spawn");
-        Expect(d.Contains("cand.x < cell.min.x + 0.3f"), "inside the cell trigger bounds");
+        // W9.3.2 supersedes the Player-2-only move: the arriving player (P1 or P2) moves when the teammate stands on the spawn
+        Expect(d.Contains("JailPlacement.KeepSpawn(") && d.Contains("_vehicles.JailSpot("), "the arriving player takes a validated free spot inside the cell beside the original spawn");
+        Expect(d.Contains("JailPlacement.Candidates(V(anchor), right.x, right.z, _world.LocalSlot, haveCell, V(cell.min), V(cell.max), _jailCand)"), "inside the cell trigger bounds (JailPlacement.InsideCell, inset 0.3 m)");
         Expect(Campaign_IsJailSlot(), "confiscation slots stay the arrested player's own (ItemJail = PlayerOwnP1)");
     }
 

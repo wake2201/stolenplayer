@@ -22,6 +22,11 @@ namespace TS2MP.Shared
         public LoadPhase Phase { get; private set; }
         public double LoadingSince { get; private set; }
         public int Loads { get; private set; }
+        // W9.3.2: start of the current timing episode (a load, or a world loss without a new load: death / jail / hideout
+        // transitions recreate the GameManager). CLIENT_WORLD_READY durations are measured from here, never accumulated
+        // from the first load of the process.
+        public double EpisodeSince { get; private set; }
+        public int Episodes { get; private set; }
 
         // Gameplay subsystems skip their per-frame work.
         public bool Suspended { get { return Phase == LoadPhase.Loading; } }
@@ -31,7 +36,7 @@ namespace TS2MP.Shared
         public bool OnLoadBegin(double now)
         {
             if (Phase == LoadPhase.Loading) return false;
-            Phase = LoadPhase.Loading; LoadingSince = now; Loads++;
+            Phase = LoadPhase.Loading; LoadingSince = now; Loads++; EpisodeSince = now; Episodes++;
             return true;
         }
 
@@ -51,10 +56,11 @@ namespace TS2MP.Shared
         }
 
         // A world object vanished (scene destroyed without a menu scene, e.g. quit to menu mid-load): back to SceneLoaded.
-        public bool OnWorldLost()
+        public bool OnWorldLost() { return OnWorldLost(EpisodeSince); }
+        public bool OnWorldLost(double now)
         {
             if (Phase != LoadPhase.Ready) return false;
-            Phase = LoadPhase.SceneLoaded;
+            Phase = LoadPhase.SceneLoaded; EpisodeSince = now; Episodes++;
             return true;
         }
 

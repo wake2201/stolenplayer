@@ -3121,6 +3121,33 @@ namespace TS2MP.Plugin
             return true;
         }
 
+        // W9.3.2 jail cell placement (DeathSync.JailArrival): no A* snap (a nav-graph node can lie outside the cell), ground searched
+        // from 1 m above the spawn floor (a ray from 3 m hits the cell ceiling / the floor above), same floor (|dy| <= 0.6 m), free
+        // 1.8 m capsule r 0.3, >= 0.8 m from the teammate. No traffic test (indoors). reject = reason for the diagnostics.
+        internal bool JailSpot(Vector3 c, Vector3 anchor, Vector3? mate, out Vector3 feet, out string reject)
+        {
+            feet = c; reject = null;
+            var gm = _world.GameManagerObject; var ps = gm != null ? _gmPS(gm) as Component : null;
+            if (ps == null) { reject = "player"; return false; }
+            var player = ps.transform;
+            c.y = anchor.y;
+            int n = Physics.RaycastNonAlloc(c + Vector3.up * 1f, Vector3.down, _hits, 2.5f, ~0, QueryTriggerInteraction.Ignore);
+            float best = float.MaxValue; bool found = false;
+            for (int i = 0; i < n; i++)
+            {
+                var h = _hits[i];
+                if (h.collider == null || h.collider.transform.IsChildOf(player) || h.distance >= best) continue;
+                best = h.distance; feet = h.point; found = h.normal.y >= 0.7f && !IsVehicle(h.collider);
+            }
+            if (!found) { reject = "ground"; return false; }
+            if (Mathf.Abs(feet.y - anchor.y) > 0.6f) { reject = "floor"; return false; }
+            if (mate != null && Flat(feet, mate.Value) < JailPlacement.TeammateClear) { reject = "teammate"; return false; }
+            const float r = 0.3f;
+            n = Physics.OverlapCapsuleNonAlloc(feet + Vector3.up * (r + 0.1f), feet + Vector3.up * (1.8f - r), r, _cols, ~0, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < n; i++) if (_cols[i] != null && !_cols[i].transform.IsChildOf(player)) { reject = "blocked"; return false; }
+            return true;
+        }
+
         // ---- W7 in-place respawn (DeathSync): the arrival safety test (ground normal >= 0.7 and not on a car, within 4 m height
         // of the anchor, free 1.8 m capsule, >= 1.2 m from the other player, no traffic within 6 m) plus exclusion points (the
         // spawned police of the respawning player's own Police_Manager). One call per candidate, only during a respawn.

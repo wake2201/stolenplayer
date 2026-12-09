@@ -217,3 +217,49 @@ namespace TS2MP.Shared
         public static float SpineRoll(float lean) { return lean * MaxSpineRollDeg; }
     }
 }
+
+namespace TS2MP.Shared
+{
+    // W9.3.2 jail cell placement (DeathSync.JailArrival). The original has ONE prisoner spawn (GameManager.Start IL_0c9b..
+    // IL_0ccc). Symmetric rule: the arriving player keeps that spawn unless the teammate stands within 0.8 m of it (then the
+    // arriving player takes the nearest free spot inside the same cell). Candidates: rings 0.5 / 0.8 / 1.1 / 1.5 m x 16
+    // directions (Player 2 starts on the opposite side, so two simultaneous arrivals never pick the same spot), then a 0.4 m
+    // grid over the cell trigger bounds (inset 0.3 m), nearest first, inside the cell only. Pure.
+    public static class JailPlacement
+    {
+        public const float TeammateClear = 0.8f, Inset = 0.3f, Grid = 0.4f;
+        public static readonly float[] Rings = { 0.5f, 0.8f, 1.1f, 1.5f };
+        public const int Directions = 16, MaxCandidates = 256;
+
+        public static bool KeepSpawn(bool teammateHere, Vec3 teammate, Vec3 spawn) { return !teammateHere || Vec3.HorizontalDistance(teammate, spawn) >= TeammateClear; }
+
+        public static bool InsideCell(Vec3 p, Vec3 min, Vec3 max)
+        {
+            return p.X >= min.X + Inset && p.X <= max.X - Inset && p.Z >= min.Z + Inset && p.Z <= max.Z - Inset;
+        }
+
+        // right = the arriving player's horizontal right axis (x, z); slot 2 starts at the opposite direction.
+        public static void Candidates(Vec3 anchor, float rightX, float rightZ, int slot, bool haveCell, Vec3 min, Vec3 max, List<Vec3> output)
+        {
+            output.Clear();
+            double start = Math.Atan2(rightZ, rightX) + (slot == 2 ? Math.PI : 0);
+            foreach (var r in Rings)
+                for (int a = 0; a < Directions && output.Count < MaxCandidates; a++)
+                {
+                    double ang = start + a * 2 * Math.PI / Directions;
+                    var c = new Vec3(anchor.X + (float)(Math.Cos(ang) * r), anchor.Y, anchor.Z + (float)(Math.Sin(ang) * r));
+                    if (!haveCell || InsideCell(c, min, max)) output.Add(c);
+                }
+            if (!haveCell) return;
+            var grid = new List<Vec3>();
+            for (float x = min.X + Inset; x <= max.X - Inset + 1e-4f; x += Grid)
+                for (float z = min.Z + Inset; z <= max.Z - Inset + 1e-4f; z += Grid)
+                {
+                    var c = new Vec3(x, anchor.Y, z);
+                    if (Vec3.HorizontalDistance(c, anchor) >= TeammateClear * 0.5f) grid.Add(c);
+                }
+            grid.Sort((p, q) => Vec3.HorizontalDistance(p, anchor).CompareTo(Vec3.HorizontalDistance(q, anchor)));
+            foreach (var c in grid) { if (output.Count >= MaxCandidates) break; output.Add(c); }
+        }
+    }
+}

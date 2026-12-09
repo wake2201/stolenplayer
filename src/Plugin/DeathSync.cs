@@ -861,13 +861,17 @@ namespace TS2MP.Plugin
 
         bool _gmDisableSoundSafe(object gm) { try { return _gmDisableSound(gm); } catch { return true; } }
 
-        // W9.1 (WP14.2): the original has ONE prisoner spawn (GameManager.Start IL_0c9b..IL_0ccc: Player -> jailSpawn) and one
-        // player cell with a JailCellTrigger; the scene has no second legitimate cell assignment (the other cell belongs to the
-        // story associate, ActivateAssociateJail). Both PCs therefore keep the original cell. Player 1 keeps the original spawn;
-        // Player 2 is moved 1 s after its arrival to the nearest free spot INSIDE the same cell (the cell trigger's collider
-        // bounds, W7 RespawnSpot test: free capsule, ground, >= 1.2 m from the teammate) so the two never overlap. Nothing
-        // found -> the original spawn stays. Only after an arrest of this player; the teammate is never moved.
+        // W9.1 (WP14.2) / W9.3.2: the original has ONE prisoner spawn (GameManager.Start IL_0c9b..IL_0ccc: Player -> jailSpawn) and
+        // one player cell with a JailCellTrigger; the other cell belongs to the story associate (ActivateAssociateJail). Both PCs
+        // keep the original cell. W9.3.2 symmetric rule (JailPlacement): 1 s after its arrival the arriving player keeps the
+        // original spawn unless the teammate stands within 0.8 m of it; then it takes the nearest free spot INSIDE the same cell
+        // (rings 0.5..1.5 m x 16 + a 0.4 m grid over the cell trigger bounds; VehicleSync.JailSpot: ground from 1 m above the
+        // floor, same floor, free capsule r 0.3, >= 0.8 m from the teammate, no A* snap). 0.36.1 failed here: Player 2 only, 8
+        // directions at 0.9 / 1.3 m, the A* snap moved candidates out of the cell, a 3 m ground ray hit the ceiling and 1.2 m
+        // teammate clearance. Only after an arrest of this player; the teammate is never moved.
         double _jailArrivalAt = -1, _jailSeenAt = -1; UnityEngine.Object _jailGmOld; long _jailPlaced;
+        readonly List<Vec3> _jailCand = new List<Vec3>(128);
+        readonly Dictionary<string, int> _jailRejects = new Dictionary<string, int>();
         void JailArrival(UnityEngine.Object gm, object ps)
         {
             if (Now - _jailArrivalAt > 180) { _jailArrivalAt = -1; _log.Info("JAIL placement " + Slot + ": no jail arrival within 180 s"); return; }
@@ -876,27 +880,34 @@ namespace TS2MP.Plugin
             if (Now - _jailSeenAt < 1.0) return;
             _jailArrivalAt = -1; _jailSeenAt = -1;
             var me = ((Component)ps).transform; var anchor = me.position;
-            if (_world.LocalSlot != 2) { _log.Info("JAIL arrival " + Slot + ": original cell spawn " + Fmt(anchor) + " kept (Player 2 takes a free spot beside it)"); return; }
-            Bounds cell; bool haveCell = CellBounds(out cell);
-            var exclude = new List<Vec3>();
-            for (int ri = 0; ri < 2; ri++)
+            Vector3 mate; bool mateIn; float mateSpeed;
+            bool mateHere = _vehicles.TryGetRemoteHere(out mate, out mateIn, out mateSpeed);
+            if (JailPlacement.KeepSpawn(mateHere, V(mate), V(anchor)))
             {
-                float rad = ri == 0 ? 0.9f : 1.3f;
-                for (int a = 0; a < 8; a++)
-                {
-                    var dir = Quaternion.AngleAxis(a * 45f, Vector3.up) * me.right;
-                    var cand = anchor + dir * rad;
-                    if (haveCell && (cand.x < cell.min.x + 0.3f || cand.x > cell.max.x - 0.3f || cand.z < cell.min.z + 0.3f || cand.z > cell.max.z - 0.3f)) continue;
-                    Vector3 feet;
-                    if (!_vehicles.RespawnSpot(cand, anchor, exclude, 0f, out feet)) continue;
-                    if (!_vehicles.SpawnPlace(feet)) break;
-                    _jailPlaced++;
-                    _log.Info("JAIL arrival " + Slot + ": placed at " + Fmt(feet) + " beside the original cell spawn " + Fmt(anchor) + " (" + (haveCell ? "inside the cell trigger bounds" : "cell bounds unknown") + "; the two prisoners never overlap)");
-                    return;
-                }
+                _log.Info("JAIL arrival " + Slot + ": original cell spawn " + Fmt(anchor) + " kept (" + (mateHere ? "teammate " + Flat(mate, anchor).ToString("0.0") + " m away" : "teammate not in the jail") + ")");
+                return;
             }
-            _log.Info("JAIL arrival " + Slot + ": no free spot beside the cell spawn " + Fmt(anchor) + (haveCell ? " inside the cell" : "") + ": original spawn kept");
+            Bounds cell; bool haveCell = CellBounds(out cell);
+            var right = me.right;
+            JailPlacement.Candidates(V(anchor), right.x, right.z, _world.LocalSlot, haveCell, V(cell.min), V(cell.max), _jailCand);
+            _jailRejects.Clear();
+            foreach (var c in _jailCand)
+            {
+                Vector3 feet; string why;
+                if (!_vehicles.JailSpot(new Vector3(c.X, c.Y, c.Z), anchor, mate, out feet, out why)) { int k; _jailRejects.TryGetValue(why, out k); _jailRejects[why] = k + 1; continue; }
+                if (!_vehicles.SpawnPlace(feet)) break;
+                _jailPlaced++;
+                _log.Info("JAIL arrival " + Slot + ": teammate at the cell spawn -> placed at " + Fmt(feet) + ", " + Flat(feet, anchor).ToString("0.0") + " m from the original spawn " + Fmt(anchor)
+                    + ", " + Flat(feet, mate).ToString("0.0") + " m from the teammate (" + (haveCell ? "inside the cell trigger bounds" : "cell bounds unknown") + "; " + _jailCand.Count + " candidates, rejected " + Rejects() + ")");
+                return;
+            }
+            _log.Warn("JAIL arrival " + Slot + ": no free spot in the cell beside the spawn " + Fmt(anchor) + (haveCell ? " (cell " + Fmt(cell.min) + ".." + Fmt(cell.max) + ")" : " (cell bounds unknown)")
+                + ": original spawn kept; " + _jailCand.Count + " candidates rejected " + Rejects());
         }
+
+        string Rejects() { var sb = new System.Text.StringBuilder(); foreach (var kv in _jailRejects) sb.Append(sb.Length > 0 ? ", " : "").Append(kv.Key).Append(' ').Append(kv.Value); return sb.Length > 0 ? sb.ToString() : "none"; }
+        static Vec3 V(Vector3 v) { return new Vec3(v.x, v.y, v.z); }
+        static float Flat(Vector3 a, Vector3 b) { float dx = a.x - b.x, dz = a.z - b.z; return Mathf.Sqrt(dx * dx + dz * dz); }
 
         internal static bool CellBounds(out Bounds b)
         {

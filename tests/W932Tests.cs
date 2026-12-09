@@ -36,6 +36,9 @@ static class W932Tests
         Run("15 original IL: SecurityCamera.Update sweep fields + RotateTowards, rot1 flipped by the original, disable via DisableCamera", OriginalCameraIl);
         Run("16 camera codec + rules: 10 + 15 B per camera, capped, refused malformed, owner (record / host), change, disabled guard, sequence filter", CameraCodecRules);
         Run("17 camera glue: owner poll + heartbeat, observer writes original fields only, disables never written, wiring", CameraGlue);
+        Run("18 jail rules: symmetric keep/move, candidates inside the cell, same floor, P1/P2 opposite sides, narrow cell", JailRules);
+        Run("19 jail glue: no P2-only move, no A* snap, ground ray from 1 m, 0.8 m teammate clearance, reject diagnostics", JailGlue);
+        Run("20 load episode timing per world loss; P2 death report carries the real region", LoadEpisodeAndDeathRegion);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9.3.2 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         else Console.WriteLine("W9.3.2 TESTS PASSED (" + _passed + ")");
@@ -399,6 +402,53 @@ static class W932Tests
         Expect(c.Contains("o.Kind != ObjectKind.SecurityCamera") && c.Contains("o.Id.Namespace != _region"), "census-identified cameras of the region only");
         var p = Src("Plugin", "Plugin.cs");
         Expect(p.Contains("new CameraSweepSync(node, log, _world)") && p.Contains("_camSweep.Update()") && p.Contains("Release(ref _camSweep, \"CAMSWEEP\")") && p.Contains("_camSweep.Stats"), "created, updated, released, CAMSWEEP_STATS");
+    }
+
+
+    // ------------------------------------------------------------------ 7 jail placement, load timing, death region
+    static void JailRules()
+    {
+        var spawn = new Vec3(10, 0, 10);
+        Expect(JailPlacement.KeepSpawn(false, new Vec3(10, 0, 10), spawn), "teammate not in the jail: original spawn kept");
+        Expect(JailPlacement.KeepSpawn(true, new Vec3(12, 0, 10), spawn), "teammate elsewhere in the jail: original spawn kept");
+        Expect(!JailPlacement.KeepSpawn(true, new Vec3(10.3f, 0, 10), spawn), "teammate on the spawn: the arriving player moves (P1 or P2)");
+        var min = new Vec3(8, -1, 8); var max = new Vec3(12.5f, 3, 11.4f); var l1 = new List<Vec3>(); var l2 = new List<Vec3>();
+        JailPlacement.Candidates(spawn, 1, 0, 1, true, min, max, l1); JailPlacement.Candidates(spawn, 1, 0, 2, true, min, max, l2);
+        Expect(l1.Count > 40 && l1.Count <= JailPlacement.MaxCandidates, "rings + grid (" + l1.Count + ")");
+        Expect(l1.All(c => JailPlacement.InsideCell(c, min, max)), "only inside the cell trigger bounds (inset 0.3 m)");
+        Expect(l1.All(c => c.Y == spawn.Y), "same floor height as the spawn");
+        Expect(Math.Abs(Vec3.HorizontalDistance(l1[0], spawn) - 0.5f) < 1e-3f && l1[0].X > spawn.X, "P1: nearest ring first, own right side");
+        Expect(l2[0].X < spawn.X && Vec3.HorizontalDistance(l1[0], l2[0]) > 0.9f, "P2: opposite side first (simultaneous arrivals do not pick the same spot)");
+        var free = new List<Vec3>(); JailPlacement.Candidates(spawn, 1, 0, 1, false, min, max, free);
+        Expect(free.Count == JailPlacement.Rings.Length * JailPlacement.Directions, "no cell bounds: rings only");
+        var narrow = new List<Vec3>(); JailPlacement.Candidates(spawn, 1, 0, 1, true, new Vec3(9.6f, 0, 8), new Vec3(10.4f, 0, 14), narrow);
+        Expect(narrow.Count > 0 && narrow.All(c => Math.Abs(c.X - 10f) <= 0.1001f), "a narrow cell still yields spots along its length (" + narrow.Count + ")");
+    }
+
+    static void JailGlue()
+    {
+        var d = Src("Plugin", "DeathSync.cs");
+        var ja = Between(d, "void JailArrival(UnityEngine.Object gm, object ps)", "internal static bool CellBounds(");
+        Expect(!ja.Contains("LocalSlot != 2") && ja.Contains("JailPlacement.KeepSpawn(") && ja.Contains("JailPlacement.Candidates(") && ja.Contains("_vehicles.JailSpot("), "symmetric rule (no P2-only move), shared candidates, jail spot test");
+        Expect(ja.Contains("Rejects()") && ja.Contains("_log.Warn(\"JAIL arrival "), "reject counts in the diagnostics");
+        var v = Src("Plugin", "VehicleSync.cs");
+        var js = Between(v, "internal bool JailSpot(", "// ---- W7 in-place respawn");
+        Expect(!js.Contains("SnapToWalkable") && js.Contains("c + Vector3.up * 1f, Vector3.down, _hits, 2.5f") && js.Contains("> 0.6f") && js.Contains("JailPlacement.TeammateClear") && js.Contains("OverlapCapsuleNonAlloc"),
+            "no A* snap, ground ray from 1 m (not through the ceiling), same floor, 0.8 m teammate clearance, free capsule");
+    }
+
+    static void LoadEpisodeAndDeathRegion()
+    {
+        var l = new LoadLifecycle();
+        Expect(l.OnLoadBegin(10) && l.EpisodeSince == 10 && l.Episodes == 1, "a load starts an episode");
+        l.OnSceneLoaded(LoadLifecycle.WorldScene); Expect(l.OnWorld(true, true), "ready");
+        Expect(l.OnWorldLost(1385) && l.EpisodeSince == 1385 && l.Episodes == 2 && l.LoadingSince == 10, "world lost (jail / death transition) starts a new episode; the load start is kept for SlowLoad");
+        Expect(l.OnWorld(true, true) && 1387 - l.EpisodeSince < 3, "CLIENT_WORLD_READY measures the episode (2 s), not 1377 s since the first load");
+        var g = Src("Plugin", "LoadGate.cs");
+        Expect(g.Contains("now - _lc.EpisodeSince") && g.Contains("_lc.OnWorldLost(now)"), "LoadGate reports per episode");
+        var life = Src("Plugin", "LifeSync.cs");
+        var send = Between(life, "void ClientSendDeath(", "_pendAt = Now; _pendTries++;");
+        Expect(send.Contains("Region = _pendRegion") && !send.Contains("Region = 255") && life.Contains("_pendRegion = d.Region;"), "P2 death report carries the real death region");
     }
 
     // ------------------------------------------------------------------ helpers

@@ -89,10 +89,10 @@ namespace TS2MP.Plugin
                 bool loaded = gm != null && gm && _gmLoaded != null && _gmLoaded(gm);
                 var ps = loaded && _gmPs != null ? _gmPs(gm) as UnityEngine.Object : null;
                 if (loaded && ps != null && ps) Once(LifecycleMarkers.PlayerReady, "original GameManager.loadedMap + PlayerScript present");
-                if (_lc.OnWorld(loaded, ps != null && ps)) Mark(LifecycleMarkers.WorldReady, "gameplay world ready (" + (now - _lc.LoadingSince).ToString("0.0") + " s after the load began)");
+                if (_lc.OnWorld(loaded, ps != null && ps)) Mark(LifecycleMarkers.WorldReady, "gameplay world ready (" + (now - _lc.EpisodeSince).ToString("0.0") + " s after " + (_lc.EpisodeSince > _lc.LoadingSince ? "the world was lost" : "the load began") + ", episode #" + _lc.Episodes + ")");
             }
             else if (_lc.Phase == LoadPhase.Ready && (gm == null || !gm))
-            { if (_lc.OnWorldLost()) Mark("CLIENT_WORLD_LOST", "GameManager gone without a menu scene"); }
+            { if (_lc.OnWorldLost(now)) Mark("CLIENT_WORLD_LOST", "GameManager gone without a menu scene (new timing episode #" + _lc.Episodes + ")"); }
         }
 
         // A stage marker of another system, logged once per session attach (e.g. first vehicle bind).

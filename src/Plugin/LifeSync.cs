@@ -45,7 +45,8 @@ namespace TS2MP.Plugin
         uint _pub1, _pub2; double _nextPub, _nextBankPoll, _nextSave, _lastTick; int _acc1, _acc2; bool _count1, _count2, _dirty;
         BankView _bankPub; bool _bankPublished;
         // client
-        ulong _pendDeath; byte _pendReason; uint _pendId; double _pendAt; int _pendTries;
+        ulong _pendDeath; byte _pendReason, _pendRegion = 255; uint _pendId;   // W9.3.2: _pendRegion = the death region (was sent as 255)
+        double _pendAt; int _pendTries;
         uint _bankId; BankOp _bankOp; Component _bankUi; double _bankAt; bool _bankReload;
         uint _homeNonce, _homeId; double _homeUntil, _homeAt;
         bool _haveBank; BankView _bank; double _nextMirror;
@@ -118,9 +119,9 @@ namespace TS2MP.Plugin
             var d = new DeathReport { EventId = NewId(), Reason = (byte)Math.Max(0, Math.Min(16, reason)), Region = (byte)(region >= 0 && region < 256 ? region : 255) };
             if (_host) { _hostPending.Add(d); HostDrain(); return; }
             if (_pendDeath != 0) _log.Warn("LIFE P2 previous death " + _pendDeath.ToString("X16") + " still unacknowledged: kept and retried before the new one");
-            _pendDeath = d.EventId; _pendReason = d.Reason; _pendId = 0; _pendAt = 0; _pendTries = 0;
+            _pendDeath = d.EventId; _pendReason = d.Reason; _pendRegion = d.Region; _pendId = 0; _pendAt = 0; _pendTries = 0;
             _deaths++;
-            _log.Info("LIFE P2 death " + d.EventId.ToString("X16") + " (GotCaught " + reason + ") reported to the host (exactly once per event id)");
+            _log.Info("LIFE P2 death " + d.EventId.ToString("X16") + " (GotCaught " + reason + ", region " + d.Region + ") reported to the host (exactly once per event id)");
             ClientSendDeath();
         }
 
@@ -372,7 +373,7 @@ namespace TS2MP.Plugin
         void ClientSendDeath()
         {
             if (_pendDeath == 0 || _pendId != 0 || !_node.IsConnected || !_world.Synced) return;
-            var d = new DeathReport { EventId = _pendDeath, Reason = _pendReason, Region = 255 };
+            var d = new DeathReport { EventId = _pendDeath, Reason = _pendReason, Region = _pendRegion };
             _pendId = _world.SendProposal(new StateEntry { Scope = StateScope.Session, ScopeArg = 2, Key = WorldKeys.Death, Value = d.ToBytes() });
             _pendAt = Now; _pendTries++;
         }

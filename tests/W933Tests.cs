@@ -29,6 +29,9 @@ static class W933Tests
         Run("09 routines + RobTips glue: original hooks, host merge + charge once, client request before any purchase, original BuyTipp after the commit", KnowledgeGlue);
         Run("10 original IL: PolicemanAI arrival step (Remove, Destroy, DriveAway); taser branch writes taze fields before GetTazed", OriginalPoliceIl);
         Run("11 police cleanup: stale officers never enter the taser branch, dynamic officers of the ended pursuit retired with the original arrival step, guards untouched", PoliceRetire);
+        Run("12 name tag + minimap: rendering camera (drone), arrow from the original NPC item on the synced pose (foot + vehicle), slot colours P1 #EC4899 / P2 #FF4C4C", LabelsGlue);
+        Run("13 death penalty audit: one original money write (hardcore reason 6), shared penalty 5 % / 10 % of cash + bank from the cash once per episode", PenaltyAudit);
+        Run("14 prologue: index 0 kept, F10 explains host-only", PrologueHostOnly);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9.3.3 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         else Console.WriteLine("W9.3.3 TESTS PASSED (" + _passed + ")");
@@ -285,6 +288,56 @@ static class W933Tests
         Expect(g.Contains("_h.Patch(upd, new HarmonyMethod(AccessTools.Method(typeof(PursuitGuard), \"StaleUpdatePrefix\")))"), "Update prefix installed");
         Expect(g.Contains("_staleSince[u.GetInstanceID()] = Now;") && g.Contains("RetireStale();"), "timed from the mark, polled at 1 Hz");
         Expect(Src("Plugin", "DeathSync.cs").Contains("if (cars != null) foreach (var c in cars) { var o = c as UnityEngine.Object; if (o != null) _dismissedCars.Add(o.GetInstanceID()); }"), "dismissed cars never count down a new chase");
+    }
+
+    // ------------------------------------------------------------------ 12-14 name tag, minimap, penalty audit, prologue
+    static void LabelsGlue()
+    {
+        var l = Src("Plugin", "PlayerLabels.cs");
+        var tag = Between(l, "public bool TryTag(", "void EnsureStyle(");
+        Expect(tag.Contains("var cam = RenderCamera();") && !tag.Contains("= Camera.main"), "name tag projects with the rendering camera, not Camera.main");
+        var rc = Between(l, "internal Camera RenderCamera()", "Camera _lastCam;");
+        Expect(rc.Contains("Camera.GetAllCameras(_camBuf)") && rc.Contains("c.targetTexture != null") && rc.Contains("c.depth > best.depth") && rc.Contains("!c.enabled"), "enabled on-screen camera with the highest depth (drone camera while flying), no allocation");
+        var up = Between(l, "public void Update()", "object FindTemplate()");
+        Expect(up.Contains("TryGetRemotePose(out pos, out yaw)") && up.Contains("SetPositionAndRotation(pos, Quaternion.Euler(0f, yaw, 0f))") && !up.Contains("SetParent(avatar"), "arrow follows the synced pose (foot + vehicle), not the hidden avatar");
+        Expect(up.Contains("now - _poseLostAt > 1.0) DropBlip()") && up.Contains("SlotColor(_remoteSlot)"), "stale pose drops it; colour by the other player's slot");
+        var ft = Between(l, "object FindTemplate()", "void DropBlip()");
+        Expect(ft.Contains("c.GetComponentInParent(aiT) != null") && ft.Contains("c.GetComponentInParent(carT) == null"), "original NPC arrow preferred, never the car icon");
+        Expect(PlayerLabelsColor(0xEC, 0x48, 0x99, l, "P1Color") && PlayerLabelsColor(0xFF, 0x4C, 0x4C, l, "P2Color"), "P1 #EC4899, P2 #FF4C4C");
+        var ps = Src("Plugin", "PlayerSync.cs");
+        var pose = Between(ps, "internal bool TryGetRemotePose(", "internal bool TryGetAvatarHead(");
+        Expect(pose.Contains("_remoteSceneHash != _sceneHash") && pose.Contains("Now - _lastRecvAt > 3.0") && pose.Contains("yaw = s.Yaw"), "same scene, fresh data only");
+    }
+    static bool PlayerLabelsColor(int r, int g, int b, string src, string name)
+    {
+        var line = Between(src, "public static readonly Color P1Color", ";");
+        var want = name == "P1Color" ? "new Color(0x" + r.ToString("X2") + " / 255f, 0x" + g.ToString("X2") + " / 255f, 0x" + b.ToString("X2") + " / 255f, 1f)" : "P2Color = new Color(1f, 0x" + g.ToString("X2") + " / 255f, 0x" + b.ToString("X2") + " / 255f, 1f)";
+        return line.Contains(want);
+    }
+
+    static void PenaltyAudit()
+    {
+        // original: GotCaught changes moneyAm only in the hardcore reason-6 branch (no screen); every other capture: no money change
+        var gc = Method("GameManager", "GotCaught"); var ins = gc.Body.Instructions; int stores = 0;
+        foreach (var i in ins) if (i.OpCode == OpCodes.Stfld && ((FieldReference)i.Operand).Name == "moneyAm") stores++;
+        Expect(stores == 1, "one original money write in GotCaught (hardcore reason 6), found " + stores);
+        // shared penalty: base cash + bank, 5 % with a heart, 10 % without, only cash, capped, exactly once (W9 ledger)
+        int due;
+        Expect(LifeRules.PenaltyPct(1) == 5 && LifeRules.PenaltyPct(0) == 10, "5 % / 10 %");
+        Expect(LifeRules.CashPenalty(1000, 1000, 5, out due) == 100 && due == 100, "5 % of cash + bank from the cash");
+        Expect(LifeRules.CashPenalty(50, 1000, 10, out due) == 50 && due == 105, "capped at the cash, bank untouched");
+        var d = Src("Plugin", "DeathSync.cs");
+        Expect(d.Contains("LifeSync.OnLocalDeath(reason, _epLoc);   // W9: one penalty transaction per episode"), "one death transaction per episode (duplicate GotCaught calls return before it)");
+        Expect(Between(d, "void OnCaughtBegin(", "LifeSync.OnLocalDeath").Contains("if (!_ep.Begin(reason, already))"), "duplicate calls of one episode never charge again");
+        Expect(Src("Shared", "Wallet.cs").Contains("new MoneyWriter(\"GameManager\", \"GotCaught\", MoneyPolicy.Count"), "Player 2's original hardcore loss counted once (no second wallet path)");
+    }
+
+    static void PrologueHostOnly()
+    {
+        var m = Src("Plugin", "MultiplayerMenu.Dev.cs");
+        Expect(m.Contains("selLaunch != null && selLaunch.Intro") && m.Contains("IntroHostOnlyNote"), "F10 explains the host-only prologue when index 0 is selected");
+        Expect(Between(m, "internal const string IntroHostOnlyNote", ";").Contains("NUR HOST"), "German, explicit");
+        Expect(StoryLaunch.For(0) != null && StoryLaunch.For(0).Intro, "index 0 = original intro launch kept");
     }
 
     // ------------------------------------------------------------------ helpers

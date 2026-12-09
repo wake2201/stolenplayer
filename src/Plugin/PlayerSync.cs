@@ -567,6 +567,17 @@ namespace TS2MP.Plugin
             return true;
         }
 
+        // W9.3.3 minimap arrow (PlayerLabels): the remote player's pose on foot AND in a vehicle (same scene, fresh data only)
+        internal bool TryGetRemotePose(out Vector3 pos, out float yaw)
+        {
+            pos = Vector3.zero; yaw = 0f;
+            if (!_node.IsConnected || !_remotePresent || !_buffer.HasData || Now - _lastRecvAt > 3.0 || _remoteSceneHash != _sceneHash) return false;
+            RemoteSample s;
+            if (!_buffer.TrySample(Now, out s)) return false;
+            pos = new Vector3(s.Pos.X, s.Pos.Y, s.Pos.Z); yaw = s.Yaw;
+            return true;
+        }
+
         // W7.2 name tag / blip (PlayerLabels): the visible remote avatar only
         internal bool TryGetAvatarHead(out Vector3 worldPos)
         {

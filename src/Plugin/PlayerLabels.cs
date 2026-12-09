@@ -4,13 +4,12 @@
 //   "Spieler 2" (no wire change: names are not exchanged). Hidden when the avatar is hidden (other scene, seated in a car the
 //   original shows, drone, loading), behind the camera, farther than MaxDistance, while the game is paused (timeScale 0:
 //   pause menu / caught screen) and while the original HUD canvas is faded out (cutscenes, caught screen: MainCanvas alpha 0).
-//   Minimap blip: [UI] ShowPlayerBlip (default true). An ORIGINAL bl_MiniMapItem is added to a child of the remote avatar;
-//   its serialized configuration (Icon, size, colour, render delay...) is copied from an original bl_MiniMapItem of the scene
-//   (preferred: one on a player car), then IconColor is tinted. The original OnEnable -> CreateIcon / RegisterItem draws it
-//   (verified IL: CreateIcon IL_0016..IL_0171; Target = own transform). Recreated when the avatar object is recreated (scene
-//   change, reconnect); the original OnDisable / OnDestroy hide / remove the icon with the avatar. No template -> no blip,
+//   Minimap blip: [UI] ShowPlayerBlip (default true). An ORIGINAL bl_MiniMapItem on a standalone mod object following the
+//   synced pose (W9.3.3: foot + vehicle); configuration copied from an original NPC item (arrow), IconColor = slot colour. The original OnEnable -> CreateIcon / RegisterItem draws it
+//   (verified IL: CreateIcon IL_0016..IL_0171; Target = own transform). Dropped after 1 s without a fresh pose
+//   (other scene, disconnect) and recreated with the next pose; the original OnDisable / OnDestroy remove the icon. No template -> no blip,
 //   logged once per scene.
-// Cost: name tag = one WorldToScreenPoint per Repaint; blip = one check per second, one FindObjectsOfType per scene.
+// Cost: name tag = one WorldToScreenPoint per Repaint; blip = one transform write per frame while shown, one FindObjectsOfType when created; tag camera = GetAllCameras into a reused buffer.
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -64,7 +63,7 @@ namespace TS2MP.Plugin
             if (!_names || _players == null || Time.timeScale <= 0f) return false;
             Vector3 head;
             if (!_players.TryGetAvatarHead(out head)) return false;
-            var cam = Camera.main;
+            var cam = RenderCamera();                         // W9.3.3: the camera that renders the screen (drone, cutscene, player)
             if (cam == null) return false;
             var sp = cam.WorldToScreenPoint(head);
             if (sp.z <= 0.3f || sp.z > MaxDistance) return false;
@@ -75,6 +74,26 @@ namespace TS2MP.Plugin
             style = _style; shadow = _shadow; _tagsDrawn++;
             return true;
         }
+
+        // W9.3.3: Camera.main is the player camera tagged MainCamera even while the drone camera renders the screen (name tag
+        // projected from the wrong camera = floating tag). The rendering camera: enabled, active, on screen (no RenderTexture),
+        // highest depth. Camera.GetAllCameras into a reused buffer: no allocation per Repaint.
+        Camera[] _camBuf = new Camera[16];
+        internal Camera RenderCamera()
+        {
+            if (Camera.allCamerasCount > _camBuf.Length) _camBuf = new Camera[Camera.allCamerasCount + 8];
+            int n = Camera.GetAllCameras(_camBuf); Camera best = null;
+            for (int i = 0; i < n; i++)
+            {
+                var c = _camBuf[i];
+                if (c == null || !c.enabled || !c.gameObject.activeInHierarchy || c.targetTexture != null || c.cullingMask == 0) continue;
+                if (best == null || c.depth > best.depth) best = c;
+            }
+            for (int i = 0; i < n; i++) _camBuf[i] = null;
+            if (best != _lastCam) { _lastCam = best; _camSwitches++; if (best != null) _log.Info("LABELS name tag camera: '" + best.name + "' (depth " + best.depth + ")"); }
+            return best;
+        }
+        Camera _lastCam; long _camSwitches;
 
         void EnsureStyle(UnityEngine.Object gm)
         {
@@ -92,55 +111,75 @@ namespace TS2MP.Plugin
             _log.Info("LABELS name tag font " + (f != null ? "'" + f.name + "' (game)" : "Unity default (game font not found)"));
         }
 
+        // W9.3.3 minimap: the ORIGINAL NPC arrow (bl_MiniMapItem of a resident / AI) instead of the car icon, on a standalone mod
+        // object that follows the other player's synced pose on foot AND in a vehicle (the avatar is hidden while seated, so a
+        // child of it vanished in cars). Colour by the network slot of the other player: P1 pink #EC4899, P2 red #FF4C4C
+        // (fallback when the original item has no Color IconColor: its own colour, logged). One object; dropped when the pose is
+        // stale (other scene, disconnect) or the scene changes; the original OnDisable / OnDestroy remove the icon.
+        public static readonly Color P1Color = new Color(0xEC / 255f, 0x48 / 255f, 0x99 / 255f, 1f), P2Color = new Color(1f, 0x4C / 255f, 0x4C / 255f, 1f);
+        public static Color SlotColor(byte slot) { return slot == 1 ? P1Color : P2Color; }
+        double _poseLostAt = -1; string _templateName;
+
         public void Update()
         {
-            if (!_blip || _itemT == null || _itemTarget == null || Time.realtimeSinceStartup < _nextBlip) return;
-            _nextBlip = Time.realtimeSinceStartup + 1.0;
-            var avatar = _players != null ? _players.AvatarTransform : null;
+            if (!_blip || _itemT == null || _itemTarget == null) return;
+            double now = Time.realtimeSinceStartup;
+            Vector3 pos = Vector3.zero; float yaw = 0f;
+            bool pose = _players != null && _players.TryGetRemotePose(out pos, out yaw);
+            if (_blipGo != null)
+            {
+                if (pose) { _poseLostAt = -1; _blipGo.transform.SetPositionAndRotation(pos, Quaternion.Euler(0f, yaw, 0f)); return; }   // per frame: one transform write
+                if (_poseLostAt < 0) _poseLostAt = now;
+                if (now - _poseLostAt > 1.0) DropBlip();
+                return;
+            }
+            if (!pose || now < _nextBlip) return;
+            _nextBlip = now + 1.0;
             var gm = _world.GameManagerObject;
-            if (avatar == null || gm == null) { DropBlip(); return; }
+            if (gm == null) return;
             if (!ReferenceEquals(gm, _blipScene)) { _blipScene = gm; _noTemplateLogged = false; }
-            if (_blipGo != null && _blipFor == avatar) return;
-            DropBlip();
             var template = FindTemplate();
             if (template == null)
             {
-                if (!_noTemplateLogged) { _noTemplateLogged = true; _log.Info("LABELS no original minimap item in this scene to copy: no blip for the other player here"); }
+                if (!_noTemplateLogged) { _noTemplateLogged = true; _log.Info("LABELS no original NPC minimap item in this scene to copy: no blip for the other player here"); }
                 return;
             }
             var go = new GameObject("TS2MP_PlayerBlip");
             go.SetActive(false);
-            go.transform.SetParent(avatar, false);
+            go.transform.SetPositionAndRotation(pos, Quaternion.Euler(0f, yaw, 0f));
             var item = go.AddComponent(_itemT);
             foreach (var f in _itemFields) { try { f.SetValue(item, f.GetValue(template)); } catch { } }
-            _itemTarget.SetValue(item, avatar);
-            if (_itemColor != null && _itemColor.FieldType == typeof(Color)) _itemColor.SetValue(item, new Color(0.25f, 0.85f, 1f, 1f));
+            _itemTarget.SetValue(item, go.transform);
+            string colour = "original colour (IconColor is not a Color)";
+            if (_itemColor != null && _itemColor.FieldType == typeof(Color)) { _itemColor.SetValue(item, SlotColor(_remoteSlot)); colour = _remoteSlot == 1 ? "#EC4899" : "#FF4C4C"; }
             go.SetActive(true);                     // original OnEnable -> CreateIcon + RegisterItem
-            _blipGo = go; _blipFor = avatar; _blips++;
-            _log.Info("LABELS minimap blip for " + Label + " created from the original item on '" + ((Component)template).gameObject.name + "'");
+            _blipGo = go; _poseLostAt = -1; _blips++;
+            _log.Info("LABELS minimap arrow for " + Label + " created from the original NPC item on '" + _templateName + "', colour " + colour + " (slot " + _remoteSlot + "), follows the synced pose on foot and in vehicles");
         }
 
         object FindTemplate()
         {
-            object any = null;
+            object any = null; var aiT = AccessTools.TypeByName("AI"); var carT = AccessTools.TypeByName("CarController");
+            var icon = AccessTools.Field(_itemT, "Icon");
             foreach (var o in UnityEngine.Object.FindObjectsOfType(_itemT))
             {
                 var c = o as Component;
                 if (c == null || c.gameObject.name.StartsWith("TS2MP_", StringComparison.Ordinal)) continue;
-                var icon = AccessTools.Field(_itemT, "Icon"); if (icon == null || icon.GetValue(o) == null) continue;
-                if (c.GetComponentInParent(AccessTools.TypeByName("CarController")) != null) return o;
-                if (any == null) any = o;
+                if (icon == null || icon.GetValue(o) == null) continue;
+                if (aiT != null && c.GetComponentInParent(aiT) != null) { _templateName = c.gameObject.name; return o; }   // resident / NPC arrow
+                if (any == null && (carT == null || c.GetComponentInParent(carT) == null)) any = o;                            // never the car icon
             }
+            if (any != null) _templateName = ((Component)any).gameObject.name + " (no NPC item loaded)";
             return any;
         }
 
         void DropBlip()
         {
             if (_blipGo != null) UnityEngine.Object.Destroy(_blipGo);   // our own object only (original OnDestroy removes its icon)
-            _blipGo = null; _blipFor = null;
+            _blipGo = null; _blipFor = null; _poseLostAt = -1;
         }
 
-        public string Stats { get { return "LABELS_STATS tags " + _tagsDrawn + " blips " + _blips + (_blipGo != null ? " (shown)" : ""); } }
+        public string Stats { get { return "LABELS_STATS tags " + _tagsDrawn + " camSwitches " + _camSwitches + " blips " + _blips + (_blipGo != null ? " (shown)" : ""); } }
 
         public void Dispose() { DropBlip(); }
     }

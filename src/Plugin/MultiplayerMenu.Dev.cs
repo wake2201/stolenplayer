@@ -415,9 +415,14 @@ namespace TS2MP.Plugin
             if (refused) GUILayout.Label("Start gesperrt: Story-Index " + _devStory + " – " + selLaunch.Note);
             GUILayout.Label(_devStory < 0
                 ? "Lädt eine isolierte KOPIE deines Spielstands automatisch (mit seinem eigenen Story-Stand, auch Freier Modus)."
+                : selLaunch != null && selLaunch.Intro
+                ? IntroHostOnlyNote
                 : "Startet automatisch: eigener, frischer Test-Spielstand (originales Neues Spiel ohne Intro, NICHT dein echter Spielstand), Story-Index " + _devStory + ", Testoptionen wie oben. Danach lädt die Welt von selbst – im Original-Menü nichts anklicken.");
             GUILayout.Label("Spieler 2: erst beitreten, wenn F10 / Log „HOST BEREIT“ meldet (der Beitritt wartet sonst automatisch).");
         }
+
+        // W9.3.3: the prologue stays host-only (original single-player intro, StoryCatalog 0..2 Unsupported).
+        internal const string IntroHostOnlyNote = "Prolog (Index 0): NUR HOST – das Original-Intro ist Einzelspieler, Spieler 2 kann währenddessen nicht beitreten. Prolog abschließen (oder einen Index ab 3 wählen), danach die Kampagne normal hosten; Spieler 2 tritt dann bei.";
 
         void DevStorySelector()
         {

@@ -1,5 +1,21 @@
 ﻿# PROGRESS
 
+## W9.3.3 — Shared missions, police cleanup & UI hotfix — **BUILT — AUTOMATED TESTS PASSED — PENDING TWO-PC QA**, 2026-12-09
+Plan + phase log: `docs/milestones/W9.3.3_EXECUTION_PLAN.md`. Mod 0.36.4 / protocol 49. Includes the death-penalty commit `a4f8f80`.
+- Dog Meat: resting thrown meat = shared world item (`ItemOp.Place` / `Consume`, `WorldItemSync.RegisterThrown`, `AI.DogSmellMeat` claim, one winner pickup vs dog); in-flight copies not pickable.
+- Residence missions: `MissionSync` + `MissionBook` (`w93mis`, proposals `w93acc` / `w93step`): all 51 original missions, one step count per target, reward once into the shared cash, `missionsCompleted`, story; original stars via `Mission_Item.LoadAll`; P2 mission windows / breakables usable. Listed W6B.3 tasks unchanged.
+- Routines / RobTips: `KnowledgeSync` (`w93h0..7`, `w93hab`; `w93t`, `w93tip`); `BuyTip.BuyTipp` = `MoneyPolicy.HostTxn`.
+- Police: stale officers of an ended pursuit never enter the taser branch (`StaleUpdatePrefix`) and are retired with the original arrival step (`RetireStale`, dynamic officers only).
+- UI: name tag on the rendering camera (drone); minimap arrow from the original NPC item on the synced pose (foot + vehicle), P1 #EC4899 / P2 #FF4C4C; F10 index 0 host-only note.
+- Death penalty audit: one original money write in `GotCaught` (hardcore r6); OPEN DECISION: hardcore r6 = original half + shared penalty.
+- Tests: new suite W933 (14 cases, original IL via Mono.Cecil); old pins moved to 0.36.4 / 49 (V161, W72 blip, W9 guard rule updated to the new design). `.\tools\build.ps1 -Test -Release`: ALL 60 SUITES PASSED (incl. both launcher suites, package test 17/17).
+### Performance
+Hooks only at events (step, accept, discovery, purchase, throw rest, dog claim). Per frame: client one registry head compare per system; host 1 Hz mission key poll (51 SPrefs reads) + 2 s tip poll (cached page list); minimap arrow one transform write; name tag GetAllCameras into a reused buffer (no GC); stale-officer Update prefix = one dictionary lookup only while stale officers exist. Network: one record commit per change (`w93mis` ≤ 1000 B, habit bucket ≤ 1000 B, tips ≤ 963 B), 13-17 B proposals. FPS not measured (no in-game run).
+### Release
+`build/release/TS2-Multiplayer-0.36.4.zip` sha256 `31b8616c58663adc275425c2b0f06e633ccb263b685e92b65f4753146da93fa5` (plugin `8656d354…`); older release ZIPs verified unchanged.
+### PENDING MANUAL QA
+Everything above (TESTING §70).
+
 ## Death penalty on the shared cash — **BUILT — AUTOMATED TESTS PASSED (2 launcher suites blocked by a running game) — PENDING TWO-PC QA**, 2026-12-09
 Rule change (user request): the death penalty is 5 % (heart left, one personal heart consumed) / 10 % (0 hearts) of the total shared wealth (host `PlayerScript.moneyAm` + `BankBalance`) and is deducted ONLY from the shared cash; capped at the available cash (never negative), the bank is never written. Replaces the W9 bank-only penalty.
 - `src/Shared/Lives.cs`: `LifeRules.CashPenalty` (64-bit wealth, floor), `LifeLedger.Death(slot, id, cash, bank)`, `DeathOutcome` cash before / after + bank + due, journal kind 4, `Replay(mark, cash)`, ledger v2 (v1 still read: old bank entries keep replaying against `TS2MP_BankTxn`, old event ids stay replays).

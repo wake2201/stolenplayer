@@ -151,6 +151,32 @@ Setup: both instances need plugin **0.3.1** (older builds are refused with `Prot
 
 Known/expected: shared calendar, rent and bank interest advance only from the host's clock (see PROGRESS "Known limitations"). Send back both `plugin.log` files and the times you noted in rows 6, 10, 12, 14.
 
+## 70. W9.3.3 checklist — shared missions, routines, RobTips, Dog Meat, police cleanup, name tag, minimap (release `TS2-Multiplayer-0.36.4.zip` on BOTH PCs, protocol 49)
+Setup: install 0.36.4 on both PCs (delete `BepInEx\cache` first), P1 hosts a campaign past the prologue, P2 joins. Developer cash refill OFF (F10) for every money check. Note the shared cash before each money step.
+
+| # | Who | Steps | Expected | Result |
+|---|---|---|---|---|
+| 1 | P1 | Throw Dog Meat on the street, wait until it lies still. | Both PCs show one piece on the ground. | NOT TESTED |
+| 2 | P2 | Pick that piece up; throw it again; P1 picks it up. | Piece disappears on both PCs, appears in the picker's inventory once; re-throwable. | NOT TESTED |
+| 3 | P1+P2 | Both press E on the same resting piece at once. | Exactly one gets it. | NOT TESTED |
+| 4 | P2 | Throw meat near a dog; P1 tries to pick it up while the dog runs to it. | Either the dog eats it or a player has it - never both; no duplicate. | NOT TESTED |
+| 5 | P2 | Laptop > HellNeighbour: accept a mission P1 has not accepted (e.g. 102 "Smash a few things"). | Both PCs show it accepted; stars appear at the targets on both PCs. | NOT TESTED |
+| 6 | P1, P2 | Count mission: P1 does step 1, P2 step 2, P1 the last. | Count adds up across both; completion once; pay once into the shared cash; P2 cannot repeat P1's target. | NOT TESTED |
+| 7 | P2 | Single-step mission (photo / window / feed dog) alone. | Completion on both PCs, reward once, stars gone on both. | NOT TESTED |
+| 8 | P1 | Accept a mission, travel / die / respawn, P2 reconnects; host saves + reloads. | State and stars consistent after each step; no duplicate stars. | NOT TESTED |
+| 9 | P2 | Discover a resident routine (watch an NPC / habit marking). | P1's habit list shows it; no second "spotted" reward. | NOT TESTED |
+| 10 | P2 | Buy a RobTip with enough shared cash; P1 opens the same page. | Charged once from the shared cash; P1 sees it bought; buying again impossible on both. | NOT TESTED |
+| 11 | P1+P2 | Both click the same tip at the same moment. | One charge only. | NOT TESTED |
+| 12 | P1 | Get a pursuit, die / get caught, respawn while officers are near. | No taser on the respawned player; ended-pursuit officers walk off / vanish within ~6-30 s; a new crime starts a new pursuit normally; jail guards untouched. | NOT TESTED |
+| 13 | P2 | Teammate (P1) in an active pursuit while P2 respawns elsewhere. | P1's pursuit unaffected. | NOT TESTED |
+| 14 | P1, P2 | Fly the drone; enter / exit; respawn; sit in vehicles. | Name tag stays over the other player's head (no floating / stale tag). | NOT TESTED |
+| 15 | P1, P2 | Open the minimap on foot and while the other player drives. | One arrow (NPC style) for the other player: P1 pink, P2 red; follows in vehicles; no car icon, no duplicate after travel / reconnect. | NOT TESTED |
+| 16 | P2 | Die with ≥1 heart, then with 0 hearts. | Shared cash −5 % / −10 % of (cash + bank), once, both PCs same cash, bank unchanged. | NOT TESTED |
+| 17 | P1 | F10: select story index 0. | Text says the prologue is host-only; after finishing it, hosting works and P2 joins. | NOT TESTED |
+| 18 | both | Regression pass: loading, story steps, XP, bank, vehicles, passenger entry, wanted, jail, markers, single player. | Unchanged. | NOT TESTED |
+
+Logs to send: both `LogOutput.log` (lines `MISSION`, `KNOW`, `THROW`, `WITEM`, `PURSUIT`, `LABELS`, `LIFE`, `PERF`).
+
 ## 69. Death penalty on the shared cash (rule change 2026-12-09, build from `main` on BOTH PCs, protocol 48 unchanged)
 Preconditions: same build on both PCs; F10 test campaign with `DevTestMoneyTopUp=false` (no automatic money). Set cash 80,000 and bank 20,000 (deposit at the Darkbank). Note cash and bank on BOTH PCs before each step. Search the host log for `LIFE TRANSACTION`.
 

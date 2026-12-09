@@ -398,7 +398,7 @@ static class W72Tests
     // ---------------------------------------------------------------- 24
     static void Versions()
     {
-        Expect(ProtocolInfo.ModVersion == "0.36.2" && ProtocolInfo.ProtocolVersion == 48, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
+        Expect(ProtocolInfo.ModVersion == "0.36.4" && ProtocolInfo.ProtocolVersion == 49, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
         Expect(WorldKeys.PersonalReq == "pcp" && WorldKeys.P2XpReport == "p2xpRep" && WorldKeys.P2Xp == "p2xp", "keys");
     }
 
@@ -442,7 +442,7 @@ static class W72Tests
         Expect(g.Contains("_labels.TryTag(") && g.Contains("EventType.Repaint"), "name tag drawn before (independent of) the debug overlay gate, Repaint only");
         var lb = Src("Plugin", "PlayerLabels.cs");
         Expect(lb.Contains("\"caughtTxt\"") && lb.Contains("MultiplayerMenu.GameFont"), "game font");
-        Expect(lb.Contains("if (_blipGo != null && _blipFor == avatar) return;") && lb.Contains("Time.realtimeSinceStartup + 1.0"), "blip: stable, once per avatar object, checked once per second (no per-frame recreation)");
+        Expect(lb.Contains("_blipGo.transform.SetPositionAndRotation(pos, Quaternion.Euler(0f, yaw, 0f)); return; }") && lb.Contains("_nextBlip = now + 1.0;"), "blip (W9.3.3): one object kept while the pose is fresh, creation checked once per second (no per-frame recreation)");
     }
 
     // ---------------------------------------------------------------- 28

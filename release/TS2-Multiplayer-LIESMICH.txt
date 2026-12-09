@@ -1,4 +1,4 @@
-TS2-Multiplayer 0.36.2 - Koop-Mod für Thief Simulator 2 (2 Spieler, Direktverbindung)
+TS2-Multiplayer 0.36.4 - Koop-Mod für Thief Simulator 2 (2 Spieler, Direktverbindung)
 ========================================================================================
 
 INSTALLATION
@@ -96,6 +96,13 @@ BEKANNTE EINSCHRÄNKUNGEN
   sichtbar. Geworfenes Hundefutter fliegt und landet auf beiden PCs (Hunde reagieren nur auf dem PC des Werfers).
   Überwachungskameras schwenken auf beiden PCs gleich. Im Gefängnis stehen beide Spieler in derselben Zelle nebeneinander.
   Keine hängenbleibenden grünen Rauten mehr über aufgehobenen Gegenständen.
+- Neu in 0.36.4 (noch nicht im Spiel abgenommen): Alle Nachbarschafts-Aufträge (HellNeighbour) sind gemeinsam -
+  annehmen, Fortschritt (auch Teilziele beider Spieler), Belohnung genau einmal in die gemeinsame Kasse; die Sterne
+  (Missionsmarker) sehen beide. Entdeckte Tagesabläufe der Bewohner und gekaufte RobTips gelten für beide; ein Tipp
+  wird nur einmal bezahlt. Liegengebliebenes Hundefutter kann jeder Spieler wieder aufheben (oder ein Hund frisst es -
+  nie beides). Polizisten einer beendeten Verfolgung tasern nicht mehr und verschwinden mit dem Original-Abgang.
+  Namensschild passt auch im Drohnenmodus; auf der Minikarte zeigt ein Pfeil den anderen Spieler (Spieler 1 pink,
+  Spieler 2 rot), zu Fuß und im Auto. Der Prolog (F10, Index 0) bleibt nur für den Host.
 - Einige ungespeicherte Erwerbungen von Spieler 1 haben eine Einschränkung bei der Dauerhaftigkeit.
 
 Protokolle: %LOCALAPPDATA%\TS2MP\logs (der Beitrittscode steht in keinem Protokoll).

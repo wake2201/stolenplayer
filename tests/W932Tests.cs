@@ -26,6 +26,10 @@ static class W932Tests
         Run("05 wanted glue: WantedShare.Update is dispatched every frame (W9.1 regression), damage keeps its own guard, WANTED_STATS logged", WantedGlue);
         Run("06 original IL: Pickupable.<Start> spawns an unparented DiamondMarker clone (heavy only parented); only <PickingItem> and DestroyMarker destroy spawned_marker", OriginalLootMarkerIl);
         Run("07 marker glue: every mod-side Pickupable destroy runs the original DestroyMarker first; orphan audit only for destroyed items, bounded, wired + logged", MarkerGlue);
+        Run("08 item motion codec: 39 B, round trip, NaN / id 0 / zero quaternion / bad kind / bad flag / wrong length refused", MotionCodec);
+        Run("09 motion filter + rules: region, sequence, final, per (kind, id), bounded; owner streams only falling unreported own items; no upward snap", MotionFilterRules);
+        Run("10 original IL: Drop_Item only unassigns the dropped drone; DronePickedUp assigns only when none is assigned", OriginalDroneIl);
+        Run("11 motion glue: drones shareable, owner stream + final rest pose, observer kinematic + filtered, settle ends it, released", MotionGlue);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9.3.2 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         else Console.WriteLine("W9.3.2 TESTS PASSED (" + _passed + ")");
@@ -161,13 +165,110 @@ static class W932Tests
         var wl = Src("Plugin", "WorldLootSync.cs");
         Expect(Between(wl, "void Remove(Component obj", "_removed++").Contains("_destroyMarker(obj)"), "WorldLoot.Remove keeps the original DestroyMarker");
         Expect(Between(wl, "object deactivated during the pickup", "UnityEngine.Object.Destroy(go)").Contains("LootMarkers.DestroyLoot("), "WorldLoot deactivated-pickup removal runs DestroyMarker");
-        var mm = Src("Plugin", "MissionMarkers.cs");
+        var mm = Src("Plugin", "LootMarkers.cs");
         var sweep = Between(mm, "void Sweep(", "void Forget(");
         int keep = sweep.IndexOf("if (p.Item != null) continue;", StringComparison.Ordinal);
         Expect(keep > 0 && keep < sweep.IndexOf("Destroy(p.Diamond.gameObject)", StringComparison.Ordinal), "a diamond whose item exists is never removed");
         Expect(mm.Contains("MaxTracked = 4096") && mm.Contains("_next = now + 1.0") && mm.Contains("MARKER orphan loot diamond of '"), "bounded, 1 s, logged");
         var p = Src("Plugin", "Plugin.cs");
         Expect(p.Contains("new LootMarkers(log)") && p.Contains("_lootMarkers.Update()") && p.Contains("Release(ref _lootMarkers, \"MARKER\")") && p.Contains("_lootMarkers.Stats"), "audit created, updated, released, MARKER_STATS");
+    }
+
+
+    // ------------------------------------------------------------------ 4 world-item motion + shared drone drops
+    static ItemMotion Mo(uint id, uint seq, int region, bool final)
+    {
+        return new ItemMotion { Kind = MotionKind.WorldItem, Region = region, Id = id, Seq = seq, TimeMs = seq * 66, Pos = new Vec3(1, 95f - seq, 3), Rot = Quat16.From(0, 0.7071f, 0, 0.7071f), Final = final };
+    }
+    static bool RoundTrip(ItemMotion m, out ItemMotion o, Action<NetDataWriter> tamper)
+    {
+        var w = new NetDataWriter(); m.Write(w); if (tamper != null) tamper(w);
+        var r = new NetDataReader(w.CopyData()); Expect(r.GetByte() == (byte)MsgType.ItemMotion, "type byte");
+        return ItemMotion.TryRead(r, out o);
+    }
+
+    static void MotionCodec()
+    {
+        Expect((byte)MsgType.ItemMotion == 21 && (byte)MsgType.ThrowEvent == 22 && (byte)MsgType.CameraSweep == 23, "new message ids 21-23");
+        var m = Mo(7, 3, 4, true); m.Kind = MotionKind.Projectile; ItemMotion o;
+        var w = new NetDataWriter(); m.Write(w); Expect(w.Length == ItemMotion.WireSize, "wire size " + w.Length);
+        Expect(RoundTrip(m, out o, null), "round trip");
+        Expect(o.Kind == MotionKind.Projectile && o.Region == 4 && o.Id == 7 && o.Seq == 3 && o.TimeMs == 198 && o.Final && Math.Abs(o.Pos.Y - 92f) < 1e-4f, "fields kept");
+        Expect(Math.Abs(o.RotQ.Y - 0.7071f) < 1e-3f, "rotation kept");
+        Expect(!RoundTrip(Mo(0, 1, 4, false), out o, null), "id 0 refused");
+        var nan = Mo(7, 1, 4, false); nan.Pos = new Vec3(float.NaN, 0, 0); Expect(!RoundTrip(nan, out o, null), "NaN refused");
+        var zero = Mo(7, 1, 4, false); zero.Rot = new Quat16(); Expect(!RoundTrip(zero, out o, null), "zero quaternion refused");
+        Expect(!RoundTrip(Mo(7, 1, 4, false), out o, x => x.Put((byte)0)), "trailing byte refused");
+        var bad = new NetDataWriter(); Mo(7, 1, 4, false).Write(bad); var raw = bad.CopyData(); raw[1] = 9;
+        var rr = new NetDataReader(raw); rr.GetByte(); Expect(!ItemMotion.TryRead(rr, out o), "unknown kind refused");
+        raw = bad.CopyData(); raw[raw.Length - 1] = 2; rr = new NetDataReader(raw); rr.GetByte(); Expect(!ItemMotion.TryRead(rr, out o), "final flag 2 refused");
+    }
+
+    static void MotionFilterRules()
+    {
+        var f = new ItemMotionFilter();
+        Expect(f.Check(Mo(5, 1, 4, false), Regions.None) == MotionVerdict.WrongRegion, "no local region: refused");
+        Expect(f.Check(Mo(5, 1, 3, false), 4) == MotionVerdict.WrongRegion, "other region refused");
+        Expect(f.Check(Mo(5, 2, 4, false), 4) == MotionVerdict.Follow, "first sample");
+        Expect(f.Check(Mo(5, 2, 4, false), 4) == MotionVerdict.Stale && f.Check(Mo(5, 1, 4, false), 4) == MotionVerdict.Stale, "duplicate / older refused");
+        Expect(f.Check(Mo(6, 1, 4, false), 4) == MotionVerdict.Follow, "second drone independent");
+        var p = Mo(5, 1, 4, false); p.Kind = MotionKind.Projectile; Expect(f.Check(p, 4) == MotionVerdict.Follow, "item id and projectile id are separate keys");
+        Expect(f.Check(Mo(5, 3, 4, true), 4) == MotionVerdict.Follow && f.Check(Mo(5, 9, 4, false), 4) == MotionVerdict.Ended, "nothing after the final rest pose");
+        f.Forget(MotionKind.WorldItem, 5); Expect(f.Check(Mo(5, 1, 4, false), 4) == MotionVerdict.Follow, "forgotten id (unbound) starts fresh");
+        for (uint i = 100; i < 100 + ItemMotionFilter.MaxTracked + 5; i++) f.Check(Mo(i, 1, 4, false), 4);
+        Expect(f.Tracked <= ItemMotionFilter.MaxTracked, "bounded");
+        Expect(MotionRules.OwnerStreams(true, false, false, true, false, 1), "own falling unreported item streams");
+        Expect(!MotionRules.OwnerStreams(false, false, false, true, false, 1) && !MotionRules.OwnerStreams(true, true, false, true, false, 1)
+            && !MotionRules.OwnerStreams(true, false, true, true, false, 1) && !MotionRules.OwnerStreams(true, false, false, false, false, 1)
+            && !MotionRules.OwnerStreams(true, false, false, true, true, 1) && !MotionRules.OwnerStreams(true, false, false, true, false, MotionRules.MaxStreamSeconds),
+            "never: foreign / reported / paused / body gone / kinematic / over 30 s");
+        Expect(MotionRules.FollowSample(false, 46f, 95f) && !MotionRules.FollowSample(true, 46f, 95f) && MotionRules.FollowSample(true, 46f, 46.2f), "surface estimate kept until the real fall reaches it (no 95 m -> 46 m snap back up)");
+        var pol = MotionRules.NewPolicy(); var q = new Quat(0, 0, 0, 1);
+        Expect(pol.ShouldSend(0, new Vec3(0, 95, 0), q, VehicleStateFlags.None, 4), "first sample");
+        Expect(!pol.ShouldSend(0.03, new Vec3(0, 94, 0), q, VehicleStateFlags.None, 4), "<= 15 Hz");
+        Expect(pol.ShouldSend(0.07, new Vec3(0, 94, 0), q, VehicleStateFlags.None, 4), "moved after 1/15 s");
+        Expect(!pol.ShouldSend(5, new Vec3(0, 94, 0), q, VehicleStateFlags.None, 4), "no heartbeat while resting (the Settle commit carries the rest pose)");
+    }
+
+    static void OriginalDroneIl()
+    {
+        var drop = Method("ItemID", "Drop_Item"); bool isDrone = false, unassign = false; var calls = new List<string>();
+        foreach (var i in drop.Body.Instructions)
+        {
+            var f = i.Operand as FieldReference; var m = i.Operand as MethodReference;
+            if (f != null && f.Name == "isDrone") isDrone = true;
+            if (m != null && m.Name == "UnassignDrone") unassign = true;
+            if (m != null && m.DeclaringType.Name == "DroneManager") calls.Add(m.Name);
+        }
+        Expect(isDrone && unassign, "Drop_Item: isDrone -> DroneManager.UnassignDrone");
+        Expect(calls.All(c => c == "UnassignDrone"), "UnassignDrone is the only drone side effect of the original drop (" + string.Join(",", calls.ToArray()) + ")");
+        var picked = Method("DroneManager", "DronePickedUp"); bool guard = false, assign = false;
+        foreach (var i in picked.Body.Instructions)
+        {
+            var f = i.Operand as FieldReference; var m = i.Operand as MethodReference;
+            if (f != null && f.Name == "assigned_drone_script") guard = true;
+            if (m != null && m.Name == "AssignDrone") assign = true;
+        }
+        Expect(guard && assign, "DronePickedUp assigns the picked drone only when no drone is assigned");
+    }
+
+    static void MotionGlue()
+    {
+        var wi = Src("Plugin", "WorldItemSync.cs");
+        var share = Between(wi, "bool Shareable(object item)", "// ====");
+        Expect(!share.Contains("_itemDrone"), "drones are no longer excluded from shared drops");
+        var settle = Between(wi, "void SettleFrame(double now, int region)", "// ======================================================================== W9.3.2 motion");
+        int st = settle.IndexOf("MotionRules.OwnerStreams(", StringComparison.Ordinal), rep = settle.IndexOf("if (b.Streaming) { b.Streaming = false; if (Live) StreamPose(b, region, now, true); }", StringComparison.Ordinal);
+        Expect(st > 0 && rep > settle.IndexOf("Op = ItemOp.Settle", StringComparison.Ordinal), "owner streams the original Rigidbody pose, final sample = the reported rest pose");
+        Expect(settle.Contains("streams < MotionRules.MaxStreams"), "bounded streams per frame");
+        var sp = Between(wi, "void StreamPose(", "void OnMessage(");
+        Expect(sp.Contains("DeliveryMethod.Unreliable") && sp.Contains("b.Policy.ShouldSend(") && sp.Contains("&& !final"), "unreliable, rate-limited, final always sent");
+        var om = Between(wi, "void OnMessage(", "void MotionFrame(");
+        Expect(om.Contains("_mfilter.Check(m, _shownRegion)") && om.Contains("b.Own || b.Claiming || b.Go == null || b.Settled") && om.Contains("ProjectileMotion"), "observer: region + sequence filter, never own / claimed / settled items; projectiles handed on");
+        Expect(Between(wi, "void Present(", "void ").Contains("if (it.Settled) EndFollow(b);"), "the Settle commit ends the stream at the exact rest pose");
+        Expect(wi.Contains("if (rb != null) { rb.isKinematic = true; rb.useGravity = false; }"), "observer copy kinematic: no second physics simulation");
+        Expect(Between(wi, "void Unbind(uint id, bool destroy)", "void DropAll(").Contains("_mfilter.Forget(MotionKind.WorldItem, id)"), "filter entry dropped with the item");
+        Expect(wi.Contains("_node.MessageReceived += OnMessage;") && wi.Contains("_node.MessageReceived -= OnMessage;"), "subscribed and released");
     }
 
     // ------------------------------------------------------------------ helpers

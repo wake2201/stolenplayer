@@ -26,6 +26,8 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
+using LiteNetLib;
+using LiteNetLib.Utils;
 using TS2MP.Shared;
 using UnityEngine;
 
@@ -50,6 +52,8 @@ namespace TS2MP.Plugin
             public uint Id; public int ItemId; public GameObject Go; public Component Pick; public Rigidbody Rb; public bool Own, Claiming, Reported, Settled, Diag;
             public bool Keep; public int Region;   // W6B.3 host: original mission-box contents (CardboardMinigame.spawnedObj1), never destroyed by a region change
             public Vector3 LastPos, DropPos, SrcPos; public Quaternion LastRot, SrcRot; public double NextCheck, LastTick, UnpausedFor, BornAt;
+            // W9.3.2 motion: owner stream (Policy, StreamFor) / observer interpolation (Buf, Projected = shown on the surface estimate)
+            public bool Streaming, Projected; public VehicleSendPolicy Policy; public double StreamFor, LastMotion; public VehiclePoseBuffer Buf;
         }
         readonly Dictionary<uint, Bound> _bound = new Dictionary<uint, Bound>();
         readonly Dictionary<int, uint> _byObject = new Dictionary<int, uint>();   // GameObject instance id -> world id
@@ -66,6 +70,10 @@ namespace TS2MP.Plugin
         // host: Player 1 picking up a Player-2 item -> journal when the original Item_Picked has counted it
         int _p1ExpectItem = int.MinValue; double _p1ExpectUntil;
         long _drops, _pickups, _refused, _spawned, _removed, _settles, _converted, _notShared, _lost, _projected, _projectMiss, _settleApplied;
+        // W9.3.2 ItemMotion (MsgType 21): falling shared items, thrown projectiles (ThrowSync subscribes to ProjectileMotion)
+        readonly NetDataWriter _mw = new NetDataWriter(); readonly ItemMotionFilter _mfilter = new ItemMotionFilter(); uint _motionSeq; int _following;
+        long _motionSent, _motionSentBytes, _motionRecv, _motionApplied, _motionIgnored, _motionMalformed, _motionFinals;
+        internal static Action<ItemMotion> ProjectileMotion;
         readonly DiagBudget _diag = new DiagBudget(8);   // W3.2: detailed WITEM_DIAG lines for the first 8 items of the session
         double _costMaxMs; double _nextStats;
 
@@ -116,6 +124,7 @@ namespace TS2MP.Plugin
                 if (_host) _h.Patch(_itemPicked, null, new HarmonyMethod(AccessTools.Method(typeof(WorldItemSync), "PickedPostfix")));
                 _ok = true; Instance = this;
                 if (_host && world.Host != null) world.Host.ItemTxnHook = HostHook;
+                _node.MessageReceived += OnMessage;
                 world.ProposalResultHook4 = OnResult;
                 _log.Info("WITEM shared dropped items ready (" + (_host ? "host: registry owner" : "client: drops/pickups as host transactions") + ")");
             }
@@ -140,7 +149,9 @@ namespace TS2MP.Plugin
         // Ordinary backpack items only; the rest has special original mechanics (stays local, unchanged behaviour).
         bool Shareable(object item)
         {
-            return item != null && _itemDrop(item) as GameObject != null && !_itemHeavy(item) && !_itemCar(item) && !_itemDrone(item) && !_itemStory(item) && !_itemMission(item);
+            // W9.3.2: drones are ordinary shared drops. Original ItemID.Drop_Item only adds UnassignDrone (IL_0033..004b) and the
+            // original pickup re-assigns through DronePickedUp - both run on the acting PC around the shared transaction.
+            return item != null && _itemDrop(item) as GameObject != null && !_itemHeavy(item) && !_itemCar(item) && !_itemStory(item) && !_itemMission(item);
         }
 
         // ======================================================================== drop
@@ -304,7 +315,7 @@ namespace TS2MP.Plugin
         // shared registry item of the current region: the other PC shows the item's original drop_object, either player claims it
         // once through the normal pickup transaction (into the picker's backpack; never duplicated). Host: committed directly
         // (origin P1). Player 2: drop transaction on its host-owned record (the drone was counted as owned while lying), bound on
-        // accept. Ordinary drone drops stay refused (Shareable / AllowDrop unchanged).
+        // accept. W9.3.2: ordinary drone drops are shared too (Shareable).
         bool IsDrone(int itemId) { var it = ItemOf(itemId); return it != null && _itemDrone(it) && _itemDrop(it) as GameObject != null; }
 
         internal bool RegisterLostDrone(Component pick, object item, out string why)
@@ -626,6 +637,7 @@ namespace TS2MP.Plugin
             }
         settle:
             SettleFrame(now, region);
+            if (_following > 0) MotionFrame(now);
             double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; if (ms > _costMaxMs) _costMaxMs = ms;
         }
         uint _seenHead = uint.MaxValue, _seenEpoch;
@@ -670,6 +682,8 @@ namespace TS2MP.Plugin
             t.SetPositionAndRotation(p, q);
             string surface = null; float dy = 0f;
             if (SettleRules.ProjectToSurface(it.Settled)) { surface = ProjectDown(b.Go, out dy); if (surface != null) _projected++; else _projectMiss++; }
+            b.Projected = surface != null;                     // W9.3.2: motion samples above this estimate wait for the real fall
+            if (it.Settled) EndFollow(b);                      // W9.3.2: the exact rest pose ends any motion stream
             else if (!spawn) _settleApplied++;
             if (b.Diag)
                 _log.Info("WITEM_DIAG #" + b.Id + (spawn ? " shown" : " updated") + " (" + (it.Settled ? "settled" : "falling") + ", simulated by P" + it.Sim + ") reported " + V3(p)
@@ -758,6 +772,7 @@ namespace TS2MP.Plugin
             Bound b;
             if (!_bound.TryGetValue(id, out b)) return;
             _bound.Remove(id);
+            EndFollow(b); _mfilter.Forget(MotionKind.WorldItem, id);
             if (b.Go != null) { _byObject.Remove(b.Go.GetInstanceID()); if (destroy && !(_pickPicking != null && b.Pick != null && _pickPicking(b.Pick))) { LootMarkers.DestroyLoot(_log, b.Pick, "shared item #" + id + " left this world"); UnityEngine.Object.Destroy(b.Go); _removed++; } }
             else { var stale = new List<int>(); foreach (var kv in _byObject) if (kv.Value == id) stale.Add(kv.Key); foreach (var k in stale) _byObject.Remove(k); }
         }
@@ -779,16 +794,27 @@ namespace TS2MP.Plugin
         //  - first report when the original considers it at rest (Pickupable.Update destroyed the Rigidbody after IsSleeping) or
         //    it is asleep / slow after >= 0.2 s of running physics; that report marks the registry item Settled;
         //  - later reports only after a real movement. Own unreported items are checked 5x/s, reported ones 1x/s.
-        // Nothing is streamed while falling: observers show the surface estimate meanwhile.
+        // W9.3.2: while the original physics moves an own unreported item, its pose is streamed (ItemMotion, <= 15 Hz).
         void SettleFrame(double now, int region)
         {
             if (region == Regions.None || _bound.Count == 0) return;
             bool paused = Time.timeScale <= 0f;
+            int streams = 0;
             foreach (var b in _bound.Values)
             {
                 if (!b.Own || b.Claiming || b.Go == null || (b.Keep && b.Region != region)) continue;
-                if (!paused) b.UnpausedFor += now - b.LastTick;
+                double dt = now - b.LastTick;
+                if (!paused) b.UnpausedFor += dt;
                 b.LastTick = now;
+                // W9.3.2: while the ORIGINAL Rigidbody moves the object before its first rest report, stream its pose
+                bool rbAlive = b.Rb != null;
+                if (streams < MotionRules.MaxStreams && Live && MotionRules.OwnerStreams(true, b.Reported, paused, rbAlive, rbAlive && b.Rb.isKinematic, b.StreamFor))
+                {
+                    streams++;
+                    if (!b.Streaming) { b.Streaming = true; b.Policy = MotionRules.NewPolicy(); }
+                    b.StreamFor += dt;
+                    StreamPose(b, region, now, false);
+                }
                 if (now < b.NextCheck) continue;
                 b.NextCheck = now + (b.Reported ? 1.0 : 0.2);
                 var t = b.Go.transform;
@@ -804,6 +830,7 @@ namespace TS2MP.Plugin
                 if (_host) { string w2; var code = _world.Host.ItemTransaction(_me, req, _world.Clock, out w2); _world.FlushOutbox(); res = code.ToString() + (w2 != null ? " (" + w2 + ")" : ""); }
                 else if (Live) _world.SendProposal(new StateEntry { Scope = StateScope.Session, ScopeArg = 0, Key = WorldKeys.ItemTxn, Value = req.Encode() });
                 else res = "not sent (offline)";
+                if (b.Streaming) { b.Streaming = false; if (Live) StreamPose(b, region, now, true); }   // last sample = exact rest pose
                 _settles++;
                 if (b.Diag)
                     _log.Info("WITEM_DIAG #" + b.Id + (first ? " settled" : " moved") + " at " + V3(t.position) + " (" + why + ", fell " + (b.DropPos.y - t.position.y).ToString("0.00") + " m, "
@@ -811,13 +838,71 @@ namespace TS2MP.Plugin
             }
         }
 
+        // ======================================================================== W9.3.2 motion (MsgType.ItemMotion)
+        // Owner: one sample of the original object's pose (<= 15 Hz, only after a real change; final = rest pose).
+        void StreamPose(Bound b, int region, double now, bool final)
+        {
+            var t = b.Go.transform; var p = t.position; var q = t.rotation;
+            var vp = new Vec3(p.x, p.y, p.z);
+            if (b.Policy == null) b.Policy = MotionRules.NewPolicy();
+            if (!b.Policy.ShouldSend(now, vp, new Quat(q.x, q.y, q.z, q.w), VehicleStateFlags.None, region) && !final) return;
+            var m = new ItemMotion { Kind = MotionKind.WorldItem, Region = region, Id = b.Id, Seq = ++_motionSeq, TimeMs = (uint)(now * 1000.0), Pos = vp, Rot = Quat16.From(q.x, q.y, q.z, q.w), Final = final };
+            _mw.Reset(); m.Write(_mw);
+            _node.Send(_mw, DeliveryMethod.Unreliable, SessionNode.ChannelState);
+            _motionSent++; _motionSentBytes += _mw.Length; if (final) _motionFinals++;
+            if (b.Diag && (final || b.StreamFor < 0.07)) _log.Info("WITEM_DIAG #" + b.Id + " motion " + (final ? "final (rest pose)" : "stream started (original physics falling)") + " at " + V3(p));
+        }
+
+        // Observer: LiteNetLib events are polled on the main thread.
+        void OnMessage(NetPeer peer, byte type, NetPacketReader r)
+        {
+            if (type != (byte)MsgType.ItemMotion || !_ok) return;
+            _motionRecv++;
+            ItemMotion m;
+            if (!ItemMotion.TryRead(r, out m)) { _motionMalformed++; return; }
+            if (m.Kind == MotionKind.Projectile) { var h = ProjectileMotion; if (h != null) h(m); return; }
+            if (_mfilter.Check(m, _shownRegion) != MotionVerdict.Follow) return;
+            Bound b;
+            if (!_bound.TryGetValue(m.Id, out b) || b.Own || b.Claiming || b.Go == null || b.Settled) { _motionIgnored++; return; }   // settled: the exact rest pose already shown
+            if (b.Buf == null) { b.Buf = new VehiclePoseBuffer(); _following++; }
+            b.Buf.Add(m.TimeMs, m.Pos, m.RotQ, Now);
+            b.LastMotion = Now;
+        }
+
+        // Observer: the kinematic copy takes the interpolated original pose; the Settle commit (Present) ends it exactly.
+        readonly List<Bound> _motionDone = new List<Bound>(4);
+        void MotionFrame(double now)
+        {
+            _motionDone.Clear();
+            foreach (var b in _bound.Values)
+            {
+                if (b.Buf == null) continue;
+                if (b.Own || b.Go == null || b.Settled) { _motionDone.Add(b); continue; }
+                VehiclePose p;
+                if (b.Buf.Sample(now, out p))
+                {
+                    var t = b.Go.transform;
+                    if (MotionRules.FollowSample(b.Projected, t.position.y, p.Pos.Y))
+                    {
+                        b.Projected = false;
+                        t.SetPositionAndRotation(new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z), new Quaternion(p.Rot.X, p.Rot.Y, p.Rot.Z, p.Rot.W));
+                        _motionApplied++;
+                    }
+                }
+                if (b.Buf.Drained(now) && now - b.LastMotion > 2.0) _motionDone.Add(b);   // stream over without a Settle yet: keep the last pose
+            }
+            foreach (var b in _motionDone) EndFollow(b);
+        }
+
+        void EndFollow(Bound b) { if (b.Buf == null) return; b.Buf = null; if (_following > 0) _following--; }
+
         public string Stats
         {
             get
             {
                 var wh = _world.Host;
                 return "WITEM_STATS sharedDrops=" + (_dropsOn ? "on" : "OFF") + " bound=" + _bound.Count + " refusedDrops=" + _refusedDrops + " region=" + Regions.Name(_shownRegion) + " drops=" + _drops + " pickups=" + _pickups + " refused=" + _refused + " spawned=" + _spawned + " removed=" + _removed
-                    + " settles=" + _settles + " settleApplied=" + _settleApplied + " surfaceShown=" + _projected + " surfaceMiss=" + _projectMiss + " converted=" + _converted + " notShared=" + _notShared + " lost=" + _lost + " frameMax=" + _costMaxMs.ToString("0.00") + "ms"
+                    + " settles=" + _settles + " settleApplied=" + _settleApplied + " surfaceShown=" + _projected + " surfaceMiss=" + _projectMiss + " converted=" + _converted + " notShared=" + _notShared + " lost=" + _lost + " motion sent/recv/applied/ignored/finals/malformed=" + _motionSent + "/" + _motionRecv + "/" + _motionApplied + "/" + _motionIgnored + "/" + _motionFinals + "/" + _motionMalformed + " (" + _motionSentBytes + " B out)" + " frameMax=" + _costMaxMs.ToString("0.00") + "ms"
                     + (_host && wh != null ? " registry total=" + wh.Items.Total + " drops/pickups/settles/converted/cleared/refused=" + wh.Items.Drops + "/" + wh.Items.Pickups + "/" + wh.Items.Settles + "/" + wh.Items.Converted + "/" + wh.Items.Cleared + "/" + wh.Items.Refused : "");
             }
         }
@@ -827,6 +912,7 @@ namespace TS2MP.Plugin
             if (ReferenceEquals(Instance, this)) Instance = null;
             if (_host && _world.Host != null) _world.Host.ItemTxnHook = null;
             if (_world.ProposalResultHook4 == (Func<uint, ProposalCode, bool>)OnResult) _world.ProposalResultHook4 = null;
+            if (_ok) _node.MessageReceived -= OnMessage;
             if (!_host) DropAll(true);
             if (_h != null) { _h.UnpatchSelf(); _h = null; }
         }

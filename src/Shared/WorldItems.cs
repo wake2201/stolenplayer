@@ -334,4 +334,93 @@ namespace TS2MP.Shared
             if (e != null) outbox.Add(e);
         }
     }
+
+    // ======================================================================== W9.3.2 motion of falling / thrown objects
+    // MsgType.ItemMotion (unreliable, 39 B incl. the type byte): the pose the ORIGINAL Rigidbody of the simulating PC produced.
+    //  Kind WorldItem  - a shared dropped item (registry id) while it falls: a crashed drone falling out of the sky, an item
+    //                    dropped from the inventory once the original pause menu closed. Only the instance that simulates the
+    //                    original object (WorldItem.Sim, the dropper) sends; the observer's copy stays kinematic and follows the
+    //                    interpolated poses; the reliable Settle commit ends the stream with the exact rest pose.
+    //  Kind Projectile - a thrown original object (Dog Meat, ThrowEvent id) until it rests.
+    // Final = the last sample (sent together with the rest report). Per (kind, id) sequence rejects old / reordered packets.
+    public enum MotionKind : byte { WorldItem = 1, Projectile = 2 }
+
+    public struct ItemMotion
+    {
+        public MotionKind Kind; public int Region; public uint Id; public uint Seq; public uint TimeMs; public Vec3 Pos; public Quat16 Rot; public bool Final;
+        public const int WireSize = 39;
+
+        public void Write(NetDataWriter w)
+        {
+            w.Put((byte)MsgType.ItemMotion); w.Put((byte)Kind); w.Put(Region); w.Put(Id); w.Put(Seq); w.Put(TimeMs);
+            w.Put(Pos.X); w.Put(Pos.Y); w.Put(Pos.Z); Rot.Write(w); w.Put((byte)(Final ? 1 : 0));
+        }
+
+        // Reader positioned after the message type byte.
+        public static bool TryRead(NetDataReader r, out ItemMotion m)
+        {
+            m = default(ItemMotion);
+            if (r.AvailableBytes != WireSize - 1) return false;
+            byte k = r.GetByte(); m.Kind = (MotionKind)k; m.Region = r.GetInt(); m.Id = r.GetUInt(); m.Seq = r.GetUInt(); m.TimeMs = r.GetUInt();
+            m.Pos = new Vec3(r.GetFloat(), r.GetFloat(), r.GetFloat()); m.Rot = Quat16.Read(r);
+            byte f = r.GetByte(); m.Final = f == 1;
+            float n = m.Rot.Fx * m.Rot.Fx + m.Rot.Fy * m.Rot.Fy + m.Rot.Fz * m.Rot.Fz + m.Rot.Fw * m.Rot.Fw;
+            return (k == 1 || k == 2) && f <= 1 && m.Id != 0 && n > 0.9f && n < 1.1f && WorldItemList.Finite(m.Pos);
+        }
+        public Quat RotQ { get { return new Quat(Rot.Fx, Rot.Fy, Rot.Fz, Rot.Fw).Normalized(); } }
+    }
+
+    public enum MotionVerdict { Follow, Stale, WrongRegion, Ended }
+
+    // Observer acceptance: same region, newer sequence per (kind, id), nothing after that id's Final. Bounded. Pure.
+    public sealed class ItemMotionFilter
+    {
+        struct Last { public uint Seq; public bool Final; }
+        readonly Dictionary<ulong, Last> _last = new Dictionary<ulong, Last>();
+        public const int MaxTracked = 64;
+        public long Stale, Rejected, Accepted;
+
+        static ulong Key(MotionKind k, uint id) { return ((ulong)(byte)k << 32) | id; }
+
+        public MotionVerdict Check(ItemMotion m, int localRegion)
+        {
+            if (localRegion == Regions.None || m.Region != localRegion) { Rejected++; return MotionVerdict.WrongRegion; }
+            Last l; ulong key = Key(m.Kind, m.Id);
+            if (_last.TryGetValue(key, out l))
+            {
+                if (l.Final) { Stale++; return MotionVerdict.Ended; }
+                if (!SnapshotValidation.IsNewer(m.Seq, l.Seq)) { Stale++; return MotionVerdict.Stale; }
+            }
+            else if (_last.Count >= MaxTracked) _last.Clear();
+            _last[key] = new Last { Seq = m.Seq, Final = m.Final };
+            Accepted++;
+            return MotionVerdict.Follow;
+        }
+
+        public void Forget(MotionKind k, uint id) { _last.Remove(Key(k, id)); }
+        public void Clear() { _last.Clear(); }
+        public int Tracked { get { return _last.Count; } }
+    }
+
+    // Owner-side stream rules. Pure.
+    public static class MotionRules
+    {
+        public const double RateHz = 15;            // <= 15 samples / s per object, only after a real change (VehicleSendPolicy)
+        public const float MoveEps = 0.01f, TurnEps = 1f;
+        public const double MaxStreamSeconds = 30;   // a body that never rests stops streaming (the Settle / heartbeat decide)
+        public const int MaxStreams = 8;             // simultaneously streamed objects per PC
+
+        // A shared item is streamed while the original physics moves it before its first rest report.
+        public static bool OwnerStreams(bool own, bool reported, bool paused, bool rbAlive, bool rbKinematic, double streamedFor)
+        {
+            return own && !reported && !paused && rbAlive && !rbKinematic && streamedFor < MaxStreamSeconds;
+        }
+
+        // Observer of a shared item shown on the surface estimate (dropper's pause menu): a sample higher than that estimate is
+        // the original drop point before the fall - keep the estimate until the real fall reaches it (no jump upwards).
+        public const float ProjectedTolerance = 0.25f;
+        public static bool FollowSample(bool projected, float shownY, float sampleY) { return !projected || sampleY <= shownY + ProjectedTolerance; }
+
+        public static VehicleSendPolicy NewPolicy() { return new VehicleSendPolicy { RateHz = RateHz, HeartbeatSeconds = 1e9, MoveEpsilon = MoveEps, AngleEpsilon = TurnEps }; }
+    }
 }

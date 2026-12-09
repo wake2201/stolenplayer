@@ -33,6 +33,9 @@ static class W932Tests
         Run("12 original IL: meat throw = Instantiate(meat_prefab) + AddForce + AddTorque after attacking; sound gate; sensor gate; DogSmellMeat can complete a mission", OriginalThrowIl);
         Run("13 throw codec + rules: 31 B event, refused malformed, rest detection, region, sound gate, bounded book, remote swing", ThrowCodecRules);
         Run("14 throw glue: local throw captured, kinematic copy of the original prefab without sensor, original sounds, Gone, wiring", ThrowGlue);
+        Run("15 original IL: SecurityCamera.Update sweep fields + RotateTowards, rot1 flipped by the original, disable via DisableCamera", OriginalCameraIl);
+        Run("16 camera codec + rules: 10 + 15 B per camera, capped, refused malformed, owner (record / host), change, disabled guard, sequence filter", CameraCodecRules);
+        Run("17 camera glue: owner poll + heartbeat, observer writes original fields only, disables never written, wiring", CameraGlue);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9.3.2 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         else Console.WriteLine("W9.3.2 TESTS PASSED (" + _passed + ")");
@@ -342,6 +345,60 @@ static class W932Tests
         Expect(t.Contains("ClearCopies(region != _region ? \"region changed\""), "copies removed on a region change / when not live");
         var p = Src("Plugin", "Plugin.cs");
         Expect(p.Contains("new ThrowSync(node, log, _world)") && p.Contains("_throw.Update()") && p.Contains("Release(ref _throw, \"THROW\")") && p.Contains("_throw.Stats"), "created, updated, released, THROW_STATS");
+    }
+
+
+    // ------------------------------------------------------------------ 6 security-camera sweep
+    static void OriginalCameraIl()
+    {
+        var upd = Method("SecurityCamera", "Update");
+        foreach (var f in new[] { "actually_rotate", "isDisabled", "addTime", "rotateTime", "rot1", "rotatingTowards", "RotateObj", "RotateSecond", "SaveRot", "RotateSpeed" })
+            Expect(Reads(upd, f), "SecurityCamera.Update uses " + f);
+        Expect(Calls(upd, "Quaternion", "RotateTowards"), "sweep = RotateTowards on RotateObj.localRotation");
+        bool stores = upd.Body.Instructions.Any(i => i.OpCode == OpCodes.Stfld && ((FieldReference)i.Operand).Name == "rot1");
+        Expect(stores, "Update flips rot1 itself (deterministic between batches)");
+        var dis = Method("SecurityCamera", "DisableCamera");
+        Expect(dis.Body.Instructions.Any(i => i.OpCode == OpCodes.Stfld && ((FieldReference)i.Operand).Name == "isDisabled"), "disabling is DisableCamera's isDisabled (not part of the sweep)");
+    }
+
+    static void CameraCodecRules()
+    {
+        Expect((byte)MsgType.CameraSweep == 23, "type 23");
+        var l = new List<CameraState> { new CameraState { Hash = 11, Rot = Quat16.From(0, 0.38f, 0, 0.92f), Rot1 = true, Towards = false, AddTime = 3.27f },
+                                        new CameraState { Hash = 12, Rot = Quat16.From(0, 0, 0, 1), Rot1 = false, Towards = true, Disabled = true, AddTime = 0f } };
+        var w = new NetDataWriter(); CameraSweepCodec.Write(w, 99, 7, l);
+        Expect(w.Length == CameraSweepCodec.HeaderSize + 2 * CameraState.WireSize, "10 + 15 B per camera (" + w.Length + ")");
+        var r = new NetDataReader(w.CopyData()); r.GetByte(); int reg; uint seq; var o = new List<CameraState>();
+        Expect(CameraSweepCodec.TryRead(r, out reg, out seq, o) && reg == 99 && seq == 7 && o.Count == 2, "round trip");
+        Expect(o[0].Hash == 11 && o[0].Rot1 && !o[0].Towards && Math.Abs(o[0].AddTime - 3.27f) < 0.011f && o[1].Towards && o[1].Disabled, "fields kept");
+        var raw = w.CopyData(); raw[raw.Length - 1] ^= 0; var cut = new byte[raw.Length - 1]; Array.Copy(raw, cut, cut.Length);
+        r = new NetDataReader(cut); r.GetByte(); Expect(!CameraSweepCodec.TryRead(r, out reg, out seq, o) && o.Count == 0, "truncated refused");
+        raw = w.CopyData(); raw[1 + 4 + 4 + 1 + 12] = 9; r = new NetDataReader(raw); r.GetByte(); Expect(!CameraSweepCodec.TryRead(r, out reg, out seq, o), "bad flags refused");
+        var many = new List<CameraState>(); for (uint i = 1; i <= 80; i++) many.Add(new CameraState { Hash = i, Rot = Quat16.From(0, 0, 0, 1) });
+        w.Reset(); CameraSweepCodec.Write(w, 99, 8, many); Expect(w.Length <= 970, "capped at 64 cameras (" + w.Length + " B)");
+        Expect(CameraRules.IsOwner(true, false, 0, 1) && !CameraRules.IsOwner(false, false, 0, 2), "no record: the host supplies");
+        Expect(CameraRules.IsOwner(false, true, 2, 2) && !CameraRules.IsOwner(true, true, 2, 1), "region record owner supplies (authority change)");
+        Expect(CameraRules.Changed(true, false, false, false) && CameraRules.Changed(true, false, true, true) && !CameraRules.Changed(true, true, true, true), "direction change detected");
+        Expect(CameraRules.Apply(false, false, true, false) && !CameraRules.Apply(true, false, true, false) && !CameraRules.Apply(false, true, true, false)
+            && !CameraRules.Apply(false, false, false, false) && !CameraRules.Apply(false, false, true, true), "never on the owner, a disabled or static camera, or a disabled entry");
+        var f = new CameraSweepFilter();
+        Expect(!f.Accept(Regions.None, 99, 1) && !f.Accept(97, 99, 1), "other region refused");
+        Expect(f.Accept(99, 99, 5) && !f.Accept(99, 99, 5) && !f.Accept(99, 99, 4) && f.Accept(99, 99, 6), "newer only");
+        Expect(f.Accept(97, 97, 1) && f.Accept(99, 99, 1), "region change starts fresh (new owner / reconnect)");
+    }
+
+    static void CameraGlue()
+    {
+        var c = Src("Plugin", "CameraSweepSync.cs");
+        var rx = Between(c, "void OnMessage(", "public string Stats");
+        Expect(rx.Contains("CameraRules.Apply(false, _disabled(c.C), _rotates(c.C), e.Disabled)") && rx.Contains("_filter.Accept(") && rx.Contains("|| _owner) return;"), "observer: filter, never owner, disabled guard");
+        Expect(!c.Contains("_setDisabled") && !c.Contains("\"isDisabled\", ") && !c.Contains("reenable\")"), "isDisabled / reenable never written");
+        var poll = Between(c, "void OwnerPoll(", "void OnMessage(");
+        Expect(poll.Contains("CameraRules.Changed(") && poll.Contains("CameraRules.HeartbeatSeconds") && poll.Contains("DeliveryMethod.Unreliable"), "send on direction change + heartbeat, unreliable");
+        Expect(c.Contains("wobj.TryRegionOwner(region, out owner)") && Src("Plugin", "WorldObjectSync.cs").Contains("internal bool TryRegionOwner(int region, out byte owner)"), "owner from the WOBJ region record");
+        Expect(c.Contains("o.Kind != ObjectKind.SecurityCamera") && c.Contains("o.Id.Namespace != _region"), "census-identified cameras of the region only");
+        var p = Src("Plugin", "Plugin.cs");
+        Expect(p.Contains("new CameraSweepSync(node, log, _world)") && p.Contains("_camSweep.Update()") && p.Contains("Release(ref _camSweep, \"CAMSWEEP\")") && p.Contains("_camSweep.Stats"), "created, updated, released, CAMSWEEP_STATS");
     }
 
     // ------------------------------------------------------------------ helpers

@@ -237,6 +237,7 @@ namespace TS2MP.Plugin
         CatSync _cat;            // W9 (WP12) one hideout cat (owner simulates, observer presents)
         LootMarkers _lootMarkers; // W9.3.2 original loot diamonds: DestroyMarker on mod removals + orphan audit
         ThrowSync _throw;         // W9.3.2 thrown Dog Meat (thrower owns the original projectile, observer kinematic copy)
+        CameraSweepSync _camSweep; // W9.3.2 security-camera sweep (region simulation owner supplies the original state)
         LifeSync _life;          // W9 hearts, exactly-once death penalty on the shared bank, regeneration, shared bank authority
         bool _deathErr;
         HideoutSync _hideout;    // W1 shared hideout purchases / renovations (before WalletSync: it claims its money writers)
@@ -395,6 +396,7 @@ namespace TS2MP.Plugin
             try { _items = new WorldItemSync(node, log, _world); }
             catch (Exception ex) { log.Error("WITEM init failed (shared dropped items disabled)", ex); _items = null; }
             try { _throw = new ThrowSync(node, log, _world); if (!_throw.Ready) { _throw.Dispose(); _throw = null; } } catch (Exception ex) { log.Error("THROW init failed (thrown meat stays local)", ex); _throw = null; }
+            try { _camSweep = new CameraSweepSync(node, log, _world); if (!_camSweep.Ready) { _camSweep.Dispose(); _camSweep = null; } } catch (Exception ex) { log.Error("CAMSWEEP init failed (camera sweeps stay per PC)", ex); _camSweep = null; }
             if (world.KeyMirror)
             {
                 try { _mirror = new WorldKeyMirror(node, log, _world); if (!_mirror.Ready) { _mirror.Dispose(); _mirror = null; } }
@@ -451,7 +453,7 @@ namespace TS2MP.Plugin
         void DisposeSystems()
         {
             Release(ref _doors, "WOBJ"); Release(ref _campaign, "CAMPAIGN"); Release(ref _cargo, "CARGO"); Release(ref _heavy, "HEAVY"); Release(ref _loot, "WLOOT"); Release(ref _mirror, "MIRROR");
-            Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _lootMarkers, "MARKER"); Release(ref _throw, "THROW"); Release(ref _damage, "VDAMAGE"); Release(ref _wanted, "WANTED"); Release(ref _npcHear, "NPCHEAR"); Release(ref _progress, "PROGRESS"); Release(ref _xpShare, "XP"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _story, "STORY"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
+            Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _lootMarkers, "MARKER"); Release(ref _throw, "THROW"); Release(ref _camSweep, "CAMSWEEP"); Release(ref _damage, "VDAMAGE"); Release(ref _wanted, "WANTED"); Release(ref _npcHear, "NPCHEAR"); Release(ref _progress, "PROGRESS"); Release(ref _xpShare, "XP"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _story, "STORY"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
             Release(ref _vehicles, "VEHICLE"); Release(ref _world, "WORLD"); Release(ref _sync, "SYNC");
         }
 
@@ -504,6 +506,7 @@ namespace TS2MP.Plugin
             if (_cat != null) _log.Info("PERF " + _cat.Stats);
             if (_lootMarkers != null) _log.Info("PERF " + _lootMarkers.Stats);
             if (_throw != null) _log.Info("PERF " + _throw.Stats);
+            if (_camSweep != null) _log.Info("PERF " + _camSweep.Stats);
             if (_damage != null) _log.Info("PERF " + _damage.Stats);
             if (_wanted != null) _log.Info("PERF " + _wanted.Stats);
             if (_xpShare != null) _log.Info("PERF " + _xpShare.Stats);
@@ -608,6 +611,11 @@ namespace TS2MP.Plugin
             {
                 try { _throw.Update(); }
                 catch (Exception ex) { _log.Error("THROW update exception (thrown meat back to local)", ex); _throw.Dispose(); _throw = null; }
+            }
+            if (_camSweep != null && _world != null)
+            {
+                try { _camSweep.Update(); }
+                catch (Exception ex) { _log.Error("CAMSWEEP update exception (camera sweeps back to per PC)", ex); _camSweep.Dispose(); _camSweep = null; }
             }
             if (_life != null && _world != null)
             {

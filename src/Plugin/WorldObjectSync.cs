@@ -828,6 +828,14 @@ namespace TS2MP.Plugin
             LocalDoor(door, (byte)(ObjectStateRules.DoorOpen | ObjectStateRules.DoorBroken), ObjectOp.Set, WorldCensus.Instance);
         }
 
+        // W9.3.2: the region's simulation owner from the ready region record (security-camera sweep, CameraSweepSync)
+        internal bool TryRegionOwner(int region, out byte owner)
+        {
+            owner = 0;
+            if (_phase != Phase.Ready || !_recOk || _region != region) return false;
+            owner = _rec.Owner; return true;
+        }
+
         // true = let the original ResetLock run
         bool AllowReset(Component door)
         {

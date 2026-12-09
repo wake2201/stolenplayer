@@ -166,6 +166,16 @@ namespace TS2MP.Plugin
         }
 
         // Story locks / mission windows (fail closed when the metadata is unreadable).
+        // W9.3.3: a residence-mission object (no tutorial / story lock): counted through the shared mission step (MissionSync)
+        public bool MissionObject(ObjectKind k, Component c)
+        {
+            if (c == null) return false;
+            bool mi = MissionItemT != null && c.GetComponent(MissionItemT) != null;
+            if (k == ObjectKind.LockedWindow) return !_lwTut(c) && (_lwMission(c) || mi);
+            if (k == ObjectKind.Breakable) return BreakOk && (_doMission(c) || mi);
+            return false;
+        }
+
         public bool StoryCritical(ObjectKind k, Component c)
         {
             if (c == null) return true;

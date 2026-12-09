@@ -21,6 +21,9 @@ static class W933Tests
         Run("01 original IL: AI.DogSmellMeat(Dog_Meat) is the dog's claim (meat_object, eat_meat, feed-dog Mission_Complete); only caller Dog_Meat.DetectedDogs", OriginalDogIl);
         Run("02 item ops: Place = settled item without inventory change, Consume removes, one winner between pickup / dog, ops 5..6 on the wire only", PlaceConsumeRules);
         Run("03 meat glue: rest -> RegisterThrown (host in place + HostDropMark, client Place proposal), Gone after the commit, copies not pickable, dog claim hook", MeatGlue);
+        Run("04 original IL: Mission_Complete counts current_number to required_number_complete, MissionComplete1 rewards once, Accept_Job key, LoadAll star", OriginalMissionIl);
+        Run("05 mission book: accept once, steps of both players add up, same target once, reward once, rollback, codec, 51 missions fit", MissionBookCase);
+        Run("06 mission glue: original step deferred on Player 2, host counts once + pays once, stars via LoadAll, listed tasks untouched, mission objects usable", MissionGlue);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9.3.3 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         else Console.WriteLine("W9.3.3 TESTS PASSED (" + _passed + ")");
@@ -95,6 +98,93 @@ static class W933Tests
         Expect(on.Contains("ThrowOp.Gone") && on.Contains("o.Shared = true") && !on.Contains("_own.Remove"), "copy removed on the other PC after the commit, no removal while enumerating");
     }
 
+    // ------------------------------------------------------------------ 4-6 shared residence missions + stars
+    static void OriginalMissionIl()
+    {
+        var step = Method("Mission_Item", "Mission_Complete");
+        Expect(Loads(step, "current_number") && Stores(step, "current_number") && Loads(step, "required_number_complete") && Calls(step, "Mission_Item", "MissionComplete1"), "step: current_number++ and MissionComplete1 at required_number_complete");
+        Expect(Loads(step, "diamondMarker") && Calls(step, "SPrefs", "GetInt"), "step gated by the mission key, marker destroyed");
+        var done = Method("Mission_Item", "MissionComplete1");
+        Expect(Calls(done, "GameManager", "PlayMissionComplete") && Loads(done, "mission_pay") && Stores(done, "display_as_complete") && Calls(done, "SPrefs", "SetInt"), "reward: missionsCompleted, pay, display, key 2");
+        Expect(Stores(Method("GameManager", "PlayMissionComplete"), "missionsCompleted"), "PlayMissionComplete counts missionsCompleted");
+        var acc = Method("Mission_UI_Object", "Accept_Job");
+        Expect(Calls(acc, "SPrefs", "SetInt") && Loads(acc, "Job_Int") && Loads(acc, "Residence_Script"), "Accept_Job writes the key of Residence_Script / Job_Int");
+        Expect(GameType("Mission_Item").Methods.Any(m => m.Name == "LoadAll" && m.Parameters.Count == 0 && m.ReturnType.Name == "IEnumerator"), "LoadAll() coroutine (stars)");
+        var load = GameType("Mission_Item").NestedTypes.First(t => t.Name.StartsWith("<LoadAll>")).Methods.First(m => m.Name == "MoveNext");
+        Expect(Loads(load, "spawn_marker") && Stores(load, "diamondMarker") && Calls(load, "GameObject", "FindGameObjectWithTag"), "LoadAll spawns the DiamondMarker clone once (diamondMarker)");
+        Expect(GameType("Mission_Inventory").Fields.Any(f => f.Name == "current_number") && GameType("Inventory").Fields.Any(f => f.Name == "missionsCompleted"), "fields");
+    }
+
+    static void MissionBookCase()
+    {
+        var acc = new MissionOpRequest { Op = MissionOp.Accept, House = 102, Mission = 1, Region = Madison, Nonce = 7 };
+        MissionOpRequest r; Expect(MissionOpRequest.TryParse(acc.ToBytes(), out r) && r.Key == "102_mission_1" && r.Nonce == 7, "accept round trip");
+        var st = new MissionOpRequest { Op = MissionOp.Step, House = 402, Mission = 0, Region = Madison, Step = 0, Nonce = 1 };
+        Expect(!MissionOpRequest.TryParse(st.ToBytes(), out r), "step without id refused");
+        var bad = acc.ToBytes(); bad[1] = 9; Expect(!MissionOpRequest.TryParse(bad, out r), "unknown op refused");
+        Expect(!MissionOpRequest.TryParse(new byte[5], out r), "short refused");
+        string why;
+        Expect(MissionBookRules.Accept(0, 5, 3, out why) == ProposalCode.Accepted, "fresh accept");
+        Expect(MissionBookRules.Accept(1, 5, 3, out why) == ProposalCode.Stale && MissionBookRules.Accept(2, 5, 3, out why) == ProposalCode.Stale, "accepted / done -> Stale");
+        Expect(MissionBookRules.Accept(0, 2, 3, out why) == ProposalCode.NotAuthorized, "level gate");
+        // 102_mission_1 "Smash a few things" count 3: P1 + P2 steps add up, the same target never twice, reward once
+        var e = new MissionEntry { House = 102, Mission = 1, Key = 1 };
+        uint a = MissionBookRules.StepId(102, 1, "MainScene:A/vase"), b = MissionBookRules.StepId(102, 1, "MainScene:A/tv"), c = MissionBookRules.StepId(102, 1, "MainScene:A/pc");
+        Expect(a != b && b != c && MissionBookRules.StepId(102, 1, "x") != MissionBookRules.StepId(102, 0, "x"), "step ids differ per target / mission");
+        Expect(MissionBookRules.Step(e, 3, a, out why) == MissionStepResult.Counted && e.Count == 1, "P1 step 1");
+        Expect(MissionBookRules.Step(e, 3, a, out why) == MissionStepResult.Duplicate && e.Count == 1, "same target again (P2) -> duplicate");
+        Expect(MissionBookRules.Step(e, 3, b, out why) == MissionStepResult.Counted && e.Count == 2, "P2 step 2");
+        Expect(MissionBookRules.Step(e, 3, c, out why) == MissionStepResult.Completed && e.Key == 2 && e.Count == 3, "step 3 completes once");
+        Expect(MissionBookRules.Step(e, 3, MissionBookRules.StepId(102, 1, "d"), out why) == MissionStepResult.Refused, "after completion refused (no second reward)");
+        Expect(MissionBookRules.Code(MissionStepResult.Duplicate) == ProposalCode.Unchanged && MissionBookRules.Code(MissionStepResult.Refused) == ProposalCode.Stale, "codes");
+        var one = new MissionEntry { House = 207, Mission = 0, Key = 1 };
+        Expect(MissionBookRules.Step(one, 0, 5, out why) == MissionStepResult.Completed && one.Key == 2, "single-step mission (feed dog) completes at once");
+        var na = new MissionEntry { House = 1, Mission = 0, Key = 0 };
+        Expect(MissionBookRules.Step(na, 2, 5, out why) == MissionStepResult.Refused, "not accepted refused");
+        // host checkpoint reload: key 1 -> 0 forgets the steps (a fresh accept starts at 0 like the unsaved current_number)
+        var ck = new MissionEntry { House = 3, Mission = 0, Key = 1, Count = 2 }; ck.Steps.Add(1); ck.Steps.Add(2);
+        MissionBookRules.Follow(ck, 0); Expect(ck.Key == 0 && ck.Count == 0 && ck.Steps.Count == 0, "rollback clears");
+        // codec
+        var book = new MissionBook { MissionsCompleted = 12 }; book.Entries.Add(e.Clone()); book.Get(207, 0).Key = 1; book.Get(110, 0).Key = 2; book.Get(402, 0).Key = 1; book.Get(402, 0).Count = 1; book.Get(402, 0).Steps.Add(9);
+        MissionBook back; Expect(MissionBook.TryParse(book.ToBytes(), out back) && back.MissionsCompleted == 12 && back.Find(102, 1).Key == 2 && back.Find(102, 1).Steps.Count == 0 && back.Find(402, 0).Steps[0] == 9 && back.Find(402, 0).Count == 1 && back.Find(207, 0).Key == 1, "book round trip (done missions without ids)");
+        var full = new MissionBook(); for (int h = 0; h < 51; h++) { var x = full.Get(100 + h, h % 3); x.Key = 1; for (int k = 0; k < MissionBook.MaxSteps; k++) x.Steps.Add((uint)(k + 1)); }
+        Expect(full.ToBytes().Length <= 1024 && MissionBook.TryParse(full.ToBytes(), out back) && back.Entries.Count == 51, "51 accepted missions with 8 ids each stay under the 1024 B registry limit");
+        var mix = new MissionBook(); for (int h = 0; h < 51; h++) { var x = mix.Get(100 + h, 0); x.Key = h < 16 ? 1 : 2; for (int k = 0; k < MissionBook.MaxSteps; k++) x.Steps.Add((uint)(k + 1)); }
+        Expect(MissionBook.TryParse(mix.ToBytes(), out back) && back.Find(100, 0).Steps.Count == 8 && back.Find(150, 0).Steps.Count == 0, "done missions carry no ids, 16 accepted keep all of theirs");
+        var trunc = book.ToBytes(); Array.Resize(ref trunc, trunc.Length - 1); Expect(!MissionBook.TryParse(trunc, out back), "truncated refused");
+        Expect(MissionBookRules.ShowStars(0, 1) && !MissionBookRules.ShowStars(1, 1) && MissionBookRules.PresentDone(1, 2) && MissionBookRules.RemoveStars(1, 0), "client presentation rules");
+        // router + host dispatch: only Player 2 speaking for itself
+        var wh = new WorldHost(3); ProposalCode seen = ProposalCode.Invalid;
+        wh.W933Hook = (s, p) => { seen = ProposalCode.Accepted; return ProposalCode.Accepted; };
+        Expect(WorldKeys.IsW933(WorldKeys.MissionStep) && WorldKeys.IsW933(WorldKeys.MissionBookKey) && WorldKeys.IsW9(WorldKeys.MissionBookKey) && !WorldKeys.IsW933("w9xp"), "key families");
+    }
+
+    static void MissionGlue()
+    {
+        var ms = Src("Plugin", "MissionSync.cs");
+        Expect(ms.Contains("AccessTools.Method(_miT, \"Mission_Complete\", Type.EmptyTypes)") && ms.Contains("\"StepPrefix\"") && ms.Contains("\"StepPostfix\""), "step hook on the original Mission_Complete");
+        Expect(ms.Contains("AccessTools.Method(ui, \"Accept_Job\", Type.EmptyTypes)") && ms.Contains("\"AcceptPostfix\""), "accept hook on the original Accept_Job");
+        Expect(ms.Contains("if (Listed(house, mission)) return true;"), "listed story tasks keep W6B.3");
+        Expect(ms.Contains("GameObject.FindGameObjectsWithTag(\"Residence_Script\")") && !ms.Contains("102_mission"), "catalog from the original residences, nothing hard-coded");
+        var pre = Between(ms, "bool HostStepPre(", "void HostStepPost(");
+        Expect(pre.Contains("e.Steps.Contains(step)") && pre.Contains("WorldObjectBridge.Applying") && pre.Contains("return false;"), "host: no second count of a Player-2 step, replica applies never count");
+        var hc = Between(ms, "void HostComplete(", "bool Publish(");
+        Expect(hc.Contains("_setInt(m.Pref, 2)") && hc.Contains("_setMoney(ps, before + pay)") && hc.Contains("_setMissionsDone(inv, _missionsDone(inv) + 1)") && hc.Contains("AdvanceIfStage") && !hc.Contains("XP"), "host completion once: key, shared cash, missionsCompleted, story; XP stays the actor's");
+        var cs = Between(ms, "bool ClientStep(", "void ClientAccept(");
+        Expect(cs.Contains("WorldKeys.MissionStep") && cs.Contains("return false;") && !cs.Contains("_complete("), "client: original deferred until the host counted it");
+        var ro = Between(ms, "void RunOriginal(", "static void PresentStep(");
+        Expect(ro.Contains("_resume = true; _resumePrime = prime;") && ro.Contains("_complete(p.Mi)") && ro.Contains("finally { _resume = false;"), "original step after the commit with the shared count");
+        Expect(ms.Contains("var it = _loadAll.Invoke(o, null) as IEnumerator;") && ms.Contains("_miMarker(o) != null) continue;"), "stars via the original LoadAll, never twice");
+        Expect(Src("Plugin", "WorldObjectSync.cs").Contains("if (MissionSync.Active && _b.MissionObject(kind, c)) return false;"), "Player 2 may use mission windows / breakables");
+        var mo = Between(Src("Plugin", "WorldObjectBridge.cs"), "public bool MissionObject(", "public bool StoryCritical(");
+        Expect(mo.Contains("!_lwTut(c)") && !mo.Contains("Lockpick"), "tutorial windows and story locks stay blocked");
+        var wt = Src("Shared", "WorldTime.cs");
+        Expect(wt.Contains("WorldKeys.IsW933(p.Key)") && wt.Contains("if (p.ScopeArg != senderSlot || senderSlot != 2) code = ProposalCode.NotAuthorized;"), "host dispatch: only Player 2 for itself");
+        Expect(wt.IndexOf("WorldKeys.IsW933(p.Key)", StringComparison.Ordinal) < wt.IndexOf("WorldKeys.IsW9(p.Key)", StringComparison.Ordinal), "w93 before the w9 family");
+        Expect(Src("Shared", "Wallet.cs").Contains("new MoneyWriter(\"Mission_Item\", \"MissionComplete1\", MoneyPolicy.Exclude"), "client reward money stays excluded (host pays once)");
+        Expect(Src("Plugin", "Plugin.cs").Contains("_missions = new MissionSync(node, log, _world)") && Src("Plugin", "Plugin.cs").Contains("_missions.Update()"), "wired");
+    }
+
     // ------------------------------------------------------------------ helpers
     static bool Stores(MethodDefinition m, string field) { return m.Body.Instructions.Any(i => i.OpCode == OpCodes.Stfld && ((FieldReference)i.Operand).Name == field); }
     static bool Loads(MethodDefinition m, string field) { return m.Body.Instructions.Any(i => (i.OpCode == OpCodes.Ldfld || i.OpCode == OpCodes.Ldflda) && ((FieldReference)i.Operand).Name == field); }
@@ -119,6 +209,7 @@ static class W933Tests
         Expect(m != null, "original method " + type + "." + name);
         return m;
     }
+    static TypeDefinition GameType(string fullName) { Method("PlayerScript", "Update"); var t = _game.MainModule.GetTypes().FirstOrDefault(x => x.FullName == fullName); Expect(t != null, "original type " + fullName); return t; }
     static string Between(string s, string a, string b)
     {
         int i = s.IndexOf(a, StringComparison.Ordinal); if (i < 0) throw new Exception("missing: " + a);

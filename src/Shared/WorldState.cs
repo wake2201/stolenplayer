@@ -262,6 +262,15 @@ namespace TS2MP.Shared
         public const string Prog = "w9prog";        // W9.2 Session scope (arg 0): host-committed SharedProgress (canonical shared XP / level / points / skills)
         public const string SkillOp = "w9skill";    // W9.2 Session scope (arg = sender slot 2): client proposal SkillOp 7 B (learn / upgrade a shared skill), never stored
         public static bool IsW9(string k) { return k != null && k.Length > 2 && k[0] == 'w' && k[1] == '9'; }
+        // W9.3.3 (protocol 49): shared residence missions + shared knowledge (all Session scope; proposals arg = sender slot 2, never stored)
+        public const string MissionBookKey = "w93mis";   // arg 0: host-committed MissionBook (every residence mission key, step count, counted step ids, missionsCompleted)
+        public const string MissionAccept = "w93acc";    // proposal MissionOpRequest 17 B (Player 2 accepted a mission with the original Accept_Job)
+        public const string MissionStep = "w93step";     // proposal MissionOpRequest 17 B (one original Mission_Complete step on Player 2's PC)
+        public const string HabitPrefix = "w93h";        // arg 0, key "w93h" + 8 hex (hash of AI.prefsHabitName): host-committed HabitEntry
+        public const string TipPrefix = "w93t";          // arg 0, key "w93t" + 8 hex (hash of BuyTip.TipPref): host-committed TipEntry (bought)
+        public const string HabitReport = "w93hab";      // proposal HabitEntry (Player 2 discovered routine hours of one resident)
+        public const string TipBuy = "w93tip";           // proposal TipBuyRequest (Player 2 buys one RobTips entry; the host charges the shared cash once)
+        public static bool IsW933(string k) { return k != null && k.Length > 3 && k[0] == 'w' && k[1] == '9' && k[2] == '3'; }
         public const string StorageTxn = "storageTxn";   // Session scope (arg 0): client proposal, one storage transfer (StorageTxnRequest; 14 B = with storage kind, W3)
         public const string SleepShow = "sleepShow";     // Region scope (arg = region): committed co-op sleep presentation event (SleepShowState)
         public const string CarBox = "carbox";           // Session scope (arg = storage kind: 0 car storage, 1 hideout locker W3): committed CarBoxLeaseState {owner, session} (M4.3.2b, protocol 12)

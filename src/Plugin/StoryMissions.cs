@@ -336,6 +336,15 @@ namespace TS2MP.Plugin
             return true;
         }
 
+        // W9.3.3 MissionSync: the story part of MissionComplete1 for a mission completed by Player 2's step (host).
+        internal string AdvanceIfStage(string storyDesc)
+        {
+            int idx; string key; bool free; var gm = _world.GameManagerObject; var sm = gm != null ? _gmStory(gm) : null;
+            if (sm == null || !Local(out idx, out key, out free) || !string.Equals(key, storyDesc, StringComparison.Ordinal)) return "story unchanged";
+            _advance(sm);
+            return "story " + idx + " -> " + _smStory(sm);
+        }
+
         public void Publish() { Publish(true); }
         bool Publish(bool log)
         {

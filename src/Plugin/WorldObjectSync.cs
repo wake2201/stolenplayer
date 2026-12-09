@@ -1020,8 +1020,9 @@ namespace TS2MP.Plugin
         {
             if (_host || !_ok) return false;
             if (!_b.StoryCritical(kind, c)) return false;
+            if (MissionSync.Active && _b.MissionObject(kind, c)) return false;   // W9.3.3: mission windows / breakables count through the shared mission step
             _storyBlocked++;
-            if (_logged.Add(0x7E00000000L | (uint)c.GetInstanceID())) _log.Info("WOBJ " + what + " '" + c.name + "' is a story/mission object: Player 2 cannot use it until shared missions exist");
+            if (_logged.Add(0x7E00000000L | (uint)c.GetInstanceID())) _log.Info("WOBJ " + what + " '" + c.name + "' is a story object: Player 2 cannot use it (story lock / tutorial, or shared missions unavailable)");
             return true;
         }
 

@@ -452,6 +452,7 @@ namespace TS2MP.Shared
         public Func<PersonalXp, ProposalCode> P2XpHook;             // W7.2 host plugin: persistent Player-2 XP
         public Func<byte, StateEntry, ProposalCode> XpHook;          // W9.1 host plugin: shared XP reports / acks (SharedXpSync)
         public Func<byte, StateEntry, ProposalCode> W9Hook;          // W9 host plugin: death / bank / home proposals (LifeSync)
+        public Func<byte, StateEntry, ProposalCode> W933Hook;        // W9.3.3 host plugin: shared missions / routines / RobTips proposals (W933Router)
         public Func<StorageTxnRequest, ProposalCode> StorageTxnHook;
         public delegate bool LiveParkFn(ushort id, out ParkRecord p);
         public LiveParkFn LivePark;   // M4.2.2: freshest pose/fuel known to the host plugin (own physics or last snapshot)
@@ -1354,6 +1355,13 @@ namespace TS2MP.Shared
                 if (senderSlot != 2 || p.ScopeArg != 2) code = ProposalCode.NotAuthorized;
                 else if (!PersonalXp.TryParse(p.Value, out x)) code = ProposalCode.Invalid;
                 else code = P2XpHook != null ? P2XpHook(x) : ProposalCode.NotAuthorized;
+            }
+            else if (p.Scope == StateScope.Session && WorldKeys.IsW933(p.Key))
+            {
+                // W9.3.3 shared missions / knowledge: a client may only speak for itself; the host plugin decides (MissionSync, KnowledgeSync)
+                if (p.ScopeArg != senderSlot || senderSlot != 2) code = ProposalCode.NotAuthorized;
+                else code = W933Hook != null ? W933Hook(senderSlot, p) : ProposalCode.NotAuthorized;
+                LastNote = p.Key + " by P" + senderSlot + " -> " + code;
             }
             else if (p.Scope == StateScope.Session && WorldKeys.IsW9(p.Key))
             {

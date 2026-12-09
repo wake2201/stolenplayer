@@ -30,6 +30,9 @@ static class W932Tests
         Run("09 motion filter + rules: region, sequence, final, per (kind, id), bounded; owner streams only falling unreported own items; no upward snap", MotionFilterRules);
         Run("10 original IL: Drop_Item only unassigns the dropped drone; DronePickedUp assigns only when none is assigned", OriginalDroneIl);
         Run("11 motion glue: drones shareable, owner stream + final rest pose, observer kinematic + filtered, settle ends it, released", MotionGlue);
+        Run("12 original IL: meat throw = Instantiate(meat_prefab) + AddForce + AddTorque after attacking; sound gate; sensor gate; DogSmellMeat can complete a mission", OriginalThrowIl);
+        Run("13 throw codec + rules: 31 B event, refused malformed, rest detection, region, sound gate, bounded book, remote swing", ThrowCodecRules);
+        Run("14 throw glue: local throw captured, kinematic copy of the original prefab without sensor, original sounds, Gone, wiring", ThrowGlue);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9.3.2 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         else Console.WriteLine("W9.3.2 TESTS PASSED (" + _passed + ")");
@@ -269,6 +272,76 @@ static class W932Tests
         Expect(wi.Contains("if (rb != null) { rb.isKinematic = true; rb.useGravity = false; }"), "observer copy kinematic: no second physics simulation");
         Expect(Between(wi, "void Unbind(uint id, bool destroy)", "void DropAll(").Contains("_mfilter.Forget(MotionKind.WorldItem, id)"), "filter entry dropped with the item");
         Expect(wi.Contains("_node.MessageReceived += OnMessage;") && wi.Contains("_node.MessageReceived -= OnMessage;"), "subscribed and released");
+    }
+
+
+    // ------------------------------------------------------------------ 5 thrown Dog Meat
+    static bool Calls(MethodDefinition m, string type, string name) { return m.Body.Instructions.Any(i => { var r = i.Operand as MethodReference; return r != null && r.Name == name && (type == null || r.DeclaringType.Name == type); }); }
+    static bool Reads(MethodDefinition m, string field) { return m.Body.Instructions.Any(i => { var f = i.Operand as FieldReference; return f != null && f.Name == field; }); }
+
+    static void OriginalThrowIl()
+    {
+        var ps = GameType("PlayerScript"); Expect(ps != null, "PlayerScript");
+        var atk = ps.NestedTypes.First(n => n.Name.StartsWith("<Attack>")).Methods.First(m => m.Name == "MoveNext");
+        var ins = atk.Body.Instructions;
+        int anim = -1;   // the brick (102) branch uses the same animation: take the one right after "currentItem == 9"
+        for (int k = 0; k < ins.Count && anim < 0; k++)
+            if (ins[k].OpCode == OpCodes.Ldstr && (string)ins[k].Operand == "brick_throw_Rhand")
+                for (int i = Math.Max(0, k - 6); i < k; i++) if (ins[i].OpCode == OpCodes.Ldc_I4_S && Convert.ToInt32(ins[i].Operand) == 9) anim = k;
+        Expect(anim > 0, "throw animation on R_Hand in the branch of currentItem 9 (Dog Meat)");
+        int inst = -1, force = -1, torque = -1, prefab = -1, attacking = -1;
+        for (int i = anim; i < Math.Min(ins.Count, anim + 80); i++)
+        {
+            var m = ins[i].Operand as MethodReference; var f = ins[i].Operand as FieldReference;
+            if (f != null && f.Name == "attacking" && attacking < 0) attacking = i;
+            if (f != null && f.Name == "meat_prefab") prefab = i;
+            if (m != null && m.Name == "Instantiate" && inst < 0) inst = i;
+            if (m != null && m.Name == "AddForce") force = i;
+            if (m != null && m.Name == "AddTorque") torque = i;
+        }
+        Expect(attacking > anim && prefab > attacking && inst > prefab && force > inst && torque > force, "attacking = true, then Instantiate(meat_prefab) + AddForce + AddTorque on the thrower's PC");
+        var hit = Method("Dog_Meat", "OnCollisionEnter");
+        Expect(Reads(hit, "canMakeSound") && Calls(hit, "Dog_Meat", "MakeSound") && hit.Body.Instructions.Any(i => i.OpCode == OpCodes.Ldc_R4 && (float)i.Operand == 2f), "landing sound only above 2 m/s with canMakeSound");
+        var upd = Method("Dog_Meat", "Update"); var ui = upd.Body.Instructions;
+        Expect(ui[0].OpCode == OpCodes.Ldarg_0 && (ui[1].Operand as FieldReference).Name == "enabledSensor" && ui[2].OpCode.Code == Code.Brtrue_S, "range sensor armed only while enabledSensor is false");
+        Expect(Reads(upd, "range_sensor"), "Update arms the range sensor");
+        var smell = Method("AI", "DogSmellMeat");
+        Expect(Calls(smell, "Mission_Item", "Mission_Complete") && Reads(smell, "got_fed_meat"), "a distracted dog can complete a mission (why the observer copy never arms its sensor)");
+    }
+
+    static void ThrowCodecRules()
+    {
+        var e = new ThrowEvent { Op = ThrowOp.Spawn, Kind = ThrowKind.DogMeat, Region = 4, Id = 3, Pos = new Vec3(1, 2, 3), Rot = Quat16.From(0, 0, 0, 1) };
+        var w = new NetDataWriter(); e.Write(w); Expect(w.Length == ThrowEvent.WireSize, "31 B");
+        var r = new NetDataReader(w.CopyData()); Expect(r.GetByte() == (byte)MsgType.ThrowEvent, "type 22"); ThrowEvent o;
+        Expect(ThrowEvent.TryRead(r, out o) && o.Op == ThrowOp.Spawn && o.Kind == ThrowKind.DogMeat && o.Region == 4 && o.Id == 3 && o.Pos.Z == 3f, "round trip");
+        Func<int, byte, bool> bad = (idx, val) => { var raw = w.CopyData(); raw[idx] = val; var rr = new NetDataReader(raw); rr.GetByte(); ThrowEvent x; return !ThrowEvent.TryRead(rr, out x); };
+        Expect(bad(1, 0) && bad(1, 4) && bad(2, 2), "unknown op / kind refused");
+        var z = e; z.Id = 0; w.Reset(); z.Write(w); r = new NetDataReader(w.CopyData()); r.GetByte(); Expect(!ThrowEvent.TryRead(r, out o), "id 0 refused");
+        Expect(!ThrowRules.AtRest(0.1, true, 0f, 5), "release instant is never the rest");
+        Expect(ThrowRules.AtRest(1.0, true, 3f, 0) && ThrowRules.AtRest(1.0, false, 0.05f, 0.6) && !ThrowRules.AtRest(1.0, false, 0.05f, 0.2) && !ThrowRules.AtRest(1.0, false, 4f, 0), "asleep, or slow for 0.5 s");
+        Expect(ThrowRules.AtRest(ThrowRules.MaxFlightSeconds, false, 9f, 0), "bounded flight");
+        Expect(ThrowRules.Show(4, 4) && !ThrowRules.Show(4, 5) && !ThrowRules.Show(Regions.None, Regions.None), "same region only");
+        Expect(ThrowRules.LandingSound(2.5f, true) && !ThrowRules.LandingSound(1.9f, true) && !ThrowRules.LandingSound(5f, false), "original sound gate");
+        var b = new ThrowBook<string>(2); string v;
+        Expect(b.Add(1, "a") == null && b.Add(2, "b") == null && b.Add(3, "c") == "a" && b.Count == 2 && !b.TryGet(1, out v), "oldest evicted at the bound");
+        Expect(b.Remove(2, out v) && v == "b" && b.Add(4, "d") == null && b.Add(5, "e") == "c", "removal keeps the order bounded");
+        Expect(GearRules.SwingStarts(3, 4, 9) && !GearRules.SwingStarts(3, 4, 102) && !GearRules.SwingStarts(-1, 4, 9), "remote arm swing for the meat throw, not replayed after a rebind");
+    }
+
+    static void ThrowGlue()
+    {
+        var t = Src("Plugin", "ThrowSync.cs");
+        var st = Between(t, "void OnStart(Component meat)", "static void HitPrefix(");
+        Expect(st.Contains("_copyGo.Contains(") && st.Contains("_held(ps) != 9 || !_attacking(ps)") && st.Contains("SendEvent(ThrowOp.Spawn"), "only the local meat throw is captured (never a copy)");
+        var sp = Between(t, "case ThrowOp.Spawn:", "case ThrowOp.Sound:");
+        Expect(sp.Contains("_meatPrefab(ps)") && sp.Contains("rb.isKinematic = true; rb.useGravity = false;") && sp.Contains("_setEnabledSensor(meat, true)") && sp.Contains("PlayClipAtPoint(src.clip"), "observer: copy of the original prefab, kinematic, sensor never armed, original throw clip");
+        Expect(Between(t, "case ThrowOp.Sound:", "case ThrowOp.Gone:").Contains("_makeSound.Invoke("), "original MakeSound on the copy");
+        Expect(Between(t, "void OwnerFrame(", "void ObserverFrame(").Contains("ThrowRules.AtRest(") && t.Contains("SendEvent(ThrowOp.Gone"), "owner: stream until rest, Gone when eaten there");
+        Expect(t.Contains("WorldItemSync.ProjectileMotion = OnMotion;") && t.Contains("WorldItemSync.ProjectileMotion = null;"), "projectile motion handed on by WorldItemSync");
+        Expect(t.Contains("ClearCopies(region != _region ? \"region changed\""), "copies removed on a region change / when not live");
+        var p = Src("Plugin", "Plugin.cs");
+        Expect(p.Contains("new ThrowSync(node, log, _world)") && p.Contains("_throw.Update()") && p.Contains("Release(ref _throw, \"THROW\")") && p.Contains("_throw.Stats"), "created, updated, released, THROW_STATS");
     }
 
     // ------------------------------------------------------------------ helpers

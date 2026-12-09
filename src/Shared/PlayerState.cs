@@ -59,7 +59,9 @@ namespace TS2MP.Shared
             if (t < 0.32f) return -150f + 110f * (t - 0.15f) / 0.17f;
             return -40f + 40f * (t - 0.32f) / (SwingSeconds - 0.32f);
         }
-        public static bool SwingStarts(int lastSeen, byte current, int tool) { return lastSeen >= 0 && lastSeen != current && IsMelee(tool); }
+        // W9.3.2: the Dog Meat throw (tool 9, PlayerScript.<Attack>d__703 IL_045a) shows the same arm swing (raise, forward release)
+        public static bool IsThrow(int tool) { return tool == 9; }
+        public static bool SwingStarts(int lastSeen, byte current, int tool) { return lastSeen >= 0 && lastSeen != current && (IsMelee(tool) || IsThrow(tool)); }
 
         // W3.2 held-tool attachment (user decision: simple attachment, no grip animation, no IK, open hand accepted):
         // the tool's long axis runs across the palm (little-finger knuckle -> index knuckle, i.e. through the closed-hand grip

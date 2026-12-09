@@ -1,0 +1,154 @@
+﻿// W9.3.2 offline tests: one or more targeted cases per reported defect - real Shared code (rules, codecs), source glue of
+// the Unity side, and original-IL facts read from the installed Assembly-CSharp with Mono.Cecil (first argument = the game's
+// Managed folder). They prove rules / codecs / wiring / original facts only: gameplay is PENDING MANUAL TWO-PC QA
+// (TESTING.md Â§68).
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using LiteNetLib.Utils;
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+using TS2MP.Shared;
+
+static class W932Tests
+{
+    static int _passed, _failed;
+    static string _managed; static AssemblyDefinition _game;
+
+    static int Main(string[] args)
+    {
+        _managed = args.Length > 0 ? args[0] : null;
+        Run("01 original IL: SitCar entry branch has no isPoliceChase check; isPoliceChase gates the shop branch", OriginalEntryIl);
+        Run("02 entry rules: pursuit never blocks; in vehicle / caught / down block; cooldown after a post-grant cancel", EntryRulesCase);
+        Run("03 entry glue: no pursuit check after the grant (passenger + driver), local pre-check before every request, seat released + cooldown on cancel", EntryGlue);
+        Run("04 wanted rules: highest level of the occupants, never added, never lowered, only same car / region / scene, caught teammate ignored", WantedRulesCase);
+        Run("05 wanted glue: WantedShare.Update is dispatched every frame (W9.1 regression), damage keeps its own guard, WANTED_STATS logged", WantedGlue);
+        Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
+        if (_failed > 0) Console.WriteLine("W9.3.2 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
+        else Console.WriteLine("W9.3.2 TESTS PASSED (" + _passed + ")");
+        return _failed == 0 ? 0 : 1;
+    }
+
+    static void Run(string name, Action t)
+    {
+        try { t(); _passed++; Console.WriteLine("PASS  " + name); }
+        catch (Exception ex) { _failed++; Console.WriteLine("FAIL  " + name + " :: " + ex.Message); }
+    }
+    static void Expect(bool c, string m) { if (!c) throw new Exception(m); }
+
+    // ------------------------------------------------------------------ 1 passenger entry
+    static void OriginalEntryIl()
+    {
+        var update = Method("PlayerScript", "Update");
+        var ins = update.Body.Instructions;
+        int sit = IndexOfLdstr(ins, "SitCar"); int other = IndexOfLdstr(ins, "EnterOtherCar"); int shop = IndexOfLdstr(ins, "Shop_Interact");
+        Expect(sit > 0 && other > sit && shop > other, "SitCar / EnterOtherCar / Shop_Interact branches found in order");
+        bool enter = false;
+        for (int i = sit; i < other; i++)
+        {
+            var f = ins[i].Operand as FieldReference; var m = ins[i].Operand as MethodReference;
+            Expect(f == null || f.Name != "isPoliceChase", "the SitCar branch reads isPoliceChase at IL_" + ins[i].Offset.ToString("x4"));
+            if (m != null && m.DeclaringType.Name == "EnterCar" && m.Name == "EnterVehicle") enter = true;
+        }
+        Expect(enter, "the SitCar branch calls the original EnterCar.EnterVehicle");
+        bool shopGate = false;
+        for (int i = shop; i < shop + 8; i++) { var f = ins[i].Operand as FieldReference; if (f != null && f.Name == "isPoliceChase") shopGate = true; }
+        Expect(shopGate, "isPoliceChase gates the shop interaction right after its tag compare");
+        var cc = Method("CarController", "EnterVehicle");
+        Expect(!cc.Body.Instructions.Any(i => { var f = i.Operand as FieldReference; return f != null && f.Name == "isPoliceChase"; }), "CarController.EnterVehicle reads no isPoliceChase");
+    }
+
+    static void EntryRulesCase()
+    {
+        string why;
+        Expect(!EntryRules.Blocked(false, false, false, out why) && why == null, "on foot, free, alive: entry allowed (a pursuit is no parameter at all)");
+        Expect(EntryRules.Blocked(true, false, false, out why) && why.Contains("vehicle"), "already in a vehicle");
+        Expect(EntryRules.Blocked(false, true, false, out why) && why == "caught", "caught");
+        Expect(EntryRules.Blocked(false, false, true, out why) && why.Contains("down"), "down");
+        Expect(EntryRules.MayRequest(false, false, false, 10, 0, out why), "no cooldown: request");
+        Expect(!EntryRules.MayRequest(false, false, false, 10, 11, out why) && why.Contains("cooldown"), "inside the cooldown: no request");
+        Expect(EntryRules.MayRequest(false, false, false, 10 + EntryRules.CancelCooldown, 10 + EntryRules.CancelCooldown, out why), "cooldown over");
+        Expect(!EntryRules.MayRequest(true, false, false, 100, 0, out why), "a genuine block also before the request");
+    }
+
+    static void EntryGlue()
+    {
+        var v = Src("Plugin", "VehicleSync.cs");
+        var ride = Between(v, "void RideFrame(", "case RideStage.Seated:");
+        Expect(!ride.Contains("_psChase"), "RideFrame (granted) has no pursuit check");
+        Expect(ride.Contains("EntryBlocked(ps, out busy)") && ride.Contains("ReleaseSeat(t.Id)") && ride.Contains("_entryCooldownUntil = Now + EntryRules.CancelCooldown"), "post-grant block releases the seat and starts the cooldown");
+        var enter = Between(v, "void EnterFrame(", "// ---- local collision");
+        Expect(!enter.Contains("_psChase") && enter.Contains("EntryBlocked(ps, out busy)") && enter.Contains("_entryCooldownUntil"), "driver handoff entry: no pursuit check, genuine blocks + cooldown");
+        Expect(Between(v, "void RequestRide(", "_rideRequests++").Contains("EntryAllowed(\"passenger\")"), "passenger request pre-checked locally");
+        Expect(Between(v, "void RequestTake(", "_takeRequests++").Contains("EntryAllowed(\"driver\")"), "driver handoff request pre-checked locally");
+        Expect(Between(v, "bool EntryBlocked(", "bool EntryAllowed(").Contains("EntryRules.Blocked(_psInVehicle(ps), _psCaught(ps), DeathSync.LocalDown"), "blocks = in vehicle, caughtUp, down");
+        Expect(Between(v, "void TravelMenuKey(", "_openTravel(ps);").Contains("_psChase(ps)"), "the on-foot travel menu keeps the original pursuit refusal (PhoneButton.UseButton IL_04b5)");
+    }
+
+    // ------------------------------------------------------------------ 2 shared wanted level
+    static void WantedRulesCase()
+    {
+        Expect(WantedRules.RaiseTo(true, true, true, false, 0, 2, 5) == 2, "P1 two stars, P2 zero: P2 raised to two");
+        Expect(WantedRules.RaiseTo(true, true, true, false, 1, 3, 5) == 3, "P2 three, P1 one: P1 raised to three (not four)");
+        Expect(WantedRules.RaiseTo(true, true, true, false, 3, 1, 5) == 0, "the higher occupant is never lowered");
+        Expect(WantedRules.RaiseTo(true, true, true, false, 2, 2, 5) == 0, "equal levels: nothing (no recursive activation)");
+        Expect(WantedRules.RaiseTo(false, true, true, false, 0, 3, 5) == 0, "different cars / on foot: no exchange");
+        Expect(WantedRules.RaiseTo(true, false, true, false, 0, 3, 5) == 0 && WantedRules.RaiseTo(true, true, false, false, 0, 3, 5) == 0, "other region / scene: no exchange");
+        Expect(WantedRules.RaiseTo(true, true, true, true, 0, 3, 5) == 0, "caught teammate ignored");
+        Expect(WantedRules.RaiseTo(true, true, true, false, 0, 3, 2) == 2, "capped at the original StarsPolice length");
+        var r = new VehicleRecord { Driver = 1, Passenger = 2, Region = 99 };
+        Expect(WantedRules.SharedSeat(r, 1, 99) && WantedRules.SharedSeat(r, 2, 99), "driver + passenger of one committed record share");
+        Expect(!WantedRules.SharedSeat(r, 1, 97), "other local region: no share");
+        Expect(!WantedRules.SharedSeat(new VehicleRecord { Driver = 1, Passenger = 0, Region = 99 }, 1, 99), "alone in the car: no share");
+        var pc = new PlayerSnapshot { Slot = 2, Stars = 3 };
+        var w = new NetDataWriter(); PlayerStateCodec.Write(w, pc);
+        PlayerSnapshot back; var rd = new NetDataReader(w.CopyData()); rd.GetByte();
+        Expect(PlayerStateCodec.TryRead(rd, out back) && back.Stars == 3, "stars travel in the player snapshot");
+    }
+
+    static void WantedGlue()
+    {
+        var p = Src("Plugin", "Plugin.cs");
+        int wi = p.IndexOf("if (_wanted != null && _world != null)", StringComparison.Ordinal);
+        Expect(wi > 0, "wanted dispatch present");
+        var block = p.Substring(wi, 260);
+        Expect(block.Contains("_wanted.Update()") && !block.Contains("_damage.Update()"), "the wanted guard dispatches WantedShare.Update");
+        int di = p.IndexOf("if (_damage != null && _world != null)", StringComparison.Ordinal);
+        Expect(di > 0 && p.Substring(di, 200).Contains("_damage.Update()"), "damage keeps its own guard");
+        Expect(p.Contains("_log.Info(\"PERF \" + _wanted.Stats)"), "WANTED_STATS in the periodic PERF lines");
+        var ws = Src("Plugin", "WantedShare.cs");
+        Expect(ws.Contains("WantedRules.RaiseTo(") && ws.Contains("_cooldown = now + 2.0"), "raise through the pure rule, 2 s cooldown");
+    }
+
+    // ------------------------------------------------------------------ helpers
+    static MethodDefinition Method(string type, string name)
+    {
+        if (_game == null)
+        {
+            Expect(_managed != null && File.Exists(Path.Combine(_managed, "Assembly-CSharp.dll")), "game Managed folder required (first argument)");
+            var res = new DefaultAssemblyResolver(); res.AddSearchDirectory(_managed);
+            _game = AssemblyDefinition.ReadAssembly(Path.Combine(_managed, "Assembly-CSharp.dll"), new ReaderParameters { AssemblyResolver = res });
+        }
+        var t = _game.MainModule.GetTypes().FirstOrDefault(x => x.FullName == type);
+        Expect(t != null, "original type " + type);
+        var m = t.Methods.FirstOrDefault(x => x.Name == name && x.HasBody);
+        Expect(m != null, "original method " + type + "." + name);
+        return m;
+    }
+    static TypeDefinition GameType(string fullName) { Method("PlayerScript", "Update"); return _game.MainModule.GetTypes().FirstOrDefault(x => x.FullName == fullName); }
+    static int IndexOfLdstr(IList<Instruction> ins, string s) { for (int i = 0; i < ins.Count; i++) if (ins[i].OpCode == OpCodes.Ldstr && (string)ins[i].Operand == s) return i; return -1; }
+    static string Between(string s, string a, string b)
+    {
+        int i = s.IndexOf(a, StringComparison.Ordinal); if (i < 0) throw new Exception("missing: " + a);
+        int j = s.IndexOf(b, i + a.Length, StringComparison.Ordinal); if (j < 0) throw new Exception("missing end: " + b);
+        return s.Substring(i, j - i);
+    }
+    static string Root()
+    {
+        var dir = AppDomain.CurrentDomain.BaseDirectory;
+        for (int i = 0; i < 6 && dir != null; i++) { if (Directory.Exists(Path.Combine(dir, "src"))) return dir; dir = Path.GetDirectoryName(dir.TrimEnd(Path.DirectorySeparatorChar)); }
+        throw new Exception("repository root not found");
+    }
+    static string Src(string dir, string f) { return File.ReadAllText(Path.Combine(Root(), "src", dir, f)).Replace("\r\n", "\n"); }
+}

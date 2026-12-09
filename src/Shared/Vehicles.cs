@@ -788,6 +788,32 @@ namespace TS2MP.Shared
         public bool MedkitReachable;  // V1.4.1: MedkitRules.SeatReachable (right door open on this PC, or the car's engine off)
     }
 
+    // W9.3.2: local preconditions of a vehicle entry (passenger seat request / driver handoff), checked BEFORE a request is
+    // sent and again after the host's grant. Verified original (Cecil IL 1.27c): the SitCar entry (PlayerScript.Update
+    // IL_7625..IL_7674 -> EnterCar.EnterVehicle -> CarController.EnterVehicle) has NO PlayerScript.isPoliceChase check - a
+    // pursuit never blocks entering a car (isPoliceChase gates shops IL_7753, marking IL_29fd, payphone IL_4b9e, music
+    // IL_3377). Genuine blocks: already seated in a vehicle, caught (caughtUp / caught screen), down (death episode).
+    // A request cancelled after its grant starts a short cooldown, so repeated E presses never produce accepted-and-cancelled
+    // seat reservations at the host.
+    public static class EntryRules
+    {
+        public const double CancelCooldown = 2.0;
+
+        public static bool Blocked(bool inVehicle, bool caught, bool down, out string why)
+        {
+            why = inVehicle ? "already in a vehicle" : caught ? "caught" : down ? "down (death episode)" : null;
+            return why != null;
+        }
+
+        // Before a new request: genuine blocks + the cooldown after a post-grant cancel.
+        public static bool MayRequest(bool inVehicle, bool caught, bool down, double now, double cooldownUntil, out string why)
+        {
+            if (Blocked(inVehicle, caught, down, out why)) return false;
+            if (now < cooldownUntil) { why = "cooldown after a cancelled entry"; return false; }
+            return true;
+        }
+    }
+
     public static class PassengerInteraction
     {
         public const float RayLength = 2.25f;      // PlayerScript.Update interaction ray (IL ldc.r4 2.25)

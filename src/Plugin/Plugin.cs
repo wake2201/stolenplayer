@@ -499,6 +499,7 @@ namespace TS2MP.Plugin
             if (_life != null) _log.Info("PERF " + _life.Stats);
             if (_cat != null) _log.Info("PERF " + _cat.Stats);
             if (_damage != null) _log.Info("PERF " + _damage.Stats);
+            if (_wanted != null) _log.Info("PERF " + _wanted.Stats);
             if (_xpShare != null) _log.Info("PERF " + _xpShare.Stats);
             if (_progress != null) _log.Info("PERF " + _progress.Stats);
             if (_labels != null) _log.Info("PERF " + _labels.Stats);
@@ -577,10 +578,15 @@ namespace TS2MP.Plugin
                 try { _npcHear.Update(); }
                 catch (Exception ex) { _log.Error("NPCHEAR update exception (residents back to per PC)", ex); _npcHear.Dispose(); _npcHear = null; }
             }
-            if (_wanted != null && _world != null)
+            if (_damage != null && _world != null)
             {
                 try { _damage.Update(); }
                 catch (Exception ex) { _log.Error("VDAMAGE update exception (damage back to local)", ex); _damage.Dispose(); _damage = null; }
+            }
+            if (_wanted != null && _world != null)   // W9.3.2: W9.1 had replaced the damage guard here, so WantedShare.Update never ran
+            {
+                try { _wanted.Update(); }
+                catch (Exception ex) { _log.Error("WANTED update exception (wanted levels back to individual)", ex); _wanted.Dispose(); _wanted = null; }
             }
             if (_cat != null && _world != null)
             {

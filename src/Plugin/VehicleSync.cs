@@ -203,6 +203,24 @@ namespace TS2MP.Plugin
 
         // ---- M4.2.2 driver handoff (requester side) ----
         sealed class Take { public ushort Id; public LocalCar Car; public uint ProposalId; public double At; public bool Granted; }
+        double _entryCooldownUntil; long _entryPrechecked, _entryCancelled;   // W9.3.2 EntryRules
+        // W9.3.2: the genuine local entry blocks (never a pursuit, see EntryRules). ps may be null (no player yet).
+        bool EntryBlocked(object ps, out string why)
+        {
+            why = null;
+            if (ps == null) return false;
+            return EntryRules.Blocked(_psInVehicle(ps), _psCaught(ps), DeathSync.LocalDown, out why);
+        }
+        bool EntryAllowed(string kind)
+        {
+            var gm = _world.GameManagerObject; var ps = gm != null ? _gmPS(gm) : null;
+            string why;
+            if (ps == null) return true;
+            if (EntryRules.MayRequest(_psInVehicle(ps), _psCaught(ps), DeathSync.LocalDown, Now, _entryCooldownUntil, out why)) return true;
+            _entryPrechecked++;
+            Quiet(kind + " entry not requested: " + why);
+            return false;
+        }
         Take _take;
         LocalCar _enterResume;            // the single original CarController.EnterVehicle call let through after a grant
         public const double TakeTimeout = 6.0;
@@ -1414,6 +1432,7 @@ namespace TS2MP.Plugin
         void RequestTake(LocalCar lc, VehicleRecord r)
         {
             if (_take != null) return;                                     // one request at a time (repeated E ignored)
+            if (!EntryAllowed("driver")) return;
             if (_enterVehicle == null) { Quiet("Multiplayer: driver handoff unavailable"); return; }
             _takeRequests++;
             if (_host)
@@ -1465,7 +1484,9 @@ namespace TS2MP.Plugin
             if (now - t.At > 3.0) { EndTake("entry not possible after the grant (car simulated here, seat stays free)", false); return; }
             if (ps == null || lc.Car == null || !lc.Mine || !lc.Active || lc.IsProxy) return;   // wait for the registry delta / reconcile
             var psc = ps as Component;
-            if (_psInVehicle(ps) || _psChase(ps) || psc == null) { EndTake("player busy", false); return; }
+            string busy;
+            if (psc == null) return;
+            if (EntryBlocked(ps, out busy)) { _entryCancelled++; _entryCooldownUntil = Now + EntryRules.CancelCooldown; EndTake("player busy: " + busy, false); return; }
             if (Vector3.Distance(psc.transform.position, lc.T.position) > 6f) { EndTake("player walked away", false); return; }
             _take = null;
             _enterResume = lc;
@@ -2086,6 +2107,7 @@ namespace TS2MP.Plugin
         void RequestRide(LocalCar lc, VehicleRecord r, bool viaDoor)
         {
             if (_ride != null || _take != null) return;                     // one request at a time
+            if (!EntryAllowed("passenger")) return;
             if (!PassengerApi) { Quiet("Multiplayer: passenger seat unavailable"); return; }
             if (!lc.HasPassengerRoot || !lc.PassengerSeat.Valid) { Quiet("Multiplayer: this car has no passenger seat"); return; }
             _rideRequests++;
@@ -2157,7 +2179,8 @@ namespace TS2MP.Plugin
                     if (!Rec(t.Id, out r) || r.Passenger != _me) return;                      // registry delta not applied yet
                     var lc = t.Car;
                     if (lc.Car == null || !lc.Observed || !lc.Active || psc == null) return;
-                    if (_psInVehicle(ps) || _psChase(ps)) { ReleaseSeat(t.Id); EndRide("player busy"); return; }
+                    string busy;
+                    if (EntryBlocked(ps, out busy)) { _entryCancelled++; _entryCooldownUntil = Now + EntryRules.CancelCooldown; ReleaseSeat(t.Id); EndRide("player busy: " + busy + " (seat released)"); return; }
                     if (Vector3.Distance(psc.transform.position, lc.T.position) > 6f) { ReleaseSeat(t.Id); EndRide("player walked away"); return; }
                     // M4.3.2a: no door is animated for a proximity entry (the original game has no human rear-passenger entry
                     // animation; the companion simply takes associateSitPos). The seating transition is the original seat lerp.
@@ -3364,7 +3387,7 @@ namespace TS2MP.Plugin
                 + " observeEnter=" + _observeEnter + " pushOuts=" + _pushOuts + " doors rep/applied/refused=" + _doorReports + "/" + _doorApplies + "/" + _doorRefused + " commits=" + _commits + " act/deact=" + _activations + "/" + _deactivations
                 + " | travel clicks=" + _travels + " held=" + _held + " resumed=" + _resumed + " denied=" + _denied + " cancelled=" + _cancelled + " phoneBlocked=" + _phoneBlocked
                 + " proxyMenus=" + _proxyMenus + " placed=" + _placements + " placeFallbacks=" + _placeFallbacks + " loadPlacements=" + _loadPlacements + " fallRecoveries=" + _fallRecoveries
-                + " | passenger req/granted/denied/seated/exits/forced=" + _rideRequests + "/" + _rideGranted + "/" + _rideDenied + "/" + _rideSeated + "/" + _rideExits + "/" + _rideForced + " camSwitches=" + _camSwitches
+                + " | passenger req/granted/denied/seated/exits/forced=" + _rideRequests + "/" + _rideGranted + "/" + _rideDenied + "/" + _rideSeated + "/" + _rideExits + "/" + _rideForced + " camSwitches=" + _camSwitches + " entryPrechecked=" + _entryPrechecked + " entryCancelled=" + _entryCancelled
                 + " footEntries=" + _footEntries + " storage open/refused=" + _storageOpens + "/" + _storageRefused + " medkitRefused=" + _medkitRefused + " selfBodyShown=" + _selfShown
                 + " slowDoors rep/applied/fastFinish=" + _slowReports + "/" + _slowApplies + "/" + _fastFinishes
                 + " entryPromptShown=" + _hintShows + " exitBlocked=" + _exitBlocked + " canInteractKept=" + _canInteractKept + " logOnlyFeedback=" + _quiet

@@ -21,7 +21,9 @@ using LiteNetLib.Utils;
 
 namespace TS2MP.Shared
 {
-    public enum ItemOp : byte { Drop = 1, Pickup = 2, Settle = 3, Convert = 4 }
+    // W9.3.3: Place = register an ORIGINAL object that already lies in the world (thrown Dog Meat at rest) without any inventory
+    // change (the original throw already removed the unit); Consume = a dog claimed it (removed without an owner, no inventory change).
+    public enum ItemOp : byte { Drop = 1, Pickup = 2, Settle = 3, Convert = 4, Place = 5, Consume = 6 }
 
     public struct Quat16
     {
@@ -125,7 +127,7 @@ namespace TS2MP.Shared
         public static bool TryParse(byte[] v, out ItemTxnRequest t)
         {
             t = default(ItemTxnRequest);
-            if (v == null || v.Length != WireSize || v[0] < 1 || v[0] > 4) return false;
+            if (v == null || v.Length != WireSize || v[0] < 1 || v[0] > 6) return false;
             try
             {
                 var r = new NetDataReader(v);
@@ -233,7 +235,7 @@ namespace TS2MP.Shared
     {
         readonly Dictionary<int, List<WorldItem>> _byRegion = new Dictionary<int, List<WorldItem>>();
         uint _next;
-        public long Drops, Pickups, Settles, Converted, Cleared, Refused;
+        public long Drops, Pickups, Settles, Converted, Cleared, Refused, Placed, Consumed;
         public uint LastApplied { get; private set; }   // id of the item changed by the last Apply (new id for a drop)
 
         public int CountIn(int region) { List<WorldItem> l; return _byRegion.TryGetValue(region, out l) ? l.Count : 0; }
@@ -257,9 +259,11 @@ namespace TS2MP.Shared
             switch (t.Op)
             {
                 case ItemOp.Drop:
+                case ItemOp.Place:
                     if (CountIn(region) >= WorldItemList.MaxPerRegion) { Refused++; why = "region item limit"; return ProposalCode.Busy; }
                     return ProposalCode.Accepted;
                 case ItemOp.Pickup:
+                case ItemOp.Consume:
                     if (!TryGet(t.WorldId, out it, out r) || r != region) { Refused++; why = "already claimed or gone"; return ProposalCode.Stale; }
                     return ProposalCode.Accepted;
                 case ItemOp.Settle:
@@ -284,8 +288,14 @@ namespace TS2MP.Shared
                     id = ++_next; if (id == 0) id = ++_next;
                     l.Add(new WorldItem { Id = id, ItemId = t.ItemId, Origin = slot, OriginTxn = t.Txn, Pos = t.Pos, Rot = t.Rot, Sim = slot });
                     Drops++; break;
+                case ItemOp.Place:   // W9.3.3: already at rest where the thrower's original physics left it
+                    id = ++_next; if (id == 0) id = ++_next;
+                    l.Add(new WorldItem { Id = id, ItemId = t.ItemId, Origin = slot, OriginTxn = t.Txn, Pos = t.Pos, Rot = t.Rot, Sim = slot, Settled = true });
+                    Placed++; break;
                 case ItemOp.Pickup:
                     id = t.WorldId; l.RemoveAll(i => i.Id == t.WorldId); Pickups++; break;
+                case ItemOp.Consume:
+                    id = t.WorldId; l.RemoveAll(i => i.Id == t.WorldId); Consumed++; break;
                 case ItemOp.Settle:
                     for (int k = 0; k < l.Count; k++) if (l[k].Id == t.WorldId) { var i = l[k]; i.Pos = t.Pos; i.Rot = t.Rot; i.Settled = true; l[k] = i; id = i.Id; }
                     Settles++; break;

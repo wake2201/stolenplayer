@@ -61,7 +61,7 @@ namespace TS2MP.Plugin
         object _itemsGm, _sceneGm; int _shownRegion = Regions.None; uint _shownRev; bool _forceReconcile;
 
         // client transaction (one Player-2 transaction at a time, shares AppliedTxn with storage transfers)
-        sealed class Txn { public uint Id, Txn_; public ItemOp Op; public object Item; public object Inv; public uint WorldId; public Component Pick; public double At; public bool Lost; public Vector3 Pos; public Quaternion Rot; public Component LostDrone; }
+        sealed class Txn { public uint Id, Txn_; public ItemOp Op; public object Item; public object Inv; public uint WorldId; public Component Pick; public double At; public bool Lost; public Vector3 Pos; public Quaternion Rot; public Component LostDrone; public Component Meat; }
         Txn _txn;
         // accepted client pickup waiting for the original coroutine to add the item
         object _awaitItem; int _awaitAmount; uint _awaitTxn; double _awaitUntil;
@@ -122,6 +122,12 @@ namespace TS2MP.Plugin
                 _h.Patch(pick, new HarmonyMethod(AccessTools.Method(typeof(WorldItemSync), "PickPrefix")));
                 _h.Patch(conv, new HarmonyMethod(AccessTools.Method(typeof(WorldItemSync), "ConvertPrefix")));
                 if (_host) _h.Patch(_itemPicked, null, new HarmonyMethod(AccessTools.Method(typeof(WorldItemSync), "PickedPostfix")));
+                // W9.3.3: thrown Dog Meat as a shared item + one dog claim (AI.DogSmellMeat(Dog_Meat), only caller Dog_Meat.DetectedDogs)
+                _psMeatPrefab = Fast.Getter<object>(ps, "meat_prefab");
+                var aiT = AccessTools.TypeByName("AI"); var meatT = AccessTools.TypeByName("Dog_Meat");
+                var smell = aiT != null && meatT != null ? AccessTools.Method(aiT, "DogSmellMeat", new[] { meatT }) : null;
+                if (smell != null && _psMeatPrefab != null) _h.Patch(smell, new HarmonyMethod(AccessTools.Method(typeof(WorldItemSync), "DogSmellPrefix")));
+                else _log.Warn("THROW AI.DogSmellMeat / PlayerScript.meat_prefab not found: dogs eat shared meat locally only");
                 _ok = true; Instance = this;
                 if (_host && world.Host != null) world.Host.ItemTxnHook = HostHook;
                 _node.MessageReceived += OnMessage;
@@ -353,6 +359,131 @@ namespace TS2MP.Plugin
             return _host && _world.Host != null && go != null && _byObject.TryGetValue(go.GetInstanceID(), out wid) && _world.Host.Items.TryGet(wid, out it, out r);
         }
 
+        // ======================================================================== W9.3.3 thrown Dog Meat
+        // The thrower's ORIGINAL projectile (PlayerScript.<Attack> Instantiate(meat_prefab), Pickupable on the prefab) becomes one
+        // registry item of the region once it rests (ItemOp.Place: no inventory change, the original throw already removed the
+        // unit). From then on it is an ordinary shared item: either player picks it up once (normal pickup transaction, original
+        // pickup coroutine, picker's backpack); the other PC shows the item's original drop_object. A dog that smells it
+        // (AI.DogSmellMeat, the only caller is Dog_Meat.DetectedDogs) first claims it (ItemOp.Consume): a dog and a player can
+        // never both get the same piece. Host: decided in place. Player 2: the claim waits for the host, the dog ignores the meat
+        // until then (DetectedDogs calls again every frame while the original sensor sees the dog).
+        internal static Action<Component, uint> ThrownRegistered;   // ThrowSync: (original Dog_Meat component, world id)
+        Func<object, object> _psMeatPrefab; object _meatGm; int _meatItem = int.MinValue; uint _placeNonce;
+        readonly HashSet<int> _eatOk = new HashSet<int>(); readonly Dictionary<int, double> _eatAsked = new Dictionary<int, double>();
+        long _placed, _consumed, _eatRefused;
+
+        internal int MeatItemId()
+        {
+            var gm = _world.GameManagerObject; if (gm == null || _psMeatPrefab == null) return int.MinValue;
+            if (!ReferenceEquals(gm, _meatGm))
+            {
+                _meatGm = gm; _meatItem = int.MinValue;
+                try
+                {
+                    var ps = _gmPs(gm); var prefab = ps != null ? _psMeatPrefab(ps) as GameObject : null;
+                    var p = prefab != null ? prefab.GetComponent(_pickT) : null;
+                    if (p != null) _meatItem = _pickId(p);
+                }
+                catch { _meatItem = int.MinValue; }
+            }
+            return _meatItem;
+        }
+
+        bool MeatShowable(int itemId) { var it = ItemOf(itemId); return itemId == MeatItemId() && it != null && _itemDrop(it) as GameObject != null; }
+
+        // ThrowSync (owner, projectile at rest). false + why: not now (retry) / not shareable (stays local).
+        internal bool RegisterThrown(Component meat, out string why, out bool retry)
+        {
+            why = null; retry = false;
+            if (!_ok || meat == null) { why = "shared items inactive"; return false; }
+            var pick = meat.GetComponent(_pickT);
+            if (pick == null) { why = "the thrown object has no Pickupable"; return false; }
+            int itemId = _pickId(pick);
+            if (!MeatShowable(itemId)) { why = "item " + itemId + " is not the original meat item with a drop_object"; return false; }
+            int region = _world.LocalRegion;
+            if (region == Regions.None) { why = "region unknown (loading)"; retry = true; return false; }
+            if (_byObject.ContainsKey(pick.gameObject.GetInstanceID())) { why = "already registered"; return false; }
+            var p = pick.transform.position; var q = pick.transform.rotation;
+            if (_host)
+            {
+                var p2 = Player2Sync.Instance; uint seq = p2 != null ? p2.HostDropMark(ItemOf(itemId), itemId) : 0;   // like a host drop: the save already lacks the unit
+                var t0 = new ItemTxnRequest { Op = ItemOp.Place, Txn = seq, ItemId = itemId, Region = region, Pos = new Vec3(p.x, p.y, p.z), Rot = Quat16.From(q.x, q.y, q.z, q.w) };
+                var code = _world.Host.ItemTransaction(_me, t0, _world.Clock, out why); _world.FlushOutbox();
+                if (code != ProposalCode.Accepted) { why = code + (why != null ? " (" + why + ")" : ""); retry = code == ProposalCode.Busy; return false; }
+                uint wid = _world.Host.Items.LastApplied;
+                Bind(wid, itemId, pick, true); Bound b; if (_bound.TryGetValue(wid, out b)) b.Reported = true;
+                _placed++;
+                _log.Info("THROW dog meat of Player 1 at rest is shared world item #" + wid + " in " + Regions.Name(region) + " (either player may pick it up once, a dog may eat it once)");
+                if (ThrownRegistered != null) ThrownRegistered(meat, wid);
+                return true;
+            }
+            if (!Live || _txn != null) { why = "another Player-2 transaction in flight"; retry = true; return false; }
+            unchecked { if (++_placeNonce == 0) _placeNonce = 1; }
+            uint nonce = 0x80000000u | (_placeNonce & 0x7FFFFFFFu);   // never a Player-2 record transaction id (those count from 1)
+            var t = new ItemTxnRequest { Op = ItemOp.Place, Txn = nonce, ItemId = itemId, Region = region, Pos = new Vec3(p.x, p.y, p.z), Rot = Quat16.From(q.x, q.y, q.z, q.w) };
+            _txn = new Txn { Op = ItemOp.Place, Txn_ = nonce, At = Now, Pos = p, Rot = q, Pick = pick, Meat = meat };
+            _txn.Id = _world.SendProposal(new StateEntry { Scope = StateScope.Session, ScopeArg = 0, Key = WorldKeys.ItemTxn, Value = t.Encode() });
+            _log.Info("THROW dog meat of Player 2 at rest proposed as a shared world item (place " + (nonce & 0x7FFFFFFFu) + ", proposal " + _txn.Id + ")");
+            return true;
+        }
+
+        static bool DogSmellPrefix(object __0)
+        {
+            var i = Instance; if (i == null || __0 == null) return true;
+            try { return i.AllowDogMeat(__0 as Component); }
+            catch (Exception ex) { i._log.Error("THROW dog claim hook failed (the dog ignores this meat)", ex); return false; }
+        }
+
+        bool AllowDogMeat(Component meat)
+        {
+            if (meat == null) return true;
+            int go = meat.gameObject.GetInstanceID();
+            if (_eatOk.Contains(go)) return true;                                   // claim committed: the original eats it
+            uint wid;
+            if (!_byObject.TryGetValue(go, out wid)) return true;                    // not a shared item: original (local only)
+            Bound b; _bound.TryGetValue(wid, out b);
+            if (b == null || b.Claiming) return false;
+            int region = _world.LocalRegion;
+            if (_host)
+            {
+                var t = new ItemTxnRequest { Op = ItemOp.Consume, WorldId = wid, Region = region, ItemId = b.ItemId };
+                string why; var code = _world.Host.ItemTransaction(_me, t, _world.Clock, out why);
+                if (code != ProposalCode.Accepted) { _eatRefused++; _world.FlushOutbox(); _log.Info("THROW dog claim of shared meat #" + wid + " refused: " + code + " (" + why + ")"); Unbind(wid, true); return false; }
+                Unbind(wid, false); _eatOk.Add(go); _consumed++; _world.FlushOutbox();   // the dog keeps eating the original object here
+                _log.Info("THROW shared meat #" + wid + " claimed by a dog on Player 1's PC (removed for the other player)");
+                return true;
+            }
+            if (!Live || _txn != null) return false;                                 // ask again on a later DetectedDogs call
+            double asked; if (_eatAsked.TryGetValue(go, out asked) && Now - asked < 2.0) return false;
+            _eatAsked[go] = Now;
+            var req = new ItemTxnRequest { Op = ItemOp.Consume, WorldId = wid, Region = region, ItemId = b.ItemId };
+            _txn = new Txn { Op = ItemOp.Consume, WorldId = wid, At = Now, Pick = b.Pick };
+            _txn.Id = _world.SendProposal(new StateEntry { Scope = StateScope.Session, ScopeArg = 0, Key = WorldKeys.ItemTxn, Value = req.Encode() });
+            b.Claiming = true;
+            _log.Info("THROW dog claim of shared meat #" + wid + " requested (proposal " + _txn.Id + "): the dog waits for the host");
+            return false;
+        }
+
+        // Client results of Place / Consume (no Player-2 record change).
+        void ApplyThrow(Txn t, string why)
+        {
+            if (t.Op == ItemOp.Place)
+            {
+                uint wid = FindCommitted(t.Txn_);
+                bool alive = t.Pick != null;
+                if (wid != 0 && alive) { Bind(wid, _pickId(t.Pick), t.Pick, true); Bound b; if (_bound.TryGetValue(wid, out b)) b.Reported = true; _placed++; }
+                _log.Info("THROW dog meat of Player 2 " + why + ": shared world item #" + wid + (alive ? "" : " (local object already gone)"));
+                if (wid != 0 && alive && ThrownRegistered != null) ThrownRegistered(t.Meat, wid);
+                _forceReconcile = true;
+                return;
+            }
+            Bound bb; if (_bound.TryGetValue(t.WorldId, out bb)) bb.Claiming = false;
+            if (t.Pick != null) { _eatOk.Add(t.Pick.gameObject.GetInstanceID()); Unbind(t.WorldId, false); }
+            _consumed++;
+            _log.Info("THROW dog claim of shared meat #" + t.WorldId + " " + why + ": the dog on this PC eats it (removed for the other player)");
+            _forceReconcile = true;
+        }
+
         // ======================================================================== pickup
         static bool PickPrefix(object __instance)
         {
@@ -368,6 +499,7 @@ namespace TS2MP.Plugin
             uint wid;
             if (!_byObject.TryGetValue(pick.gameObject.GetInstanceID(), out wid))
             {
+                if (ThrowSync.IsCopy(pick.gameObject)) return false;                // W9.3.3: the other player's meat still in flight (registered at rest)
                 var loot = WorldLootSync.Instance;                                  // W4.1: pre-placed world loot
                 return loot == null || loot.AllowPick(pick);
             }
@@ -426,7 +558,9 @@ namespace TS2MP.Plugin
             {
                 _refused++;
                 _log.Info("WITEM " + t.Op + " #" + t.Txn_ + " -> " + code + ": nothing changed");
-                if (t.Op == ItemOp.Pickup) { Bound b; if (_bound.TryGetValue(t.WorldId, out b)) b.Claiming = false; _forceReconcile = true; }
+                if (t.Op == ItemOp.Pickup || t.Op == ItemOp.Consume) { Bound b; if (_bound.TryGetValue(t.WorldId, out b)) b.Claiming = false; _forceReconcile = true; }
+                if (t.Op == ItemOp.Consume) { _eatRefused++; _log.Info("THROW dog claim of shared meat #" + t.WorldId + " refused (" + code + "): the dog ignores it (picked up / eaten elsewhere)"); }
+                if (t.Op == ItemOp.Place) _log.Info("THROW dog meat of Player 2 not registered (" + code + "): it stays a local object of this PC");
                 return true;
             }
             Apply(t, "acknowledged (" + code + ")");
@@ -435,6 +569,7 @@ namespace TS2MP.Plugin
 
         void Apply(Txn t, string why)
         {
+            if (t.Op == ItemOp.Place || t.Op == ItemOp.Consume) { ApplyThrow(t, why); return; }   // W9.3.3: no Player-2 record change
             var p2 = Player2Sync.Instance;
             if (t.Op == ItemOp.Drop && t.LostDrone != null)
             {
@@ -511,6 +646,7 @@ namespace TS2MP.Plugin
         {
             var t = _txn; if (t == null) return;
             _txn = null;
+            if (t.Op == ItemOp.Place || t.Op == ItemOp.Consume) { _log.Info("THROW " + t.Op + " pending at the reconnect: the shared registry decides"); _forceReconcile = true; return; }
             if (rec.AppliedTxn == t.Txn_) { Apply(t, "committed by the host (acknowledgment lost)"); return; }
             _log.Info("WITEM " + t.Op + " #" + t.Txn_ + " was not committed by the host (record at " + rec.AppliedTxn + "): nothing changed");
             if (t.Op == ItemOp.Pickup) { Bound b; if (_bound.TryGetValue(t.WorldId, out b)) b.Claiming = false; }
@@ -597,6 +733,17 @@ namespace TS2MP.Plugin
                     }
                     return pc;
                 }
+                case ItemOp.Place:   // W9.3.3: a thrower's original Dog Meat at rest (no inventory change: the throw removed the unit)
+                    if (_world.GameManagerObject == null) return ProposalCode.Busy;
+                    return MeatShowable(t.ItemId) ? ProposalCode.Accepted : ProposalCode.Invalid;
+                case ItemOp.Consume: // W9.3.3: a dog claimed a registered meat (first claim wins against any pickup)
+                {
+                    WorldItem it; int r;
+                    if (!_world.Host.Items.TryGet(t.WorldId, out it, out r)) return ProposalCode.Stale;
+                    if (it.ItemId != MeatItemId()) return ProposalCode.Invalid;
+                    if (slot == 2) { _consumed++; _log.Info("THROW shared meat #" + t.WorldId + " claimed by a dog on Player 2's PC"); }
+                    return ProposalCode.Accepted;
+                }
                 case ItemOp.Convert:
                     if (slot == 2) { int n = HostConvert(t.Region, "Player 2 saved in " + Regions.Name(t.Region)); _log.Info("WITEM conversion requested by Player 2 in " + Regions.Name(t.Region) + ": " + n + " item(s) moved into the host locker"); }
                     return ProposalCode.Accepted;
@@ -611,6 +758,11 @@ namespace TS2MP.Plugin
             double now = Now;
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             if (now >= _nextStats) { _nextStats = now + 30; if (_drops + _pickups + _spawned + _refused > 0) _log.Info(Stats); }
+            if (_txn != null && (_txn.Op == ItemOp.Place || _txn.Op == ItemOp.Consume) && (!Live || now - _txn.At > 15.0))
+            {   // W9.3.3: no record to resolve from - the registry decides (a late commit is presented / reconciled from it)
+                Bound cb; if (_txn.Op == ItemOp.Consume && _bound.TryGetValue(_txn.WorldId, out cb)) cb.Claiming = false;
+                _log.Warn("THROW " + _txn.Op + " unanswered: dropped, the shared registry decides"); _txn = null; _lost++; _forceReconcile = true;
+            }
             if (_txn != null && !_txn.Lost && (!Live || now - _txn.At > 15.0)) { _txn.Lost = true; _lost++; _log.Warn("WITEM " + _txn.Op + " #" + _txn.Txn_ + " unanswered: resolved from the host record"); }
             if (_awaitItem != null && (_itemAmount(_awaitItem) >= _awaitAmount)) FinishPickup("original pickup finished");
             else if (_awaitItem != null && now > _awaitUntil) FinishPickup("original pickup did not finish in time");
@@ -658,7 +810,7 @@ namespace TS2MP.Plugin
                         continue;
                     }
                 }
-                if (_txn != null && _txn.Op == ItemOp.Drop && it.Origin == _me && it.OriginTxn == _txn.Txn_) continue;   // our own drop: bound when the original runs
+                if (_txn != null && (_txn.Op == ItemOp.Drop || _txn.Op == ItemOp.Place) && it.Origin == _me && it.OriginTxn == _txn.Txn_) continue;   // our own drop / thrown meat: bound when acknowledged
                 if (_bindAfterDrop == it.Id) continue;
                 Spawn(it);
             }
@@ -901,7 +1053,7 @@ namespace TS2MP.Plugin
             get
             {
                 var wh = _world.Host;
-                return "WITEM_STATS sharedDrops=" + (_dropsOn ? "on" : "OFF") + " bound=" + _bound.Count + " refusedDrops=" + _refusedDrops + " region=" + Regions.Name(_shownRegion) + " drops=" + _drops + " pickups=" + _pickups + " refused=" + _refused + " spawned=" + _spawned + " removed=" + _removed
+                return "WITEM_STATS sharedDrops=" + (_dropsOn ? "on" : "OFF") + " bound=" + _bound.Count + " refusedDrops=" + _refusedDrops + " region=" + Regions.Name(_shownRegion) + " drops=" + _drops + " pickups=" + _pickups + " meatPlaced=" + _placed + " meatEaten=" + _consumed + " dogRefused=" + _eatRefused + " refused=" + _refused + " spawned=" + _spawned + " removed=" + _removed
                     + " settles=" + _settles + " settleApplied=" + _settleApplied + " surfaceShown=" + _projected + " surfaceMiss=" + _projectMiss + " converted=" + _converted + " notShared=" + _notShared + " lost=" + _lost + " motion sent/recv/applied/ignored/finals/malformed=" + _motionSent + "/" + _motionRecv + "/" + _motionApplied + "/" + _motionIgnored + "/" + _motionFinals + "/" + _motionMalformed + " (" + _motionSentBytes + " B out)" + " frameMax=" + _costMaxMs.ToString("0.00") + "ms"
                     + (_host && wh != null ? " registry total=" + wh.Items.Total + " drops/pickups/settles/converted/cleared/refused=" + wh.Items.Drops + "/" + wh.Items.Pickups + "/" + wh.Items.Settles + "/" + wh.Items.Converted + "/" + wh.Items.Cleared + "/" + wh.Items.Refused : "");
             }

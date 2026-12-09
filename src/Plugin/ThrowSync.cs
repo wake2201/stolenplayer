@@ -32,7 +32,7 @@ namespace TS2MP.Plugin
         Harmony _h; Type _psT; Component _ps;
         Func<object, GameObject> _meatPrefab; Func<object, Transform> _throwPos; Func<object, int> _held; Func<object, bool> _attacking;
         Func<object, bool> _canSound; Func<object, Rigidbody> _thisRigid; Action<object, bool> _setEnabledSensor; MethodInfo _makeSound;
-        sealed class Own { public uint Id; public Component Meat; public Rigidbody Rb; public int Region; public double Born, Last, SlowFor; public VehicleSendPolicy Policy; public bool Rested; }
+        sealed class Own { public uint Id; public Component Meat; public Rigidbody Rb; public int Region; public double Born, Last, SlowFor; public VehicleSendPolicy Policy; public bool Rested; public double RestAt, NextReg; public bool RegPending, Shared; }
         sealed class Copy { public GameObject Go; public Component Meat; public VehiclePoseBuffer Buf; public double LastMotion; public bool Final; }
         readonly ThrowBook<Own> _own = new ThrowBook<Own>(ThrowRules.MaxOwn);
         readonly ThrowBook<Copy> _copies = new ThrowBook<Copy>(ThrowRules.MaxCopies);
@@ -41,7 +41,7 @@ namespace TS2MP.Plugin
         readonly ItemMotionFilter _filter = new ItemMotionFilter();
         readonly NetDataWriter _w = new NetDataWriter();
         uint _nextId, _seq; int _region = Regions.None; bool _ok;
-        long _thrown, _spawned, _sounds, _gone, _sent, _sentBytes, _recv, _applied, _refused, _malformed;
+        long _registered, _thrown, _spawned, _sounds, _gone, _sent, _sentBytes, _recv, _applied, _refused, _malformed;
 
         public bool Ready { get { return _ok; } }
         static double Now { get { return Time.realtimeSinceStartup; } }
@@ -65,13 +65,14 @@ namespace TS2MP.Plugin
             _h.Patch(hit, new HarmonyMethod(AccessTools.Method(typeof(ThrowSync), "HitPrefix")));
             _node.MessageReceived += OnMessage;
             WorldItemSync.ProjectileMotion = OnMotion;                               // MsgType 21 kind Projectile
+            WorldItemSync.ThrownRegistered = OnRegistered;                           // W9.3.3: at rest the meat becomes a shared world item
             _ok = true; _inst = this;
             _log.Info("THROW thrown Dog Meat shared (thrower's original projectile + physics, observer kinematic copy of the original prefab, original sounds; dogs per PC)");
         }
 
         public void Dispose()
         {
-            if (_ok) { _node.MessageReceived -= OnMessage; WorldItemSync.ProjectileMotion = null; }
+            if (_ok) { _node.MessageReceived -= OnMessage; WorldItemSync.ProjectileMotion = null; WorldItemSync.ThrownRegistered = null; }
             if (_inst == this) _inst = null;
             ClearCopies("released"); _own.Clear();
             if (_h != null) { try { _h.UnpatchSelf(); } catch { } _h = null; }
@@ -149,9 +150,10 @@ namespace TS2MP.Plugin
             foreach (var kv in _own.All)
             {
                 var o = kv.Value;
+                if (o.Shared) { _done.Add(kv.Key); continue; }
                 if (o.Meat == null)                                                       // the original object is gone (a dog ate it here)
                 { SendEvent(ThrowOp.Gone, o.Id, o.Region, Vector3.zero, Quaternion.identity); _gone++; _done.Add(kv.Key); continue; }
-                if (o.Rested) continue;
+                if (o.Rested) { TryRegister(o, now); continue; }
                 double dt = now - (o.Last > 0 ? o.Last : o.Born); o.Last = now;
                 var t = o.Meat.transform;
                 float speed = o.Rb != null ? o.Rb.velocity.magnitude : 0f;
@@ -160,10 +162,43 @@ namespace TS2MP.Plugin
                 var vp = new Vec3(t.position.x, t.position.y, t.position.z); var q = t.rotation;
                 if (!rest && !o.Policy.ShouldSend(now, vp, new Quat(q.x, q.y, q.z, q.w), VehicleStateFlags.None, region)) continue;
                 SendMotion(o, vp, q, rest);
-                if (rest) { o.Rested = true; _log.Info("THROW dog meat #" + o.Id + " at rest " + V3(t.position) + " after " + (now - o.Born).ToString("0.0") + " s (final pose sent)"); }
+                if (rest) { o.Rested = true; o.RestAt = now; _log.Info("THROW dog meat #" + o.Id + " at rest " + V3(t.position) + " after " + (now - o.Born).ToString("0.0") + " s (final pose sent)"); }
             }
             foreach (var id in _done) { Own x; _own.Remove(id, out x); }
         }
+
+        // W9.3.3: the resting ORIGINAL projectile becomes one shared world item (WorldItemSync ItemOp.Place); until then (and if the
+        // registration is impossible) it keeps the W9.3.2 behaviour: local object + the other PC's kinematic copy.
+        public const double RegisterGiveUp = 20.0;
+        void TryRegister(Own o, double now)
+        {
+            if (o.RegPending || now < o.NextReg || now - o.RestAt > RegisterGiveUp) return;
+            var wis = WorldItemSync.Instance; if (wis == null) return;
+            string why; bool retry;
+            if (wis.RegisterThrown(o.Meat, out why, out retry)) { if (_node.Role != Role.Host) o.RegPending = true; return; }   // host: OnRegistered already ran
+            if (retry) { o.NextReg = now + 0.5; return; }
+            o.NextReg = double.MaxValue;
+            _log.Info("THROW dog meat #" + o.Id + " not shared as a world item (" + why + "): it stays the thrower's local object, the other PC keeps its copy");
+        }
+
+        static void OnRegistered(Component meat, uint wid)
+        {
+            var i = _inst; if (i == null || meat == null) return;
+            try
+            {
+                foreach (var kv in i._own.All)
+                {
+                    if (kv.Value.Meat != meat) continue;
+                    var o = kv.Value;
+                    i.SendEvent(ThrowOp.Gone, o.Id, o.Region, Vector3.zero, Quaternion.identity);   // the other PC drops its copy: the registry shows the item
+                    o.Shared = true; i._registered++;   // removed by OwnerFrame (never while it enumerates)
+                    return;
+                }
+            }
+            catch (Exception ex) { i._log.Error("THROW registration hand-over failed", ex); }
+        }
+
+        internal static bool IsCopy(GameObject go) { var i = _inst; return i != null && go != null && i._copyGo.Contains(go.GetInstanceID()); }
 
         void ObserverFrame(double now)
         {
@@ -236,7 +271,7 @@ namespace TS2MP.Plugin
                         ((MonoBehaviour)c.Meat).StartCoroutine((IEnumerator)_makeSound.Invoke(c.Meat, null));   // original MakeSound (hit_clip, pitch 0.9..1.1)
                     return;
                 case ThrowOp.Gone:
-                    if (_copies.Remove(e.Id, out c)) { Forget(c); _log.Info("THROW dog meat #" + e.Id + " of the other player removed (eaten on the thrower's PC)"); }
+                    if (_copies.Remove(e.Id, out c)) { Forget(c); _log.Info("THROW dog meat #" + e.Id + " of the other player removed (eaten on the thrower's PC, or now a shared world item)"); }
                     _filter.Forget(MotionKind.Projectile, e.Id);
                     return;
             }
@@ -279,7 +314,7 @@ namespace TS2MP.Plugin
         {
             get
             {
-                return "THROW_STATS thrown " + _thrown + " own " + _own.Count + " shown " + _spawned + " copies " + _copies.Count + " sounds " + _sounds + " gone " + _gone
+                return "THROW_STATS thrown " + _thrown + " shared " + _registered + " own " + _own.Count + " shown " + _spawned + " copies " + _copies.Count + " sounds " + _sounds + " gone " + _gone
                     + " sent " + _sent + " (" + _sentBytes + " B) recv " + _recv + " applied " + _applied + " refused " + _refused + " malformed " + _malformed;
             }
         }

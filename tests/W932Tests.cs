@@ -24,6 +24,8 @@ static class W932Tests
         Run("03 entry glue: no pursuit check after the grant (passenger + driver), local pre-check before every request, seat released + cooldown on cancel", EntryGlue);
         Run("04 wanted rules: highest level of the occupants, never added, never lowered, only same car / region / scene, caught teammate ignored", WantedRulesCase);
         Run("05 wanted glue: WantedShare.Update is dispatched every frame (W9.1 regression), damage keeps its own guard, WANTED_STATS logged", WantedGlue);
+        Run("06 original IL: Pickupable.<Start> spawns an unparented DiamondMarker clone (heavy only parented); only <PickingItem> and DestroyMarker destroy spawned_marker", OriginalLootMarkerIl);
+        Run("07 marker glue: every mod-side Pickupable destroy runs the original DestroyMarker first; orphan audit only for destroyed items, bounded, wired + logged", MarkerGlue);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9.3.2 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         else Console.WriteLine("W9.3.2 TESTS PASSED (" + _passed + ")");
@@ -119,6 +121,53 @@ static class W932Tests
         Expect(p.Contains("_log.Info(\"PERF \" + _wanted.Stats)"), "WANTED_STATS in the periodic PERF lines");
         var ws = Src("Plugin", "WantedShare.cs");
         Expect(ws.Contains("WantedRules.RaiseTo(") && ws.Contains("_cooldown = now + 2.0"), "raise through the pure rule, 2 s cooldown");
+    }
+
+    // ------------------------------------------------------------------ 3 loot diamonds
+    static void OriginalLootMarkerIl()
+    {
+        var pick = GameType("Pickupable"); Expect(pick != null, "Pickupable");
+        var start = pick.NestedTypes.First(n => n.Name.StartsWith("<Start>")).Methods.First(m => m.Name == "MoveNext");
+        var ins = start.Body.Instructions;
+        int tag = IndexOfLdstr(ins, "DiamondMarker"); Expect(tag > 0, "DiamondMarker template looked up by tag");
+        bool inst = false, store = false, heavyGate = false;
+        for (int i = tag; i < Math.Min(ins.Count, tag + 40); i++)
+        {
+            var m = ins[i].Operand as MethodReference; var f = ins[i].Operand as FieldReference;
+            if (m != null && m.Name == "Instantiate") inst = true;
+            if (f != null && f.Name == "is_heavy_item") heavyGate = true;
+            if (f != null && f.Name == "spawned_marker" && ins[i].OpCode == OpCodes.Stfld) store = true;
+        }
+        Expect(inst && store && heavyGate, "Instantiate -> spawned_marker, SetParent only behind is_heavy_item");
+        var set = new HashSet<string>();
+        foreach (var t in _game.MainModule.GetTypes()) foreach (var m in t.Methods) if (m.HasBody)
+            for (int i = 0; i < m.Body.Instructions.Count; i++)
+            {
+                var f = m.Body.Instructions[i].Operand as FieldReference;
+                if (f == null || f.Name != "spawned_marker") continue;
+                for (int k = i; k < Math.Min(m.Body.Instructions.Count, i + 5); k++) { var c = m.Body.Instructions[k].Operand as MethodReference; if (c != null && c.Name == "Destroy") { set.Add(t.Name + "." + m.Name); break; } }
+            }
+        // the original destroys the diamond only together with its item: pickup, DestroyMarker, <Start>'s destroy_if_was_picked
+        // self-destroy (IL_03d3..IL_0402) - never on its own
+        Expect(set.SetEquals(new[] { "Pickupable.DestroyMarker", "<PickingItem>d__72.MoveNext", "<Start>d__68.MoveNext" }), "spawned_marker destroyed only with its item (found: " + string.Join(", ", set.ToArray()) + ")");
+    }
+
+    static void MarkerGlue()
+    {
+        var wi = Src("Plugin", "WorldItemSync.cs");
+        var unbind = Between(wi, "void Unbind(uint id, bool destroy)", "void DropAll(");
+        int dm = unbind.IndexOf("LootMarkers.DestroyLoot(", StringComparison.Ordinal), de = unbind.IndexOf("UnityEngine.Object.Destroy(b.Go)", StringComparison.Ordinal);
+        Expect(dm > 0 && de > dm, "WorldItemSync.Unbind: DestroyMarker before Destroy");
+        var wl = Src("Plugin", "WorldLootSync.cs");
+        Expect(Between(wl, "void Remove(Component obj", "_removed++").Contains("_destroyMarker(obj)"), "WorldLoot.Remove keeps the original DestroyMarker");
+        Expect(Between(wl, "object deactivated during the pickup", "UnityEngine.Object.Destroy(go)").Contains("LootMarkers.DestroyLoot("), "WorldLoot deactivated-pickup removal runs DestroyMarker");
+        var mm = Src("Plugin", "MissionMarkers.cs");
+        var sweep = Between(mm, "void Sweep(", "void Forget(");
+        int keep = sweep.IndexOf("if (p.Item != null) continue;", StringComparison.Ordinal);
+        Expect(keep > 0 && keep < sweep.IndexOf("Destroy(p.Diamond.gameObject)", StringComparison.Ordinal), "a diamond whose item exists is never removed");
+        Expect(mm.Contains("MaxTracked = 4096") && mm.Contains("_next = now + 1.0") && mm.Contains("MARKER orphan loot diamond of '"), "bounded, 1 s, logged");
+        var p = Src("Plugin", "Plugin.cs");
+        Expect(p.Contains("new LootMarkers(log)") && p.Contains("_lootMarkers.Update()") && p.Contains("Release(ref _lootMarkers, \"MARKER\")") && p.Contains("_lootMarkers.Stats"), "audit created, updated, released, MARKER_STATS");
     }
 
     // ------------------------------------------------------------------ helpers

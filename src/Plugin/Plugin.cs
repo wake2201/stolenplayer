@@ -235,6 +235,7 @@ namespace TS2MP.Plugin
         SharedXpSync _xpShare;   // W9.1 (WP3) shared cooperative XP rewards
         ProgressionSync _progress;   // W9.2 (WP1) shared skill purchases
         CatSync _cat;            // W9 (WP12) one hideout cat (owner simulates, observer presents)
+        LootMarkers _lootMarkers; // W9.3.2 original loot diamonds: DestroyMarker on mod removals + orphan audit
         LifeSync _life;          // W9 hearts, exactly-once death penalty on the shared bank, regeneration, shared bank authority
         bool _deathErr;
         HideoutSync _hideout;    // W1 shared hideout purchases / renovations (before WalletSync: it claims its money writers)
@@ -376,6 +377,7 @@ namespace TS2MP.Plugin
             catch (Exception ex) { log.Error("LIFE init failed (hearts / death penalty disabled)", ex); _life = null; }
             try { if (_life != null && ShowHearts) _hearts = new HeartHud(_world, ShowRegenTime); } catch (Exception ex) { log.Error("HEARTS HUD init failed (no heart display)", ex); _hearts = null; }
             try { _cat = new CatSync(log, _world, node.Role == Role.Host); if (!_cat.Ready) { _cat.Dispose(); _cat = null; } } catch (Exception ex) { log.Error("CAT init failed (cat stays local)", ex); _cat = null; }
+            try { _lootMarkers = new LootMarkers(log); if (!_lootMarkers.Ready) { _lootMarkers.Dispose(); _lootMarkers = null; } } catch (Exception ex) { log.Error("MARKER init failed (loot diamonds unmanaged)", ex); _lootMarkers = null; }
             try { if (_vehicles != null) { _damage = new DamageSync(node, log, _world, _vehicles); if (!_damage.Ready) { _damage.Dispose(); _damage = null; } } } catch (Exception ex) { log.Error("VDAMAGE init failed (damage stays local)", ex); _damage = null; }
             try { if (_vehicles != null && _sync != null) { _wanted = new WantedShare(log, _world, _sync, _vehicles); if (!_wanted.Ready) { _wanted.Dispose(); _wanted = null; } } } catch (Exception ex) { log.Error("WANTED init failed (wanted levels stay individual)", ex); _wanted = null; }
             try { _npcHear = new NpcHearSync(node, log, _world); if (!_npcHear.Ready) { _npcHear.Dispose(); _npcHear = null; } } catch (Exception ex) { log.Error("NPCHEAR init failed (residents stay per PC)", ex); _npcHear = null; }
@@ -447,7 +449,7 @@ namespace TS2MP.Plugin
         void DisposeSystems()
         {
             Release(ref _doors, "WOBJ"); Release(ref _campaign, "CAMPAIGN"); Release(ref _cargo, "CARGO"); Release(ref _heavy, "HEAVY"); Release(ref _loot, "WLOOT"); Release(ref _mirror, "MIRROR");
-            Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _damage, "VDAMAGE"); Release(ref _wanted, "WANTED"); Release(ref _npcHear, "NPCHEAR"); Release(ref _progress, "PROGRESS"); Release(ref _xpShare, "XP"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _story, "STORY"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
+            Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _lootMarkers, "MARKER"); Release(ref _damage, "VDAMAGE"); Release(ref _wanted, "WANTED"); Release(ref _npcHear, "NPCHEAR"); Release(ref _progress, "PROGRESS"); Release(ref _xpShare, "XP"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _story, "STORY"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
             Release(ref _vehicles, "VEHICLE"); Release(ref _world, "WORLD"); Release(ref _sync, "SYNC");
         }
 
@@ -498,6 +500,7 @@ namespace TS2MP.Plugin
             if (_personal != null) _log.Info("PERF " + _personal.Stats);
             if (_life != null) _log.Info("PERF " + _life.Stats);
             if (_cat != null) _log.Info("PERF " + _cat.Stats);
+            if (_lootMarkers != null) _log.Info("PERF " + _lootMarkers.Stats);
             if (_damage != null) _log.Info("PERF " + _damage.Stats);
             if (_wanted != null) _log.Info("PERF " + _wanted.Stats);
             if (_xpShare != null) _log.Info("PERF " + _xpShare.Stats);
@@ -592,6 +595,11 @@ namespace TS2MP.Plugin
             {
                 try { _cat.Update(); }
                 catch (Exception ex) { _log.Error("CAT update exception (cat back to local)", ex); _cat.Dispose(); _cat = null; }
+            }
+            if (_lootMarkers != null)
+            {
+                try { _lootMarkers.Update(); }
+                catch (Exception ex) { _log.Error("MARKER audit exception (loot diamonds unmanaged)", ex); _lootMarkers.Dispose(); _lootMarkers = null; }
             }
             if (_life != null && _world != null)
             {

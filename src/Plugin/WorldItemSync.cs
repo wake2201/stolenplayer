@@ -758,7 +758,7 @@ namespace TS2MP.Plugin
             Bound b;
             if (!_bound.TryGetValue(id, out b)) return;
             _bound.Remove(id);
-            if (b.Go != null) { _byObject.Remove(b.Go.GetInstanceID()); if (destroy && !(_pickPicking != null && b.Pick != null && _pickPicking(b.Pick))) { UnityEngine.Object.Destroy(b.Go); _removed++; } }
+            if (b.Go != null) { _byObject.Remove(b.Go.GetInstanceID()); if (destroy && !(_pickPicking != null && b.Pick != null && _pickPicking(b.Pick))) { LootMarkers.DestroyLoot(_log, b.Pick, "shared item #" + id + " left this world"); UnityEngine.Object.Destroy(b.Go); _removed++; } }
             else { var stale = new List<int>(); foreach (var kv in _byObject) if (kv.Value == id) stale.Add(kv.Key); foreach (var k in stale) _byObject.Remove(k); }
         }
 

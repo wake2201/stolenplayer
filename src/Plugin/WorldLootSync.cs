@@ -533,7 +533,7 @@ namespace TS2MP.Plugin
                 else if (!_awaitPick.gameObject.activeInHierarchy)
                 {
                     if (_awaitInactive == 0) _awaitInactive = now;
-                    else if (now - _awaitInactive > 2.0) { var go = _awaitPick.gameObject; Finish("object deactivated during the pickup"); UnityEngine.Object.Destroy(go); }
+                    else if (now - _awaitInactive > 2.0) { var pk = _awaitPick; var go = pk.gameObject; Finish("object deactivated during the pickup"); LootMarkers.DestroyLoot(_log, pk, "deactivated during the pickup"); UnityEngine.Object.Destroy(go); }
                 }
             }
             if (_host && now >= _nextClaimCheck) { _nextClaimCheck = now + 0.5; CheckClaims(now); }

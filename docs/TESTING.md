@@ -151,6 +151,22 @@ Setup: both instances need plugin **0.3.1** (older builds are refused with `Prot
 
 Known/expected: shared calendar, rent and bank interest advance only from the host's clock (see PROGRESS "Known limitations"). Send back both `plugin.log` files and the times you noted in rows 6, 10, 12, 14.
 
+## 69. Death penalty on the shared cash (rule change 2026-12-09, build from `main` on BOTH PCs, protocol 48 unchanged)
+Preconditions: same build on both PCs; F10 test campaign with `DevTestMoneyTopUp=false` (no automatic money). Set cash 80,000 and bank 20,000 (deposit at the Darkbank). Note cash and bank on BOTH PCs before each step. Search the host log for `LIFE TRANSACTION`.
+
+| # | Step | Expected | Result |
+|---|---|---|---|
+| 1 | P1 dies with 2 hearts (cash 80,000 / bank 20,000) | Hearts 2 → 1; cash 75,000 on BOTH PCs within ~0.5 s; bank 20,000 on both; log `-5% of wealth 100000 ... cash 80000 -> 75000 ... bank unchanged 20000` | NOT TESTED |
+| 2 | P1 dies again (1 heart) | Hearts 0; 5 % of 95,000 = 4,750 → cash 70,250; bank unchanged | NOT TESTED |
+| 3 | P1 dies with 0 hearts | 10 % of 90,250 = 9,025 → cash 61,225; hearts stay 0; bank unchanged | NOT TESTED |
+| 4 | P2 dies with 2 hearts | P2 hearts 2 → 1 (P1's hearts unchanged); 5 % of (cash + bank) from the cash; both PCs show the same new cash | NOT TESTED |
+| 5 | Deposit almost everything (cash 1,000, bank 99,000), then die with a heart | Due 5,000 > cash: cash 0 (never negative), bank still 99,000; log `capped at the available cash` | NOT TESTED |
+| 6 | Die again with cash 0 | Heart used (or 10 % rule at 0 hearts), nothing charged, bank unchanged; log `shared cash was 0, nothing charged` | NOT TESTED |
+| 7 | Bleeding / tazed P2 stays down behind the caught screen for several seconds; press Continue | ONE `LIFE TRANSACTION` per death; `REPLAY` lines charge nothing | NOT TESTED |
+| 8 | Die, then quit to the main menu WITHOUT saving, host again | Host log `LIFE cash journal replay: 1 ...`: the penalty is applied again exactly once; cash = value after the death | NOT TESTED |
+| 9 | Die, save (sleep / travel), quit, host again | No cash journal replay (watermark `TS2MP_CashTxn` in the save); cash = saved value | NOT TESTED |
+| 10 | Regression: regeneration (20 eligible min) and hideout refill, respawn / Continue / jail paths | Unchanged | NOT TESTED |
+
 ## 68. W9.3.2 checklist — pursuit entry, shared wanted, diamonds, drones, falling items, Dog Meat, cameras, jail (release `TS2-Multiplayer-0.36.2.zip` on BOTH PCs, protocol 48)
 Preconditions: delete `BepInEx\cache` on both PCs, install 0.36.2 on BOTH PCs (0.36.1 speaks protocol 47 and is refused), both logs show `PLUGIN_INIT … mod=0.36.2 protocol=48`. P1 = host, P2 = client. A staged test campaign (F10) with money, Dog Meat (several), two drones each and a car is easiest. Send back both complete `LogOutput.log` files and note the clock time of each step.
 

@@ -222,6 +222,10 @@ namespace TS2MP.Plugin
             _set(WalletRules.MarkKey, (int)_book.WalletApplied);
         }
 
+        // A host money change made outside the original (LifeSync death penalty / cash replay): published at once, not at the
+        // next 10 Hz poll.
+        internal void PublishWalletNow() { if (!HostWalletBound) return; _pubForce = true; PublishWallet(true); }
+
         // Registry "wallet": one consistent (balance, Player-2 counter) pair; on change, at most 10 per second unless forced.
         void PublishWallet(bool force)
         {

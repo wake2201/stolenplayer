@@ -49,25 +49,25 @@ static class W91Tests
     {
         var l = LifeLedger.Fresh(3);
         int bank = 100000;
-        var a = l.Death(1, 0xA1, bank); bank = a.BankAfter;
+        var a = l.Death(1, 0xA1, bank, 0); bank = a.CashAfter;
         Expect(a.HeartsBefore == 2 && a.HeartsAfter == 1 && a.Pct == 5 && bank == 95000, "first: " + a);
-        var b = l.Death(1, 0xA2, bank); bank = b.BankAfter;
+        var b = l.Death(1, 0xA2, bank, 0); bank = b.CashAfter;
         Expect(b.HeartsAfter == 0 && b.Pct == 5 && bank == 90250, "second: " + b);
-        var c = l.Death(1, 0xA3, bank); bank = c.BankAfter;
+        var c = l.Death(1, 0xA3, bank, 0); bank = c.CashAfter;
         Expect(c.HeartsAfter == 0 && c.Pct == 10 && bank == 81225, "third: " + c);
-        var again = l.Death(1, 0xA3, bank);
-        Expect(again.Replayed && again.BankAfter == 81225, "same death id again charges nothing");
-        var p2 = l.Death(2, 0xB1, bank);
+        var again = l.Death(1, 0xA3, bank, 0);
+        Expect(again.Replayed && again.CashAfter == 81225, "same death id again charges nothing");
+        var p2 = l.Death(2, 0xB1, bank, 0);
         Expect(p2.HeartsBefore == 2 && p2.Pct == 5 && l.P1.Hearts == 0, "Player 2 hearts independent of Player 1");
     }
 
     static void EmptyBank()
     {
         var l = LifeLedger.Fresh(3);
-        var o = l.Death(1, 0xC1, 0);
-        Expect(o.Penalty == 0 && o.BankAfter == 0 && o.HeartsAfter == 1, "empty bank: heart used, 0 money");
+        var o = l.Death(1, 0xC1, 0, 50000);
+        Expect(o.Penalty == 0 && o.CashAfter == 0 && o.Due == 2500 && o.Bank == 50000 && o.HeartsAfter == 1, "empty cash: heart used, 0 money, the bank is never a fallback");
         var s = Src("Plugin", "LifeSync.cs");
-        Expect(s.Contains("bank was 0, so the percentage penalty is 0 by rule (cash is never charged)") && s.Contains("authoritative bank (SPrefs BankBalance) now"), "log explains a zero penalty");
+        Expect(s.Contains("shared cash was 0, nothing charged (the bank is never charged)") && s.Contains("bank (SPrefs BankBalance) unchanged"), "log explains a zero penalty");
     }
 
     static void EconomyQa()

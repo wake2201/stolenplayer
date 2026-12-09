@@ -24,7 +24,7 @@ static class W92Tests
         Run("09 migration: canonical = host campaign; P2 values never added, P2-only skills not carried over (summary)", Migration);
         Run("10 glue: P2 never reports its progression, host publishes w9prog, P2 purchase = host transaction, page refresh, XP Busy without world", ProgressGlue);
         // phase 2: shared cash / bank
-        Run("11 QA bank 100000 -> 95000 -> 90250 -> 81225 (P1 / P2 hearts independent), empty bank 0, cash never charged", BankPenalty);
+        Run("11 QA cash 100000 -> 95000 -> 90250 -> 81225 (P1 / P2 hearts independent, no bank), empty cash 0", BankPenalty);
         Run("12 shared cash: P1 +500, P2 -1000, P1 +2000 -> one balance 11500 on both PCs (host moneyAm + P2 counter)", SharedCash);
         Run("13 shared bank: deposit / withdrawal move cash <-> bank exactly (sum kept), overdraw refused, replayed nonce = stored answer", BankOps);
         Run("14 money writers: every original moneyAm writer classified, permanent unlocks host transactions (charged once), QA scenario no grants", MoneyWriters);
@@ -209,12 +209,12 @@ static class W92Tests
     static void BankPenalty()
     {
         var l = LifeLedger.Fresh(5); int bank = 100000;
-        var a = l.Death(1, 0x11, bank); bank = a.BankAfter; Expect(bank == 95000 && a.Pct == 5, "P1 first: " + a);
-        var b = l.Death(1, 0x12, bank); bank = b.BankAfter; Expect(bank == 90250 && b.Pct == 5, "P1 second");
-        var c = l.Death(1, 0x13, bank); bank = c.BankAfter; Expect(bank == 81225 && c.Pct == 10 && c.HeartsAfter == 0, "P1 third: 10 % at zero hearts");
-        var d = l.Death(1, 0x13, bank); Expect(d.Replayed && d.BankAfter == 81225, "repeated callback / Continue: no second charge");
-        var p2 = l.Death(2, 0x21, bank); Expect(p2.Pct == 5 && p2.HeartsBefore == 2, "P2 hearts independent of P1");
-        var z = LifeLedger.Fresh(6).Death(1, 0x31, 0); Expect(z.BankAfter == 0 && z.Pct == 5, "empty bank: 0 deducted (cash is never a fallback)");
+        var a = l.Death(1, 0x11, bank, 0); bank = a.CashAfter; Expect(bank == 95000 && a.Pct == 5, "P1 first: " + a);
+        var b = l.Death(1, 0x12, bank, 0); bank = b.CashAfter; Expect(bank == 90250 && b.Pct == 5, "P1 second");
+        var c = l.Death(1, 0x13, bank, 0); bank = c.CashAfter; Expect(bank == 81225 && c.Pct == 10 && c.HeartsAfter == 0, "P1 third: 10 % at zero hearts");
+        var d = l.Death(1, 0x13, bank, 0); Expect(d.Replayed && d.CashAfter == 81225, "repeated callback / Continue: no second charge");
+        var p2 = l.Death(2, 0x21, bank, 0); Expect(p2.Pct == 5 && p2.HeartsBefore == 2, "P2 hearts independent of P1");
+        var z = LifeLedger.Fresh(6).Death(1, 0x31, 0, 0); Expect(z.CashAfter == 0 && z.Pct == 5, "empty cash: 0 deducted (the bank is never a fallback)");
         Expect(LifeRules.PenaltyPct(0) == 10 && LifeRules.PenaltyPct(2) == 5 && LifeRules.PenaltyPct(1) == 5, "max 10 %");
         Expect(DevTestMode_QaConstants(), "economy QA scenario 100000 bank / 25000 cash, no top-up / no skill grants");
     }
@@ -264,11 +264,11 @@ static class W92Tests
     static void CooldownSurvives()
     {
         var l = LifeLedger.Fresh(8);
-        l.Death(1, 1, 0);
+        l.Death(1, 1, 0, 0);
         Expect(l.P1.Hearts == 1 && l.P1.RegenLeftMs == LifeRules.RegenMs, "first death starts 20 min");
         for (int i = 0; i < 12 * 60; i++) l.Tick(1, 1000);
         Expect(l.P1.RegenLeftMs == 8 * 60 * 1000, "12 eligible minutes -> 8 left: " + l.P1);
-        l.Death(1, 2, 0);
+        l.Death(1, 2, 0, 0);
         Expect(l.P1.Hearts == 0 && l.P1.RegenLeftMs == 8 * 60 * 1000, "second death keeps 8:00 (never reset / extended): " + l.P1);
         for (int i = 0; i < 8 * 60; i++) l.Tick(1, 1000);
         Expect(l.P1.Hearts == 1 && l.P1.RegenLeftMs == LifeRules.RegenMs, "heart back, the next missing heart starts a fresh 20 min: " + l.P1);
@@ -298,7 +298,7 @@ static class W92Tests
         Expect(!HomeRules.Legit(Regions.None, HomeRules.Hideout, false, true), "reconnect / first scene: no refill");
         Expect(!HomeRules.Legit(HomeRules.Hideout, HomeRules.Hideout, false, true), "same-scene reload: no refill");
         Expect(!HomeRules.Legit(99, 97, false, true) && !HomeRules.Legit(99, HomeRules.Hideout, false, false), "other region / dead: no refill");
-        var l = LifeLedger.Fresh(9); l.Death(1, 1, 0); l.Death(2, 2, 0);
+        var l = LifeLedger.Fresh(9); l.Death(1, 1, 0, 0); l.Death(2, 2, 0, 0);
         Expect(l.Refill(2) && l.P2.Hearts == 2 && l.P2.RegenLeftMs == 0 && l.P1.Hearts == 1, "only the returning player (P2) refilled");
     }
 

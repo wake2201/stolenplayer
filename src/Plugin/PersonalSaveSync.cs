@@ -1,6 +1,6 @@
 // W9 personal progression + in-session pause menu (codecs: src/Shared/PersonalSave.cs, src/Shared/Lives.cs ProgressRecord).
 //   The W7.2 personal checkpoint / rollback death mechanic is SUPERSEDED (W9 product decision 2026-12-07): death never
-//   restores XP, skills, inventory or money; the only ordinary death penalty is the shared-bank percentage + the personal
+//   restores XP, skills, inventory or money; the only ordinary death penalty is a percentage of cash + bank, charged to the shared cash, + the personal
 //   heart (src/Plugin/LifeSync.cs). No checkpoint is created any more; old checkpoint files / book fields stay readable and
 //   are never applied (they can never overwrite newer live progression).
 //   Player 1 (host): durable progression record "progress-p1-<profile>.dat" written on change (every 2 s check) with the

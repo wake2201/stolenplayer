@@ -3,10 +3,12 @@
 //
 // Approved product rules (W9 prompt, 2026-12-07; replace the W7.2 personal rollback, three shared lives and forced jail):
 //  - Each player has TWO personal hearts (independent counts, timers, records). No shared pool, no respawn limit, no jail.
-//  - Death: hearts before > 0 -> 5 % of the CURRENT shared bank balance, one heart consumed; hearts before = 0 -> 10 %,
-//    hearts stay 0. The penalty is decided from the count BEFORE the death and never exceeds 10 %. Empty bank -> 0 money,
-//    the heart is still consumed. Rounding: floor(balance * pct / 100) in 64-bit integers (the bank is the original int
-//    SPrefs "BankBalance"); the balance never becomes negative.
+//  - Death (rule change 2026-12-09, replaces the W9 bank-only penalty): hearts before > 0 -> 5 % of the CURRENT total shared
+//    wealth (shared cash PlayerScript.moneyAm + shared bank SPrefs "BankBalance"), one heart consumed; hearts before = 0 ->
+//    10 %, hearts stay 0. The percentage is decided from the count BEFORE the death and never exceeds 10 %. The penalty is
+//    deducted ONLY from the shared cash, never from the bank: if it exceeds the cash, only the remaining cash is taken (cash
+//    -> 0, the rest is forgiven). Rounding: floor(wealth * pct / 100) in 64-bit integers; negative cash / bank count as 0;
+//    the cash never becomes negative. Empty cash -> 0 money, the heart is still consumed.
 //  - One sequential regeneration timer per player: 20 minutes of ELIGIBLE active play restore one missing heart; the next
 //    interval starts immediately for a remaining missing heart (overshoot carried); a death never resets / extends a running
 //    timer; full hearts stop it. Eligible time is host-measured real time (never the accelerated game clock), excluding
@@ -20,9 +22,10 @@
 // IL_000c reads it into Darkbank.balance; Darkbank.DepositMoney / WithdrawMoney IL_0000..IL_0048: amount =
 // RoundToInt(slider), balance +/-= amount, PlayerScript.moneyAm -/+= amount, SPrefs BankIncrease = 0, BankBalance = balance;
 // weekly interest DayNightTime.Update IL_02bc..IL_031f (x1.04, x1.08 with "reward_bank", RoundToInt). The host's BankBalance
-// IS the shared bank. Durability without an original save: every host bank change made by the mod is journaled (BankSeq) in
-// the lives file and the watermark "TS2MP_BankTxn" is written into the same save memory -> after a load the penalties /
-// operations the loaded save does not contain are replayed (the W4.1B wallet pattern).
+// IS the shared bank. Durability without an original save: every death penalty is journaled (one sequence, BankSeq) in the
+// lives file. Cash penalties (kind 4) carry the watermark "TS2MP_CashTxn", written into the save memory exactly when the
+// original writes "Money" (SPrefs.SetInt prefix, the W4.1B wallet pattern); bank entries of older ledgers (kind 1..3) keep
+// "TS2MP_BankTxn". After a load the entries the loaded save does not contain are replayed (clamped at 0).
 using System;
 using System.Collections.Generic;
 using LiteNetLib.Utils;
@@ -36,6 +39,8 @@ namespace TS2MP.Shared
         public const int PctWithHeart = 5, PctNoHeart = 10;
         public const int MaxStepMs = 2000;                  // one eligible tick never counts more (a hitch / load gap is not play)
         public const string BankMarkKey = "TS2MP_BankTxn";   // host save memory: last journaled bank change contained in BankBalance
+        public const string CashMarkKey = "TS2MP_CashTxn";   // host save memory: last journaled cash penalty contained in "Money"
+        public const byte KindCashPenalty = 4;               // journal kind of a death penalty on the shared cash
         public const string ProgressMarkKey = "TS2MP_ProgRev"; // host save memory: Player-1 progression record revision contained in the save
 
         public static int PenaltyPct(int heartsBefore) { return heartsBefore > 0 ? PctWithHeart : PctNoHeart; }
@@ -47,6 +52,18 @@ namespace TS2MP.Shared
             if (pct > PctNoHeart) pct = PctNoHeart;
             long p = (long)balance * pct / 100;
             return (int)Math.Min(p, balance);
+        }
+
+        // Death penalty on the total shared wealth, charged to the cash only. due = floor((cash + bank) * pct / 100), negative
+        // values count as 0; returns what is actually taken from the cash: min(due, cash), never negative. The bank is never a
+        // fallback and is never changed.
+        public static int CashPenalty(int cash, int bank, int pct, out int due)
+        {
+            if (pct < 0) pct = 0; if (pct > PctNoHeart) pct = PctNoHeart;
+            long wealth = (long)Math.Max(0, cash) + Math.Max(0, bank);
+            long d = wealth * pct / 100;                       // <= 10 % of 2 * int.MaxValue: fits an int
+            due = (int)d;
+            return (int)Math.Min(d, Math.Max(0, cash));
         }
 
         public static int ApplyBank(int balance, int delta)
@@ -106,25 +123,31 @@ namespace TS2MP.Shared
     {
         public ulong EventId;
         public byte Slot, HeartsBefore, HeartsAfter, Pct;
-        public int BankBefore, BankAfter, RegenLeftMs;
-        public uint Rev, BankSeq;
+        public int CashBefore, CashAfter;   // shared cash (host PlayerScript.moneyAm) before / after: the only money charged
+        public int Bank;                    // shared bank at the death: part of the wealth base, never charged
+        public int Due;                     // floor((cash + bank) * pct / 100); Penalty < Due when the cash did not cover it
+        public int RegenLeftMs;
+        public uint Rev, Seq;               // Seq = journal sequence of the cash penalty (0 = nothing charged)
         public bool Replayed;          // a duplicate of an already committed death: nothing charged again
-        public int Penalty { get { return BankBefore - BankAfter; } }
+        public int Penalty { get { return CashBefore - CashAfter; } }
         public override string ToString()
         {
-            return "P" + Slot + " death " + EventId.ToString("X16") + (Replayed ? " (REPLAY, nothing charged again)" : "") + ": hearts " + HeartsBefore + " -> " + HeartsAfter + ", -" + Pct + "% bank " + BankBefore + " -> " + BankAfter
-                + " (penalty " + Penalty + "), regen " + (RegenLeftMs > 0 ? LifeRecord.FormatMs(RegenLeftMs) + " left" : "off") + ", rev " + Rev + (BankSeq != 0 ? ", bank seq " + BankSeq : "");
+            return "P" + Slot + " death " + EventId.ToString("X16") + (Replayed ? " (REPLAY, nothing charged again)" : "") + ": hearts " + HeartsBefore + " -> " + HeartsAfter + ", -" + Pct + "% of wealth "
+                + ((long)CashBefore + Bank) + " (cash " + CashBefore + " + bank " + Bank + ") = " + Due + ", cash " + CashBefore + " -> " + CashAfter + " (penalty " + Penalty + (Penalty < Due ? ", capped at the available cash" : "")
+                + "), bank unchanged " + Bank + ", regen " + (RegenLeftMs > 0 ? LifeRecord.FormatMs(RegenLeftMs) + " left" : "off") + ", rev " + Rev + (Seq != 0 ? ", journal seq " + Seq : "");
         }
     }
 
-    public struct BankEntry { public uint Seq; public int Delta; public byte Kind; }   // Kind: 1 death penalty, 2 deposit, 3 withdrawal
+    public struct BankEntry { public uint Seq; public int Delta; public byte Kind; }   // Kind: 1 bank death penalty (ledger v1), 2 deposit, 3 withdrawal, 4 cash death penalty
 
     // Host-owned durable ledger of one campaign (host profile history id): both players' hearts, the recent death outcomes and
-    // the journal of mod-made bank changes. File "lives-<profile>.dat": "TSLV" v1, body, FNV-1a checksum (atomic replace).
+    // the journal of mod-made money changes. File "lives-<profile>.dat": "TSLV" v2 (v1 still read), body, FNV-1a checksum
+    // (atomic replace). v2 outcome = cash before / after + bank + due; a v1 outcome (old bank penalty) is read with bank = its
+    // bank before and no cash values (only ever answered as a replay, never charged again).
     public sealed class LifeLedger
     {
         public const uint Magic = 0x564C5354;   // "TSLV"
-        public const byte Version = 1;
+        public const byte Version = 2;
         public const int Window = 32, MaxBank = 256, MaxWire = 16384;
         public int Profile;
         public int P2RecId;            // Player-2 record id the P2 hearts belong to (a different Player 2 starts at two hearts)
@@ -156,9 +179,9 @@ namespace TS2MP.Shared
             return false;
         }
 
-        // One death, exactly once per (slot, eventId). bankBalance = the current authoritative shared bank. The caller applies
-        // o.BankAfter to the bank and persists the ledger before acknowledging.
-        public DeathOutcome Death(byte slot, ulong eventId, int bankBalance)
+        // One death, exactly once per (slot, eventId). cash / bank = the current authoritative shared cash and bank. The caller
+        // persists the ledger, then applies o.CashAfter to the cash (the bank is never touched) before acknowledging.
+        public DeathOutcome Death(byte slot, ulong eventId, int cash, int bank)
         {
             DeathOutcome o;
             if (Known(slot, eventId, out o)) { Replays++; return o; }
@@ -166,9 +189,9 @@ namespace TS2MP.Shared
             if (r == null || eventId == 0) throw new ArgumentException("slot / event id");
             o = new DeathOutcome { EventId = eventId, Slot = slot, HeartsBefore = r.Hearts };
             o.Pct = (byte)LifeRules.PenaltyPct(r.Hearts);
-            o.BankBefore = Math.Max(0, bankBalance);
-            int pen = LifeRules.Penalty(o.BankBefore, o.Pct);
-            o.BankAfter = o.BankBefore - pen;
+            o.CashBefore = Math.Max(0, cash); o.Bank = Math.Max(0, bank);
+            int pen = LifeRules.CashPenalty(o.CashBefore, o.Bank, o.Pct, out o.Due);
+            o.CashAfter = o.CashBefore - pen;
             if (r.Hearts > 0)
             {
                 r.Hearts--;
@@ -176,7 +199,7 @@ namespace TS2MP.Shared
             }
             r.Deaths++; r.Rev = ++Rev;
             o.HeartsAfter = r.Hearts; o.RegenLeftMs = r.RegenLeftMs; o.Rev = r.Rev;
-            if (pen > 0) o.BankSeq = Journal(-pen, 1);
+            if (pen > 0) o.Seq = Journal(-pen, LifeRules.KindCashPenalty);
             var l = Recent(slot); l.Add(o); if (l.Count > Window) l.RemoveAt(0);
             return o;
         }
@@ -211,11 +234,12 @@ namespace TS2MP.Shared
             return e.Seq;
         }
 
-        // Entries above the watermark stored with the loaded BankBalance, in journal order.
-        public List<BankEntry> Replay(uint watermark)
+        // Entries above the watermark stored with the loaded value, in journal order: cash = kind 4 against "TS2MP_CashTxn" /
+        // "Money"; otherwise the bank kinds 1..3 against "TS2MP_BankTxn" / "BankBalance".
+        public List<BankEntry> Replay(uint watermark, bool cash)
         {
             var l = new List<BankEntry>();
-            foreach (var e in Bank) if (e.Seq > watermark) l.Add(e);
+            foreach (var e in Bank) if (e.Seq > watermark && (e.Kind == LifeRules.KindCashPenalty) == cash) l.Add(e);
             return l;
         }
 
@@ -236,7 +260,7 @@ namespace TS2MP.Shared
         static void PutRecent(NetDataWriter w, List<DeathOutcome> l)
         {
             w.Put((byte)l.Count);
-            foreach (var o in l) { w.Put(o.EventId); w.Put(o.Slot); w.Put(o.HeartsBefore); w.Put(o.HeartsAfter); w.Put(o.Pct); w.Put(o.BankBefore); w.Put(o.BankAfter); w.Put(o.RegenLeftMs); w.Put(o.Rev); w.Put(o.BankSeq); }
+            foreach (var o in l) { w.Put(o.EventId); w.Put(o.Slot); w.Put(o.HeartsBefore); w.Put(o.HeartsAfter); w.Put(o.Pct); w.Put(o.CashBefore); w.Put(o.CashAfter); w.Put(o.Bank); w.Put(o.Due); w.Put(o.RegenLeftMs); w.Put(o.Rev); w.Put(o.Seq); }
         }
 
         public static bool TryDecode(byte[] data, int profile, out LifeLedger l, out string why)
@@ -251,14 +275,14 @@ namespace TS2MP.Shared
                 var body = new byte[n]; r.GetBytes(body, n);
                 if (r.GetUInt() != Fnv(body) || r.AvailableBytes != 0) { why = "checksum"; return false; }
                 var b = new NetDataReader(body);
-                if (b.GetByte() != Version) { why = "version"; return false; }
+                byte ver = b.GetByte(); if (ver != 1 && ver != Version) { why = "version"; return false; }
                 var x = new LifeLedger { Profile = b.GetInt() };
                 if (x.Profile != profile) { why = "profile " + x.Profile + " != " + profile; return false; }
                 x.P2RecId = b.GetInt(); x.Rev = b.GetUInt(); x.BankSeq = b.GetUInt();
                 if (!GetRec(b, x.P1) || !GetRec(b, x.P2)) { why = "record bounds"; return false; }
-                if (!GetRecent(b, x.Recent1, 1) || !GetRecent(b, x.Recent2, 2)) { why = "recent bounds"; return false; }
+                if (!GetRecent(b, x.Recent1, 1, ver) || !GetRecent(b, x.Recent2, 2, ver)) { why = "recent bounds"; return false; }
                 int nb = b.GetUShort(); if (nb > MaxBank) { why = "bank bounds"; return false; }
-                for (int i = 0; i < nb; i++) { var e = new BankEntry { Seq = b.GetUInt(), Delta = b.GetInt(), Kind = b.GetByte() }; if (e.Seq == 0 || e.Seq > x.BankSeq || e.Kind < 1 || e.Kind > 3) { why = "bank entry"; return false; } x.Bank.Add(e); }
+                for (int i = 0; i < nb; i++) { var e = new BankEntry { Seq = b.GetUInt(), Delta = b.GetInt(), Kind = b.GetByte() }; if (e.Seq == 0 || e.Seq > x.BankSeq || e.Kind < 1 || e.Kind > LifeRules.KindCashPenalty) { why = "bank entry"; return false; } x.Bank.Add(e); }
                 if (b.AvailableBytes != 0) { why = "trailing"; return false; }
                 l = x; return true;
             }
@@ -266,13 +290,23 @@ namespace TS2MP.Shared
         }
 
         static bool GetRec(NetDataReader b, LifeRecord r) { r.Hearts = b.GetByte(); r.RegenLeftMs = b.GetInt(); r.Deaths = b.GetUInt(); r.Rev = b.GetUInt(); return r.Valid(); }
-        static bool GetRecent(NetDataReader b, List<DeathOutcome> l, byte slot)
+        static bool GetRecent(NetDataReader b, List<DeathOutcome> l, byte slot, byte ver)
         {
             int n = b.GetByte(); if (n > Window) return false;
             for (int i = 0; i < n; i++)
             {
-                var o = new DeathOutcome { EventId = b.GetULong(), Slot = b.GetByte(), HeartsBefore = b.GetByte(), HeartsAfter = b.GetByte(), Pct = b.GetByte(), BankBefore = b.GetInt(), BankAfter = b.GetInt(), RegenLeftMs = b.GetInt(), Rev = b.GetUInt(), BankSeq = b.GetUInt() };
-                if (o.Slot != slot || o.EventId == 0 || o.HeartsBefore > LifeRules.MaxHearts || o.HeartsAfter > LifeRules.MaxHearts || (o.Pct != LifeRules.PctWithHeart && o.Pct != LifeRules.PctNoHeart) || o.BankAfter > o.BankBefore || o.BankAfter < 0) return false;
+                var o = new DeathOutcome { EventId = b.GetULong(), Slot = b.GetByte(), HeartsBefore = b.GetByte(), HeartsAfter = b.GetByte(), Pct = b.GetByte() };
+                if (ver == 1)
+                {
+                    // v1: an old bank penalty (bank before / after), kept only so a retransmitted old event id stays a replay
+                    int bb = b.GetInt(), ba = b.GetInt();
+                    if (ba > bb || ba < 0) return false;
+                    o.Bank = bb;
+                }
+                else { o.CashBefore = b.GetInt(); o.CashAfter = b.GetInt(); o.Bank = b.GetInt(); o.Due = b.GetInt(); }
+                o.RegenLeftMs = b.GetInt(); o.Rev = b.GetUInt(); o.Seq = b.GetUInt();
+                if (o.Slot != slot || o.EventId == 0 || o.HeartsBefore > LifeRules.MaxHearts || o.HeartsAfter > LifeRules.MaxHearts || (o.Pct != LifeRules.PctWithHeart && o.Pct != LifeRules.PctNoHeart)
+                    || o.CashAfter > o.CashBefore || o.CashAfter < 0 || o.Bank < 0 || o.Due < 0 || o.CashBefore - o.CashAfter > o.Due) return false;
                 l.Add(o);
             }
             return true;

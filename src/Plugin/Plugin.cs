@@ -238,7 +238,7 @@ namespace TS2MP.Plugin
         LootMarkers _lootMarkers; // W9.3.2 original loot diamonds: DestroyMarker on mod removals + orphan audit
         ThrowSync _throw;         // W9.3.2 thrown Dog Meat (thrower owns the original projectile, observer kinematic copy)
         CameraSweepSync _camSweep; // W9.3.2 security-camera sweep (region simulation owner supplies the original state)
-        LifeSync _life;          // W9 hearts, exactly-once death penalty on the shared bank, regeneration, shared bank authority
+        LifeSync _life;          // W9 hearts, exactly-once death penalty on the shared cash (% of cash + bank), regeneration, shared bank authority
         bool _deathErr;
         HideoutSync _hideout;    // W1 shared hideout purchases / renovations (before WalletSync: it claims its money writers)
         HeavyCargoSync _cargo;   // H2 shared heavy vehicle cargo (needs HeavySync: loads / unloads are heavy-lease operations)

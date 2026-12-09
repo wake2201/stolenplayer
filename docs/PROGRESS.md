@@ -1,5 +1,12 @@
 ﻿# PROGRESS
 
+## Death penalty on the shared cash — **BUILT — AUTOMATED TESTS PASSED (2 launcher suites blocked by a running game) — PENDING TWO-PC QA**, 2026-12-09
+Rule change (user request): the death penalty is 5 % (heart left, one personal heart consumed) / 10 % (0 hearts) of the total shared wealth (host `PlayerScript.moneyAm` + `BankBalance`) and is deducted ONLY from the shared cash; capped at the available cash (never negative), the bank is never written. Replaces the W9 bank-only penalty.
+- `src/Shared/Lives.cs`: `LifeRules.CashPenalty` (64-bit wealth, floor), `LifeLedger.Death(slot, id, cash, bank)`, `DeathOutcome` cash before / after + bank + due, journal kind 4, `Replay(mark, cash)`, ledger v2 (v1 still read: old bank entries keep replaying against `TS2MP_BankTxn`, old event ids stay replays).
+- `src/Plugin/LifeSync.cs`: host applies the penalty to moneyAm only after the durable write; Busy / pending until the scene's cash is bound; watermark `TS2MP_CashTxn` written with the original "Money" key (own SPrefs.SetInt prefix); unsaved-quit replay once per scene. `Player2Sync.PublishWalletNow` sends the new cash to Player 2 at once.
+- Hearts, regeneration, refill, respawn, protocol (48) and mod version (0.36.2) unchanged. Tests: W9Tests 31-35 (new), old W9 / W9.1 / W9.2 penalty tests moved to the new signature. Manual QA: `docs/TESTING.md` §69.
+- Performance: event-only (one death); host SPrefs.SetInt prefix = one string compare per SetInt; one forced 16 B wallet publish per death. No per-frame cost added. FPS not measured.
+
 ## W9.3.2 — Gameplay synchronization & regression hotfix — **BUILT — AUTOMATED TESTS PASSED — PENDING TWO-PC QA**, 2026-12-09
 Mod **0.36.2, protocol 48** (new MsgType 21 ItemMotion, 22 ThrowEvent, 23 CameraSweep). Plan + log audit + phase log: `docs/milestones/W9.3.2_EXECUTION_PLAN.md`. Commits: `70d7182` (1), `142592d` (2), `151288f` (3), `edcc4fd` (4), `befa3ff` (5), `bf2ce4c` (6), `c3eeb2e` (7), integration commit. Manual QA: `docs/TESTING.md` §68. Map: `docs/CODEBASE_MAP.md` §38.
 

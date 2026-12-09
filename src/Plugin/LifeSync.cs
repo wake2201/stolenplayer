@@ -1,11 +1,14 @@
-// W9 personal hearts, exactly-once death penalty on the SHARED bank, sequential regeneration, shared bank authority
-// (rules / codecs / verified IL: src/Shared/Lives.cs header). Session only; single-player is the original.
-//   Host: the durable ledger "lives-<profile>.dat" (both players) + the bank journal. A death (Player 1: DeathSync episode
+// W9 personal hearts, exactly-once death penalty on the SHARED cash (percentage of cash + bank), sequential regeneration,
+// shared bank authority (rules / codecs / verified IL: src/Shared/Lives.cs header). Session only; single-player is the original.
+//   Host: the durable ledger "lives-<profile>.dat" (both players) + the money journal. A death (Player 1: DeathSync episode
 //     begin on this PC; Player 2: proposal "w9death" with a client-generated 64-bit event id) is ONE transaction: ledger
-//     decision (heart / percentage from the count before), durable write (flushed before any acknowledgement), then the bank
-//     (SPrefs "BankBalance" -= penalty, watermark "TS2MP_BankTxn"), then the views "w9life" / "w9bank". A duplicate /
-//     retransmitted / replayed event id returns the stored outcome (nothing charged twice). Concurrent deaths and bank
-//     operations are serialized by the host's single main-thread proposal loop.
+//     decision (heart / percentage from the count before, base = host moneyAm + SPrefs "BankBalance"), durable write (flushed
+//     before any acknowledgement), then the cash (host PlayerScript.moneyAm -= min(penalty, cash); the bank is never
+//     written), then the forced "wallet" publish (Player 2's mirror) and "w9life". The cash watermark "TS2MP_CashTxn" goes
+//     into the save memory when the original writes "Money" (own SPrefs.SetInt prefix); after a load the cash penalties
+//     the loaded save does not contain are replayed once per scene. A duplicate / retransmitted / replayed event id returns
+//     the stored outcome (nothing charged twice). Concurrent deaths and bank operations are serialized by the host's single
+//     main-thread proposal loop; a death waits (Busy / pending) until this scene's cash is bound (replay done, wallet bound).
 //   Regeneration: host real time (Time.realtimeSinceStartup, never the scaled game clock), per player, counted only while
 //     that player is eligible (LifeBits on the player snapshot: not down, not paused, no active pursuit, not loading /
 //     sleeping; Player 2 also needs a live, fresh connection). One sequential timer per player; a death never resets it.
@@ -39,7 +42,9 @@ namespace TS2MP.Plugin
         Func<object, object> _gmPs; Func<object, bool> _gmLoaded, _psChase; Func<object, int> _money; Action<object, int> _setMoney;
         Type _dbT, _passT; Func<object, object> _dbDepSlider, _dbWdSlider; MethodInfo _dbReload; Func<object, bool> _passing;
         // host ledger
-        LifeLedger _led; string _path; int _profile = int.MinValue; FleetWriter _writer; UnityEngine.Object _bankGm;
+        LifeLedger _led; string _path; int _profile = int.MinValue; FleetWriter _writer; UnityEngine.Object _bankGm, _cashGm;
+        uint _cashApplied;   // journal seq of the last cash penalty contained in the live moneyAm (watermark source)
+        long _cashReplays;
         readonly List<DeathReport> _hostPending = new List<DeathReport>(2);
         readonly NonceSet _bankNonces = new NonceSet(64), _homeNonces = new NonceSet(16);
         uint _pub1, _pub2; double _nextPub, _nextBankPoll, _nextSave, _lastTick; int _acc1, _acc2; bool _count1, _count2, _dirty;
@@ -90,12 +95,17 @@ namespace TS2MP.Plugin
                     _h.Patch(wd, new HarmonyMethod(AccessTools.Method(typeof(LifeSync), _host ? "HostBankPrefix" : "WithdrawPrefix")));
                     ClaimBank();
                 }
-                else _log.Warn("LIFE Darkbank API incomplete: client bank operations stay refused (WalletSync policy), the death penalty still uses the host bank");
-                if (_host) { if (world.Host != null) world.Host.W9Hook = HostProposal; }
+                else _log.Warn("LIFE Darkbank API incomplete: client bank operations stay refused (WalletSync policy), the death penalty still uses the host cash + bank");
+                if (_host)
+                {
+                    // cash penalty watermark: written into the save memory together with the original "Money" key
+                    _h.Patch(si, new HarmonyMethod(AccessTools.Method(typeof(LifeSync), "SetIntPrefix")));
+                    if (world.Host != null) world.Host.W9Hook = HostProposal;
+                }
                 else world.ProposalResultHook14 = OnResult;
                 _ok = true; Instance = this;
                 _log.Info("LIFE hearts ready (" + (_host ? "host: durable ledger, exactly-once deaths, regeneration clock" : "client: deaths / bank / home via the host") + "): 2 hearts per player, death -"
-                    + LifeRules.PctWithHeart + "% / -" + LifeRules.PctNoHeart + "% of the shared bank, 1 heart per " + (LifeRules.RegenMs / 60000) + " eligible minutes, hideout refill; bank " + (bankOk ? "shared (host authority)" : "host only"));
+                    + LifeRules.PctWithHeart + "% / -" + LifeRules.PctNoHeart + "% of shared wealth (cash + bank), charged to the shared cash only (never the bank), 1 heart per " + (LifeRules.RegenMs / 60000) + " eligible minutes, hideout refill; bank " + (bankOk ? "shared (host authority)" : "host only"));
             }
             catch (Exception ex) { _log.Error("LIFE init failed (hearts / death penalty disabled)", ex); _ok = false; if (_h != null) { _h.UnpatchSelf(); _h = null; } }
         }
@@ -141,7 +151,7 @@ namespace TS2MP.Plugin
             if (profile != _profile)
             {
                 if (_writer != null) _writer.Flush(2000);
-                _profile = profile; _led = null; _bankGm = null;
+                _profile = profile; _led = null; _bankGm = null; _cashGm = null; _cashApplied = 0;
                 _path = Path.Combine(p2.DataDir, "lives-" + p2.HostProfile + ".dat");
                 _writer = new FleetWriter(new FleetStore(_path));
                 foreach (var path in new[] { _path, _path + ".bak" })
@@ -173,26 +183,46 @@ namespace TS2MP.Plugin
             {
                 _bankGm = gm;
                 int mark = Math.Max(0, _getInt(LifeRules.BankMarkKey));
-                var list = _led.Replay((uint)mark);
+                var list = _led.Replay((uint)mark, false);   // bank entries of older ledgers (v1 bank penalties, kind 1..3)
                 if (list.Count > 0)
                 {
                     int bank = Math.Max(0, _getInt("BankBalance")), b0 = bank; uint top = (uint)mark;
                     foreach (var e in list) { bank = LifeRules.ApplyBank(bank, e.Delta); if (e.Seq > top) top = e.Seq; }
                     _setInt("BankBalance", bank); _setInt(LifeRules.BankMarkKey, (int)top); _bankReplays += list.Count;
-                    _log.Info("LIFE bank journal replay: " + list.Count + " committed penalt(ies) not contained in the loaded save (watermark " + mark + " -> " + top + "): bank " + b0 + " -> " + bank);
+                    _log.Info("LIFE bank journal replay: " + list.Count + " committed bank change(s) not contained in the loaded save (watermark " + mark + " -> " + top + "): bank " + b0 + " -> " + bank);
                 }
+            }
+            // cash penalty replay once per loaded scene, after the original LoadGame (loadedMap) and the wallet bind (Player-2
+            // deltas): the cash penalties above the "Money" watermark of the loaded save are applied again (clamped at 0)
+            var ps = Ps(); var p2w = Player2Sync.Instance;
+            if (gm != null && !ReferenceEquals(gm, _cashGm) && _gmLoaded(gm) && ps != null && p2w != null && p2w.HostWalletBound)
+            {
+                _cashGm = gm;
+                int cmark = Math.Max(0, _getInt(LifeRules.CashMarkKey));
+                var cl = _led.Replay((uint)cmark, true); uint ctop = (uint)cmark;
+                if (cl.Count > 0)
+                {
+                    int cash = _money(ps), c0 = cash;
+                    foreach (var e in cl) { cash = LifeRules.ApplyBank(cash, e.Delta); if (e.Seq > ctop) ctop = e.Seq; }
+                    _setMoney(ps, cash); _cashReplays += cl.Count;
+                    _log.Info("LIFE cash journal replay: " + cl.Count + " committed death penalt(ies) not contained in the loaded save (\"Money\" watermark " + cmark + " -> " + ctop + "): shared cash " + c0 + " -> " + cash + " (bank untouched)");
+                    p2w.PublishWalletNow();
+                }
+                _cashApplied = ctop;
             }
         }
 
         bool HostReady { get { return _led != null && _writer != null; } }
+        bool CashBound { get { var gm = _world.GameManagerObject; return gm != null && ReferenceEquals(gm, _cashGm) && Ps() != null; } }
 
         void HostDrain()
         {
             if (!HostReady) return;
             while (_hostPending.Count > 0)
             {
-                var d = _hostPending[0]; _hostPending.RemoveAt(0);
-                DeathOutcome o; HostDeath(1, d, out o);
+                DeathOutcome o;
+                if (HostDeath(1, _hostPending[0], out o) == ProposalCode.Busy) return;   // cash not bound yet: kept, retried next frame
+                _hostPending.RemoveAt(0);
             }
         }
 
@@ -200,23 +230,36 @@ namespace TS2MP.Plugin
         {
             o = default(DeathOutcome);
             if (!HostReady) return ProposalCode.Busy;
-            int bank = Math.Max(0, _getInt("BankBalance"));
-            o = _led.Death(slot, d.EventId, bank);
-            if (o.Replayed)
+            if (_led.Known(slot, d.EventId, out o))
             {
-                _replays++;
+                _led.Replays++; _replays++;
                 _log.Info("LIFE " + o + " | reason " + DeathRules.ReasonKey(d.Reason));
                 return ProposalCode.Unchanged;
             }
-            // durable first (the journal entry), then the bank and its watermark in the save memory, then the views
+            if (!CashBound) return ProposalCode.Busy;   // the scene's cash replay / wallet bind has not run yet
+            var ps = Ps();
+            int cash = _money(ps), bank = Math.Max(0, _getInt("BankBalance"));
+            o = _led.Death(slot, d.EventId, cash, bank);
+            // durable first (the journal entry), then the cash (never the bank), then the views
             if (!Persist(true)) _log.Warn("LIFE ledger write failed after a death: the transaction stays in memory and is written again at the next change");
-            if (o.Penalty > 0) { _setInt("BankBalance", o.BankAfter); _setInt(LifeRules.BankMarkKey, (int)o.BankSeq); }
+            if (o.Penalty > 0) { _setMoney(ps, o.CashAfter); _cashApplied = o.Seq; }
             _deaths++;
             _log.Info("LIFE TRANSACTION " + o + " | campaign " + _profile + " reason " + DeathRules.ReasonKey(d.Reason) + " region " + d.Region + " | P1 " + _led.P1 + " | P2 " + _led.P2
-                + " | authoritative bank (SPrefs BankBalance) now " + Math.Max(0, _getInt("BankBalance")) + ", shared cash unchanged " + CashNow() + (bank == 0 ? " | NOTE: bank was 0, so the percentage penalty is 0 by rule (cash is never charged)" : ""));
-            RefreshBankUis();
-            PublishLife(true); PublishBank(true);
+                + " | shared cash (host moneyAm) now " + CashNow() + ", bank (SPrefs BankBalance) unchanged " + Math.Max(0, _getInt("BankBalance"))
+                + (o.CashBefore == 0 ? " | NOTE: shared cash was 0, nothing charged (the bank is never charged)" : ""));
+            var p2w = Player2Sync.Instance; if (p2w != null) p2w.PublishWalletNow();   // Player 2 sees the new cash at once
+            PublishLife(true);
             return ProposalCode.Accepted;
+        }
+
+        // SPrefs.SetInt("Money", ...) prefix (host): the value written is moneyAm, which contains every cash penalty up to
+        // _cashApplied -> the watermark goes into the same save memory (same FBPP write). Only once this scene is cash-bound
+        // (before that the loaded watermark in memory still matches the loaded "Money").
+        static void SetIntPrefix(string __0)
+        {
+            if (!string.Equals(__0, "Money", StringComparison.Ordinal)) return;
+            var i = Instance; if (i == null || !i._host || !i.HostReady) return;
+            try { if (i.CashBound) i._setInt(LifeRules.CashMarkKey, (int)i._cashApplied); } catch (Exception ex) { i._log.Error("LIFE cash watermark write failed", ex); }
         }
 
         bool Persist(bool flush)
@@ -502,7 +545,7 @@ namespace TS2MP.Plugin
             get
             {
                 return "LIFE_STATS " + (_host && _led != null ? "P1 " + _led.P1 + " | P2 " + _led.P2 + " | counting " + _count1 + "/" + _count2 + " bankSeq " + _led.BankSeq + " " : "")
-                    + "deaths " + _deaths + " replays " + _replays + " restored " + _restored + " refills " + _refills + " refused " + _refused + " bankOps " + _bankOps + " bankRefused " + _bankRefused + " bankReplays " + _bankReplays + " writes " + _writes
+                    + "deaths " + _deaths + " replays " + _replays + " restored " + _restored + " refills " + _refills + " refused " + _refused + " bankOps " + _bankOps + " bankRefused " + _bankRefused + " bankReplays " + _bankReplays + " cashReplays " + _cashReplays + " cashSeq " + _cashApplied + " writes " + _writes
                     + (_writer != null ? " (bg " + _writer.Writes + " fail " + _writer.Failures + ")" : "") + " bits " + _bits + (_pendDeath != 0 ? " pendingDeath " + _pendDeath.ToString("X16") : "");
             }
         }

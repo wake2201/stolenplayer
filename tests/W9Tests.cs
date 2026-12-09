@@ -44,6 +44,11 @@ static class W9Tests
         Run("29 vehicle damage: W9 EVP impact log retired by W9.3 (EVP.VehicleDamage on no car), ImpactDeformable instead", Damage);
         Run("30 glue: cat / damage (W9.3 ImpactDeformable) / drone policy", W9Glue2);
         Run("26 versions: mod 0.34.0, protocol 44, W9 keys", Versions);
+        Run("31 cash penalty: 5 % / 10 % of cash + bank, charged to the cash only (user example 80000 + 20000)", CashPenaltyRule);
+        Run("32 cash penalty: capped at the available cash, never negative, never the bank", CashPenaltyCap);
+        Run("33 cash penalty: exactly once (duplicate / retransmission / decoded ledger), journal kind 4 replay", CashPenaltyOnce);
+        Run("34 cash penalty: ledger v1 (old bank penalties) still decodes, v2 round trip", CashPenaltyLedgerVersions);
+        Run("35 cash penalty glue: host moneyAm only, Busy until cash bound, Money watermark, wallet published at once", CashPenaltyGlue);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         else Console.WriteLine("W9 TESTS PASSED (" + _passed + ")");
@@ -73,20 +78,20 @@ static class W9Tests
     static void DeathFirst()
     {
         var l = LifeLedger.Fresh(7);
-        var o = l.Death(1, 0x11, 10000);
-        Expect(!o.Replayed && o.HeartsBefore == 2 && o.HeartsAfter == 1 && o.Pct == 5 && o.BankBefore == 10000 && o.BankAfter == 9500 && o.Penalty == 500, "first death: " + o);
+        var o = l.Death(1, 0x11, 10000, 0);
+        Expect(!o.Replayed && o.HeartsBefore == 2 && o.HeartsAfter == 1 && o.Pct == 5 && o.CashBefore == 10000 && o.CashAfter == 9500 && o.Penalty == 500, "first death: " + o);
         Expect(l.P1.Hearts == 1 && l.P1.RegenLeftMs == LifeRules.RegenMs && l.P1.Running && l.P1.Deaths == 1, "timer started");
-        Expect(o.BankSeq == 1 && l.Bank.Count == 1 && l.Bank[0].Delta == -500 && l.Bank[0].Kind == 1, "journaled");
+        Expect(o.Seq == 1 && l.Bank.Count == 1 && l.Bank[0].Delta == -500 && l.Bank[0].Kind == LifeRules.KindCashPenalty, "journaled as a cash penalty");
         Expect(l.P2.Hearts == 2 && !l.P2.Running, "other player untouched");
     }
 
     static void DeathSecond()
     {
         var l = LifeLedger.Fresh(7);
-        l.Death(1, 0x11, 10000);
+        l.Death(1, 0x11, 10000, 0);
         l.Tick(1, 300000);   // 5 minutes elapsed
         int left = l.P1.RegenLeftMs;
-        var o = l.Death(1, 0x12, 9500);
+        var o = l.Death(1, 0x12, 9500, 0);
         Expect(o.HeartsBefore == 1 && o.HeartsAfter == 0 && o.Pct == 5 && o.Penalty == 475, "second death 5 %: " + o);
         Expect(l.P1.RegenLeftMs == left && left == LifeRules.RegenMs - 300000, "running timer neither reset nor extended");
     }
@@ -94,12 +99,12 @@ static class W9Tests
     static void DeathZero()
     {
         var l = LifeLedger.Fresh(7);
-        l.Death(2, 1, 1000); l.Death(2, 2, 950);
+        l.Death(2, 1, 1000, 0); l.Death(2, 2, 950, 0);
         int left = l.P2.RegenLeftMs;
-        var o = l.Death(2, 3, 902);
-        Expect(o.HeartsBefore == 0 && o.HeartsAfter == 0 && o.Pct == 10 && o.BankAfter == 812, "0 hearts: 10 % " + o);
+        var o = l.Death(2, 3, 902, 0);
+        Expect(o.HeartsBefore == 0 && o.HeartsAfter == 0 && o.Pct == 10 && o.CashAfter == 812, "0 hearts: 10 % " + o);
         Expect(l.P2.RegenLeftMs == left && l.P2.Hearts == 0, "timer unchanged, no negative hearts");
-        var o2 = l.Death(2, 4, 812);
+        var o2 = l.Death(2, 4, 812, 0);
         Expect(o2.Pct == 10 && o2.Penalty == 81, "stays 10 %");
     }
 
@@ -107,16 +112,16 @@ static class W9Tests
     static void Duplicate()
     {
         var l = LifeLedger.Fresh(7);
-        var a = l.Death(2, 0xABC, 2000);
-        var b = l.Death(2, 0xABC, 1900);   // retransmission after the bank already changed
-        Expect(b.Replayed && b.BankAfter == a.BankAfter && b.Rev == a.Rev && l.P2.Hearts == 1 && l.P2.Deaths == 1 && l.Bank.Count == 1 && l.Replays == 1, "replay: stored outcome, nothing charged");
+        var a = l.Death(2, 0xABC, 2000, 0);
+        var b = l.Death(2, 0xABC, 1900, 0);   // retransmission after the bank already changed
+        Expect(b.Replayed && b.CashAfter == a.CashAfter && b.Rev == a.Rev && l.P2.Hearts == 1 && l.P2.Deaths == 1 && l.Bank.Count == 1 && l.Replays == 1, "replay: stored outcome, nothing charged");
         LifeLedger r; string why;
         Expect(LifeLedger.TryDecode(l.Encode(), 7, out r, out why), "round trip: " + why);
-        var c = r.Death(2, 0xABC, 1900);
+        var c = r.Death(2, 0xABC, 1900, 0);
         Expect(c.Replayed && r.P2.Hearts == 1 && r.Bank.Count == 1, "still exactly once after a restart");
-        var p1 = r.Death(1, 0xABC, 1900);
+        var p1 = r.Death(1, 0xABC, 1900, 0);
         Expect(!p1.Replayed && r.P1.Hearts == 1, "event ids are per player");
-        bool threw = false; try { r.Death(1, 0, 10); } catch (ArgumentException) { threw = true; }
+        bool threw = false; try { r.Death(1, 0, 10, 0); } catch (ArgumentException) { threw = true; }
         Expect(threw, "zero event id refused");
     }
 
@@ -125,17 +130,17 @@ static class W9Tests
     {
         var l = LifeLedger.Fresh(1);
         int bank = 100000;
-        var a = l.Death(1, 5, bank); bank = a.BankAfter;
-        var b = l.Death(2, 6, bank); bank = b.BankAfter;
-        Expect(a.BankAfter == 95000 && b.BankBefore == 95000 && b.BankAfter == 90250, "sequential on the current balance");
-        Expect(l.P1.Hearts == 1 && l.P2.Hearts == 1 && a.BankSeq == 1 && b.BankSeq == 2, "independent hearts, ordered journal");
+        var a = l.Death(1, 5, bank, 0); bank = a.CashAfter;
+        var b = l.Death(2, 6, bank, 0); bank = b.CashAfter;
+        Expect(a.CashAfter == 95000 && b.CashBefore == 95000 && b.CashAfter == 90250, "sequential on the current balance");
+        Expect(l.P1.Hearts == 1 && l.P2.Hearts == 1 && a.Seq == 1 && b.Seq == 2, "independent hearts, ordered journal");
     }
 
     // ---------------------------------------------------------------- 07
     static void Regen()
     {
         var l = LifeLedger.Fresh(1);
-        l.Death(1, 1, 0); l.Death(1, 2, 0);
+        l.Death(1, 1, 0, 0); l.Death(1, 2, 0, 0);
         Expect(l.P1.Hearts == 0 && l.P1.RegenLeftMs == LifeRules.RegenMs, "two missing hearts, one timer");
         Expect(!l.Tick(1, LifeRules.RegenMs - 1000), "not yet");
         Expect(l.Tick(1, 3000) && l.P1.Hearts == 1 && l.P1.RegenLeftMs == LifeRules.RegenMs - 2000, "heart restored, 2 s overshoot carried into the next");
@@ -171,7 +176,7 @@ static class W9Tests
     {
         var l = LifeLedger.Fresh(1);
         Expect(!l.Refill(1), "full: no-op");
-        l.Death(1, 1, 0); l.Death(1, 2, 0);
+        l.Death(1, 1, 0, 0); l.Death(1, 2, 0, 0);
         uint rev = l.Rev;
         Expect(l.Refill(1) && l.P1.Hearts == 2 && l.P1.RegenLeftMs == 0 && l.Rev == rev + 1 && l.Refills == 1, "refilled, timer stopped");
         Expect(l.P2.Hearts == 2, "only that player");
@@ -181,7 +186,7 @@ static class W9Tests
     {
         var l = LifeLedger.Fresh(1);
         Expect(!l.BindP2(55) && l.P2RecId == 55, "first bind: migration, no reset needed");
-        l.Death(2, 9, 0);
+        l.Death(2, 9, 0, 0);
         Expect(!l.BindP2(55) && l.P2.Hearts == 1, "same record: kept");
         Expect(l.BindP2(66) && l.P2.Hearts == 2 && l.P2.RegenLeftMs == 0 && l.Recent2.Count == 0, "another Player-2 record: fresh two hearts");
         Expect(!l.BindP2(0), "zero id ignored");
@@ -191,7 +196,7 @@ static class W9Tests
     static void LedgerFile()
     {
         var l = LifeLedger.Fresh(42); l.BindP2(9);
-        l.Death(1, 100, 5000); l.Death(2, 200, 4750); l.Death(2, 201, 4513); l.Tick(1, 12345);
+        l.Death(1, 100, 5000, 0); l.Death(2, 200, 4750, 0); l.Death(2, 201, 4513, 0); l.Tick(1, 12345);
         var data = l.Encode(); LifeLedger r; string why;
         Expect(LifeLedger.TryDecode(data, 42, out r, out why), "round trip: " + why);
         Expect(r.P1.Hearts == l.P1.Hearts && r.P1.RegenLeftMs == l.P1.RegenLeftMs && r.P2.Hearts == 0 && r.P2RecId == 9 && r.Recent2.Count == 2 && r.Bank.Count == 3 && r.BankSeq == 3 && r.Rev == l.Rev, "content");
@@ -206,7 +211,7 @@ static class W9Tests
         w.Put((byte)3); w.Put(0); w.Put(0u); w.Put(0u); w.Put((byte)2); w.Put(0); w.Put(0u); w.Put(0u); w.Put((byte)0); w.Put((byte)0); w.Put((ushort)0);
         Expect(!LifeLedger.TryDecode(Frame(w.CopyData()), 42, out r, out why) && why == "record bounds", "hearts > 2 refused");
         var big = LifeLedger.Fresh(1);
-        for (int i = 1; i <= 300; i++) big.Death((byte)(1 + i % 2), (ulong)i, 1000000);
+        for (int i = 1; i <= 300; i++) big.Death((byte)(1 + i % 2), (ulong)i, 1000000, 0);
         Expect(big.Recent1.Count == LifeLedger.Window && big.Bank.Count == LifeLedger.MaxBank && big.Encode().Length < LifeLedger.MaxWire, "bounded file (" + big.Encode().Length + " B)");
         Expect(LifeLedger.TryDecode(big.Encode(), 1, out r, out why), "bounded file decodes: " + why);
     }
@@ -221,13 +226,13 @@ static class W9Tests
     static void Journal()
     {
         var l = LifeLedger.Fresh(1);
-        l.Death(1, 1, 10000); l.Death(2, 2, 9500); l.Death(1, 3, 9025);
-        var rep = l.Replay(1);
+        l.Death(1, 1, 10000, 0); l.Death(2, 2, 9500, 0); l.Death(1, 3, 9025, 0);
+        var rep = l.Replay(1, true);
         Expect(rep.Count == 2 && rep[0].Seq == 2 && rep[1].Seq == 3, "only entries above the watermark, in order");
-        Expect(l.Replay(3).Count == 0 && l.Replay(0).Count == 3, "bounds");
-        int bank = 10000; foreach (var e in l.Replay(0)) bank = LifeRules.ApplyBank(bank, e.Delta);
+        Expect(l.Replay(3, true).Count == 0 && l.Replay(0, true).Count == 3 && l.Replay(0, false).Count == 0, "bounds; cash entries never replay into the bank");
+        int bank = 10000; foreach (var e in l.Replay(0, true)) bank = LifeRules.ApplyBank(bank, e.Delta);
         Expect(bank == 10000 - 500 - 475 - 451, "replay reproduces the committed bank (" + bank + ")");
-        var z = LifeLedger.Fresh(1); z.Death(1, 9, 0);
+        var z = LifeLedger.Fresh(1); z.Death(1, 9, 0, 0);
         Expect(z.Bank.Count == 0 && z.BankSeq == 0, "no journal entry without a penalty");
     }
 
@@ -246,7 +251,7 @@ static class W9Tests
     // ---------------------------------------------------------------- 15
     static void Codecs()
     {
-        var l = LifeLedger.Fresh(1); l.Death(1, 1, 0);
+        var l = LifeLedger.Fresh(1); l.Death(1, 1, 0, 0);
         var v = LifeView.Of(l.P1, true); var vb = v.ToBytes(); LifeView v2;
         Expect(vb.Length == LifeView.WireSize && LifeView.TryParse(vb, out v2) && v2.Hearts == 1 && v2.Pct == 5 && (v2.Flags & 3) == 3 && v2.RegenLeftMs == LifeRules.RegenMs && v2.Rev == l.P1.Rev, "LifeView");
         vb[0] = 3; Expect(!LifeView.TryParse(vb, out v2), "hearts 3 refused");
@@ -324,9 +329,9 @@ static class W9Tests
     {
         var l = LifeLedger.Fresh(1); var v = LifeView.Of(l.P1, true);
         Expect(HeartHudRules.Filled(v, 0) && HeartHudRules.Filled(v, 1) && HeartHudRules.PctText(v) == "-5%" && !HeartHudRules.ShowProgress(v), "full");
-        l.Death(1, 1, 0); v = LifeView.Of(l.P1, true);
+        l.Death(1, 1, 0, 0); v = LifeView.Of(l.P1, true);
         Expect(HeartHudRules.Filled(v, 0) && !HeartHudRules.Filled(v, 1) && HeartHudRules.ShowProgress(v) && v.Progress == 0f, "one heart, regenerating");
-        l.Death(1, 2, 0); v = LifeView.Of(l.P1, false);
+        l.Death(1, 2, 0, 0); v = LifeView.Of(l.P1, false);
         Expect(!HeartHudRules.Filled(v, 0) && HeartHudRules.PctText(v) == "-10%" && HeartHudRules.ShowProgress(v), "no hearts: -10 %, bar while paused too");
         Expect(HeartHudRules.Time(LifeRules.RegenMs) == "20:00" && HeartHudRules.Time(61001) == "01:02" && HeartHudRules.Time(-5) == "00:00", "mm:ss");
     }
@@ -355,10 +360,12 @@ static class W9Tests
     {
         var s = Src("Plugin", "LifeSync.cs");
         string hd = Between(s, "ProposalCode HostDeath(byte slot, DeathReport d, out DeathOutcome o)", "bool Persist(bool flush)");
-        int persist = hd.IndexOf("Persist(true)", StringComparison.Ordinal), bank = hd.IndexOf("_setInt(\"BankBalance\", o.BankAfter)", StringComparison.Ordinal), pub = hd.IndexOf("PublishLife(true)", StringComparison.Ordinal);
-        Expect(persist >= 0 && bank > persist && pub > bank, "durable ledger first, then the bank, then the views");
-        Expect(hd.Contains("_setInt(LifeRules.BankMarkKey, (int)o.BankSeq)") && hd.Contains("if (o.Replayed)") && hd.Contains("return ProposalCode.Unchanged;"), "watermark; replay returns Unchanged");
-        Expect(s.Contains("_led.Replay((uint)mark)") && s.Contains("!ReferenceEquals(gm, _bankGm) && _gmLoaded(gm)"), "bank journal replay once per loaded scene");
+        int persist = hd.IndexOf("Persist(true)", StringComparison.Ordinal), cash = hd.IndexOf("_setMoney(ps, o.CashAfter)", StringComparison.Ordinal), pub = hd.IndexOf("PublishWalletNow()", StringComparison.Ordinal);
+        Expect(persist >= 0 && cash > persist && pub > cash && hd.IndexOf("PublishLife(true)", StringComparison.Ordinal) > cash, "durable ledger first, then the cash, then the views");
+        Expect(!hd.Contains("_setInt(\"BankBalance\"") && hd.Contains("_led.Death(slot, d.EventId, cash, bank)"), "death penalty never writes the bank");
+        Expect(hd.Contains("_cashApplied = o.Seq") && hd.Contains("_led.Known(slot, d.EventId, out o)") && hd.Contains("return ProposalCode.Unchanged;"), "cash watermark source; replay returns Unchanged");
+        Expect(s.Contains("_led.Replay((uint)mark, false)") && s.Contains("!ReferenceEquals(gm, _bankGm) && _gmLoaded(gm)"), "bank journal replay once per loaded scene");
+        Expect(s.Contains("_led.Replay((uint)cmark, true)") && s.Contains("!ReferenceEquals(gm, _cashGm) && _gmLoaded(gm)"), "cash journal replay once per loaded scene");
         Expect(s.Contains("Time.realtimeSinceStartup") && !s.Contains("Time.time ") && !s.Contains("Time.deltaTime"), "regeneration on real time, not the scaled clock");
         Expect(s.Contains("RegenRules.Eligible(_players.RemoteLifeBits, _node.IsConnected, _players.RemoteFresh)"), "Player 2 counts only with a live fresh snapshot");
         Expect(s.Contains("if (_led.Refill(slot))") && s.Contains("RegionDirectory.RegionOf(_world.Registry, slot)") && s.Contains("_players.RemoteDown"), "P2 home refill validated by the host");
@@ -411,6 +418,98 @@ static class W9Tests
         Expect(wl.Contains("\"DepositMoney\"") && wl.Contains("W9 shared bank"), "Darkbank policy documented as W9 host transaction");
     }
 
+    // ---------------------------------------------------------------- 31..35 death penalty on the shared cash (2026-12-09)
+    static void CashPenaltyRule()
+    {
+        int due;
+        Expect(LifeRules.CashPenalty(80000, 20000, 5, out due) == 5000 && due == 5000, "user example: 5 % of 100000 = 5000 from the cash");
+        var l = LifeLedger.Fresh(11);
+        var a = l.Death(1, 0x101, 80000, 20000);
+        Expect(!a.Replayed && a.HeartsBefore == 2 && a.HeartsAfter == 1 && a.Pct == 5 && a.CashBefore == 80000 && a.CashAfter == 75000 && a.Bank == 20000 && a.Due == 5000 && a.Penalty == 5000, "80000 + 20000, 5 %: cash 75000, bank 20000: " + a);
+        var b = l.Death(1, 0x102, a.CashAfter, 20000);
+        Expect(b.Pct == 5 && b.HeartsAfter == 0 && b.Due == 4750 && b.CashAfter == 70250, "second heart: 5 % of 95000: " + b);
+        var c = l.Death(1, 0x103, b.CashAfter, 20000);
+        Expect(c.Pct == 10 && c.HeartsBefore == 0 && c.HeartsAfter == 0 && c.Due == 9025 && c.CashAfter == 61225 && l.P1.Hearts == 0, "zero hearts: 10 % of 90250, no heart below 0: " + c);
+        Expect(l.P2.Hearts == 2 && l.Death(2, 0x201, 61225, 20000).Pct == 5, "Player 2's personal hearts are independent");
+        Expect(LifeRules.CashPenalty(999, 0, 5, out due) == 49 && LifeRules.CashPenalty(10, 9, 5, out due) == 0, "floor rounding on the wealth");
+        Expect(LifeRules.CashPenalty(int.MaxValue, int.MaxValue, 10, out due) == due && due == (int)(((long)int.MaxValue * 2) / 10), "64-bit wealth, no overflow");
+        Expect(LifeRules.CashPenalty(1000, 0, 50, out due) == 100, "never more than 10 %");
+    }
+
+    static void CashPenaltyCap()
+    {
+        int due;
+        Expect(LifeRules.CashPenalty(1000, 99000, 5, out due) == 1000 && due == 5000, "due 5000 > cash 1000: only the remaining cash");
+        Expect(LifeRules.CashPenalty(0, 100000, 10, out due) == 0 && due == 10000, "no cash: nothing charged, the bank is no fallback");
+        Expect(LifeRules.CashPenalty(-300, 10000, 5, out due) == 0 && due == 500, "negative cash (original penalties) counts as 0, never charged below 0");
+        Expect(LifeRules.CashPenalty(5000, -50, 10, out due) == 500 && due == 500, "negative bank counts as 0");
+        var l = LifeLedger.Fresh(12);
+        var o = l.Death(2, 0x301, 1000, 99000);
+        Expect(o.CashAfter == 0 && o.Penalty == 1000 && o.Due == 5000 && o.Bank == 99000 && o.HeartsAfter == 1, "cash 0, bank unchanged in the outcome: " + o);
+        Expect(o.ToString().Contains("capped at the available cash") && o.ToString().Contains("bank unchanged 99000"), "log explains the cap");
+        Expect(l.Bank.Count == 1 && l.Bank[0].Delta == -1000 && l.Bank[0].Kind == LifeRules.KindCashPenalty, "only the charged amount is journaled");
+        var z = l.Death(2, 0x302, 0, 99000);
+        Expect(z.Penalty == 0 && z.Seq == 0 && l.Bank.Count == 1 && l.P2.Hearts == 0, "empty cash: heart consumed, no journal entry");
+        Expect(LifeRules.ApplyBank(300, -1000) == 0, "replay clamps the cash at 0");
+    }
+
+    static void CashPenaltyOnce()
+    {
+        var l = LifeLedger.Fresh(13);
+        var a = l.Death(1, 0xAA, 80000, 20000);
+        var b = l.Death(1, 0xAA, 75000, 20000);   // retransmission after the cash already changed
+        Expect(b.Replayed && b.CashAfter == a.CashAfter && b.Penalty == a.Penalty && l.P1.Hearts == 1 && l.P1.Deaths == 1 && l.Bank.Count == 1, "duplicate: stored outcome, nothing charged twice");
+        LifeLedger r; string why;
+        Expect(LifeLedger.TryDecode(l.Encode(), 13, out r, out why), "round trip: " + why);
+        var c = r.Death(1, 0xAA, 75000, 20000);
+        Expect(c.Replayed && c.CashAfter == 75000 && r.Bank.Count == 1 && r.P1.Hearts == 1, "after a restart: still a replay");
+        l.Death(2, 0xBB, 75000, 20000);
+        var cash = l.Replay(0, true); var bank = l.Replay(0, false);
+        Expect(cash.Count == 2 && bank.Count == 0 && cash[0].Delta == -5000 && cash[1].Delta == -4750, "cash journal only, never a bank entry");
+        Expect(l.Replay(1, true).Count == 1 && l.Replay(2, true).Count == 0, "the \"Money\" watermark stops a second application");
+        int m = 80000; foreach (var e in cash) m = LifeRules.ApplyBank(m, e.Delta);
+        Expect(m == 70250, "replay from the loaded save reproduces the committed cash (" + m + ")");
+    }
+
+    static void CashPenaltyLedgerVersions()
+    {
+        Expect(LifeLedger.Version == 2, "ledger v2");
+        // a v1 ledger: one old bank penalty (bank 10000 -> 9500, kind 1, seq 1)
+        var w = new NetDataWriter(); w.Put((byte)1); w.Put(14); w.Put(0); w.Put(1u); w.Put(1u);
+        w.Put((byte)1); w.Put(LifeRules.RegenMs); w.Put(1u); w.Put(1u);
+        w.Put((byte)2); w.Put(0); w.Put(0u); w.Put(0u);
+        w.Put((byte)1); w.Put(0x55UL); w.Put((byte)1); w.Put((byte)2); w.Put((byte)1); w.Put((byte)5); w.Put(10000); w.Put(9500); w.Put(LifeRules.RegenMs); w.Put(1u); w.Put(1u);
+        w.Put((byte)0);
+        w.Put((ushort)1); w.Put(1u); w.Put(-500); w.Put((byte)1);
+        LifeLedger r; string why;
+        Expect(LifeLedger.TryDecode(Frame(w.CopyData()), 14, out r, out why), "v1 decodes: " + why);
+        Expect(r.P1.Hearts == 1 && r.Bank.Count == 1 && r.Replay(0, false).Count == 1 && r.Replay(0, true).Count == 0, "old bank entry stays a bank replay");
+        var old = r.Death(1, 0x55, 60000, 9500);
+        Expect(old.Replayed && old.Penalty == 0 && r.P1.Hearts == 1, "an old event id is a replay: nothing charged");
+        var n = r.Death(1, 0x56, 60000, 9500);
+        Expect(!n.Replayed && n.Due == 3475 && n.CashAfter == 56525 && n.Seq == 2, "next death: cash rule, journal continues: " + n);
+        LifeLedger r2;
+        Expect(LifeLedger.TryDecode(r.Encode(), 14, out r2, out why) && r2.Recent1.Count == 2 && r2.Recent1[1].Due == 3475 && r2.Recent1[1].Bank == 9500, "written as v2: " + why);
+        var bad = new NetDataWriter(); bad.Put((byte)3); bad.Put(14);
+        Expect(!LifeLedger.TryDecode(Frame(bad.CopyData()), 14, out r2, out why) && why == "version", "unknown version refused");
+    }
+
+    static void CashPenaltyGlue()
+    {
+        var s = Src("Plugin", "LifeSync.cs");
+        string hd = Between(s, "ProposalCode HostDeath(byte slot, DeathReport d, out DeathOutcome o)", "bool Persist(bool flush)");
+        Expect(hd.Contains("int cash = _money(ps), bank = Math.Max(0, _getInt(\"BankBalance\"));"), "wealth base = host moneyAm + host BankBalance");
+        Expect(hd.Contains("if (!CashBound) return ProposalCode.Busy;") && hd.IndexOf("_led.Known(", StringComparison.Ordinal) < hd.IndexOf("if (!CashBound)", StringComparison.Ordinal), "a duplicate answers at once; a new death waits until the scene's cash is bound");
+        Expect(s.Contains("if (HostDeath(1, _hostPending[0], out o) == ProposalCode.Busy) return;"), "Player 1's death stays pending while Busy (never lost)");
+        Expect(Count(s, "_setInt(\"BankBalance\"") == 3, "BankBalance written only by the old bank replay, the bank operation and the client mirror");
+        string sp = Between(s, "static void SetIntPrefix(string __0)", "bool Persist(bool flush)");
+        Expect(sp.Contains("\"Money\"") && sp.Contains("i._setInt(LifeRules.CashMarkKey, (int)i._cashApplied)") && sp.Contains("i.CashBound"), "cash watermark written with the original Money key");
+        Expect(s.Contains("_h.Patch(si, new HarmonyMethod(AccessTools.Method(typeof(LifeSync), \"SetIntPrefix\")))"), "host SPrefs.SetInt prefix installed");
+        Expect(s.Contains("p2w.HostWalletBound"), "cash replay after the wallet bind");
+        Expect(Src("Plugin", "Player2Sync.cs").Contains("internal void PublishWalletNow() { if (!HostWalletBound) return; _pubForce = true; PublishWallet(true); }"), "wallet published at once (Player 2 mirror)");
+        Expect(LifeRules.CashMarkKey == "TS2MP_CashTxn" && LifeRules.KindCashPenalty == 4, "keys");
+    }
+
     static void Versions()
     {
         Expect(ProtocolInfo.ModVersion == "0.36.2" && ProtocolInfo.ProtocolVersion == 48, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
@@ -445,7 +544,7 @@ static class W9Tests
         s.Cat = false; w = new NetDataWriter(); PlayerStateCodec.Write(w, s); Expect(w.CopyData().Length == PlayerStateCodec.WireSize, "no block without the cat bit");
     }
 
-    // W9.3: the W9 EVP impact log (DamageLog, "w9dmg" / "w9dmgLog") is retired - EVP.VehicleDamage exists on no car (W9.3 plan §0.2).
+    // W9.3: the W9 EVP impact log (DamageLog, "w9dmg" / "w9dmgLog") is retired - EVP.VehicleDamage exists on no car (W9.3 plan Â§0.2).
     // Its successor, the ImpactDeformable state book, is covered by W93Tests 13-20; this check pins the retirement.
     static void Damage()
     {

@@ -177,7 +177,7 @@ namespace TS2MP.Plugin
 
         // W9.3.1: host, ONCE per fresh isolated test scenario (marker SPrefs "TS2MP_DevSeed" in the isolated save): the shared cash
         // (PlayerScript.moneyAm) and the shared bank (SPrefs "BankBalance" + "BankIncrease" 0, exactly as Darkbank.DepositMoney
-        // IL_0032..IL_0048 - the value the death penalty reads; LifeSync publishes it to Player 2). Never repeated: spent money is
+        // IL_0032..IL_0048 - with the cash the wealth base of the death penalty, which only charges the cash; LifeSync publishes it to Player 2). Never repeated: spent money is
         // only restored by the refill option.
         void Seed(object ps, DevTestOptions o)
         {

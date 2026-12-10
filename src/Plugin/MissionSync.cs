@@ -34,7 +34,7 @@ namespace TS2MP.Plugin
         public static ProposalCode Host(byte slot, StateEntry p)
         {
             if (p.Key == WorldKeys.MissionAccept || p.Key == WorldKeys.MissionStep) return Missions != null ? Missions(slot, p) : ProposalCode.Busy;
-            if (p.Key == WorldKeys.HabitReport || p.Key == WorldKeys.TipBuy) return Knowledge != null ? Knowledge(slot, p) : ProposalCode.Busy;
+            if (p.Key == WorldKeys.HabitReport || p.Key == WorldKeys.TipBuy || p.Key == WorldKeys.DiscoveryReport) return Knowledge != null ? Knowledge(slot, p) : ProposalCode.Busy;
             return ProposalCode.Invalid;
         }
         public static bool Result(uint id, ProposalCode code)

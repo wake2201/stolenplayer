@@ -28,6 +28,9 @@ static class W934Tests
         Run("09 notification rules: level-up only for a new shared revision after the first apply, new task / new tip only live and only on the other PC", NotifyRulesCase);
         Run("10 original IL: Side_Info_Spawner.AddNew call sites (Accept_Job new_task, BuyTipp new_tip), level-up flag + sound (CheckLevelUp, RefreshXP, GameManager.Update queue)", OriginalNotifyIl);
         Run("11 notification glue: original side-info cards via the tag + localisation, queued while the UI is missing, host + client wiring, no reward calls", NotifyGlue);
+        Run("12 discovery book: codec, buckets, report, original naming patterns written directly, any other key only through a loaded original object, no arbitrary keys", DiscoveryRules);
+        Run("13 original IL: Diamond_Marker caches require_pref once in Start (Update reads the cache), SpotCamera / DestroyIcon / OnTriggerEnter write the discovery keys, StashTrigger.Start reads its key", OriginalDiscoveryIl);
+        Run("14 knowledge glue: bulbs re-read on every tip change + scene pass, discoveries reported once, merged by the host, applied with the original methods, routed as w93 proposals", DiscoveryGlue);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9.3.4 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         else Console.WriteLine("W9.3.4 TESTS PASSED (" + _passed + ")");
@@ -243,7 +246,76 @@ static class W934Tests
     }
     static bool HasString(MethodDefinition m, string s) { return m.Body.Instructions.Any(i => i.OpCode == OpCodes.Ldstr && (string)i.Operand == s); }
 
+    // ------------------------------------------------------------------ 12-14 shared knowledge: hint bulbs + discoveries
+    static void DiscoveryRules()
+    {
+        var C = DiscoveryKind.Camera; var St = DiscoveryKind.Stash; var R = DiscoveryKind.Residence;
+        foreach (var k in new[] { "Camera_103_1", "Camera_CCTV1", "Camera_406_In_2", "warehouse_camera1", "Camera_Hideout" }) Expect(DiscoveryBook.Persistable(C, k), "camera pattern " + k);
+        foreach (var k in new[] { "Stash2", "Stash7", "dig1" }) Expect(DiscoveryBook.Persistable(St, k), "stash pattern " + k);
+        Expect(DiscoveryBook.Persistable(R, "203_discover") && DiscoveryBook.Persistable(R, "115_discover"), "residence pattern");
+        foreach (var k in new[] { "FreeMode", "102_mission_0", "house102_tip1", "Camera_; DROP", "story12", "_discover", "12345_discover", "Stash", "dig1234" })
+        {
+            Expect(!DiscoveryBook.Persistable(C, k) && !DiscoveryBook.Persistable(St, k) && !DiscoveryBook.Persistable(R, k), "never written directly: " + k);
+        }
+        Expect(!DiscoveryBook.Persistable(R, "Camera_103_1") && !DiscoveryBook.Persistable(C, "203_discover"), "pattern belongs to its kind");
+        Expect(!DiscoveryBook.Valid((DiscoveryKind)9, "Camera_1") && !DiscoveryBook.Valid(C, "") && !DiscoveryBook.Valid(C, new string('a', 49)) && !DiscoveryBook.Valid(C, "a\nb"), "kind / length / ASCII");
+        var list = new List<DiscoveryEntry> { new DiscoveryEntry { Kind = C, Key = "Camera_103_1" }, new DiscoveryEntry { Kind = St, Key = "Stash2" }, new DiscoveryEntry { Kind = R, Key = "203_discover" } };
+        List<DiscoveryEntry> back; Expect(DiscoveryBook.TryDecode(DiscoveryBook.Encode(list), out back) && back.Count == 3 && back[0].Key == "Camera_103_1" && back[2].Kind == R, "codec");
+        var bad = DiscoveryBook.Encode(list); bad[2] = 9; Expect(!DiscoveryBook.TryDecode(bad, out back), "unknown kind refused");
+        DiscoveryEntry e; uint nonce;
+        Expect(DiscoveryBook.TryDecodeReport(DiscoveryBook.EncodeReport(list[1], 0xDEADBEEFu), out e, out nonce) && e.Kind == St && e.Key == "Stash2" && nonce == 0xDEADBEEFu, "report codec");
+        Expect(list[0].Id != list[1].Id && new DiscoveryEntry { Kind = St, Key = "Camera_103_1" }.Id != list[0].Id, "identity = kind + key");
+        // 88 cameras + 36 stashes + 40 residences spread over 8 buckets stay under the registry limit
+        var all = new List<DiscoveryEntry>();
+        for (int i = 0; i < 88; i++) all.Add(new DiscoveryEntry { Kind = C, Key = "Camera_" + (100 + i) + "_In_" + i });
+        for (int i = 0; i < 36; i++) all.Add(new DiscoveryEntry { Kind = St, Key = "Stash" + i });
+        for (int i = 0; i < 40; i++) all.Add(new DiscoveryEntry { Kind = R, Key = (100 + i) + "_discover" });
+        for (int b = 0; b < DiscoveryBook.Buckets; b++)
+        {
+            var part = all.Where(x => DiscoveryBook.Bucket(x.Key) == b).ToList();
+            var bytes = DiscoveryBook.Encode(part);
+            Expect(bytes.Length <= DiscoveryBook.MaxBytes && DiscoveryBook.TryDecode(bytes, out back) && back.Count == part.Count, "bucket " + b + " fits (" + bytes.Length + " B)");
+        }
+        Expect(WorldKeys.IsW933(WorldKeys.DiscoveryReport) && WorldKeys.IsW933(DiscoveryBook.BucketKey(0)) && WorldKeys.DiscoveryReport != DiscoveryBook.BucketKey(0), "w93 keys (host hook routing)");
+    }
+
+    static void OriginalDiscoveryIl()
+    {
+        var start = Method("Diamond_Marker", "Start");
+        Expect(Loads(start, "require_pref") && Calls(start, "SPrefs", "GetInt") && Stores(start, "pref"), "Start caches SPrefs.GetInt(require_pref) in pref");
+        var upd = Method("Diamond_Marker", "Update");
+        Expect(Loads(upd, "pref") && !Calls(upd, "SPrefs", "GetInt"), "Update only reads the cache (stale after a purchase elsewhere)");
+        int writers = 0; foreach (var t in Game().MainModule.GetTypes()) foreach (var m in t.Methods) if (m.HasBody && m.Body.Instructions.Any(i => i.OpCode == OpCodes.Stfld && ((FieldReference)i.Operand).Name == "pref" && ((FieldReference)i.Operand).DeclaringType.Name == "Diamond_Marker")) writers++;
+        Expect(writers == 1, "Start is the only writer of Diamond_Marker.pref (found " + writers + ")");
+        var spot = Method("SecurityCamera", "SpotCamera");
+        Expect(Loads(spot, "discovered_camera_prefs") && Calls(spot, "SPrefs", "SetInt"), "SpotCamera writes the camera key");
+        var icon = Method("StashTrigger", "DestroyIcon");
+        Expect(Loads(icon, "pref") && Calls(icon, "SPrefs", "SetInt") && Stores(icon, "deleted"), "DestroyIcon writes the stash key");
+        var enter = Method("OnPossesion", "OnTriggerEnter");
+        Expect(Loads(enter, "prefDiscover") && Calls(enter, "SPrefs", "SetInt"), "residence discovery key");
+        Expect(Calls(Method("BuyTip", "BuyTipp"), "SPrefs", "SetInt") && Loads(Method("BuyTip", "BuyTipp"), "TipPref"), "BuyTipp writes TipPref (= the bulb's require_pref)");
+    }
+
+    static void DiscoveryGlue()
+    {
+        var ks = Src("Plugin", "KnowledgeSync.cs"); var kd = Src("Plugin", "KnowledgeSync.Discovery.cs");
+        Expect(Between(ks, "ProposalCode HostTip(", "ProposalCode Remember(").Contains("RefreshMarkers(pref)") && ks.Contains("RefreshMarkers(_tipPref(tip))") && ks.Contains("i.RefreshMarkers(pref)"), "bulb re-read on host purchase, Player-2 purchase, both follows");
+        Expect(Between(ks, "var te = reg.Get(StateScope.Session, 0, WorldKeys.TipPrefix)", "public string Stats").Contains("RefreshMarkers(pref)"), "client follow re-reads the bulb");
+        var rm = Between(kd, "int RefreshMarkers(string pref)", "void ScenePass(");
+        Expect(rm.Contains("_dmSetPref(o, _getInt(req))") && rm.Contains("req != pref"), "only bulbs of that tip; value read from the same key (no reveal-all)");
+        var pass = Between(kd, "void ScenePass(double now)", "string DiscoveryStats");
+        Expect(pass.Contains("RefreshMarkers(null)") && pass.Contains("_spotCamera(o)") && pass.Contains("_destroyIcon(o)") && pass.Contains("_passAt = now + 1.0"), "scene pass after load: discoveries + bulbs");
+        Expect(kd.Contains("\"CameraPostfix\"") && kd.Contains("\"StashPostfix\"") && kd.Contains("\"ResidencePostfix\""), "original discovery hooks");
+        var found = Between(kd, "void OnFound(", "ProposalCode HostDiscovery(");
+        Expect(found.Contains("if (_disc.ContainsKey(id)) return;") && found.Contains("_discReported.Contains(id)") && found.Contains("WorldKeys.DiscoveryReport"), "reported once");
+        var app = Between(kd, "int ApplyDiscovery(", "int RefreshMarkers(");
+        Expect(app.Contains("DiscoveryBook.Persistable(e.Kind, e.Key)") && app.Contains("_dApplying = true") && !app.Contains("_setMoney") && !app.Contains("AddXP"), "pattern-gated key write, no re-report, nothing granted");
+        Expect(Src("Plugin", "MissionSync.cs").Contains("p.Key == WorldKeys.DiscoveryReport") && ks.Contains("if (p.Key == WorldKeys.DiscoveryReport) return HostDiscovery(slot, p);"), "routed to the host plugin");
+    }
+    static AssemblyDefinition Game() { Method("PlayerScript", "Update"); return _game; }
+
     // ------------------------------------------------------------------ helpers
+
 
 
     static bool Equal(byte[] a, byte[] b) { if (a.Length != b.Length) return false; for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false; return true; }

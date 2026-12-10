@@ -1,4 +1,4 @@
-﻿// M3: host-authoritative shared world state. Unity-free (unit-testable).
+// M3: host-authoritative shared world state. Unity-free (unit-testable).
 // One registry per instance. Only the host commits; the client mirrors it via snapshot + ordered deltas and
 // proposes changes (StateProposal) that the host validates, commits and acknowledges (ProposalResult).
 using System;
@@ -269,6 +269,8 @@ namespace TS2MP.Shared
         public const string HabitPrefix = "w93h";        // arg 0, keys "w93h0".."w93h7" (bucket = name hash & 7): host-committed HabitBook (merged routine masks)
         public const string TipPrefix = "w93t";          // arg 0: host-committed TipBook (bought RobTips, TipPref hashes)
         public const string HabitReport = "w93hab";      // proposal HabitEntry (Player 2 discovered routine hours of one resident)
+        public const string DiscoveryPrefix = "w93d";    // W9.3.4 arg 0, keys "w93d0".."w93d7" (bucket = key hash & 7): host-committed DiscoveryBook (cameras, stash icons, residences)
+        public const string DiscoveryReport = "w93dsc";  // W9.3.4 proposal DiscoveryEntry + nonce (Player 2 discovered one camera / stash / residence with the original code)
         public const string TipBuy = "w93tip";           // proposal TipBuyRequest (Player 2 buys one RobTips entry; the host charges the shared cash once)
         public static bool IsW933(string k) { return k != null && k.Length > 3 && k[0] == 'w' && k[1] == '9' && k[2] == '3'; }
         public const string StorageTxn = "storageTxn";   // Session scope (arg 0): client proposal, one storage transfer (StorageTxnRequest; 14 B = with storage kind, W3)

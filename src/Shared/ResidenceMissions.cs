@@ -381,3 +381,104 @@ namespace TS2MP.Shared
         }
     }
 }
+
+namespace TS2MP.Shared
+{
+    // W9.3.4 shared environmental discoveries (original SPrefs keys written by the original code, value 1):
+    //   Camera     SecurityCamera.SpotCamera IL_0000..0007: SetInt(discovered_camera_prefs, 1) (+ light / highlight on the camera)
+    //   Stash      StashTrigger.DestroyIcon IL_0000..0012: SetInt(pref, 1) + Destroy(icon) (StashTrigger.Start destroys it when 1)
+    //   Residence  OnPossesion.OnTriggerEnter IL_0015..002e: SetInt(prefDiscover, 1) (the HellNeighbour residence list)
+    // Records "w93d0".."w93d7" (Session, arg 0, host-committed; bucket = key hash & 7): version, count u8, per entry kind u8 +
+    // key (u8 length + ASCII). Proposal "w93dsc": version + one entry + nonce u32. A key whose shape is one of the original
+    // naming patterns is written to SPrefs directly (persisted in the host's save, applied before the object loads); any other
+    // key is applied only through a loaded original object whose own field holds it (never an arbitrary SPrefs write).
+    public enum DiscoveryKind : byte { Camera = 1, Stash = 2, Residence = 3 }
+
+    public struct DiscoveryEntry
+    {
+        public DiscoveryKind Kind; public string Key;
+        public override string ToString() { return Kind + " '" + Key + "'"; }
+        public long Id { get { return ((long)Kind << 32) | DiscoveryBook.Hash(Key); } }
+    }
+
+    public static class DiscoveryBook
+    {
+        public const byte Version = 1; public const int Buckets = 8, MaxBytes = 1000, MaxKey = 48;
+        public static uint Hash(string s) { unchecked { uint h = 2166136261u; foreach (var c in s ?? "") { h ^= c; h *= 16777619u; } return h; } }
+        public static int Bucket(string key) { return (int)(Hash(key) & 7); }
+        public static string BucketKey(int b) { return WorldKeys.DiscoveryPrefix + b; }
+
+        public static bool Valid(DiscoveryKind k, string key)
+        {
+            if (k != DiscoveryKind.Camera && k != DiscoveryKind.Stash && k != DiscoveryKind.Residence) return false;
+            if (string.IsNullOrEmpty(key) || key.Length > MaxKey) return false;
+            foreach (var c in key) if (c < 0x20 || c > 0x7E) return false;
+            return true;
+        }
+
+        // The original naming patterns (verified in the scene files: Camera_103_1, Camera_CCTV1, warehouse_camera1; Stash2, dig1;
+        // 203_discover). Only these are written to SPrefs without a loaded object.
+        public static bool Persistable(DiscoveryKind k, string key)
+        {
+            if (!Valid(k, key)) return false;
+            if (k == DiscoveryKind.Residence) { const string suf = "_discover"; if (!key.EndsWith(suf, StringComparison.Ordinal)) return false; int n = key.Length - suf.Length; return n >= 1 && n <= 4 && Digits(key, 0, n); }
+            if (k == DiscoveryKind.Stash) return Prefix(key, "Stash", true) || Prefix(key, "dig", true);
+            return Prefix(key, "Camera_", false) || Prefix(key, "warehouse_camera", false);
+        }
+        static bool Digits(string s, int from, int n) { for (int i = from; i < from + n; i++) if (s[i] < '0' || s[i] > '9') return false; return true; }
+        static bool Prefix(string key, string p, bool digitsOnly)
+        {
+            if (!key.StartsWith(p, StringComparison.Ordinal)) return false;
+            int n = key.Length - p.Length; if (n < 1 || n > 24) return false;
+            if (digitsOnly) return n <= 3 && Digits(key, p.Length, n);
+            for (int i = p.Length; i < key.Length; i++) { char c = key[i]; if (!(c == '_' || (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))) return false; }
+            return true;
+        }
+
+        public static byte[] Encode(IList<DiscoveryEntry> list)
+        {
+            var b = new List<byte>(256) { Version, 0 }; int n = 0;
+            foreach (var e in list)
+            {
+                if (!Valid(e.Kind, e.Key)) continue;
+                if (b.Count + 2 + e.Key.Length > MaxBytes || n == 255) break;
+                b.Add((byte)e.Kind); b.Add((byte)e.Key.Length); foreach (var c in e.Key) b.Add((byte)c); n++;
+            }
+            b[1] = (byte)n; return b.ToArray();
+        }
+        public static bool TryDecode(byte[] v, out List<DiscoveryEntry> list)
+        {
+            list = null; if (v == null || v.Length < 2 || v[0] != Version) return false;
+            var r = new List<DiscoveryEntry>(v[1]); int o = 2;
+            for (int i = 0; i < v[1]; i++) { DiscoveryEntry e; if (!Get(v, ref o, out e)) return false; r.Add(e); }
+            if (o != v.Length) return false;
+            list = r; return true;
+        }
+        static bool Get(byte[] v, ref int o, out DiscoveryEntry e)
+        {
+            e = default(DiscoveryEntry);
+            if (o + 2 > v.Length) return false;
+            var k = (DiscoveryKind)v[o]; int len = v[o + 1]; o += 2;
+            if (o + len > v.Length) return false;
+            var sb = new StringBuilder(len); for (int i = 0; i < len; i++) sb.Append((char)v[o + i]); o += len;
+            e = new DiscoveryEntry { Kind = k, Key = sb.ToString() };
+            return Valid(k, e.Key);
+        }
+        public static byte[] EncodeReport(DiscoveryEntry e, uint nonce)
+        {
+            var b = new List<byte>(64) { Version, (byte)e.Kind, (byte)(e.Key ?? "").Length };
+            foreach (var c in e.Key ?? "") b.Add((byte)c);
+            b.Add((byte)nonce); b.Add((byte)(nonce >> 8)); b.Add((byte)(nonce >> 16)); b.Add((byte)(nonce >> 24));
+            return b.ToArray();
+        }
+        public static bool TryDecodeReport(byte[] v, out DiscoveryEntry e, out uint nonce)
+        {
+            e = default(DiscoveryEntry); nonce = 0;
+            if (v == null || v.Length < 7 || v[0] != Version) return false;
+            int o = 1; if (!Get(v, ref o, out e)) return false;
+            if (o + 4 != v.Length) return false;
+            nonce = (uint)(v[o] | (v[o + 1] << 8) | (v[o + 2] << 16) | (v[o + 3] << 24));
+            return true;
+        }
+    }
+}

@@ -17,7 +17,7 @@ using UnityEngine;
 
 namespace TS2MP.Plugin
 {
-    internal sealed class KnowledgeSync : IDisposable
+    internal sealed partial class KnowledgeSync : IDisposable
     {
         static KnowledgeSync _inst;
         readonly SessionNode _node; readonly InstanceLog _log; readonly WorldSync _world; readonly bool _host;
@@ -72,6 +72,7 @@ namespace TS2MP.Plugin
                 _h = new Harmony("com.ts2mp.multiplayer.knowledge");
                 var post = new HarmonyMethod(AccessTools.Method(typeof(KnowledgeSync), "HabitPostfix"));
                 _h.Patch(dh, postfix: post); _h.Patch(da, postfix: post); _h.Patch(dn, postfix: post);
+                InitDiscovery();   // W9.3.4 cameras / stash icons / residences + hint bulbs (KnowledgeSync.Discovery.cs)
                 if (_host) { _h.Patch(buy, postfix: new HarmonyMethod(AccessTools.Method(typeof(KnowledgeSync), "HostBuyPostfix"))); W933Router.Knowledge = HostProposal; }
                 else
                 {
@@ -214,7 +215,7 @@ namespace TS2MP.Plugin
             try
             {
                 var pref = _tipPref(__instance);
-                if (_getInt(pref) == 1 && i._tips.Add(TipBook.Id(pref))) { i._tipBuys++; i._log.Info("KNOW host P1 bought tip '" + pref + "' with the original purchase (shared cash): shared"); i.PublishTips(); }
+                if (_getInt(pref) == 1 && i._tips.Add(TipBook.Id(pref))) { i._tipBuys++; i._log.Info("KNOW host P1 bought tip '" + pref + "' with the original purchase (shared cash): shared"); i.PublishTips(); i.RefreshMarkers(pref); }
             }
             catch (Exception ex) { i._log.Error("KNOW host tip postfix", ex); }
         }
@@ -261,6 +262,7 @@ namespace TS2MP.Plugin
             try { _checkTip(tip); } catch { }
             _tips.Add(r.Tip); _tipCharged++;
             _log.Info("KNOW P" + slot + " bought tip '" + pref + "': charged once (shared cash " + before + " -> " + _money(ps) + "), keys written; habit learning runs on Player 2 and is shared as routines");
+            RefreshMarkers(pref);                          // W9.3.4: the loaded hint bulb of this tip lights up here
             NewTip(tip, "Player 2 bought tip " + pref);   // W9.3.4: the original "new_tip" card on the host too (nothing charged twice)
             PublishTips(); _world.FlushOutbox();
             return Remember(r.Nonce, ProposalCode.Accepted);
@@ -286,11 +288,13 @@ namespace TS2MP.Plugin
         ProposalCode HostProposal(byte slot, StateEntry p)
         {
             if (_world.GameManagerObject == null) return ProposalCode.Busy;
+            if (p.Key == WorldKeys.DiscoveryReport) return HostDiscovery(slot, p);
             return p.Key == WorldKeys.TipBuy ? HostTip(slot, p) : HostHabit(slot, p);
         }
 
         bool OnResult(uint id, ProposalCode code)
         {
+            if (OnDiscoveryResult(id, code)) return true;
             uint n; if (_habitPending.TryGetValue(id, out n)) { _habitPending.Remove(id); if (code != ProposalCode.Accepted && code != ProposalCode.Unchanged) _reported.Clear(); return true; }
             TipPending p; if (!_tipPending.TryGetValue(id, out p)) return false;
             _tipPending.Remove(id);
@@ -310,7 +314,7 @@ namespace TS2MP.Plugin
             try { AccessTools.Method(_tipT, "BuyTipp").Invoke(tip, null); }
             catch (Exception ex) { _log.Error("KNOW original BuyTipp after the commit failed", ex); }
             finally { _resume = false; if (_money(ps) != before) _setMoney(ps, before); }
-            _tips.Add(p.Req.Tip);
+            _tips.Add(p.Req.Tip); RefreshMarkers(_tipPref(tip));
             _log.Info("KNOW Player-2 tip '" + _tipPref(tip) + "' committed by the host: original purchase ran here (sound, page, side info, habit learning)");
         }
 
@@ -320,8 +324,10 @@ namespace TS2MP.Plugin
             if (!_ok) return;
             double now = Now;
             OriginalNotify.Pump();
+            ScenePass(now);
             if (_host)
             {
+                if (now >= _nextFlush) { bool dd = false; foreach (var d in _discDirty) dd |= d; if (dd) { FlushDiscoveries(); _world.FlushOutbox(); } }
                 if (now >= _nextFlush) { _nextFlush = now + 0.5; bool any = false; foreach (var d in _bucketDirty) any |= d; if (any) { FlushHabits(); _world.FlushOutbox(); } }
                 if (now >= _nextPoll && _world.GameManagerObject != null)
                 {   // host keys written outside BuyTipp (story / heist LearnAllHabits, checkpoint loads): tips from the loaded page
@@ -337,6 +343,7 @@ namespace TS2MP.Plugin
             if (reg.HeadRev == _head && reg.Epoch == _epoch) return;
             if (_world.GameManagerObject == null) return;
             _head = reg.HeadRev; _epoch = reg.Epoch;
+            FollowDiscoveries(reg);
             for (int b = 0; b < HabitBook.Buckets; b++)
             {
                 var e = reg.Get(StateScope.Session, 0, HabitBook.Key(b)); List<HabitEntry> list;
@@ -360,6 +367,7 @@ namespace TS2MP.Plugin
                     _setInt(pref, 1);
                     var cams = _tipCams(t); if (cams != null) foreach (var c in cams) if (!string.IsNullOrEmpty(c)) _setInt(c, 1);
                     try { _checkTip(t); } catch { }
+                    RefreshMarkers(pref);
                     _tipFollowed++;
                     if (NotifyRules.NewTip(seen, false)) NewTip(t, "the host bought tip " + pref);
                     _log.Info("KNOW tip '" + pref + "' bought by the other player: shown as bought here (original keys + CheckTip)");
@@ -379,7 +387,7 @@ namespace TS2MP.Plugin
             get
             {
                 return "KNOW_STATS residents=" + _habits.Count + " reports=" + _habitReports + " merged=" + _habitMerged + " applied=" + _habitApplied + " spots=" + _spots
-                    + " tips=" + _tips.Count + " tipBuys=" + _tipBuys + " charged=" + _tipCharged + " refused=" + _tipRefused + " followed=" + _tipFollowed;
+                    + " tips=" + _tips.Count + " tipBuys=" + _tipBuys + " charged=" + _tipCharged + " refused=" + _tipRefused + " followed=" + _tipFollowed + DiscoveryStats;
             }
         }
     }

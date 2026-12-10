@@ -21,7 +21,7 @@ namespace TS2MP.Plugin
             _log = log;
             try { _mark = new MarkDiag(log, world); } catch (Exception ex) { log.Error("MARK init failed", ex); _mark = null; }
             try { _auth = new NpcAuthoritySync(node, log, world, players); } catch (Exception ex) { log.Error("NPCAUTH init failed", ex); _auth = null; }
-            try { _npc = new NpcSync(node, log, world); if (!_npc.Ready) { _npc.Dispose(); _npc = null; } } catch (Exception ex) { log.Error("NPCSYNC init failed", ex); _npc = null; }
+            try { _npc = new NpcSync(node, log, world, players); if (!_npc.Ready) { _npc.Dispose(); _npc = null; } } catch (Exception ex) { log.Error("NPCSYNC init failed", ex); _npc = null; }
             try { _police = new PoliceIncidents(node, log, world); if (!_police.Ready) { _police.Dispose(); _police = null; } } catch (Exception ex) { log.Error("POLICE incident init failed", ex); _police = null; }
         }
 

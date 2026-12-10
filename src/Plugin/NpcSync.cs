@@ -28,7 +28,7 @@ using UnityEngine;
 
 namespace TS2MP.Plugin
 {
-    internal sealed class NpcSync : IDisposable
+    internal sealed partial class NpcSync : IDisposable
     {
         internal static NpcSync Instance { get; private set; }
         static readonly HashSet<int> _observed = new HashSet<int>();
@@ -43,7 +43,7 @@ namespace TS2MP.Plugin
             public bool Observed, Sent, HasTarget; public NpcState Last, Rx; public Vector3 Target; public float Yaw; public uint Clip; public double SentAt;
         }
 
-        readonly SessionNode _node; readonly InstanceLog _log; readonly WorldSync _world;
+        readonly SessionNode _node; readonly InstanceLog _log; readonly WorldSync _world; readonly PlayerSync _players;
         Harmony _h; bool _ok;
         Func<object, bool> _esc, _sees, _calling, _asleep, _sitting, _check, _isDog; Func<object, float> _peace; Func<object, object> _agent; Func<object, Animation> _anim;
         Action<object, bool> _setEsc, _setSees, _setCalling, _setAsleep, _setCheck; Action<object, float> _setPeace;
@@ -57,9 +57,9 @@ namespace TS2MP.Plugin
         long _sent, _sentBytes, _recv, _applied, _unknown, _malformed, _notAuthority, _handovers, _crossfades;
         static double Now { get { return Time.realtimeSinceStartup; } }
 
-        public NpcSync(SessionNode node, InstanceLog log, WorldSync world)
+        public NpcSync(SessionNode node, InstanceLog log, WorldSync world, PlayerSync players)
         {
-            _node = node; _log = log; _world = world;
+            _node = node; _log = log; _world = world; _players = players;
             var ai = AccessTools.TypeByName("AI"); var ps = AccessTools.TypeByName("PlayerScript");
             if (ai == null || ps == null) { _log.Warn("NPCSYNC AI not found: every PC simulates its own NPCs (pre-W10)"); return; }
             _esc = Fast.Getter<bool>(ai, "Escape_Home"); _sees = Fast.Getter<bool>(ai, "sees_player"); _calling = Fast.Getter<bool>(ai, "calling_cops");
@@ -84,6 +84,7 @@ namespace TS2MP.Plugin
                 }
                 var call = AccessTools.Method(ps, "StartPoliceChase", new[] { typeof(int), ai });
                 if (call != null) { _h.Patch(call, new HarmonyMethod(AccessTools.Method(typeof(NpcSync), "CallPrefix"))); n++; }
+                n += InstallActors(ai, ps, upd);
                 _node.MessageReceived += OnMessage;
                 Instance = this; _ok = true;
                 _log.Info("NPCSYNC ready: authority streams census AI state (MsgType 25), observer runs only the original presentation block of AI.Update (" + n + " decision entry points refused for observed AIs)");
@@ -126,10 +127,15 @@ namespace TS2MP.Plugin
             return list;
         }
 
-        static bool ObservedSkip(object __instance) { if (!Observed(__instance)) return true; _refused++; var s = Instance; if (s != null) s.OnRefused(__instance); return false; }
-        static bool CallPrefix(object __1) { if (__1 == null || !Observed(__1)) return true; _refused++; return false; }
+        static bool ObservedSkip(object __instance, MethodBase __originalMethod, object[] __args)
+        {
+            var s = Instance;
+            if (!Observed(__instance)) return s == null || s.AuthorityAllows(__instance, __originalMethod.Name);
+            _refused++; if (s != null) s.OnRefused(__instance, __originalMethod.Name, __args);
+            return false;
+        }
+        static bool CallPrefix(object __1) { if (_routing || __1 == null || !Observed(__1)) return true; _refused++; return false; }
 
-        void OnRefused(object ai) { }   // phase 6: routed to the authority
 
         // ---- per frame ----
         public void Update()
@@ -144,6 +150,7 @@ namespace TS2MP.Plugin
             var auth = NpcAuthoritySync.Instance;
             bool live = _node.IsConnected && _world.Synced && auth != null && auth.Known && auth.Region == region && _npcs.Count > 0;
             SetMode(!live ? Mode.Off : auth.IsAuthority ? Mode.Authority : Mode.Observer, live ? "committed regional authority" : "no session / authority record");
+            if (_mode == Mode.Authority) ActorPoll(now);
             if (_mode == Mode.Authority && now >= _nextSend) { _nextSend = now + NpcStateRules.SendSeconds; Stream(now, auth); }
             else if (_mode == Mode.Observer) Present(Time.deltaTime);
         }
@@ -170,13 +177,14 @@ namespace TS2MP.Plugin
             for (int i = 0; i < n.St.Length; i++) { n.Names[i] = n.St[i] != null ? n.St[i].name : null; n.Hashes[i] = NpcStateRules.ClipHash(n.Names[i]); }
         }
 
-        void Clear() { foreach (var n in _npcs) Release(n, false); _npcs.Clear(); _byHash.Clear(); _observed.Clear(); }
+        void Clear() { foreach (var n in _npcs) Release(n, false); _npcs.Clear(); _byHash.Clear(); _observed.Clear(); ClearActors(); }
 
         void SetMode(Mode m, string why)
         {
             if (m == _mode) return;
             var was = _mode; _mode = m;
             if (was == Mode.Observer) { foreach (var n in _npcs) Release(n, true); _handovers++; }
+            ClearActors();   // engagements belong to one authority period
             if (m == Mode.Observer) foreach (var n in _npcs) Observe(n);
             if (m == Mode.Authority) { foreach (var n in _npcs) n.Sent = false; _nextBeat = 0; }
             _filter.Reset();
@@ -240,7 +248,9 @@ namespace TS2MP.Plugin
         // ---- observer ----
         void OnMessage(NetPeer peer, byte type, NetPacketReader r)
         {
-            if (type != (byte)MsgType.NpcState || !_ok) return;
+            if (!_ok) return;
+            if (type == (byte)MsgType.ActorEvent || type == (byte)MsgType.ActorConsequence) { OnActorMessage(type, r); return; }
+            if (type != (byte)MsgType.NpcState) return;
             _recv++;
             int region; ushort gen; byte sender; uint seq;
             if (!NpcStateCodec.TryRead(r, out region, out gen, out sender, out seq, _rx)) { _malformed++; return; }
@@ -296,7 +306,7 @@ namespace TS2MP.Plugin
             {
                 return "NPCSYNC_STATS mode " + _mode + " npcs " + _npcs.Count + " observed " + _observed.Count + " sent " + _sent + " (" + _sentBytes + " B) recv " + _recv + " applied " + _applied
                     + " unknown " + _unknown + " notAuthority " + _notAuthority + " stale " + _filter.Stale + " malformed " + _malformed + " updateSkipped " + _skipped + " refused " + _refused
-                    + " crossfades " + _crossfades + " handovers " + _handovers + (_mode == Mode.Observer ? " lastRx " + (Now - _lastRx).ToString("0.0") + " s" : "");
+                    + " crossfades " + _crossfades + " handovers " + _handovers + " | " + ActorStats + (_mode == Mode.Observer ? " lastRx " + (Now - _lastRx).ToString("0.0") + " s" : "");
             }
         }
 

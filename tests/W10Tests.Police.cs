@@ -290,7 +290,7 @@ static partial class W10Tests
         foreach (var keep in new[] { "OnTriggerEnter", "OnTriggerExit", "SpotNPC", "DiscoverHabit", "OnEnable" }) Expect(!names.Contains("\"" + keep + "\""), keep + " kept on the observer");
         Expect(Calls(Method("AI", "OnTriggerEnter"), "Door", "OpenDoorNPC") && Calls(Method("AI", "OnTriggerEnter"), "Door", "ResetLock") && Calls(Method("AI", "OnTriggerEnter"), "AI", "Discover_Breakin"), "door use in OnTriggerEnter (ResetLock gated by WOBJ, break-in discovery refused)");
         Expect(Calls(Method("AI", "Discover_Breakin"), "PlayerScript", "Detection") && Calls(Method("AI", "Discover_Breakin"), "Police_Manager", "NewHouseCalled"), "break-in discovery calls police: authority only");
-        Expect(s.Contains("var call = AccessTools.Method(ps, \"StartPoliceChase\", new[] { typeof(int), ai });") && s.Contains("static bool CallPrefix(object __1) { if (__1 == null || !Observed(__1)) return true;"), "police calls from an observed AI's coroutine refused");
+        Expect(s.Contains("var call = AccessTools.Method(ps, \"StartPoliceChase\", new[] { typeof(int), ai });") && s.Contains("static bool CallPrefix(object __1) { if (_routing || __1 == null || !Observed(__1)) return true;"), "police calls from an observed AI's coroutine refused");
     }
 
     static void NpcSyncGlue()
@@ -306,5 +306,71 @@ static partial class W10Tests
         var rs = Src("Shared", "RegionState.cs");
         Expect(rs.Contains("byte npcOwner = NpcOwner != null ? NpcOwner(t.Ns) : (byte)0; if (npcOwner == 0) npcOwner = Owner(l);"), "host accepts NPC transitions from the W10 authority");
         Expect(Src("Plugin", "NpcAuthoritySync.cs").Contains("_world.Host.Objects.NpcOwner = HostNpcOwner;"), "host wires it");
+    }
+}
+
+static partial class W10Tests
+{
+    static partial void PhasesLater()
+    {
+        Add("19 actor wire + rules: event / consequence codecs, perception kinds, first actor stays engaged, calm release", ActorRulesTest);
+        Add("20 actor IL: AI.Update player-side writes / calls are exactly the routed set; sensor / hearing / sleep entry points", ActorIl);
+        Add("21 actor glue: observer forwards, authority remote context restores everything, consequences run on the engaged player's PC", ActorGlue);
+        PhasesWorld();
+    }
+
+    static partial void PhasesWorld();
+
+    static void ActorRulesTest()
+    {
+        var w = new NetDataWriter();
+        var e = new ActorEvent { Region = 97, Generation = 4, Npc = 0xABCDEF01, Kind = ActorEventKind.Heard, Actor = 2, X = 1, Y = 2, Z = 3, F = 0.5f, B = true };
+        e.Write(w);
+        Expect(w.Length == 1 + ActorEvent.WireSize && ActorEvent.WireSize == 29 && (byte)MsgType.ActorEvent == 26, "29 B event, type 26");
+        var r = new NetDataReader(w.CopyData()); r.GetByte(); ActorEvent o;
+        Expect(ActorEvent.TryRead(r, out o) && o.Npc == e.Npc && o.Kind == ActorEventKind.Heard && o.Actor == 2 && o.B && o.F == 0.5f && o.Generation == 4, "event round trip");
+        var bad = w.CopyData(); bad[11] = 9; var rb = new NetDataReader(bad); rb.GetByte();
+        Expect(!ActorEvent.TryRead(rb, out o), "bad kind rejected");
+        w.Reset(); var c = new ActorConsequence { Region = 97, Npc = 7, Kind = ConsequenceKind.PoliceCall, Target = 1, Arg = 5 }; c.Write(w);
+        Expect(w.Length == 1 + ActorConsequence.WireSize && (byte)MsgType.ActorConsequence == 27, "14 B consequence, type 27");
+        r = new NetDataReader(w.CopyData()); r.GetByte(); ActorConsequence co;
+        Expect(ActorConsequence.TryRead(r, out co) && co.Kind == ConsequenceKind.PoliceCall && co.Arg == 5 && co.Target == 1, "consequence round trip");
+        w.Reset(); c.Arg = 9; c.Write(w); r = new NetDataReader(w.CopyData()); r.GetByte();
+        Expect(!ActorConsequence.TryRead(r, out co), "police stars out of range rejected");
+        Expect(ActorRules.Of("Player_Is_Seen") == ActorEventKind.Seen && ActorRules.Of("HeardSoundAction") == ActorEventKind.Heard && ActorRules.Of("FallAsleep") == ActorEventKind.Asleep && ActorRules.Of("Discover_Breakin") == null && ActorRules.Of("GuardAlert") == null, "forwarded kinds; break-in / alerts decided by the authority itself");
+        Expect(ActorRules.Perception(ActorEventKind.Seen) && !ActorRules.Perception(ActorEventKind.Heard) && !ActorRules.Perception(ActorEventKind.Asleep), "noise / sleep do not engage a player");
+        Expect(ActorRules.Engage(0, 2) == 2 && ActorRules.Engage(1, 2) == 1 && ActorRules.Applies(2, 2) && !ActorRules.Applies(1, 2), "first actor stays engaged (no switching)");
+        Expect(!ActorRules.Release(true, 4.9, false) && ActorRules.Release(true, 5, false) && !ActorRules.Release(false, 100, false) && ActorRules.Release(false, 0, true), "calm 5 s or actor gone");
+        Expect(ActorRules.LocalSensorIgnored(2, 1) && !ActorRules.LocalSensorIgnored(1, 1) && !ActorRules.LocalSensorIgnored(0, 1), "local sensors ignored only while engaged with the remote player");
+    }
+
+    static void ActorIl()
+    {
+        var u = Method("AI", "Update"); var ins = u.Body.Instructions;
+        var psStores = ins.Where(i => i.OpCode == OpCodes.Stfld && ((FieldReference)i.Operand).DeclaringType.Name == "PlayerScript").Select(i => ((FieldReference)i.Operand).Name).Distinct().OrderBy(x => x).ToArray();
+        Expect(string.Join(",", psStores) == "isSeenByNPC,wasSeenIllegal", "AI.Update writes exactly isSeenByNPC / wasSeenIllegal on the player (restored + routed): " + string.Join(",", psStores));
+        var psCalls = ins.Where(i => (i.OpCode == OpCodes.Callvirt || i.OpCode == OpCodes.Call) && ((MethodReference)i.Operand).DeclaringType.Name == "PlayerScript").Select(i => ((MethodReference)i.Operand).Name).Distinct().OrderBy(x => x).ToArray();
+        Expect(string.Join(",", psCalls) == "AlertNPCsOnPossesion,Detection,GetTazed,PlaySpotted,StartPoliceChase", "player-side calls: routed set + AlertNPCsOnPossesion (alerts NPCs of the property: stays with the simulation): " + string.Join(",", psCalls));
+        Expect(ins.Any(i => i.OpCode == OpCodes.Stfld && ((FieldReference)i.Operand).Name == "was_seen_stealth"), "GameManager.was_seen_stealth written (restored + routed)");
+        Expect(Type("AI").Fields.First(f => f.Name == "player").FieldType.Name == "GameObject", "AI.player is a GameObject (remote avatar)");
+        foreach (var c in new[] { "Brick", "Doorbell", "NoisyTalkie", "PlayerRemoteDrone" }) Expect(CallersOf("AI", "HeardSoundAction").Any(x => x.StartsWith(c + "::")), c + " makes noise through HeardSoundAction (forwarded from the observer)");
+        foreach (var c in new[] { "CarController", "HitPersonTrigger", "PlayerScript::TranqShoot", "PlayerScript::CrowbarHit" }) Expect(CallersOf("AI", "FallAsleep").Any(x => x.StartsWith(c)), c + " knocks out through FallAsleep (forwarded from the observer)");
+        Expect(Stores(Method("AI", "Player_Lost"), "isSeenByNPC"), "Player_Lost writes the player's isSeenByNPC: applied inside the remote context");
+    }
+
+    static void ActorGlue()
+    {
+        var a = Src("Plugin", "NpcSync.Actors.cs");
+        var enter = Between(a, "bool EnterContext(N n, Eng e)", "void ExitContext(N n)");
+        var exit = Between(a, "void ExitContext(N n)", "static bool ConsPolice(");
+        foreach (var f in new[] { "Veh", "Hide", "Move", "Seen", "Illegal" }) Expect(enter.Contains("_sav" + f + " = _ps" + f + "(ps)") && exit.Contains("_psSet" + f + "(ps, _sav" + f + ")"), f + " saved and restored");
+        Expect(enter.Contains("_aiSetPlayer(n.Ai, avatar.gameObject)") && exit.Contains("_aiSetPlayer(n.Ai, _savPlayer)") && exit.Contains("_gmSetStealth(gm, _savStealth)"), "AI.player / stealth restored");
+        Expect(exit.IndexOf("Queue(ConsequenceKind.SeenByNpc", StringComparison.Ordinal) < exit.IndexOf("_psSetSeen(ps, _savSeen)", StringComparison.Ordinal), "remote sighting captured before restoring");
+        Expect(a.Contains("static void UpdateFinalizer(object __instance, bool __state)") && a.Contains("finalizer: new HarmonyMethod"), "restored even if the original update throws (finalizer)");
+        Expect(a.Contains("static bool ConsPolice(int __0) { if (_ctxDepth == 0) return true;") && a.Contains("static bool CtxSkip() { return _ctxDepth == 0; }"), "player-side calls skipped only inside the remote context");
+        Expect(a.Contains("if (c.Target != _world.LocalSlot || c.Region != _region)") && a.Contains("_routing = true;") && a.Contains("_psStart.Invoke(ps, new object[] { c.Arg, n.Ai })"), "consequence runs the original on the engaged player's own PlayerScript");
+        Expect(a.Contains("e.Generation != auth.Generation || e.Actor == _world.LocalSlot"), "events from an outdated authority period refused");
+        Expect(a.Contains("_node.Send(_wa, DeliveryMethod.ReliableOrdered, SessionNode.ChannelReliable)"), "events / consequences reliable");
+        Expect(!a.Contains("FindObjectsOfType"), "no scene search");
     }
 }

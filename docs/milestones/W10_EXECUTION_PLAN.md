@@ -100,7 +100,7 @@ is present, so the living player's world keeps running; the original local `Time
 | 3 | Police incident core + immediate arrest cleanup | incident book (host), generations, Terminated refuses late packets, arrest removes the incident's entities at once, no 6-30 s retirement | AUTOMATED TESTS PASSED |
 | 4 | Regional NPC authority + identities | `w10auth` record, P1-first / pause-aware / generation, stale rejection, identity table with duplicate refusal | AUTOMATED TESTS PASSED |
 | 5 | Resident / dog / jail guard state sync + observer mode | stream codec, observer apply, presentation shim, door use routed, authority transfer keeps pose | AUTOMATED TESTS PASSED |
-| 6 | Actor perception + hearing + consequence routing | engaged actor, field swap, remote sightings / noise, routed police call / taser / spotted | PLANNED |
+| 6 | Actor perception + hearing + consequence routing | engaged actor, field swap, remote sightings / noise, routed police call / taser / spotted | AUTOMATED TESTS PASSED |
 | 7 | Police entity replication | officer / car / helicopter copies on the other PC, despawn on Terminated, no AI on copies | PLANNED |
 | 8 | Dogs + Dog Meat, associate, cameras | authority-only meat consumption, associate hire once + shared actions + routed commands, camera detection per actor audit | PLANNED |
 | 9 | Respawn / pause integration, docs, release 0.37.0 | respawn avoids a pursued teammate, full test run, docs, release ZIP + SHA-256 | PLANNED |
@@ -153,3 +153,15 @@ is present, so the living player's world keeps running; the original local `Time
   RichAI re-enabled + original Teleport at the NPC's position. Intentional test change: W42BTests (AllowReset string).
   Limitations (documented, not hidden): one-shot NPC sounds (voices, footsteps, barks) and warning texts are not
   replicated to the observer; the observer-side event refusals become routed consequences in phase 6. W10Tests 15-18.
+- **Phase 6 (actor perception).** `Shared/ActorEvents.cs` (MsgType 26 ActorEvent 29 B, 27 ActorConsequence 14 B, both
+  reliable; first actor stays engaged, release after 5 s calm or actor gone). `Plugin/NpcSync.Actors.cs`: observer
+  forwards refused sensor callbacks / HeardSoundAction / FallAsleep of observed AIs; authority applies the same original
+  method (perception only for the engaged actor; noise / knock-out position-based, one reaction); an NPC engaged with the
+  remote player runs its original AI.Update in the remote context (AI.player = remote avatar; is_in_vehicle / isHiding /
+  isMoving from the snapshot; isSeenByNPC / wasSeenIllegal / was_seen_stealth captured + restored, finalizer); its
+  StartPoliceChase / GetTazed / PlaySpotted / Detection and Police_Manager location / house calls are routed to the
+  engaged player's PC and executed there with the original method. Local sensor callbacks are ignored while engaged with
+  the remote player. The W9.1 NpcHearSync bridge stays (it replays only reactions that really happened; refused observer
+  reactions are forwarded instead, so no duplicate). Limitations: other PlayerScript inputs of AI.Update (illegal, closeUp,
+  torch, vehicle, inventory distances) use the simulating PC's values in the remote context; ThiefRating counters.
+  W10Tests 19-21.

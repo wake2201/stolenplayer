@@ -468,6 +468,7 @@ namespace TS2MP.Shared
         public long Accepted, Unchanged, Stale, Refused, Unverified, Cleared, Epochs, Pruned, InitEntries, Reserved, Released, Expired;
         public Func<ObjectKind, int, uint, bool?> Catalog;          // host census: null = never censused this namespace
         public Func<ObjectKind, int, uint, bool> Restricted;        // host census: story lock / mission window (refused for Player 2)
+        public Func<int, byte> NpcOwner;                            // W10: committed regional NPC authority (0 = none: the WOBJ owner)
         public byte HostSlot = 1;
 
         static long K(ObjectKind k, int ns) { return ((long)(byte)k << 32) | (uint)ns; }
@@ -678,7 +679,8 @@ namespace TS2MP.Shared
             if (slot != HostSlot && Restricted != null && Restricted(kind, t.Ns, t.Hash)) { why = "protected object: tutorial / story lock (host only), or a mission target while shared missions are off on the host"; Refused++; return ProposalCode.NotAuthorized; }
             if (t.Op == ObjectOp.NpcSet)
             {
-                if (Owner(l) != slot) { why = "NPC transitions only from the region's simulation owner P" + Owner(l); Refused++; return ProposalCode.NotAuthorized; }
+                byte npcOwner = NpcOwner != null ? NpcOwner(t.Ns) : (byte)0; if (npcOwner == 0) npcOwner = Owner(l);
+                if (npcOwner != slot) { why = "NPC transitions only from the region's simulation owner P" + npcOwner; Refused++; return ProposalCode.NotAuthorized; }
                 bool relock = kind == ObjectKind.Lockpick && t.State == ObjectStateRules.LockLocked;
                 bool close = kind == ObjectKind.Door && (t.State & ObjectStateRules.DoorOpen) == 0;
                 if (!relock && !close) { why = "NPCs only relock locks / close doors"; Refused++; return ProposalCode.Invalid; }

@@ -116,6 +116,12 @@ namespace TS2MP.Plugin
         public bool TryNpcId(Component ai, out WorldObjectId id) { id = default(WorldObjectId); return (object)ai != null && _npcIds.TryGetValue(ai.GetInstanceID(), out id); }
         public Component Npc(int ns, uint hash) { Component c; return _npcByHash.TryGetValue(NK(ns, hash), out c) && c != null ? c : null; }
         public int NpcCount { get { return _npcIds.Count; } }
+        // W10: every census AI (residents, dogs, jail guards) of a namespace, (hash, component); no allocation besides the list.
+        public void NpcsOf(int ns, List<KeyValuePair<uint, Component>> into)
+        {
+            into.Clear();
+            foreach (var kv in _npcIds) { if (kv.Value.Namespace != ns) continue; var c = Npc(ns, kv.Value.Hash); if (c != null) into.Add(new KeyValuePair<uint, Component>(kv.Value.Hash, c)); }
+        }
 
         void ForgetObjects(int ns)
         {

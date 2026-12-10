@@ -841,7 +841,8 @@ namespace TS2MP.Plugin
         {
             if (!Sharing || _npcDepth == 0) return true;
             if (_phase != Phase.Ready || !_recOk) return true;
-            if (_rec.Owner == _world.LocalSlot) return true;
+            var na = NpcAuthoritySync.Instance;   // W10: the region's NPC authority (pause aware) relocks; WOBJ owner without a W10 record
+            if (na != null && na.Known ? na.IsAuthority : _rec.Owner == _world.LocalSlot) return true;
             var census = WorldCensus.Instance; WorldObjectId id;
             if (census == null || !(census.TryDoorId(door, out id) || census.TryWindowOfDoor(door, out id))) return true;
             _npcSuppressed++;

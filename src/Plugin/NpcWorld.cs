@@ -14,13 +14,14 @@ namespace TS2MP.Plugin
     internal sealed class NpcWorld : IDisposable
     {
         readonly InstanceLog _log;
-        MarkDiag _mark; PoliceIncidents _police; NpcAuthoritySync _auth;
+        MarkDiag _mark; PoliceIncidents _police; NpcAuthoritySync _auth; NpcSync _npc;
 
         public NpcWorld(SessionNode node, InstanceLog log, WorldSync world, PlayerSync players)
         {
             _log = log;
             try { _mark = new MarkDiag(log, world); } catch (Exception ex) { log.Error("MARK init failed", ex); _mark = null; }
             try { _auth = new NpcAuthoritySync(node, log, world, players); } catch (Exception ex) { log.Error("NPCAUTH init failed", ex); _auth = null; }
+            try { _npc = new NpcSync(node, log, world); if (!_npc.Ready) { _npc.Dispose(); _npc = null; } } catch (Exception ex) { log.Error("NPCSYNC init failed", ex); _npc = null; }
             try { _police = new PoliceIncidents(node, log, world); if (!_police.Ready) { _police.Dispose(); _police = null; } } catch (Exception ex) { log.Error("POLICE incident init failed", ex); _police = null; }
         }
 
@@ -28,6 +29,7 @@ namespace TS2MP.Plugin
         {
             if (_mark != null) { try { _mark.Update(); } catch (Exception ex) { _log.Error("MARK update exception (diagnostics off)", ex); _mark = null; } }
             if (_auth != null) { try { _auth.Update(); } catch (Exception ex) { _log.Error("NPCAUTH update exception (authority off: every PC simulates its own NPCs)", ex); _auth.Dispose(); _auth = null; } }
+            if (_npc != null) { try { _npc.Update(); } catch (Exception ex) { _log.Error("NPCSYNC update exception (observer mode off: every PC simulates its own NPCs)", ex); _npc.Dispose(); _npc = null; } }
             if (_police != null) { try { _police.Update(); } catch (Exception ex) { _log.Error("POLICE incident update exception (incidents off; the respawn still ends the pursuit)", ex); _police.Dispose(); _police = null; } }
         }
 
@@ -35,9 +37,9 @@ namespace TS2MP.Plugin
 
         public string Stats
         {
-            get { return (_mark != null ? _mark.Stats : "MARK_STATS off") + " | " + (_police != null ? _police.Stats : "POLICE_STATS off") + " | " + (_auth != null ? _auth.Stats : "NPCAUTH_STATS off"); }
+            get { return (_mark != null ? _mark.Stats : "MARK_STATS off") + " | " + (_police != null ? _police.Stats : "POLICE_STATS off") + " | " + (_auth != null ? _auth.Stats : "NPCAUTH_STATS off") + " | " + (_npc != null ? _npc.Stats : "NPCSYNC_STATS off"); }
         }
 
-        public void Dispose() { _mark = null; if (_auth != null) { _auth.Dispose(); _auth = null; } if (_police != null) { _police.Dispose(); _police = null; } }
+        public void Dispose() { _mark = null; if (_npc != null) { _npc.Dispose(); _npc = null; } if (_auth != null) { _auth.Dispose(); _auth = null; } if (_police != null) { _police.Dispose(); _police = null; } }
     }
 }

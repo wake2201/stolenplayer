@@ -99,7 +99,7 @@ is present, so the living player's world keeps running; the original local `Time
 | 2 | Discovery diagnostics + planning isolation | `MARK` diagnostic of the original gates (the passenger hint already forces the prompt alpha only while shown - verified, unchanged); planning/spotted stay local (tests) | AUTOMATED TESTS PASSED |
 | 3 | Police incident core + immediate arrest cleanup | incident book (host), generations, Terminated refuses late packets, arrest removes the incident's entities at once, no 6-30 s retirement | AUTOMATED TESTS PASSED |
 | 4 | Regional NPC authority + identities | `w10auth` record, P1-first / pause-aware / generation, stale rejection, identity table with duplicate refusal | AUTOMATED TESTS PASSED |
-| 5 | Resident / dog / jail guard state sync + observer mode | stream codec, observer apply, presentation shim, door use routed, authority transfer keeps pose | PLANNED |
+| 5 | Resident / dog / jail guard state sync + observer mode | stream codec, observer apply, presentation shim, door use routed, authority transfer keeps pose | AUTOMATED TESTS PASSED |
 | 6 | Actor perception + hearing + consequence routing | engaged actor, field swap, remote sightings / noise, routed police call / taser / spotted | PLANNED |
 | 7 | Police entity replication | officer / car / helicopter copies on the other PC, despawn on Terminated, no AI on copies | PLANNED |
 | 8 | Dogs + Dog Meat, associate, cameras | authority-only meat consumption, associate hire once + shared actions + routed commands, camera detection per actor audit | PLANNED |
@@ -141,3 +141,15 @@ is present, so the living player's world keeps running; the original local `Time
   0.25 s from the WOBJ region record membership and both PCs' life bits, commits "w9npcA" (Session, arg = region) via
   CommitW9 on change; both PCs read their region's record (IsAuthority / Generation / Accept). Identities: reused from
   the WOBJ census (`WorldCensus.Npc(ns, hash)`, scene + path + occurrence hash, ambiguous duplicates refused). W10Tests 12-14.
+- **Phase 5 (NPC state + observer).** `Shared/NpcState.cs` (24 B entries, 13 B header, MsgType 25 unreliable, change
+  detection 2 cm / 0.5 deg / clip / flags / peace, 1 s heartbeat, FNV clip hash, frame-rate independent blend with 4 m
+  snap, wrap-aware sequence filter per authority generation). `Plugin/NpcSync.cs`: authority streams census AIs
+  (residents / dogs / jail guards); observer: AI.Update transpiled (verified anchors IL_257c / IL_278c, the only try/catch
+  is at IL_029f..IL_02ee) - observed AIs run only the original per-player presentation block (spotted / highlight /
+  PlaySpotted / minimap arrow 8 / 0 / exclamation sprite) and return; RichAI disabled, pose blended, same clip
+  cross-faded, flags + peace written to the original fields; decision entry points (sensors, hearing, break-in, police
+  calls, alerts, FallAsleep, DogSmellMeat, StartPoliceChase from an observed AI) refused; OnTriggerEnter kept (doors /
+  lights), ResetLock only on the W10 authority (WorldObjectSync.AllowReset, host RegionStateBook.NpcOwner). Handover:
+  RichAI re-enabled + original Teleport at the NPC's position. Intentional test change: W42BTests (AllowReset string).
+  Limitations (documented, not hidden): one-shot NPC sounds (voices, footsteps, barks) and warning texts are not
+  replicated to the observer; the observer-side event refusals become routed consequences in phase 6. W10Tests 15-18.

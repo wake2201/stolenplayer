@@ -469,7 +469,7 @@ static class W42BTests
         Txn(wh, 2, ObjectOp.Set, L, 0x5000, 1, 3);
         Expect(Txn(wh, 2, ObjectOp.NpcSet, L, 0x5000, 0, 3.1) == ProposalCode.Accepted, "P2 now publishes NPC relocks");
         var sync = Src("WorldObjectSync.cs");
-        Expect(sync.Contains("if (_rec.Owner == _world.LocalSlot) return true;") && sync.Contains("_npcSuppressed++;"), "non-owner instance suppresses its own NPC relock (owner's is replicated)");
+        Expect(sync.Contains("if (na != null && na.Known ? na.IsAuthority : _rec.Owner == _world.LocalSlot) return true;") && sync.Contains("_npcSuppressed++;"), "(W10: owner = regional NPC authority, WOBJ owner without a W10 record) non-owner instance suppresses its own NPC relock (owner's is replicated)");
         Expect(sync.Contains("NpcPre") && sync.Contains("AI.OnTriggerEnter"), "NPC context from the only NPC caller of Door.ResetLock (AI.OnTriggerEnter)");
     }
 

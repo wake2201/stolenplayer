@@ -53,6 +53,7 @@ namespace TS2MP.Plugin
         void HostDecide(double now)
         {
             var reg = _world.Registry; if (reg == null || _world.Host == null) return;
+            if (_world.Host.Objects.NpcOwner == null) _world.Host.Objects.NpcOwner = HostNpcOwner;   // WOBJ NPC relock / close proposals follow the W10 authority
             byte me = _world.LocalSlot, other = (byte)(me == 1 ? 2 : 1);
             byte frozen = 0;
             if (NpcAuthorityRules.Frozen((LifeBits)LifeSync.LocalBits)) frozen |= (byte)(1 << me);
@@ -80,6 +81,12 @@ namespace TS2MP.Plugin
             if (changed) _world.FlushOutbox();
         }
 
+        byte HostNpcOwner(int ns)
+        {
+            var e = _world.Registry != null ? _world.Registry.Get(StateScope.Session, ns, NpcAuthorityRules.Key) : null;
+            NpcAuthorityRecord r; return e != null && NpcAuthorityRecord.TryParse(e.Value, out r) ? r.Owner : (byte)0;
+        }
+
         void ReadLocal()
         {
             int region = _world.LocalRegion;
@@ -104,6 +111,11 @@ namespace TS2MP.Plugin
             get { return "NPCAUTH_STATS region " + Regions.Name(_recRegion) + " " + (_recOk ? _rec.ToString() : "no record") + " authority " + IsAuthority + " commits " + _commits + " transfers " + _transfers + " localChanges " + _localChanges; }
         }
 
-        public void Dispose() { if (ReferenceEquals(Instance, this)) Instance = null; _cand.Clear(); }
+        public void Dispose()
+        {
+            if (ReferenceEquals(Instance, this)) Instance = null;
+            _cand.Clear();
+            if (_host && _world.Host != null) _world.Host.Objects.NpcOwner = null;
+        }
     }
 }

@@ -216,3 +216,95 @@ static partial class W10Tests
         Expect(Src("Plugin", "WorldCensus.cs").Contains("public Component Npc(int ns, uint hash)"), "stable NPC identities from the census (path hash, duplicates refused)");
     }
 }
+
+static partial class W10Tests
+{
+    static partial void PhasesSync()
+    {
+        Add("15 AI.Update IL: observer anchors (IL_257c presentation start / IL_278c behaviour resume), block is presentation only, no handlers", ObserverIl);
+        Add("16 NPC state codec + rules: 24 B entries, change detection, yaw / clip hash, blend / snap, sequence filter", NpcStateCodecRules);
+        Add("17 observer refusals: decision entry points exist (void), door / light triggers and personal marking kept", ObserverRefusals);
+        Add("18 NPC sync glue: authority-only stream, owner + generation acceptance, WOBJ relock follows the W10 authority, handover teleport", NpcSyncGlue);
+        PhasesLater();
+    }
+
+    static partial void PhasesLater();
+
+    static void ObserverIl()
+    {
+        var u = Method("AI", "Update"); var ins = u.Body.Instructions.ToList();
+        Expect(u.Body.ExceptionHandlers.All(h => h.TryStart.Offset > 0 && (h.HandlerEnd == null || h.HandlerEnd.Offset <= 0x257c || h.TryStart.Offset > 0x278c)), "no exception region at the method start or around IL_257c..IL_278c (inserted ret / branches stay outside any try)");
+        var det = ins.Select((i, k) => new { i, k }).Where(x => x.i.OpCode == OpCodes.Ldfld && ((FieldReference)x.i.Operand).Name == "detectNPCDistance").Select(x => x.k).ToList();
+        Expect(det.Count == 2, "detectNPCDistance read twice (first = presentation block start)");
+        int start = det[0] - 13;
+        Expect(ins[start].OpCode == OpCodes.Ldarg_0 && ins[start].Offset == 0x257c && ins[start + 4].OpCode == OpCodes.Ldfld && ((FieldReference)ins[start + 4].Operand).Name == "player", "start IL_257c: distance to AI.player");
+        int size = ins.FindLastIndex(i => i.OpCode == OpCodes.Stfld && ((FieldReference)i.Operand).Name == "Size" && ((FieldReference)i.Operand).DeclaringType.Name == "bl_MiniMapItem");
+        int end = size + 5;
+        Expect(ins[end].OpCode == OpCodes.Ldarg_0 && ins[end].Offset == 0x278c && ((FieldReference)ins[end + 1].Operand).Name == "catchedPlayer" && ((FieldReference)ins[end - 3].Operand).Name == "exclamation_sprite", "end IL_278c: behaviour resumes at catchedPlayer");
+        var allowed = new HashSet<string> { "get_transform", "get_position", "Distance", "PlaySpotted", "set_highlighted", "set_enabled", "get_deltaTime" };   // timeReset counter
+        var calls = ins.Skip(start).Take(end - start).Where(i => i.OpCode == OpCodes.Call || i.OpCode == OpCodes.Callvirt).Select(i => ((MethodReference)i.Operand).Name).Distinct().ToList();
+        Expect(calls.All(allowed.Contains), "presentation block calls only presentation: " + string.Join(",", calls.ToArray()));
+        var stores = ins.Skip(start).Take(end - start).Where(i => i.OpCode == OpCodes.Stfld).Select(i => ((FieldReference)i.Operand).Name).Distinct().ToList();
+        Expect(stores.All(s => s == "spotted" || s == "timeReset" || s == "Size"), "presentation block writes only spotted / timeReset / minimap size: " + string.Join(",", stores.ToArray()));
+        Expect(ins.Skip(start).Take(end - start).All(i => !(i.Operand is Instruction) || (((Instruction)i.Operand).Offset >= 0x257c && ((Instruction)i.Operand).Offset <= 0x278c)), "no branch leaves the block");
+    }
+
+    static void NpcStateCodecRules()
+    {
+        var list = new List<NpcState>();
+        for (int i = 0; i < 3; i++) list.Add(new NpcState { Hash = (uint)(100 + i), X = i, Y = 2.5f, Z = -7f, Yaw = NpcStateRules.Yaw(90f * i), Clip = NpcStateRules.ClipHash("walk"), Flags = (byte)(NpcState.Active | NpcState.Sitting), Peace = 77 });
+        var w = new NetDataWriter(); NpcStateCodec.Write(w, 97, 5, 2, 9, list, 0, 3);
+        Expect(w.Length == NpcStateCodec.HeaderSize + 3 * NpcState.WireSize && NpcState.WireSize == 24 && (byte)MsgType.NpcState == 25, "13 + 24 n bytes, type 25");
+        var r = new NetDataReader(w.CopyData()); r.GetByte();
+        int region; ushort gen; byte sender; uint seq; var rx = new List<NpcState>();
+        Expect(NpcStateCodec.TryRead(r, out region, out gen, out sender, out seq, rx) && region == 97 && gen == 5 && sender == 2 && seq == 9 && rx.Count == 3 && rx[2].X == 2f && rx[1].Peace == 77 && rx[0].Has(NpcState.Sitting), "round trip");
+        var bad = w.CopyData(); bad[bad.Length - 20] = 0; bad[bad.Length - 19] = 0; bad[bad.Length - 18] = 0xC0; bad[bad.Length - 17] = 0x7F;   // X = NaN of the 3rd entry
+        var rb = new NetDataReader(bad); rb.GetByte();
+        Expect(!NpcStateCodec.TryRead(rb, out region, out gen, out sender, out seq, rx) && rx.Count == 0, "NaN rejected");
+        var a = list[0]; var b = a;
+        Expect(!NpcStateRules.Changed(a, b), "unchanged");
+        b.X += 0.03f; Expect(NpcStateRules.Changed(a, b), "moved > 2 cm");
+        b = a; b.Yaw = (ushort)(a.Yaw + 50); Expect(!NpcStateRules.Changed(a, b), "yaw jitter ignored");
+        b.Yaw = (ushort)(a.Yaw + 200); Expect(NpcStateRules.Changed(a, b), "turn sent");
+        b = a; b.Clip = NpcStateRules.ClipHash("idle"); Expect(NpcStateRules.Changed(a, b), "clip change sent");
+        Expect(Math.Abs(NpcStateRules.Degrees(NpcStateRules.Yaw(271.3f)) - 271.3f) < 0.01f && NpcStateRules.Yaw(-90f) == NpcStateRules.Yaw(270f), "yaw round trip / wrap");
+        Expect(NpcStateRules.ClipHash(null) == 0 && NpcStateRules.ClipHash("walk") != 0 && NpcStateRules.ClipHash("walk") != NpcStateRules.ClipHash("Walk"), "clip hash");
+        Expect(NpcStateRules.Blend(0.016f, 5f) == 1f && NpcStateRules.Blend(0.016f, 1f) > 0.1f && NpcStateRules.Blend(0.016f, 1f) < 0.2f && NpcStateRules.Blend(0f, 1f) == 0f, "blend: smooth, frame-rate based, snap > 4 m");
+        var f = new NpcStreamFilter();
+        Expect(f.Accept(1, 1, 1, 10) && f.Accept(1, 1, 1, 11) && !f.Accept(1, 1, 1, 11) && !f.Accept(1, 1, 1, 5) && f.Stale == 2, "duplicates / reordered refused");
+        Expect(f.Accept(1, 2, 1, 1), "new generation restarts the sequence");
+        Expect(f.Accept(1, 2, 1, 0xFFFFFFFE) == false && new NpcStreamFilter().Accept(1, 1, 1, 0xFFFFFFFF), "fresh filter");
+        var g = new NpcStreamFilter(); g.Accept(1, 1, 1, 0xFFFFFFFF); Expect(g.Accept(1, 1, 1, 0), "sequence wrap");
+    }
+
+    static void ObserverRefusals()
+    {
+        var s = Src("Plugin", "NpcSync.cs");
+        var names = Between(s, "internal static readonly string[] ObserverRefused =", "};");
+        foreach (var n in new[] { "Player_Is_Seen", "Player_Lost", "Player_In_Hear_Range", "Player_Out_Hear_Range", "HeardSoundAction", "Discover_Breakin", "BrokenWindowCallCops", "EscapeHomeAndCallCops", "GuardAlert", "FallAsleep", "DogSmellMeat" })
+        {
+            Expect(names.Contains("\"" + n + "\""), n + " refused for observed AIs");
+            var m = Type("AI").Methods.FirstOrDefault(x => x.Name == n);
+            Expect(m != null && m.ReturnType.FullName == "System.Void", n + " exists in AI and returns void (prefix may skip it)");
+        }
+        foreach (var keep in new[] { "OnTriggerEnter", "OnTriggerExit", "SpotNPC", "DiscoverHabit", "OnEnable" }) Expect(!names.Contains("\"" + keep + "\""), keep + " kept on the observer");
+        Expect(Calls(Method("AI", "OnTriggerEnter"), "Door", "OpenDoorNPC") && Calls(Method("AI", "OnTriggerEnter"), "Door", "ResetLock") && Calls(Method("AI", "OnTriggerEnter"), "AI", "Discover_Breakin"), "door use in OnTriggerEnter (ResetLock gated by WOBJ, break-in discovery refused)");
+        Expect(Calls(Method("AI", "Discover_Breakin"), "PlayerScript", "Detection") && Calls(Method("AI", "Discover_Breakin"), "Police_Manager", "NewHouseCalled"), "break-in discovery calls police: authority only");
+        Expect(s.Contains("var call = AccessTools.Method(ps, \"StartPoliceChase\", new[] { typeof(int), ai });") && s.Contains("static bool CallPrefix(object __1) { if (__1 == null || !Observed(__1)) return true;"), "police calls from an observed AI's coroutine refused");
+    }
+
+    static void NpcSyncGlue()
+    {
+        var s = Src("Plugin", "NpcSync.cs");
+        Expect(s.Contains("if (_mode == Mode.Authority && now >= _nextSend)") && s.Contains("DeliveryMethod.Unreliable, SessionNode.ChannelState"), "only the authority streams, unreliable state channel");
+        Expect(s.Contains("if (_mode != Mode.Observer || auth == null || !auth.Accept(region, sender, gen)) { _notAuthority++; return; }") && s.Contains("if (!_filter.Accept(region, gen, sender, seq)) return;"), "outdated authority / generation / sequence refused");
+        Expect(s.Contains("n.Agent.enabled = false;") && s.Contains("\"Teleport\", new[] { typeof(Vector3), typeof(bool) }"), "observer disables the original RichAI; handover teleports it where the NPC stands");
+        Expect(!s.Contains("FindObjectsOfType") && !s.Contains("GetComponentsInChildren"), "no scene search (census list)");
+        Expect(s.Contains("_observed.Count != 0 && _observed.Contains(u.GetInstanceID())"), "one hash lookup per AI.Update; nothing when no NPC is observed");
+        var wobj = Src("Plugin", "WorldObjectSync.cs");
+        Expect(wobj.Contains("if (na != null && na.Known ? na.IsAuthority : _rec.Owner == _world.LocalSlot) return true;"), "NPC relock (ResetLock) only on the W10 authority");
+        var rs = Src("Shared", "RegionState.cs");
+        Expect(rs.Contains("byte npcOwner = NpcOwner != null ? NpcOwner(t.Ns) : (byte)0; if (npcOwner == 0) npcOwner = Owner(l);"), "host accepts NPC transitions from the W10 authority");
+        Expect(Src("Plugin", "NpcAuthoritySync.cs").Contains("_world.Host.Objects.NpcOwner = HostNpcOwner;"), "host wires it");
+    }
+}

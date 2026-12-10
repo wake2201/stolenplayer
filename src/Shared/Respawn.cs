@@ -33,7 +33,7 @@ namespace TS2MP.Shared
     public enum LifeFlags : byte { None = 0, Down = 1, Paused = 2, Pursuit = 4, Busy = 8 }   // W9: bits 1..3 = LifeBits (regeneration eligibility)
 
     // Why the teammate is not a respawn anchor (diagnostics + tests).
-    public enum TeammateState : byte { Available = 0, Disconnected = 1, NoData = 2, OtherScene = 3, NotPresent = 4, Down = 5, Hiding = 6, Drone = 7, MovingVehicle = 8, NoLocalRegion = 9 }
+    public enum TeammateState : byte { Available = 0, Disconnected = 1, NoData = 2, OtherScene = 3, NotPresent = 4, Down = 5, Hiding = 6, Drone = 7, MovingVehicle = 8, NoLocalRegion = 9, Pursued = 10 }   // 10: W10 (respawn never next to a chased teammate)
 
     public enum AnchorKind : byte { Teammate = 0, TeammateVehicle = 1, Checkpoint = 2, RegionSpawn = 3, SceneStart = 4 }
 
@@ -47,7 +47,7 @@ namespace TS2MP.Shared
     // The teammate as the respawning instance sees it (latest snapshot of the other player).
     public struct TeammateView
     {
-        public bool Connected, HasData, SameScene, Present, Down, InVehicle, Hiding, Drone;
+        public bool Connected, HasData, SameScene, Present, Down, InVehicle, Hiding, Drone, Pursued;   // Pursued: W10 (LifeFlags.Pursuit of the snapshot)
         public double AgeSeconds; public float Speed; public Vec3 Feet;
     }
 
@@ -72,6 +72,7 @@ namespace TS2MP.Shared
             if (!t.Present) return TeammateState.NotPresent;
             if (!t.SameScene) return TeammateState.OtherScene;
             if (t.Down) return TeammateState.Down;
+            if (t.Pursued) return TeammateState.Pursued;   // W10: a pursued teammate is not a safe anchor (own checkpoint instead)
             if (t.Hiding) return TeammateState.Hiding;
             if (t.Drone) return TeammateState.Drone;
             if (t.InVehicle && t.Speed > MaxVehicleSpeed) return TeammateState.MovingVehicle;

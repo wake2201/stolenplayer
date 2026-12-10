@@ -151,6 +151,34 @@ Setup: both instances need plugin **0.3.1** (older builds are refused with `Prot
 
 Known/expected: shared calendar, rent and bank interest advance only from the host's clock (see PROGRESS "Known limitations"). Send back both `plugin.log` files and the times you noted in rows 6, 10, 12, 14.
 
+## 73. W10 checklist — NPC, police & world AI (release `TS2-Multiplayer-0.37.0.zip` on BOTH PCs, protocol 51)
+Two separate PCs (or two instances), both 0.37.0, F8 session, a campaign copy (never a genuine save). Grep tags in `LogOutput.log` / instance log: `NPCAUTH`, `NPCSYNC`, `ACTOR`, `POLICE`, `POLICECOPY`, `MARK`, `PERF` (stats line: `MARK_STATS`, `POLICE_STATS`, `NPCAUTH_STATS`, `NPCSYNC_STATS`, `POLICECOPY_STATS`). Record FPS on both PCs (before / during a pursuit) for the performance criterion.
+
+| # | Steps | Expected evidence | Result |
+|---|---|---|---|
+| 1 | Both on foot in one region, then P2 in a car, P1 in a car | Minimap: the other player as the original NPC arrow, size 8 (same size as resident arrows); P1 pink, P2 red; never a garage / other symbol, never missing | NOT TESTED |
+| 2 | Both in one region: watch a resident walking his routine | Same resident at the same place on both PCs, same animation (walk / idle / sit); `NPCAUTH` names the simulating PC (P1); observer `NPCSYNC_STATS` shows received states | NOT TESTED |
+| 3 | P1 opens the pause menu (or is caught) for > 2 s while P2 plays | Residents keep moving on P2 (`NPCAUTH` owner -> P2 after ~1 s); after P1 resumes, owner back to P1 after the hold, no teleport jumps beyond a short blend | NOT TESTED |
+| 4 | P2 (observer PC) walks into a resident's view while P1 is hidden | The resident reacts to P2 (original seen / call police) on both PCs; P2 gets the original "spotted" / wanted consequences; P1 gets none | NOT TESTED |
+| 5 | P2 throws a brick / rings a doorbell near a resident (P1 simulates) | One hearing reaction (resident walks to the sound once on both PCs); no double reaction | NOT TESTED |
+| 6 | Resident goes through a closed door / opens it while both watch | Door opens once on both PCs (original OpenDoorNPC on the authority + shared door state) | NOT TESTED |
+| 7 | P2 knocks out a resident (crowbar / tranquilizer) on the observer PC | Resident falls asleep on both PCs, once | NOT TESTED |
+| 8 | Scenario A: P1 gets a pursuit, P2 far away | P1's officers / cars visible on P2's PC when P2 is in the region (`POLICECOPY ... shown`), they never chase or taser P2; P2 gets no stars | NOT TESTED |
+| 9 | Scenario B: both chased (two incidents) | Two independent incidents (`POLICE` ids with slot 1 / 2); each player's police target only that player | NOT TESTED |
+| 10 | Scenario C: P1 arrested during the pursuit | Immediately at the arrest: P1's officers / cars / helicopter gone on BOTH PCs (`POLICE ... Arrested`, `POLICECOPY ... removed`), no officer appears 6-30 s later; P2's own pursuit (if any) continues | NOT TESTED |
+| 11 | Scenario D: P1 escapes (stars expire) | Original escape (End_Chase): officers drive away as in the original; incident `Escaped`; copies on P2 disappear when the originals leave | NOT TESTED |
+| 12 | P1 and P2 in one car, P1 wanted (2 stars), P2 none | Shared vehicle wanted = highest occupant level (2) on both; never added | NOT TESTED |
+| 13 | P1 caught / tasered and respawns (non-hardcore) while P2 is chased | P1 respawns at its own checkpoint, NOT next to the chased P2 (`RESPAWN begin ... (teammate Pursued`); Hardcore behaviour unchanged | NOT TESTED |
+| 14 | P1 on the caught screen; P2 keeps playing | P2's game never freezes; NPCs keep moving on P2 | NOT TESTED |
+| 15 | Dog: P2 throws Dog Meat near a dog simulated by P1 | The dog eats the meat once on both PCs; the meat disappears on both; nobody can pick up the eaten piece | NOT TESTED |
+| 16 | Jail guards: both in jail region | Guards at the same places on both PCs, same reactions | NOT TESTED |
+| 17 | Security camera: P2 walks into a camera's view | Camera detects P2 on P2's PC (original); a camera disabled by either player stays disabled for both | NOT TESTED |
+| 18 | Associate (KNOWN INCOMPLETE): P1 hires, calls off police | Original behaviour on P1's PC: ends P1's incident only; NOT shared with P2 (expected limitation) | NOT TESTED |
+| 19 | Resident discovery: press the mark key on a visible resident (both players) | Resident marked (original). If not: attach the `MARK` lines (they name the failing original gate) | NOT TESTED |
+| 20 | Planning mode: P1 opens planning mode | Only P1's view changes; P2 continues normally | NOT TESTED |
+| 21 | Change region during a pursuit / P2 disconnects mid-pursuit | Copies removed at once (`region change` / `disconnected`); no leftover officers | NOT TESTED |
+| 22 | Regression: vehicles, passengers, shared items, missions, death / hearts, jail cell, F8 join | Unchanged | NOT TESTED |
+
 ## 72. W9.3.5 checklist — F8 connection: addresses, invitation, diagnostics, prologue (release `TS2-Multiplayer-0.36.6.zip` on BOTH PCs, protocol 50)
 Setup: install 0.36.6 on both instances (delete `BepInEx\cache` first). Developer menu OFF unless a row says F10. Logs: `%LOCALAPPDATA%\TS2MP\logs\<start>\plugin.log`.
 Automated (W935, this PC): F8 join over 127.0.0.1 and over this PC's LAN address 192.168.178.25 with the host bound to 0.0.0.0, F10 regression, unreachable port, wrong code, prologue refusal then join, reconnect: PASS. Nothing below is covered by that.

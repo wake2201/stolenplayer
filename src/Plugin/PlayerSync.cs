@@ -360,6 +360,7 @@ namespace TS2MP.Plugin
             v.Present = _remotePresent && (_remoteFlags & MoveFlags.Present) != 0;
             v.SameScene = _localPresent && _remoteSceneHash == _sceneHash;
             v.Down = (n.Life & LifeFlags.Down) != 0;
+            v.Pursued = (n.Life & LifeFlags.Pursuit) != 0;   // W10: respawn never next to a chased teammate
             v.InVehicle = (n.Flags & MoveFlags.InVehicle) != 0; v.Hiding = (n.Flags & MoveFlags.Hidden) != 0; v.Drone = (n.Flags & MoveFlags.Drone) != 0;
             v.Feet = n.Pos;
             RemoteSample s; if (_buffer.TrySample(Now, out s)) v.Speed = s.HorizontalSpeed;

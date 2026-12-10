@@ -75,3 +75,6 @@ Some IMPLEMENTED rows already have positive user QA on 0.16.0 for part of their 
 | save game | yes | sandbox only | - | - | host file only | host | - | - | - | - | client snapshot on join | - | - | - | **IMPLEMENTED / NEEDS MANUAL QA** | SaveGuard, CampaignBootstrap |
 | associate companion | yes | own copy | no | no | AssociateUnlocked | host decision | NPC replication | - | - | - | - | - | - | NPC authority + design decision | **UNKNOWN** | - |
 | pet cat | yes | yes (repeatable per join) | no | XP discarded | catty1 | decision | campaign txn | reliable | repeat reward | - | - | - | - | decision | **UNSAFE** | CAT_SYSTEM.md (DEFECTIVE outcome) |
+
+## W10 implementation status (mod 0.37.0)
+Implemented (IMPLEMENTED BUT UNVERIFIED, pending two-PC QA, `docs/TESTING.md` §73): regional NPC authority (`w9npcA`), authority / observer split of `AI.Update` (presentation block IL_257c..IL_278c on the observer), remote-player perception on the authority (MsgType 26 / 27), per-player police incidents with immediate arrest cleanup (MsgType 24), other player's police as stripped original-prefab copies (MsgType 28), Dog Meat claimed only by the authority's dog. INCOMPLETE: shared associate (CodenameAI stays per PC). Details: `docs/CODEBASE_MAP.md` §42, `docs/milestones/W10_EXECUTION_PLAN.md`.

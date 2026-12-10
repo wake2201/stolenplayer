@@ -381,6 +381,6 @@ static class V161Tests
         Expect(cb.Contains("if (region == _plan.Region) PlaceSpawn(gm);"), "placement only where the original loaded the planned region (travel / vehicle arrivals untouched)");
         var c = Shared("Campaign.cs");
         Expect(c.Contains("PlayerScript.Quicksave") && c.Contains("SaveGameNewSystem(savePos, time)") && c.Contains("Inventory.autoSaveToggle"), "verified save rules documented next to the code");
-        Expect(Shared("Protocol.cs").Contains("public const int ProtocolVersion = 50;"), "v0.16.1 = W9.3.2 item motion / throw / camera sweep, 49 = W9.3.3 shared missions / routines / RobTips / meat place, 50 = W9.3.4 discovery book)");
+        Expect(Shared("Protocol.cs").Contains("public const int ProtocolVersion = 51;"), "v0.16.1 = W9.3.2 item motion / throw / camera sweep, 49 = W9.3.3 shared missions / routines / RobTips / meat place, 50 = W9.3.4 discovery book)");
     }
 }

@@ -103,7 +103,7 @@ is present, so the living player's world keeps running; the original local `Time
 | 6 | Actor perception + hearing + consequence routing | engaged actor, field swap, remote sightings / noise, routed police call / taser / spotted | AUTOMATED TESTS PASSED |
 | 7 | Police entity replication | officer / car / helicopter copies on the other PC, despawn on Terminated, no AI on copies | AUTOMATED TESTS PASSED |
 | 8 | Dogs + Dog Meat, associate, cameras | authority-only meat consumption, associate hire once + shared actions + routed commands, camera detection per actor audit | PARTIAL (associate sharing INCOMPLETE) |
-| 9 | Respawn / pause integration, docs, release 0.37.0 | respawn avoids a pursued teammate, full test run, docs, release ZIP + SHA-256 | PLANNED |
+| 9 | Respawn / pause integration, docs, release 0.37.0 | respawn avoids a pursued teammate, full test run, docs, release ZIP + SHA-256 | AUTOMATED TESTS PASSED |
 
 ## 3. Risks / limits (kept current)
 
@@ -182,3 +182,13 @@ is present, so the living player's world keeps running; the original local `Time
   of its hirer (local PS, local action points, call-off on the hirer's own incident - verified by IL test); hire-once,
   shared action points and commands from both players need a replicated associate + command routing that was not built
   in this milestone (no partial / fake version shipped). W10Tests 24-26.
+- **Phase 9 (integration).** Respawn never next to a pursued teammate (`TeammateState.Pursued` from the snapshot's
+  Pursuit bit); pause / caught screen: the frozen PC hands the NPC simulation to the running player (authority rules), the
+  caught player's pursuit ends at the arrest; W10 never changes `timeScale`. Versions 0.37.0 / protocol 51 (pins in all
+  suites + package test). Docs: README, LIESMICH, PROGRESS, PROJECT_PLAN, CODEBASE_MAP §42, TESTING §73, game atlas 06 / 10.
+  `.\tools\build.ps1 -Test -Release`: ALL 63 SUITES PASSED (1121 PASS lines, W10 29/29, package OK);
+  `build/release/TS2-Multiplayer-0.37.0.zip` sha256 `7944ff82a760bccdafbc9428ffe392a89239ca102bbb119f1c789b9d6c59ad25`
+  (27 files, plugin `e3fb9ed5…`), verified with sha256sum + certutil and the `.sha256` file; all 435 previously released
+  files byte-identical. W10Tests 27-29.
+- **Milestone status: PARTIAL** (associate sharing INCOMPLETE, discovery root cause pending the `MARK` log); everything
+  else IMPLEMENTED BUT UNVERIFIED, pending two-PC QA (TESTING §73).

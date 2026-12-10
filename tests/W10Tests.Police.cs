@@ -461,3 +461,44 @@ static partial class W10Tests
         Expect(Between(Src("Plugin", "PoliceIncidents.cs"), "static void EndPostfix(", "static void CoroutinePostfix(").Contains("EndLocal(IncidentState.Escaped, false"), "the call-off's original End_Chase ends the hirer's incident as an escape (nothing removed by the mod)");
     }
 }
+
+static partial class W10Tests
+{
+    static partial void PhasesIntegration()
+    {
+        Add("27 respawn: never next to a pursued / down teammate (own checkpoint instead), other teammate rules unchanged", RespawnPursued);
+        Add("28 pause / caught screen: the frozen PC hands the shared NPC simulation to the running player; its pursuit ends at once", PauseIntegration);
+        Add("29 versions: protocol 51 / mod 0.37.0, message types 24..28 unique, W10 suite wired into the build", Versions);
+    }
+
+    static void RespawnPursued()
+    {
+        var t = new TeammateView { Connected = true, HasData = true, Present = true, SameScene = true, AgeSeconds = 0.1 };
+        Expect(RespawnRules.Teammate(t) == TeammateState.Available, "available teammate");
+        t.Pursued = true; Expect(RespawnRules.Teammate(t) == TeammateState.Pursued, "pursued teammate is not an anchor");
+        t.Pursued = false; t.Down = true; Expect(RespawnRules.Teammate(t) == TeammateState.Down, "down / being arrested teammate is not an anchor");
+        Expect(Src("Plugin", "PlayerSync.cs").Contains("v.Pursued = (n.Life & LifeFlags.Pursuit) != 0;"), "pursuit bit of the teammate's snapshot (Police chase on that PC)");
+        Expect(Src("Plugin", "LifeSync.cs").Contains("if (ps != null && _psChase != null && _psChase(ps)) b |= (byte)LifeBits.Pursuit;"), "each PC publishes its own pursuit");
+    }
+
+    static void PauseIntegration()
+    {
+        // P1 owner; P1 opens the caught screen / pause menu (timeScale 0 -> Down / Paused) -> P2 simulates after the hold
+        byte present = Bit(1, 2);
+        Expect(NpcAuthorityRules.Choose(present, Bit(1), 1) == 2 && NpcAuthorityRules.TransferNow(1, 2, true, 0, NpcAuthorityRules.HoldSeconds), "caught / paused P1: P2 takes the shared NPC simulation");
+        Expect(NpcAuthorityRules.Choose(present, 0, 2) == 1 && !NpcAuthorityRules.TransferNow(2, 1, true, 5.0, 5.5) && NpcAuthorityRules.TransferNow(2, 1, true, 5.0, 6.0), "P1 back: authority returns after the hold (no flapping)");
+        Expect(Src("Plugin", "LifeSync.cs").Contains("if (down) b |= (byte)LifeBits.Down;"), "caught screen = Down bit");
+        Expect(Src("Plugin", "DeathSync.cs").Contains("pol.OnCaught(reason, !DeathRules.IsDeath(reason))"), "the caught player's pursuit ends at the arrest, not when the screen closes");
+        // pause menus / planning / drone do not change timeScale on the OTHER PC: each PC pauses only itself (original)
+        Expect(!Src("Plugin", "NpcAuthoritySync.cs").Contains("Time.timeScale =") && !Src("Plugin", "NpcSync.cs").Contains("Time.timeScale =") && !Src("Plugin", "PoliceIncidents.cs").Contains("Time.timeScale ="), "W10 never changes timeScale");
+    }
+
+    static void Versions()
+    {
+        Expect(ProtocolInfo.ProtocolVersion == 51 && ProtocolInfo.ModVersion == "0.37.0", "protocol 51 / mod 0.37.0");
+        var vals = Enum.GetValues(typeof(MsgType)).Cast<byte>().ToList();
+        Expect(vals.Count == vals.Distinct().Count() && (byte)MsgType.PoliceIncident == 24 && (byte)MsgType.PoliceState == 28, "message types unique, W10 = 24..28");
+        var b = File.ReadAllText(Path.Combine(Root(), "tools", "build.ps1"));
+        Expect(b.Contains("'TS2MP.W10Tests', 'W10Tests*.cs'"), "W10 suite (all W10Tests*.cs parts) in the build");
+    }
+}

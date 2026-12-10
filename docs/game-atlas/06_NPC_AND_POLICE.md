@@ -97,3 +97,6 @@ Do **not** mark both players wanted for one alarm. The original `isPoliceChase` 
 - **Late entry / owner change:** NPC state is not saved in vanilla either. The new owner restarts from scene + hour (vanilla reload semantics). A hand-over snapshot is optional.
 - **Simultaneous triggers on one NPC:** owner-serialized, first request wins (the region-object reservation pattern).
 - Pedestrians, animals and traffic: low risk. Owner or local simulation are both acceptable (traffic stays local).
+
+## W10 implementation status (mod 0.37.0)
+Implemented (IMPLEMENTED BUT UNVERIFIED, pending two-PC QA, `docs/TESTING.md` §73): regional NPC authority (`w9npcA`), authority / observer split of `AI.Update` (presentation block IL_257c..IL_278c on the observer), remote-player perception on the authority (MsgType 26 / 27), per-player police incidents with immediate arrest cleanup (MsgType 24), other player's police as stripped original-prefab copies (MsgType 28), Dog Meat claimed only by the authority's dog. INCOMPLETE: shared associate (CodenameAI stays per PC). Details: `docs/CODEBASE_MAP.md` §42, `docs/milestones/W10_EXECUTION_PLAN.md`.

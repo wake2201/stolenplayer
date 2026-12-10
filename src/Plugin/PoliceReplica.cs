@@ -165,8 +165,11 @@ namespace TS2MP.Plugin
             return c;
         }
 
+        // Tags too: original code finds police by tag (CodenameAI.CallOffPolice FindGameObjectWithTag -> GetComponent<PolicemanAI>()),
+        // a stripped copy must never be found there.
         void Strip(GameObject go)
         {
+            foreach (var tr in go.GetComponentsInChildren<Transform>(true)) if (!tr.CompareTag("Untagged")) tr.tag = "Untagged";
             for (int pass = 0; pass < 3; pass++)
             {
                 int left = 0;

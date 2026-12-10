@@ -102,7 +102,7 @@ is present, so the living player's world keeps running; the original local `Time
 | 5 | Resident / dog / jail guard state sync + observer mode | stream codec, observer apply, presentation shim, door use routed, authority transfer keeps pose | AUTOMATED TESTS PASSED |
 | 6 | Actor perception + hearing + consequence routing | engaged actor, field swap, remote sightings / noise, routed police call / taser / spotted | AUTOMATED TESTS PASSED |
 | 7 | Police entity replication | officer / car / helicopter copies on the other PC, despawn on Terminated, no AI on copies | AUTOMATED TESTS PASSED |
-| 8 | Dogs + Dog Meat, associate, cameras | authority-only meat consumption, associate hire once + shared actions + routed commands, camera detection per actor audit | PLANNED |
+| 8 | Dogs + Dog Meat, associate, cameras | authority-only meat consumption, associate hire once + shared actions + routed commands, camera detection per actor audit | PARTIAL (associate sharing INCOMPLETE) |
 | 9 | Respawn / pause integration, docs, release 0.37.0 | respawn avoids a pursued teammate, full test run, docs, release ZIP + SHA-256 | PLANNED |
 
 ## 3. Risks / limits (kept current)
@@ -173,3 +173,12 @@ is present, so the living player's world keeps running; the original local `Time
   is terminated in the book, after 2.5 s unseen, on region change / disconnect. Only the sender's ACTIVE incident is
   accepted (late packets of a terminated incident never respawn copies). Limitations: officer / car one-shot sounds other
   than the siren are not replicated; copies have no minimap icon. W10Tests 22-23.
+- **Phase 8 (dogs / meat / cameras / associate).** Dogs and jail guards are census AIs (same class `AI`, `isDog` /
+  `isJailMan`): one simulation via phases 4-6. Dog Meat: `WorldItemSync.DogSmellPrefix` refuses the consume claim for an
+  observed dog (only the authority's dog can claim; the W9.3.3 host consume transaction keeps dog vs pickup exclusive).
+  Cameras: audit only - detection is per PC against its own player by construction (`SecurityCamera.Update` reads the
+  local PlayerScript), sweep sync never writes disables. Police copies are untagged (original code finds police by tag,
+  e.g. `CodenameAI.CallOffPolice`). **Associate: INCOMPLETE** - the original associate (CodenameAI) is a per-PC companion
+  of its hirer (local PS, local action points, call-off on the hirer's own incident - verified by IL test); hire-once,
+  shared action points and commands from both players need a replicated associate + command routing that was not built
+  in this milestone (no partial / fake version shipped). W10Tests 24-26.

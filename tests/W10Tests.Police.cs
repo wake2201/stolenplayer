@@ -417,3 +417,47 @@ static partial class W10Tests
         Expect(Between(p, "void RemoveEntities(", "// ---- network ----").Contains("if (!Owned(cop)) continue;"), "an arrest never removes copies of the other player's incident (copies are not in the original lists)");
     }
 }
+
+static partial class W10Tests
+{
+    static partial void PhasesFinal()
+    {
+        Add("24 dogs + Dog Meat: dogs / jail guards are census AIs (one simulation), only the authority's dog may claim meat (one consumer)", DogsAndMeat);
+        Add("25 cameras audit: detection per PC against its own player, sweep shared without touching disables", CamerasAudit);
+        Add("26 associate audit: per-PC original associate, call-off ends only the hirer's incident, police copies untagged", AssociateAudit);
+        PhasesIntegration();
+    }
+
+    static partial void PhasesIntegration();
+
+    static void DogsAndMeat()
+    {
+        Expect(Type("AI").Fields.Any(f => f.Name == "isDog") && Type("AI").Fields.Any(f => f.Name == "isJailMan"), "dogs and jail guards are the same AI class");
+        Expect(Src("Shared", "WorldIdentity.cs").Contains("new KindInfo(ObjectKind.Resident,       \"AI\""), "census identifies every AI component (residents, dogs, jail guards)");
+        Expect(CallersOf("AI", "DogSmellMeat").All(c => c.StartsWith("Dog_Meat::")), "DogSmellMeat only from the meat's own sensor (Dog_Meat.DetectedDogs)");
+        var u = Method("AI", "Update");
+        Expect(u.Body.Instructions.Any(i => i.OpCode == OpCodes.Stfld && ((FieldReference)i.Operand).Name == "durability"), "the original dog eats in AI.Update (authority only on the observer it never runs)");
+        var w = Src("Plugin", "WorldItemSync.cs");
+        var p = Between(w, "static bool DogSmellPrefix(object __instance, object __0)", "bool AllowDogMeat(");
+        Expect(p.IndexOf("if (NpcSync.Observed(__instance)) return false;", StringComparison.Ordinal) < p.IndexOf("AllowDogMeat(", StringComparison.Ordinal), "observer never claims (consume transaction) for a dog it does not simulate");
+        Expect(Src("Plugin", "NpcSync.cs").Contains("\"DogSmellMeat\""), "observer's dog copy never starts eating");
+    }
+
+    static void CamerasAudit()
+    {
+        var u = Method("SecurityCamera", "Update");
+        Expect(Loads(u, "is_in_vehicle") && Calls(u, "SecurityCamera", "SpotCamera"), "camera detection reads the LOCAL PlayerScript and spots on this PC (per-actor by construction)");
+        var c = Src("Plugin", "CameraSweepSync.cs");
+        Expect(!c.Contains("_setDisabled") && c.Contains("CameraRules.Apply(false, _disabled(c.C)"), "sweep sync never writes isDisabled; a disabled camera is skipped");
+        Expect(Src("Shared", "WorldIdentity.cs").Contains("SecurityCamera = 6"), "permanent DisableCamera shared by WOBJ (census kind)");
+    }
+
+    static void AssociateAudit()
+    {
+        var off = Method("CodenameAI", "CallOffPolice");
+        Expect(Loads(off, "isPoliceChase") && off.Body.Instructions.Any(i => i.OpCode == OpCodes.Ldstr && (string)i.Operand == "Policeman") && Calls(off, "PolicemanAI", "SendBackToCar") && Calls(off, "CopCar", "DriveAway"), "call-off works on the hirer's PC (local isPoliceChase, original officers / cars by tag)");
+        Expect(Loads(Method("CodenameAI", "CallOffPolice"), "actionsLeft"), "costs an associate action");
+        Expect(Src("Plugin", "PoliceReplica.cs").Contains("if (!tr.CompareTag(\"Untagged\")) tr.tag = \"Untagged\";"), "police copies are never found by tag (no stripped copy in CallOffPolice)");
+        Expect(Between(Src("Plugin", "PoliceIncidents.cs"), "static void EndPostfix(", "static void CoroutinePostfix(").Contains("EndLocal(IncidentState.Escaped, false"), "the call-off's original End_Chase ends the hirer's incident as an escape (nothing removed by the mod)");
+    }
+}

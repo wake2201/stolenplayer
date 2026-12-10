@@ -427,9 +427,10 @@ namespace TS2MP.Plugin
             return true;
         }
 
-        static bool DogSmellPrefix(object __0)
+        static bool DogSmellPrefix(object __instance, object __0)
         {
             var i = Instance; if (i == null || __0 == null) return true;
+            if (NpcSync.Observed(__instance)) return false;   // W10: only the region's NPC authority simulates the dog, so only it may claim (eat) the meat
             try { return i.AllowDogMeat(__0 as Component); }
             catch (Exception ex) { i._log.Error("THROW dog claim hook failed (the dog ignores this meat)", ex); return false; }
         }

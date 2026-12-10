@@ -1,4 +1,4 @@
-TS2-Multiplayer 0.36.5 - Koop-Mod für Thief Simulator 2 (2 Spieler, Direktverbindung)
+TS2-Multiplayer 0.36.6 - Koop-Mod für Thief Simulator 2 (2 Spieler, Direktverbindung)
 ========================================================================================
 
 INSTALLATION
@@ -18,16 +18,21 @@ Im laufenden Spiel bewirkt F8 nichts.
 Host (Spieler 1):
   - Einmalig im Router UDP-Port 27960 an den eigenen PC weiterleiten
     (Anleitung: BepInEx\plugins\TS2MP\DIRECT_CONNECT_SETUP_DE.md).
-  - Spiel starten und im HAUPTMENÜ F8 -> "Hosten vorbereiten". Das Menü zeigt den Beitrittscode
-    ("Code kopieren" legt ihn in die Zwischenablage; der Code lässt sich auch markieren und mit Strg+C kopieren).
-  - Dem Mitspieler schicken: öffentliche IPv4-Adresse (Router-Übersicht) oder DynDNS-Name, Port 27960, Beitrittscode.
+  - Spiel starten und im HAUPTMENÜ F8 -> "Hosten vorbereiten". Das Menü zeigt den Beitrittscode und unter
+    "Adresse für Spieler 2" die Adressen dieses PCs: 127.0.0.1 (zweites Spiel auf demselben PC) und die
+    Heimnetz-Adresse. Fürs Internet die öffentliche IPv4 aus der Router-Übersicht (oder DynDNS-Name) eintragen.
+  - "Einladung kopieren" und dem Mitspieler schicken (Adresse, Port und Code in einer Zeile).
+  - KEIN VPN beim Host (z. B. Cloudflare WARP / 1.1.1.1): "Wie ist meine IP"-Seiten zeigen sonst die VPN-Adresse,
+    über die niemand beitreten kann. Das Menü warnt, wenn ein VPN aktiv ist.
+  - Prolog (neues Spiel mit Intro): nur Host. Spieler 2 kann ab der ersten Story-Aufgabe nach dem Intro beitreten.
   - F8 schließen und den Spielstand wie gewohnt laden ("Fortsetzen"). Der Mehrspieler startet automatisch;
     Spieler 2 kann beitreten, sobald deine Welt vollständig geladen ist (vorher wartet sein Spiel einfach).
   - Zurück ins Hauptmenü beendet die Sitzung. Erneut hosten: wieder im Hauptmenü F8 -> "Hosten vorbereiten".
 Mitspieler (Spieler 2):
   - Spiel starten und im HAUPTMENÜ bleiben.
-  - F8 -> Adresse, Port und Beitrittscode eintragen ("Einfügen" übernimmt den Code aus der Zwischenablage,
-    auch mitten aus einer Chat-Nachricht) -> "Verbinden". Bei einem Tippfehler zeigt das Menü einen Hinweis.
+  - F8 -> "Einfügen" übernimmt die Einladung des Hosts (Adresse, Port und Code, auch mitten aus einer Chat-
+    Nachricht); oder Adresse, Port und Code von Hand eintragen -> "Verbinden". Bei einem Tippfehler zeigt das Menü
+    einen Hinweis; antwortet der Host nicht, nennt es die wahrscheinliche Ursache (VPN-Adresse, gleicher PC, Router).
   - Zurück ins Hauptmenü beendet die Sitzung; erneut beitreten wieder mit F8 im Hauptmenü.
   - Nach erfolgreicher Verbindung lädt das Spiel automatisch die Welt des Hosts (nie den eigenen Einzelspieler-
     Spielstand); das Inventar von Spieler 2 kommt vom Host.
@@ -111,6 +116,10 @@ BEKANNTE EINSCHRÄNKUNGEN
   Abschlussanzeige ebenfalls (Belohnung nur einmal). Neue Aufträge, gekaufte Tipps und Stufenaufstiege zeigt das Spiel
   auf beiden PCs mit seinen eigenen Hinweisen an. Gekaufte Tipps lassen ihre Glühbirnen-Hinweise sofort bei beiden
   erscheinen; entdeckte Kameras, Verstecke und Wohnhäuser gelten für beide.
+- Neu in 0.36.6 (noch nicht im Spiel abgenommen): Verbindungs-Hotfix. Das F8-Menü des Hosts zeigt die echten
+  Adressen dieses PCs und den Port, an dem es lauscht, warnt bei aktivem VPN (z. B. Cloudflare WARP) und erstellt
+  eine Einladung. Spieler 2 fügt sie mit einem Klick ein. Ohne Antwort vom Host nennt das Menü die wahrscheinliche
+  Ursache statt eines Code-Fehlers. Während des Prologs (Intro) kann Spieler 2 nicht beitreten; das Menü sagt das klar.
 - Einige ungespeicherte Erwerbungen von Spieler 1 haben eine Einschränkung bei der Dauerhaftigkeit.
 
 Protokolle: %LOCALAPPDATA%\TS2MP\logs (der Beitrittscode steht in keinem Protokoll).

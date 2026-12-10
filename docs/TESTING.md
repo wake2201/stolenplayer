@@ -151,6 +151,25 @@ Setup: both instances need plugin **0.3.1** (older builds are refused with `Prot
 
 Known/expected: shared calendar, rent and bank interest advance only from the host's clock (see PROGRESS "Known limitations"). Send back both `plugin.log` files and the times you noted in rows 6, 10, 12, 14.
 
+## 72. W9.3.5 checklist — F8 connection: addresses, invitation, diagnostics, prologue (release `TS2-Multiplayer-0.36.6.zip` on BOTH PCs, protocol 50)
+Setup: install 0.36.6 on both instances (delete `BepInEx\cache` first). Developer menu OFF unless a row says F10. Logs: `%LOCALAPPDATA%\TS2MP\logs\<start>\plugin.log`.
+Automated (W935, this PC): F8 join over 127.0.0.1 and over this PC's LAN address 192.168.178.25 with the host bound to 0.0.0.0, F10 regression, unreachable port, wrong code, prologue refusal then join, reconnect: PASS. Nothing below is covered by that.
+
+| # | Who | Step | Expected | Result |
+|---|---|---|---|---|
+| 1 | P1 | WARP still on. F8 → Spiel hosten → Sitzung vorbereiten. | Panel: "Lauscht auf UDP 27960", buttons "Gleicher PC 127.0.0.1" + "Heimnetz (LAN) 192.168.178.25", no 172.16.0.2; red "VPN aktiv (Cloudflare WARP …)" line. Log `HOST_ENDPOINTS … candidates=[SamePc 127.0.0.1 …, Lan 192.168.178.25 (Ethernet)]` + `HOST_VPN_ACTIVE`. | NOT TESTED |
+| 2 | P1 | Type `104.28.249.174` into the address field. | Red note "Cloudflare-/VPN-Adresse, nicht dieser PC". | NOT TESTED |
+| 3 | P1 → P2 (same PC) | Choose "Gleicher PC", "Einladung kopieren"; second game: F8 → Spiel beitreten → "Einfügen" → Verbinden (host still in the main menu). | Fields filled (127.0.0.1, 27960, code); "Host ist noch nicht bereit" retries; after P1 loads a save past the prologue P2 joins and loads the world. Client log `CONNECT_TARGET 127.0.0.1:27960 class=same-PC loopback`, `TRANSPORT_CONNECTED`, `JOIN_STAGE … -> Connected`. | NOT TESTED |
+| 4 | P2 (same PC) | Enter `104.28.249.174` by hand, Verbinden. | Before the attempts: log `CONNECT_TARGET_SUSPECT`; after giving up: menu says the address belongs to Cloudflare (or: host on this PC → 127.0.0.1), not "invalid code"; the code stays in the field. | NOT TESTED |
+| 5 | P1 | New Game WITH the intro (prologue, story 0). P2 tries to join. | P2: "Der Host spielt noch den Prolog …", no retry loop. Host log `HOST_READINESS not ready: Prolog läuft – nur Host`, `JOIN_REFUSED … host in the prologue`. After the intro (first story task, index 3) P2 joins. | NOT TESTED |
+| 6 | P1 + P2 (two PCs, same home network) | Host: "Heimnetz (LAN)" address, copy invitation; P2 pastes + connects. | Joins (Windows firewall must allow the game on this network profile). | NOT TESTED |
+| 7 | P1 + P2 (internet) | P1: WARP OFF, UDP 27960 forwarded to 192.168.178.25, router public IPv4 typed into the address field, copy invitation; P2 on another connection pastes + connects. | Joins. If not: P2 log `JOIN_DIAGNOSIS`, P1 log `HOST_LISTEN_STATUS connectionRequests=` (0 = packets never arrive: forwarding / CGNAT / DS-Lite). | NOT TESTED |
+| 8 | P1 + P2 (internet) | Same as 7 but WARP ON at the host. | Expected to fail (replies leave through the tunnel); the host panel warned. Confirms the documented limitation. | NOT TESTED |
+| 9 | P2 | Wrong code (one character changed). | "Beitrittscode falsch oder veraltet", no retry; the code field is not refilled. | NOT TESTED |
+| 10 | P2 | After a successful join: back to the main menu, join again with the same invitation. | Reconnect works (fresh nonce). | NOT TESTED |
+| 11 | F10 | Developer host + developer join over 127.0.0.1 (regression). | Works as in 0.36.5. | NOT TESTED |
+| 12 | P1 | Restart the game, host again. | The address field shows the stored override (if one was copied); empty = LAN address. | NOT TESTED |
+
 ## 71. W9.3.4 checklist — F8 join, mission objects, mission completion, notifications, hint bulbs, discoveries (release `TS2-Multiplayer-0.36.5.zip` on BOTH PCs, protocol 50)
 Setup: install 0.36.5 on both PCs (delete `BepInEx\cache` first). Developer menu OFF (normal F8 only). P1 = host, P2 = client. Note the shared cash before each money step.
 

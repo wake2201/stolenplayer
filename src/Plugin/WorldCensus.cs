@@ -1,4 +1,4 @@
-﻿// M5 W1: world object identity census (design + rules: src/Shared/WorldIdentity.cs). Read-only observer of the original scene:
+// M5 W1: world object identity census (design + rules: src/Shared/WorldIdentity.cs). Read-only observer of the original scene:
 // it never enables, moves, renames or destroys anything. Runs once per loaded scene instance inside
 // SceneManager.sceneLoaded (after Awake/OnEnable, before any Start of that scene, so the hierarchy is the pristine serialized
 // asset on every instance). Work: one GetComponentsInChildren(type, includeInactive) per census kind and scene root, one
@@ -148,7 +148,17 @@ namespace TS2MP.Plugin
         // Host validation: null = this process never censused the namespace (unverified), else known/unknown.
         public bool? ObjectKnown(ObjectKind k, int ns, uint hash) { HashSet<uint> s; return _catalog.TryGetValue(CK(k, ns), out s) ? s.Contains(hash) : (bool?)null; }
         public bool? DoorKnown(int ns, uint hash) { return ObjectKnown(ObjectKind.Door, ns, hash); }
-        public bool ObjectRestricted(ObjectKind k, int ns, uint hash) { HashSet<uint> s; return k != ObjectKind.Door && _restricted.TryGetValue(ns, out s) && s.Contains(hash); }
+        // W9.3.4: story locks / tutorial objects stay host-only; residence-mission targets (toilets, sinks, plates, mission windows)
+        // are refused only while the shared mission system is not running on the host (ObjectProtectionRules).
+        public bool ObjectRestricted(ObjectKind k, int ns, uint hash) { return ObjectProtectionRules.RefusedForPlayer2(k, ProtectionOf(ns, hash), MissionSync.Active); }
+        public ObjectProtection ProtectionOf(int ns, uint hash)
+        {
+            HashSet<uint> s;
+            if (_restricted.TryGetValue(ns, out s) && s.Contains(hash)) return ObjectProtection.Story;
+            if (_missionObjs.TryGetValue(ns, out s) && s.Contains(hash)) return ObjectProtection.Mission;
+            return ObjectProtection.Free;
+        }
+        readonly Dictionary<int, HashSet<uint>> _missionObjs = new Dictionary<int, HashSet<uint>>(); // ns -> residence-mission targets
 
         void InitObjectMeta()
         {
@@ -158,6 +168,20 @@ namespace TS2MP.Plugin
             _missionItemT = AccessTools.TypeByName("Mission_Item");
             var dob = AccessTools.TypeByName("DestroyObject");
             if (dob != null) _doMission = Fast.Getter<bool>(dob, "activate_mission_completion");
+        }
+
+        // W9.3.4: one classification for the host validator (fail closed on unreadable metadata).
+        ObjectProtection Protection(ObjectKind k, Component c)
+        {
+            bool mi = _missionItemT != null && c.GetComponent(_missionItemT) != null;
+            if (k == ObjectKind.Lockpick)
+                return ObjectProtectionRules.Classify(k, _lpStory != null && _lpStoryName != null && _lpTut != null, _lpTut != null && _lpTut(c),
+                    _lpStory != null && (_lpStory(c) || !string.IsNullOrEmpty(_lpStoryName(c))), false, false);
+            if (k == ObjectKind.LockedWindow)
+                return ObjectProtectionRules.Classify(k, _lwMission != null && _lwTut != null, _lwTut != null && _lwTut(c), false, _lwMission != null && _lwMission(c), mi);
+            if (k == ObjectKind.Breakable)   // W2A: DestroyObject.Destroy_Thing IL_00a3..IL_00b6 calls Mission_Item.Mission_Complete when the flag is set
+                return ObjectProtectionRules.Classify(k, _doMission != null, false, false, _doMission != null && _doMission(c), mi);
+            return ObjectProtection.Free;
         }
 
         // Fail closed: when the metadata cannot be read the object counts as story-critical.
@@ -295,7 +319,7 @@ namespace TS2MP.Plugin
             int gc0 = GC.CollectionCount(0); long mem0 = GC.GetTotalMemory(false);
             var table = _registry.Begin(ns);
             ForgetObjects(ns);
-            var objs = new List<ObjectRef>(); var windowsByTransform = new Dictionary<Transform, WorldObjectId>(); var restricted = new HashSet<uint>();
+            var objs = new List<ObjectRef>(); var windowsByTransform = new Dictionary<Transform, WorldObjectId>(); var restricted = new HashSet<uint>(); var missionObjs = new HashSet<uint>();
             scene.GetRootGameObjects(_roots);
             _rootNames = new SiblingNames();
             for (int i = 0; i < _roots.Count; i++) _rootNames.Add(_roots[i].name);
@@ -341,7 +365,8 @@ namespace TS2MP.Plugin
                             var oref = new ObjectRef { Id = new WorldObjectId(ns, hash), Kind = info.Kind, Comp = comp };
                             objs.Add(oref);
                             if (info.Kind == ObjectKind.LockedWindow) windowsByTransform[t] = oref.Id;
-                            if (StoryCritical(info.Kind, comp)) restricted.Add(hash);
+                            var prot = Protection(info.Kind, comp);   // W9.3.4: story locks vs residence-mission targets
+                            if (prot == ObjectProtection.Story) restricted.Add(hash); else if (prot == ObjectProtection.Mission) missionObjs.Add(hash);
                         }
                         if (info.Kind == ObjectKind.Pickupable && catalog != null)
                         {
@@ -354,7 +379,7 @@ namespace TS2MP.Plugin
             }
             var stable = late ? null : _registry.Finish(table);
             if (late) table.Seal();
-            FinishObjects(ns, table, objs, windowsByTransform, restricted, late);
+            FinishObjects(ns, table, objs, windowsByTransform, restricted, missionObjs, late);
             if (catalog != null)
             {
                 IdentityCategory ic;
@@ -383,12 +408,12 @@ namespace TS2MP.Plugin
             if (stable == false) _log.Warn("WORLD_CENSUS " + IdentityNamespace.Name(ns) + " digest differs from the previous load of this namespace in this process");
             if (lines != null) Export(ns, scene.name, lines);
             uint od; int oc; TryDigest(ns, out od, out oc);
-            _log.Info("WORLD_CENSUS_OBJECTS " + IdentityNamespace.Name(ns) + " shared=" + oc + " digest=" + od.ToString("X8") + " windowSashes=" + _windowDoorCount + " storyOrMission=" + restricted.Count + (late ? " (late census)" : ""));
+            _log.Info("WORLD_CENSUS_OBJECTS " + IdentityNamespace.Name(ns) + " shared=" + oc + " digest=" + od.ToString("X8") + " windowSashes=" + _windowDoorCount + " storyLocked=" + restricted.Count + " missionTargets=" + (_missionObjs.ContainsKey(ns) ? _missionObjs[ns].Count : 0) + (late ? " (late census)" : ""));
             var handler = ObjectsCensused; if (handler != null) handler(ns, late);
         }
 
         int _windowDoorCount;
-        void FinishObjects(int ns, IdentityTable table, List<ObjectRef> objs, Dictionary<Transform, WorldObjectId> windows, HashSet<uint> restricted, bool late)
+        void FinishObjects(int ns, IdentityTable table, List<ObjectRef> objs, Dictionary<Transform, WorldObjectId> windows, HashSet<uint> restricted, HashSet<uint> missionObjs, bool late)
         {
             var keep = new List<ObjectRef>(objs.Count); IdentityCategory cat;
             var cats = new Dictionary<long, HashSet<uint>>();
@@ -409,7 +434,7 @@ namespace TS2MP.Plugin
             _objByNs[ns] = keep;
             foreach (var kv in cats) _catalog[kv.Key] = kv.Value;
             foreach (var k in new[] { ObjectKind.Door, ObjectKind.Lockpick, ObjectKind.LockedWindow, ObjectKind.Breakable, ObjectKind.ParcelLocker, ObjectKind.SecurityCamera }) if (!cats.ContainsKey(CK(k, ns))) _catalog[CK(k, ns)] = new HashSet<uint>();
-            _restricted[ns] = restricted;
+            _restricted[ns] = restricted; _missionObjs[ns] = missionObjs;
             sorted.Sort();
             uint d = IdentityHash.Fnv1a32("objects");
             foreach (var v in sorted) for (int b = 0; b < 5; b++) d = IdentityHash.Append(d, (byte)(v >> (8 * b)));

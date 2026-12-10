@@ -20,6 +20,8 @@ static class W934Tests
         Run("01 join code: hint while typing (incomplete / invalid chars / typo), paste extraction from surrounding text, entropy unchanged (115 bits)", JoinCodeRules);
         Run("02 F8 menu wiring: selectable fitted code field, Copy with clipboard read-back, Paste button, Connect only with a valid code, panel fits narrow windows", MenuGlue);
         Run("03 join nonce: consumed only on acceptance (checked before the gate, added after it), F8 key = join code, F10 key never on F8, campaign kinds kept apart", NonceGlue);
+        Run("04 mission objects: story lock / tutorial host-only (fail closed), residence-mission targets open to Player 2 while shared missions run, doors never protected", ProtectionRules);
+        Run("05 mission-object wiring: census keeps story and mission sets apart, host validator asks MissionSync.Active, client gate matches, step counted by the mission book", ProtectionGlue);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9.3.4 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         else Console.WriteLine("W9.3.4 TESTS PASSED (" + _passed + ")");
@@ -86,6 +88,55 @@ static class W934Tests
         Expect(menu.Contains("node.JoinKey = kind == JoinKind.Developer ? MenuRouting.SessionKey(true, null) : JoinAuth.DeriveKey(req.Code)"), "F8 client key = join code");
         Expect(!Equal(JoinAuth.DevTestKey(ProtocolInfo.ProtocolVersion), JoinAuth.DeriveKey(JoinAuth.NewCode())), "developer key differs from every code key");
         Expect(!Validation.IsFatal(RejectCode.HostNotReady) && Validation.IsFatal(RejectCode.AuthFailed), "HostNotReady retryable, wrong code fatal");
+    }
+
+    // ------------------------------------------------------------------ 4-5 mission-object authorization
+    static void ProtectionRules()
+    {
+        var B = ObjectKind.Breakable; var W = ObjectKind.LockedWindow; var L = ObjectKind.Lockpick;
+        Expect(ObjectProtectionRules.Classify(B, true, false, false, true, true) == ObjectProtection.Mission, "toilet / sink / plate with activate_mission_completion + Mission_Item = mission target");
+        Expect(ObjectProtectionRules.Classify(B, true, false, false, false, false) == ObjectProtection.Free, "ordinary breakable free");
+        Expect(ObjectProtectionRules.Classify(B, false, false, false, false, false) == ObjectProtection.Story, "unreadable metadata fails closed");
+        Expect(ObjectProtectionRules.Classify(W, true, false, false, true, false) == ObjectProtection.Mission && ObjectProtectionRules.Classify(W, true, false, false, false, true) == ObjectProtection.Mission, "mission window (complete_mission or Mission_Item)");
+        Expect(ObjectProtectionRules.Classify(W, true, true, false, true, true) == ObjectProtection.Story, "tutorial window stays host-only even with a mission flag");
+        Expect(ObjectProtectionRules.Classify(L, true, false, true, false, false) == ObjectProtection.Story && ObjectProtectionRules.Classify(L, true, true, false, false, false) == ObjectProtection.Story, "story / tutorial lock");
+        Expect(ObjectProtectionRules.Classify(L, true, false, false, false, false) == ObjectProtection.Free && ObjectProtectionRules.Classify(ObjectKind.Door, false, true, true, true, true) == ObjectProtection.Free, "plain lock / door free");
+        Expect(!ObjectProtectionRules.RefusedForPlayer2(B, ObjectProtection.Mission, true) && ObjectProtectionRules.RefusedForPlayer2(B, ObjectProtection.Mission, false), "mission target: allowed only while shared missions run");
+        Expect(ObjectProtectionRules.RefusedForPlayer2(L, ObjectProtection.Story, true) && ObjectProtectionRules.RefusedForPlayer2(W, ObjectProtection.Story, true), "story lock refused even with shared missions");
+        Expect(!ObjectProtectionRules.RefusedForPlayer2(ObjectKind.Door, ObjectProtection.Story, false) && !ObjectProtectionRules.RefusedForPlayer2(B, ObjectProtection.Free, false), "doors / free objects never refused");
+        // host validator end to end: the census answer decides, the object transaction is refused / accepted accordingly
+        const int Madison = 99; const uint Toilet = 0xCC2AEA8Fu, StoryLock = 0x1234u; bool shared = false;
+        var wh = new WorldHost(47); wh.SetPlayerRegion(1, Madison, 0); wh.SetPlayerRegion(2, Madison, 0);
+        wh.Objects.Restricted = (k, ns, h) => ObjectProtectionRules.RefusedForPlayer2(k, h == Toilet ? ObjectProtection.Mission : h == StoryLock ? ObjectProtection.Story : ObjectProtection.Free, shared);
+        string why; uint rev; int sr; float sh;
+        Expect(wh.ObjectScene(1, new ObjectSceneReport { Ns = Madison, Serial = 1, Digest = 0x11, Count = 900 }, 0, out why) == ProposalCode.Accepted, "host scene");
+        foreach (var c in ObjectInitChunk.Split(Madison, wh.Objects.EpochOf(Madison), new List<ObjectInitEntry>())) wh.ObjectInit(1, c, 0.1, out why);
+        wh.HandleProposal("c2", 2, 1, new StateEntry { Scope = StateScope.Player, ScopeArg = 2, Key = WorldKeys.ObjectScene, Value = new ObjectSceneReport { Ns = Madison, Serial = 2, Digest = 0x11, Count = 900 }.ToBytes() }, 0.2, out rev, out sr, out sh);
+        Func<uint, ObjectKind, uint, ProposalCode> p2 = (h, k, pid) => wh.HandleProposal("c2", 2, pid, new StateEntry { Scope = StateScope.Session, ScopeArg = 0, Key = WorldKeys.ObjectTxn,
+            Value = new ObjectTxnRequest { Txn = pid, Op = ObjectOp.Set, Kind = (byte)k, Ns = Madison, Hash = h, State = 1, BaseVer = 0, Epoch = wh.Objects.EpochOf(Madison) }.ToBytes() }, 1 + pid, out rev, out sr, out sh);
+        Expect(p2(Toilet, B, 10) == ProposalCode.NotAuthorized, "shared missions off: mission target refused (0.36.4 behaviour)");
+        shared = true;
+        Expect(p2(Toilet, B, 11) == ProposalCode.Accepted, "shared missions on: Player 2 breaks the mission toilet");
+        Expect(p2(Toilet, B, 12) != ProposalCode.Accepted, "second break of the same target: no second commit");
+        Expect(p2(StoryLock, L, 13) == ProposalCode.NotAuthorized, "story lock still host-only");
+    }
+
+    static void ProtectionGlue()
+    {
+        var census = Src("Plugin", "WorldCensus.cs");
+        Expect(census.Contains("ObjectProtectionRules.RefusedForPlayer2(k, ProtectionOf(ns, hash), MissionSync.Active)"), "host validator: story set always, mission set only without shared missions");
+        Expect(census.Contains("if (prot == ObjectProtection.Story) restricted.Add(hash); else if (prot == ObjectProtection.Mission) missionObjs.Add(hash);"), "census keeps both sets");
+        Expect(census.Contains("_restricted[ns] = restricted; _missionObjs[ns] = missionObjs;"), "sets stored per namespace");
+        var prot = Between(census, "ObjectProtection Protection(ObjectKind k, Component c)", "bool StoryCritical(");
+        Expect(prot.Contains("_lwMission") && prot.Contains("_doMission") && prot.Contains("_lpTut") && prot.Contains("_missionItemT"), "classification from the original fields (complete_mission, activate_mission_completion, is_tutorial, Mission_Item)");
+        Expect(!census.Contains("0xEB3FA76B") && !census.Contains("0xCC2AEA8F") && !census.Contains("house102"), "no hardcoded object ids / house");
+        var wos = Src("Plugin", "WorldObjectSync.cs");
+        Expect(wos.Contains("if (MissionSync.Active && _b.MissionObject(kind, c)) return false;"), "client gate exempts the same mission targets");
+        var rs = Src("Shared", "RegionState.cs");
+        Expect(!rs.Contains("until shared missions exist"), "obsolete refusal text removed");
+        var ms = Src("Plugin", "MissionSync.cs");
+        Expect(ms.Contains("ClientStep") && ms.Contains("HostStep"), "mission step itself goes through the host mission book (counted once)");
+        Expect(Calls(Method("DestroyObject", "Destroy_Thing"), "Mission_Item", "Mission_Complete") && Loads(Method("DestroyObject", "Destroy_Thing"), "activate_mission_completion"), "original: Destroy_Thing calls Mission_Complete behind activate_mission_completion");
     }
 
     // ------------------------------------------------------------------ helpers

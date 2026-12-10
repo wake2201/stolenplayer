@@ -41,6 +41,31 @@ namespace TS2MP.Shared
     public enum ObjectLifetime : byte { RegionLife = 1, Campaign = 2 }
     public enum ObjectOp : byte { Set = 0, Reserve = 1, Release = 2, NpcSet = 3 }
 
+    // W9.3.4: authorization class of a census object for Player 2. Story = tutorial / story lock (or unreadable metadata, fail
+    // closed): host-only. Mission = residence-mission target (DestroyObject.activate_mission_completion, LockedWindow
+    // complete_mission, a Mission_Item on the object) without tutorial / story lock: either player, counted once through the
+    // shared mission system (MissionSync); refused only while that system is not running on the host. Free = everything else.
+    public enum ObjectProtection : byte { Free = 0, Mission = 1, Story = 2 }
+
+    public static class ObjectProtectionRules
+    {
+        public static ObjectProtection Classify(ObjectKind k, bool metadataOk, bool tutorial, bool storyLock, bool missionFlag, bool hasMissionItem)
+        {
+            if (k != ObjectKind.Lockpick && k != ObjectKind.LockedWindow && k != ObjectKind.Breakable) return ObjectProtection.Free;
+            if (!metadataOk) return ObjectProtection.Story;
+            if (tutorial || storyLock) return ObjectProtection.Story;
+            if (k == ObjectKind.Lockpick) return ObjectProtection.Free;   // locks carry no residence-mission step
+            return missionFlag || hasMissionItem ? ObjectProtection.Mission : ObjectProtection.Free;
+        }
+
+        // Host validator (RegionState.Restricted): doors are never protected; a mission target only while shared missions are off.
+        public static bool RefusedForPlayer2(ObjectKind k, ObjectProtection p, bool sharedMissions)
+        {
+            if (k == ObjectKind.Door) return false;
+            return p == ObjectProtection.Story || (p == ObjectProtection.Mission && !sharedMissions);
+        }
+    }
+
     public static class ObjectStateRules
     {
         public const int PageSize = 100, MaxPages = 12;     // registry value: 4 + 8 x 100 = 804 B per page
@@ -650,7 +675,7 @@ namespace TS2MP.Shared
             if (t.Op != ObjectOp.Release && !ObjectStateRules.ValidState(kind, t.State)) { why = "invalid state " + t.State; Refused++; return ProposalCode.Invalid; }
             bool? known = Catalog != null ? Catalog(kind, t.Ns, t.Hash) : null;
             if (known == false) { why = "id is not an unambiguous " + kind + " of the host's census of " + IdentityNamespace.Name(t.Ns); Refused++; return ProposalCode.Invalid; }
-            if (slot != HostSlot && Restricted != null && Restricted(kind, t.Ns, t.Hash)) { why = "story/mission object: Player 2 may not change it until shared missions exist"; Refused++; return ProposalCode.NotAuthorized; }
+            if (slot != HostSlot && Restricted != null && Restricted(kind, t.Ns, t.Hash)) { why = "protected object: tutorial / story lock (host only), or a mission target while shared missions are off on the host"; Refused++; return ProposalCode.NotAuthorized; }
             if (t.Op == ObjectOp.NpcSet)
             {
                 if (Owner(l) != slot) { why = "NPC transitions only from the region's simulation owner P" + Owner(l); Refused++; return ProposalCode.NotAuthorized; }

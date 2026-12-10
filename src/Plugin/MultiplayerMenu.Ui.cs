@@ -275,7 +275,8 @@ namespace TS2MP.Plugin
             st.Close = Button(Color.clear, CSec, CInset, CMuted, 13); st.Close.padding = new RectOffset(8, 8, 0, 0);
             st.Tab = Box(Color.clear, CMuted, 15, FontStyle.Bold, TextAnchor.MiddleCenter, 8, 10); st.Tab.hover.textColor = CText;
             st.TabOn = Box(Color.clear, CText, 15, FontStyle.Bold, TextAnchor.MiddleCenter, 8, 10);
-            st.Code = Box(CInset, CAmber, 32, FontStyle.Bold, TextAnchor.MiddleCenter, 12, 14); st.Code.wordWrap = false;
+            st.Code = Box(CInset, CAmber, 26, FontStyle.Bold, TextAnchor.MiddleCenter, 10, 10); st.Code.wordWrap = false; st.Code.clipping = TextClipping.Clip;
+            st.Code.focused.background = st.Code.hover.background = st.Code.normal.background; st.Code.focused.textColor = st.Code.hover.textColor = CAmber;
             st.Error = Box(CErrBg, CErr, 14, FontStyle.Normal, TextAnchor.MiddleLeft, 14, 10);
             st.Info = Box(CInfoBg, CText, 14, FontStyle.Normal, TextAnchor.MiddleLeft, 14, 10);
             st.Chip = Box(Hex(0x1E2A1E), COk, 12, FontStyle.Bold, TextAnchor.MiddleLeft, 10, 5); st.Chip.wordWrap = false;
@@ -285,6 +286,9 @@ namespace TS2MP.Plugin
         }
 
         // ---------------------------------------------------------------- drawing
+        const float PanelW = 600, PanelH = 620;
+        internal const string CopiedText = "Code kopiert – an deinen Mitspieler weitergeben.";
+
         public void OnGUI()
         {
             if (!_open) { if (_devStatus) DrawDevStatus(); return; }
@@ -292,14 +296,15 @@ namespace TS2MP.Plugin
             if (_styles == null) _styles = BuildStyles();
             var st = _styles;
             float scale = Mathf.Clamp(Screen.height / 1080f, 0.75f, 2.5f);
+            scale = Mathf.Max(0.4f, Mathf.Min(scale, Screen.width / (PanelW + 24f), Screen.height / (PanelH + 24f)));   // W9.3.4: small / narrow windows keep the whole panel visible
             float vw = Screen.width / scale, vh = Screen.height / scale;
             var old = GUI.matrix; var oldColor = GUI.color;
             GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f));
             float t = Mathf.Clamp01((Time.realtimeSinceStartup - _openedAt) / 0.14f);
             GUI.color = new Color(1, 1, 1, t);
             GUI.DrawTexture(new Rect(0, 0, vw, vh), st.Backdrop);
-            const float W = 600, H = 600;
-            var r = new Rect(Mathf.Round((vw - W) / 2f), Mathf.Round((vh - H) / 2f + (1f - t) * 8f), W, H);
+            const float W = PanelW, H = PanelH;
+            var r =new Rect(Mathf.Round((vw - W) / 2f), Mathf.Round((vh - H) / 2f + (1f - t) * 8f), W, H);
             GUI.Box(r, GUIContent.none, st.Panel);
             GUI.DrawTexture(new Rect(r.x, r.y, r.width, 3), st.Accent);
             DrawBorder(r, st.Line);
@@ -344,7 +349,7 @@ namespace TS2MP.Plugin
             {
                 GUILayout.Space(14);
                 if (err != null) GUILayout.Label(err, st.Error);
-                if (_hint != null && _hint != err) { if (err != null) GUILayout.Space(6); GUILayout.Label(_hint, _hint == "Code kopiert." ? st.Info : st.Error); }
+                if (_hint != null && _hint != err) { if (err != null) GUILayout.Space(6); GUILayout.Label(_hint, _hint == CopiedText ? st.Info : st.Error); }
             }
             GUILayout.FlexibleSpace();
             DrawFooter(st);
@@ -399,11 +404,19 @@ namespace TS2MP.Plugin
             GUILayout.Space(12);
             GUILayout.BeginVertical();
             GUILayout.Label("BEITRITTSCODE", st.Label);
-            _joinCode = GUILayout.TextField(_joinCode ?? "", 40, st.Field, GUILayout.Height(42));
+            GUILayout.BeginHorizontal();
+            _joinCode = GUILayout.TextField(_joinCode ?? "", 64, st.Field, GUILayout.Height(42));   // Strg+V works in the field as well
+            GUILayout.Space(8);
+            if (GUILayout.Button("Einfügen", st.Secondary, GUILayout.Width(100), GUILayout.Height(42))) { Click(); PasteCode(); }
+            GUILayout.EndHorizontal();
             GUILayout.EndVertical();
             GUILayout.EndHorizontal();
+            string codeHint = MenuRules.JoinCodeHint(_joinCode);   // W9.3.4: validation while typing (null = empty or valid)
+            if (codeHint != null) { GUILayout.Space(6); GUILayout.Label(codeHint, st.Muted); }
             GUILayout.Space(16);
+            GUI.enabled = codeHint == null && !string.IsNullOrEmpty(_joinCode);
             if (GUILayout.Button("Verbinden", st.Primary, GUILayout.Height(46))) { Click(); StartJoin(JoinKind.Public); }
+            GUI.enabled = true;
             GUILayout.Space(10);
             GUILayout.Label("Öffentliche IPv4-Adresse oder DNS-Name des Hosts. Deine Einzelspieler-Spielstände bleiben unverändert – Spieler 2 nutzt einen geschützten Bereich.", st.Muted);
         }
@@ -423,11 +436,16 @@ namespace TS2MP.Plugin
             if (_devHosting) GUILayout.Label("Entwickler-Testsitzung: kein Beitrittscode. Spieler 2 tritt über das Entwicklermenü bei.", st.Info);
             else
             {
+                // W9.3.4: the full code in a read-only, selectable field whose font is fitted to the panel width (the 0.36.4
+                // label at 32 pt was wider than the panel: clipped, and the Copy button was pushed outside the area).
                 GUILayout.Label("BEITRITTSCODE", st.Label);
+                FitCode(st, _hostCode, PanelW - 64);
+                GUILayout.TextField(_hostCode, st.Code, GUILayout.Height(58));   // edits are discarded: the code stays as generated
+                GUILayout.Space(8);
                 GUILayout.BeginHorizontal();
-                GUILayout.Label(_hostCode, st.Code, GUILayout.Height(64));
-                GUILayout.Space(10);
-                if (GUILayout.Button("Kopieren", st.Secondary, GUILayout.Width(120), GUILayout.Height(64))) { Click(); GUIUtility.systemCopyBuffer = _hostCode; _hint = "Code kopiert."; }
+                if (GUILayout.Button("Code kopieren", st.Secondary, GUILayout.Width(170), GUILayout.Height(40))) { Click(); CopyCode(); }
+                GUILayout.Space(12);
+                GUILayout.Label("Markieren und Strg+C geht ebenfalls.", st.Muted, GUILayout.Height(40));
                 GUILayout.EndHorizontal();
             }
             GUILayout.Space(12);
@@ -477,6 +495,41 @@ namespace TS2MP.Plugin
             if (s == null) return "";
             for (int i = 0; i < s.Length; i++) if (s[i] < '0' || s[i] > '9') { var sb = new System.Text.StringBuilder(s.Length); foreach (char c in s) if (c >= '0' && c <= '9') sb.Append(c); return sb.ToString(); }
             return s;
+        }
+
+        // W9.3.4: largest font size (26 .. 12) at which the whole code fits; recomputed only when the code or the width changes.
+        string _fitFor; float _fitWidth;
+        void FitCode(Styles st, string code, float width)
+        {
+            if (code == _fitFor && width == _fitWidth) return;
+            _fitFor = code; _fitWidth = width;
+            var content = new GUIContent(code ?? "");
+            for (int size = 26; size >= 12; size -= 2)
+            {
+                st.Code.fontSize = size;
+                if (st.Code.CalcSize(content).x <= width) return;
+            }
+        }
+
+        // Clipboard = Unity's GUIUtility.systemCopyBuffer (the OS clipboard on Windows standalone). The write is read back, so a
+        // failed copy is reported instead of a false confirmation. The code itself is never logged.
+        void CopyCode()
+        {
+            string code = _hostCode, back = null;
+            try { GUIUtility.systemCopyBuffer = code; back = GUIUtility.systemCopyBuffer; }
+            catch (Exception ex) { _log.Warn("MENU copy of the join code failed: " + ex.Message); }
+            bool ok = back == code;
+            _hint = ok ? CopiedText : "Kopieren nicht möglich – bitte den Code markieren und mit Strg+C kopieren.";
+            _log.Info("MENU join code copied to the clipboard: " + (ok ? "verified by read-back" : "NOT verified (read-back differs)"));
+        }
+
+        void PasteCode()
+        {
+            string clip = null;
+            try { clip = GUIUtility.systemCopyBuffer; } catch (Exception ex) { _log.Warn("MENU clipboard read failed: " + ex.Message); }
+            string n = JoinAuth.Normalize(MenuRules.ExtractCode(clip));
+            if (n != null) { _joinCode = JoinAuth.Format(n); _hint = null; GUIUtility.keyboardControl = 0; }
+            else _hint = "Die Zwischenablage enthält keinen gültigen Beitrittscode.";
         }
 
         void DisposeUi()

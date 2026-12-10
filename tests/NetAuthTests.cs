@@ -35,6 +35,7 @@ static class NetAuthTests
         Run("14 port conflict on 0.0.0.0: host start fails cleanly", PortConflict);
         Run("15 reconnect: client restart re-authenticates; host restart with a new code refuses the old code", Reconnect);
         Run("16 DNS name target (localhost) resolved asynchronously and connected", DnsTarget);
+        Run("17 W9.3.4 retry: a HostNotReady refusal does not burn the client nonce; accepted when ready; replay after acceptance refused", RetryNotReady);
         Console.WriteLine();
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed. Logs: " + _logDir);
         return _failed == 0 ? 0 : 1;
@@ -511,6 +512,46 @@ static class NetAuthTests
                 Expect(c.LastReject == RejectCode.AuthFailed, "AuthFailed, got " + c.LastReject);
             }
         }
+    }
+
+    // ---- 16 ----
+    // ---- 17 (W9.3.4) ----
+    // A request refused before the challenge (HostNotReady while the host loads) does not burn its client nonce: the same
+    // connect request again (LiteNetLib retransmission / a delayed duplicate) is answered by the gate, then accepted once the
+    // host is ready - never AuthFailed. After the acceptance the nonce is single use: a replay of that hello is refused.
+    static void RetryNotReady()
+    {
+        int port = _port++;
+        string code = JoinAuth.NewCode();
+        var nonce = JoinAuth.NewNonce();
+        bool ready = false;
+        using (var h = Host("notready", port, code))
+        {
+            h.HostGate = () => ready ? null : "loading";
+            h.Start();
+            using (var c = Client("notready", port, "cli01", code))
+            {
+                c.HostNotReadyDelayMs = 150;
+                c.HelloOverride = new Hello { GameVersion = Game, SessionId = "join", InstanceId = "cli01", ClientNonce = nonce };
+                c.Start();
+                Pump(() => c.LastReject == RejectCode.HostNotReady && h.ConnectionRequests >= 3, 8000, "same hello refused while not ready (several times)", h, c);
+                Expect(c.State != ConnState.Failed && c.FatalReason == null, "HostNotReady stays retryable");
+                ready = true;
+                Pump(() => h.IsConnected && c.IsConnected, 8000, "same nonce accepted once the host is ready", h, c);
+                Expect(h.AuthSuccesses == 1 && h.AuthFailures == 0, "authenticated, no auth failure, got " + h.AuthFailures);
+            }
+            Pump(() => h.State == ConnState.Listening, 5000, "host free again", h);
+            using (var c2 = Client("notready", port, "cli01", code))
+            {
+                c2.HelloOverride = new Hello { GameVersion = Game, SessionId = "join", InstanceId = "cli01", ClientNonce = nonce };
+                c2.Start();
+                Pump(() => c2.State == ConnState.Failed, 5000, "replay after acceptance refused", h, c2);
+                Expect(c2.LastReject == RejectCode.AuthFailed, "replayed accepted nonce -> AuthFailed, got " + c2.LastReject);
+            }
+        }
+        var log = ReadLog("notready-host.log");
+        Expect(log.Contains("JOIN_DEFERRED") && log.Contains("REPLAY"), "deferral and the later replay logged");
+        Expect(log.IndexOf("REPLAY") > log.IndexOf("AUTH_OK"), "no REPLAY before the genuine authentication");
     }
 
     // ---- 16 ----

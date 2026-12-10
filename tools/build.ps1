@@ -94,6 +94,7 @@ $suites = @(
     @('TS2MP.W72Tests', 'W72Tests.cs', 'W7.2 personal save rollback (checkpoint / XP codecs, rollback plan: own net change undone, shared moves kept), Player-2 book v6 exactly-once rollback, death menu + pause rules, cargo scale, respawn repair glue'),
     @('TS2MP.W721Tests', 'W721Tests.cs', 'W7.2.1 connection hotfix: host bind 27960 + local receive probe + listen status, bind failure, client NoResponse / rejection classification, late host, HostNotReady, wrong code, version mismatch, F8 / F10, cancel, socket release + restart, reconnect, five-case diagnosis (one-way relay, host poll stall, verdicts)'),
     @('TS2MP.W93Tests', 'W93Tests.cs', 'W9.3 complete vehicle state: snapshot audio block + lights, revving sends, observer mirror on original EVP sources, one-shot events (codec, dedup, expiry, limiter, capture + replay glue), ImpactDeformable deformation book with genuine-reset generations'),
+    @('TS2MP.W934Tests', 'W934Tests.cs', 'W9.3.4 mission completion, shared notifications, knowledge and F8 connection hotfix: join-code UI (fit, copy read-back, paste, validation), nonce lifecycle, mission-object authorization, mission completion on both PCs, original notifications, shared hint markers / discoveries (original IL via Mono.Cecil)'),
     @('TS2MP.W933Tests', 'W933Tests.cs', 'W9.3.3 shared missions, police cleanup and UI hotfix: thrown Dog Meat as a shared world item (place / dog claim), shared HellNeighbour missions + original mission stars, shared routines + RobTips, ended-pursuit officer retirement, name tag camera + minimap arrow, death penalty audit (original IL via Mono.Cecil)'),
     @('TS2MP.W932Tests', 'W932Tests.cs', 'W9.3.2 gameplay sync hotfix: passenger entry in pursuit, shared wanted dispatch, orphan loot diamonds, world-item motion + shared drone drops, Dog Meat throw, security-camera sweep, jail placement, load episodes, death region, release packaging (original IL via Mono.Cecil)'),
     @('TS2MP.W931Tests', 'W931Tests.cs', 'W9.3.1 client crash fix + developer menu: load lifecycle gate + markers + breadcrumbs, ImpactDeformable apply rules, host developer test options (codec, presets, seed / refill, Welcome trailer), story selector glue'),
@@ -102,7 +103,7 @@ $suites = @(
     @('TS2MP.W9Tests', 'W9Tests.cs', 'W9 hearts + shared bank: exactly-once death penalty (5 % / 10 %), sequential regeneration on eligible time, hideout refill, durable ledger + bank journal replay, bank host transactions, exactly-once XP, progression record, stale police rule, heart HUD, glue')
 )
 foreach ($s in $suites) {
-    $cecil = if ($s[0] -eq 'TS2MP.W932Tests' -or $s[0] -eq 'TS2MP.W933Tests') { @("/r:$core\Mono.Cecil.dll") } else { @() }   # W9.3.2: original IL facts
+    $cecil = if ($s[0] -eq 'TS2MP.W932Tests' -or $s[0] -eq 'TS2MP.W933Tests' -or $s[0] -eq 'TS2MP.W934Tests') { @("/r:$core\Mono.Cecil.dll") } else { @() }   # W9.3.2: original IL facts
     Invoke-Csc "$($s[0]).exe" (@('/target:exe', "/out:$outTests\$($s[0]).exe", "/r:$lnl") + $cecil + $shared + @("$RepoRoot\tests\$($s[1])"))
 }
 Copy-Item $lnl $outTests -Force

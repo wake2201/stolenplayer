@@ -486,7 +486,10 @@ namespace TS2MP.Shared
             RejectCode? rej = Hello.TryRead(req.Data, out hello)
                 ? Validation.Check(hello, SessionId, GameVersion, InstanceId, JoinKey == null)
                 : RejectCode.Malformed;
-            if (rej == null && JoinKey != null && !_seenClientNonces.Add(hello.ClientNonce))
+            // W9.3.4: only CHECK here; the nonce is consumed below when the request is accepted into the challenge. A request
+            // refused before that (HostNotReady while the host loads, SessionFull, RateLimited) never issued a challenge, so its
+            // retransmission (LiteNetLib re-sends the same connect request while the attempt is open) is not a replay.
+            if (rej == null && JoinKey != null && _seenClientNonces.Contains(hello.ClientNonce))
             {
                 _log.Warn("REPLAY " + req.RemoteEndPoint + ": client nonce already used");
                 Limiter.Failure(ip);
@@ -508,6 +511,7 @@ namespace TS2MP.Shared
                 req.Reject(new[] { (byte)rej.Value });
                 return;
             }
+            if (JoinKey != null) _seenClientNonces.Add(hello.ClientNonce);   // single use from here: one challenge per client nonce
             var peer = req.Accept();
             peer.Tag = hello.InstanceId;
             if (JoinKey != null)

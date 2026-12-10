@@ -290,6 +290,8 @@ namespace TS2MP.Shared
         readonly Queue<string> _order = new Queue<string>();
         public NonceCache(int capacity) { _cap = capacity; }
 
+        public bool Contains(byte[] nonce) { return nonce != null && _set.Contains(Convert.ToBase64String(nonce)); }
+
         // False if the nonce was seen before.
         public bool Add(byte[] nonce)
         {

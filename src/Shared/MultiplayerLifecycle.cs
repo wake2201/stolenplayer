@@ -63,6 +63,42 @@ namespace TS2MP.Shared
 
     public static class MenuRules
     {
+        // W9.3.4 join-code field: null while empty or valid; otherwise a short German hint (no secret is ever echoed).
+        public static string JoinCodeHint(string input)
+        {
+            if (string.IsNullOrEmpty(input) || input.Trim().Length == 0) return null;
+            if (JoinAuth.Normalize(input) != null) return null;
+            int n = 0, bad = 0;
+            foreach (char c0 in input) { char c = char.ToUpperInvariant(c0); if (c == '-' || c == ' ' || c == '\t') continue; if ("0123456789ABCDEFGHJKMNPQRSTVWXYZOIL".IndexOf(c) < 0) bad++; else n++; }
+            if (bad > 0) return "Der Code enthält ungültige Zeichen (erlaubt: Buchstaben und Ziffern, Bindestriche optional).";
+            if (n < JoinAuth.CodeChars) return "Code unvollständig: " + n + " von " + JoinAuth.CodeChars + " Zeichen.";
+            if (n > JoinAuth.CodeChars) return "Code zu lang: " + n + " von " + JoinAuth.CodeChars + " Zeichen.";
+            return "Tippfehler im Code (Prüfzeichen passen nicht).";
+        }
+
+        // W9.3.4 paste: the clipboard may hold the code with surrounding text ("Code: XXXXX-..."): the first 25-character
+        // run of code characters (dashes / spaces between groups allowed) is taken; null when there is none.
+        public static string ExtractCode(string clip)
+        {
+            if (string.IsNullOrEmpty(clip) || clip.Length > 4096) return null;
+            if (JoinAuth.Normalize(clip) != null) return clip;
+            const string ok = "0123456789ABCDEFGHJKMNPQRSTVWXYZOILabcdefghjkmnpqrstvwxyzoil";
+            for (int start = 0; start < clip.Length; start++)
+            {
+                if (ok.IndexOf(clip[start]) < 0 || (start > 0 && ok.IndexOf(clip[start - 1]) >= 0)) continue;
+                var sb = new System.Text.StringBuilder(32); int chars = 0;
+                for (int i = start; i < clip.Length && chars < JoinAuth.CodeChars; i++)
+                {
+                    char c = clip[i];
+                    if (ok.IndexOf(c) >= 0) { sb.Append(c); chars++; }
+                    else if ((c == '-' || c == ' ') && chars > 0) sb.Append(c);
+                    else break;
+                }
+                if (chars == JoinAuth.CodeChars && JoinAuth.Normalize(sb.ToString()) != null) return sb.ToString();
+            }
+            return null;
+        }
+
         public const string JoinFromWorldText = "Um einem Multiplayer-Spiel beizutreten, musst du zuerst zum Hauptmenü zurückkehren.";
         // W4.2B.3: hosting is prepared in the main menu only (before the save is loaded).
         public const string HostFromWorldText = "Hosten wird im Hauptmenü vorbereitet, bevor du deinen Spielstand lädst. Kehre dazu zum Hauptmenü zurück.";

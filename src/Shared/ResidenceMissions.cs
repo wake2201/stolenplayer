@@ -357,3 +357,27 @@ namespace TS2MP.Shared
         }
     }
 }
+
+namespace TS2MP.Shared
+{
+    // W9.3.4 shared original notifications: WHEN the other PC shows the game's own UI for a shared event. Presentation only;
+    // a first apply (join, snapshot, scene load) never shows anything (no replay), the originator's own original already did.
+    public static class NotifyRules
+    {
+        // Player 2: a NEW host progression revision raised the shared level (several levels at once = one original popup queue).
+        public static bool LevelUp(bool firstApply, bool newRevision, int liveLevel, int sharedLevel)
+        {
+            return !firstApply && newRevision && sharedLevel > liveLevel;
+        }
+        // A mission the other player accepted (key 0 -> 1 committed live; the accepter's original Accept_Job already set key 1 there).
+        public static bool NewTask(bool live, int beforeKey, int sharedKey, int localKey)
+        {
+            return live && beforeKey <= 0 && sharedKey == 1 && localKey != 1;
+        }
+        // A tip the other player bought (the tip book changed after the first decode and this PC did not own it yet).
+        public static bool NewTip(bool bookSeenBefore, bool hadLocally)
+        {
+            return bookSeenBefore && !hadLocally;
+        }
+    }
+}

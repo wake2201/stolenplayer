@@ -25,6 +25,9 @@ static class W934Tests
         Run("06 mission book: a done mission keeps its completing step on the wire, Player 2 runs its own final step once, a step counted before another completion is only presented, popup rule without replay", CompletionRules);
         Run("07 original IL: MissionComplete1 presentation (RefreshInfo, mission_complete_image, PlayMissionComplete) and PlayMissionComplete = popup Play + missionsCompleted++", OriginalCompletionIl);
         Run("08 completion glue: awaiting uses Await, missionsCompleted re-applied after the original, popup queue on both PCs (host for Player 2, client for the host), no reward calls in the popup", CompletionGlue);
+        Run("09 notification rules: level-up only for a new shared revision after the first apply, new task / new tip only live and only on the other PC", NotifyRulesCase);
+        Run("10 original IL: Side_Info_Spawner.AddNew call sites (Accept_Job new_task, BuyTipp new_tip), level-up flag + sound (CheckLevelUp, RefreshXP, GameManager.Update queue)", OriginalNotifyIl);
+        Run("11 notification glue: original side-info cards via the tag + localisation, queued while the UI is missing, host + client wiring, no reward calls", NotifyGlue);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9.3.4 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         else Console.WriteLine("W9.3.4 TESTS PASSED (" + _passed + ")");
@@ -198,7 +201,50 @@ static class W934Tests
         Expect(Between(ms, "void Follow(MissionBook b)", "void FollowEntry(").Contains("FollowEntry(e, false, o)"), "previous entry passed (no popup for first-seen entries)");
     }
 
+    // ------------------------------------------------------------------ 9-11 shared original notifications
+    static void NotifyRulesCase()
+    {
+        Expect(NotifyRules.LevelUp(false, true, 7, 8) && NotifyRules.LevelUp(false, true, 7, 10), "host level-up (one or several levels) shown on Player 2");
+        Expect(!NotifyRules.LevelUp(true, true, 1, 12), "first apply after join / load: no replay");
+        Expect(!NotifyRules.LevelUp(false, false, 7, 8), "drift correction of the same revision: no popup");
+        Expect(!NotifyRules.LevelUp(false, true, 8, 8) && !NotifyRules.LevelUp(false, true, 9, 8), "no level change / rollback: no popup");
+        Expect(NotifyRules.NewTask(true, 0, 1, 0), "the other player's accept shown live");
+        Expect(!NotifyRules.NewTask(false, 0, 1, 0), "first book after join: silent");
+        Expect(!NotifyRules.NewTask(true, 0, 1, 1), "own accept: the original Accept_Job already showed it");
+        Expect(!NotifyRules.NewTask(true, 1, 1, 0) && !NotifyRules.NewTask(true, 0, 2, 0), "no re-show / completion is not an accept");
+        Expect(NotifyRules.NewTip(true, false) && !NotifyRules.NewTip(false, false) && !NotifyRules.NewTip(true, true), "tip: live only, never for one already owned");
+    }
+
+    static void OriginalNotifyIl()
+    {
+        var acc = Method("Mission_UI_Object", "Accept_Job");
+        Expect(Calls(acc, "Side_Info_Spawner", "AddNew") && HasString(acc, "new_task") && HasString(acc, "SideInfoSpawner") && Loads(acc, "mission_description") && Loads(acc, "mission_image"), "Accept_Job side info");
+        var buy = Method("BuyTip", "BuyTipp");
+        Expect(Calls(buy, "Side_Info_Spawner", "AddNew") && HasString(buy, "new_tip") && Loads(buy, "tipTxt") && Loads(buy, "side_info_image"), "BuyTipp side info");
+        Expect(Stores(Method("PlayerScript", "CheckLevelUp"), "play_next_level_when_can") && Loads(Method("PlayerScript", "RefreshXP"), "levelupSource"), "level-up flag + sound");
+        Expect(Loads(Method("GameManager", "Update"), "play_next_level_when_can"), "GameManager.Update shows the queued popup");
+    }
+
+    static void NotifyGlue()
+    {
+        var on = Src("Plugin", "OriginalNotify.cs");
+        Expect(on.Contains("FindGameObjectWithTag(\"SideInfoSpawner\")") && on.Contains("\"AddNew\"") && on.Contains("GleyLocalization.Manager"), "original spawner + localisation");
+        Expect(on.Contains("if (spawner == null) return;") && on.Contains("MaxQueued"), "queued (bounded) while the world UI is missing");
+        Expect(!on.Contains("moneyAm") && !on.Contains("AddXP") && !on.Contains("Mission_Complete"), "presentation only");
+        var ms = Src("Plugin", "MissionSync.cs");
+        Expect(Between(ms, "ProposalCode HostAccept(", "ProposalCode HostStep(").Contains("NewTask(m,"), "host shows Player 2's accept");
+        Expect(ms.Contains("NotifyRules.NewTask(_live, before != null ? before.Key : 0, e.Key, local)") && ms.Contains("_live = true;") && ms.Contains("_live = false;"), "client: live accepts only");
+        var ks = Src("Plugin", "KnowledgeSync.cs");
+        Expect(Between(ks, "ProposalCode HostTip(", "ProposalCode Remember(").Contains("NewTip(tip,") && ks.Contains("NotifyRules.NewTip(seen, false)") && ks.Contains("bool seen = _tipsRev != 0;"), "tip card on both PCs, silent first decode");
+        var pss = Src("Plugin", "PersonalSaveSync.cs");
+        Expect(pss.Contains("NotifyRules.LevelUp(_xpFirst, sp.Rev != _appliedRev, live.Lvl, sp.Xp.Lvl)") && pss.Contains("_setGmLevelFlag(gm, true)") && pss.Contains("src.Play()"), "Player 2 level-up: original sound + popup queue");
+        var pl = Between(pss, "void PresentLevelUp(", "static bool SameSkills(");
+        Expect(!pl.Contains("_setLvl") && !pl.Contains("_setSkillXp") && !pl.Contains("AddXP"), "no XP / points in the presentation");
+    }
+    static bool HasString(MethodDefinition m, string s) { return m.Body.Instructions.Any(i => i.OpCode == OpCodes.Ldstr && (string)i.Operand == s); }
+
     // ------------------------------------------------------------------ helpers
+
 
     static bool Equal(byte[] a, byte[] b) { if (a.Length != b.Length) return false; for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false; return true; }
     static bool Stores(MethodDefinition m, string field) { return m.Body.Instructions.Any(i => i.OpCode == OpCodes.Stfld && ((FieldReference)i.Operand).Name == field); }

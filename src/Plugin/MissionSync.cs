@@ -52,6 +52,8 @@ namespace TS2MP.Plugin
         static MissionSync _inst;
         readonly SessionNode _node; readonly InstanceLog _log; readonly WorldSync _world; readonly bool _host;
         Harmony _h; bool _ok;
+        bool _live;                                            // client: a committed book was followed since the scene load (later changes are live)
+        static Func<object, string> _misDescKey;               // Mission_Inventory.mission_description (Accept_Job IL_00be: localised side-info body)
         static Type _miT, _resT, _aiT, _doorT, _peT, _phT;
         static Func<object, int> _miHouse, _miInt, _resHouse, _curNum, _reqNum, _misPay, _uiJob, _missionsDone;
         static Func<object, object> _miRes, _resList, _uiRes, _gmPs, _psInv, _peMission, _phMission;
@@ -113,6 +115,7 @@ namespace TS2MP.Plugin
                 _complete = Fast.Call0(_miT, "Mission_Complete");
                 _loadAll = _miT != null ? AccessTools.Method(_miT, "LoadAll", Type.EmptyTypes) : null;
                 _gmPopup = Fast.Getter<Animation>(gm, "mission_complete_popup"); _gmImage = Fast.Getter<object>(gm, "mission_complete_image"); _misImage = Fast.Getter<object>(mis, "mission_image");
+                _misDescKey = Fast.Getter<string>(mis, "mission_description"); OriginalNotify.Log = log;
                 _psPossesion = Fast.Getter<object>(ps, "currentPossesion"); _refreshInfo = Fast.Call0(AccessTools.TypeByName("OnPossesion"), "RefreshInfo");
                 var imgT = AccessTools.TypeByName("UnityEngine.UI.Image"); _imgSprite = imgT != null ? imgT.GetProperty("sprite") : null;
                 if (_gmPopup == null || _gmImage == null || _misImage == null || _imgSprite == null) _log.Warn("MISSION original completion popup fields not found: the other player's completions are shown without the popup");
@@ -201,7 +204,7 @@ namespace TS2MP.Plugin
 
         Mis Find(int house, int mission) { foreach (var m in _catalog) if (m.House == house && m.Mission == mission) return m; return null; }
 
-        void OnSceneLoaded(UnityEngine.SceneManagement.Scene s, UnityEngine.SceneManagement.LoadSceneMode m) { _catalog.Clear(); _nextCatalog = 0; _head = uint.MaxValue; _book = _host ? _book : new MissionBook(); }   // queued popups survive the load (shown once the new world UI exists)
+        void OnSceneLoaded(UnityEngine.SceneManagement.Scene s, UnityEngine.SceneManagement.LoadSceneMode m) { _catalog.Clear(); _nextCatalog = 0; _head = uint.MaxValue; _book = _host ? _book : new MissionBook(); _live = false; }   // queued popups survive the load (shown once the new world UI exists)
 
         // ---------------------------------------------------------------- hooks
         static void PlantedPre(object __instance) { _ctxPlant = __instance; }
@@ -288,6 +291,7 @@ namespace TS2MP.Plugin
             var e = _book.Get(r.House, r.Mission); MissionBookRules.Follow(e, 0); e.Key = 1;
             int stars = RefreshStars(r.House, r.Mission);
             _accepts++;
+            NewTask(m, "Player 2 accepted " + r.Key);   // W9.3.4: the original "new_task" card on the host too
             _log.Info("MISSION P" + slot + " accepted " + r.Key + " (original Accept_Job on Player 2): shared, " + stars + " original star(s) refreshed here");
             return ProposalCode.Accepted;
         }
@@ -500,7 +504,16 @@ namespace TS2MP.Plugin
             _announce.Enqueue(m);
         }
 
+        // The original Accept_Job side info (IL_008f..IL_00e3): "new_task", the localised mission description, mission_image.
+        void NewTask(Mis m, string what)
+        {
+            string body = null; object sprite = null;
+            try { body = _misDescKey != null ? OriginalNotify.Localized(_misDescKey(m.Inv)) : null; sprite = _misImage != null ? _misImage(m.Inv) : null; } catch { }
+            OriginalNotify.SideInfo("new_task", body, sprite, what);
+        }
+
         void DrainAnnounce()
+
         {
             var gm = Gm(); if (gm == null) return;                                       // world not loaded: kept for later
             Animation anim; try { anim = _gmPopup(gm); } catch { anim = null; }
@@ -525,6 +538,7 @@ namespace TS2MP.Plugin
             if (!_ok) return;
             double now = Now;
             if (_announce.Count > 0) DrainAnnounce();
+            OriginalNotify.Pump();
             if (_host)
             {
                 if (now < _nextPoll || _world.Host == null || Gm() == null) return;
@@ -575,6 +589,7 @@ namespace TS2MP.Plugin
             }
             foreach (var o in old.Entries) if (b.Find(o.House, o.Mission) == null) FollowEntry(new MissionEntry { House = o.House, Mission = o.Mission, Key = 0 }, false);
             var inv = Inv(); if (inv != null && _missionsDone(inv) != b.MissionsCompleted) _setMissionsDone(inv, b.MissionsCompleted);
+            _live = true;
             _log.Info("MISSION shared " + b.Summary());
         }
 
@@ -591,6 +606,7 @@ namespace TS2MP.Plugin
                 foreach (var o in UnityEngine.Object.FindObjectsOfType(_miT))
                     if (_miHouse(o) == e.House && _miInt(o) == e.Mission && ((Behaviour)o).enabled && e.Steps.Contains(StepOf(o))) { PresentStep(o); shown++; }
                 if (MissionBookRules.ShowStars(local, e.Key) || afterOwnStep || local == 1) stars = RefreshStars(e.House, e.Mission);
+                if (!listed && NotifyRules.NewTask(_live, before != null ? before.Key : 0, e.Key, local)) NewTask(m, "the host accepted " + m.Pref);
             }
             else if (!listed && MissionBookRules.PresentDone(local, e.Key))
             {

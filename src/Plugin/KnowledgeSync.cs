@@ -24,6 +24,7 @@ namespace TS2MP.Plugin
         Harmony _h; bool _ok;
         static Type _aiT, _tipT;
         static Func<object, string> _aiName; static Func<object, int[]> _aiHabits;
+        static Func<object, object> _tipTxt, _tipSprite;   // W9.3.4: BuyTip.tipTxt / side_info_image (BuyTipp IL_0064..IL_0070, original "new_tip" card)
         static Func<object, string> _tipPref; static Func<object, int> _tipPrice; static Func<object, string[]> _tipCams; static Action<object> _checkTip;
         static Func<object, object> _gmPs, _psInv; static Func<object, int> _money, _spotted; static Action<object, int> _setMoney, _setSpotted;
         static Func<string, int> _getInt; static Action<string, int> _setInt;
@@ -53,6 +54,7 @@ namespace TS2MP.Plugin
                 var gm = AccessTools.TypeByName("GameManager"); var ps = AccessTools.TypeByName("PlayerScript"); var inv = AccessTools.TypeByName("Inventory"); var sp = AccessTools.TypeByName("SPrefs");
                 _aiName = Fast.Getter<string>(_aiT, "prefsHabitName"); _aiHabits = Fast.Getter<int[]>(_aiT, "discoveredHabits");
                 _tipPref = Fast.Getter<string>(_tipT, "TipPref"); _tipPrice = Fast.Getter<int>(_tipT, "price"); _tipCams = Fast.Getter<string[]>(_tipT, "unlock_cameras"); _checkTip = Fast.Call0(_tipT, "CheckTip");
+                _tipTxt = Fast.Getter<object>(_tipT, "tipTxt"); _tipSprite = Fast.Getter<object>(_tipT, "side_info_image"); OriginalNotify.Log = log;
                 _gmPs = Fast.Getter<object>(gm, "PS"); _psInv = Fast.Getter<object>(ps, "invScript");
                 _money = Fast.Getter<int>(ps, "moneyAm"); _setMoney = Fast.Setter<int>(ps, "moneyAm");
                 _spotted = Fast.Getter<int>(inv, "spottedPeople"); _setSpotted = Fast.Setter<int>(inv, "spottedPeople");
@@ -259,6 +261,7 @@ namespace TS2MP.Plugin
             try { _checkTip(tip); } catch { }
             _tips.Add(r.Tip); _tipCharged++;
             _log.Info("KNOW P" + slot + " bought tip '" + pref + "': charged once (shared cash " + before + " -> " + _money(ps) + "), keys written; habit learning runs on Player 2 and is shared as routines");
+            NewTip(tip, "Player 2 bought tip " + pref);   // W9.3.4: the original "new_tip" card on the host too (nothing charged twice)
             PublishTips(); _world.FlushOutbox();
             return Remember(r.Nonce, ProposalCode.Accepted);
         }
@@ -316,6 +319,7 @@ namespace TS2MP.Plugin
         {
             if (!_ok) return;
             double now = Now;
+            OriginalNotify.Pump();
             if (_host)
             {
                 if (now >= _nextFlush) { _nextFlush = now + 0.5; bool any = false; foreach (var d in _bucketDirty) any |= d; if (any) { FlushHabits(); _world.FlushOutbox(); } }
@@ -348,6 +352,7 @@ namespace TS2MP.Plugin
             var te = reg.Get(StateScope.Session, 0, WorldKeys.TipPrefix); HashSet<uint> tips;
             if (te != null && te.Rev != _tipsRev && TipBook.TryDecode(te.Value, out tips))
             {
+                bool seen = _tipsRev != 0;                            // W9.3.4: the first decode after join / load is silent (no replay)
                 _tipsRev = te.Rev; _tips = tips;
                 foreach (var t in TipCache(now))
                 {
@@ -356,9 +361,17 @@ namespace TS2MP.Plugin
                     var cams = _tipCams(t); if (cams != null) foreach (var c in cams) if (!string.IsNullOrEmpty(c)) _setInt(c, 1);
                     try { _checkTip(t); } catch { }
                     _tipFollowed++;
+                    if (NotifyRules.NewTip(seen, false)) NewTip(t, "the host bought tip " + pref);
                     _log.Info("KNOW tip '" + pref + "' bought by the other player: shown as bought here (original keys + CheckTip)");
                 }
             }
+        }
+
+        void NewTip(object tip, string what)
+        {
+            string body = null; object sprite = null;
+            try { body = _tipTxt != null ? OriginalNotify.TextOf(_tipTxt(tip)) : null; sprite = _tipSprite != null ? _tipSprite(tip) : null; } catch { }
+            OriginalNotify.SideInfo("new_tip", body, sprite, what);
         }
 
         public string Stats

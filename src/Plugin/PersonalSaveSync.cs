@@ -40,6 +40,9 @@ namespace TS2MP.Plugin
         string _progPath; int _progProfile = int.MinValue; bool _progBound; ProgressRecord _prog; FleetWriter _progWriter; double _nextProg;
         // Player 2 (client)
         double _nextXp; object _xpScene; bool _xpFirst = true;
+        // W9.3.4 level-up presentation on Player 2 (PlayerScript.RefreshXP IL_00d4..IL_00da / CheckLevelUp IL_00a5): the level-up
+        // sound and GameManager.play_next_level_when_can -> the original Level_Up_Popup queue (GameManager.Update IL_0247).
+        Func<object, AudioSource> _psLevelSound; Func<object, bool> _gmLevelFlag; Action<object, bool> _setGmLevelFlag; long _levelUps;
         // W9.2 shared progression: host publication / client mirror
         PersonalXp _pubXp; uint _pubRev, _appliedRev; double _pendSince = -1; long _published, _drifts; bool _backupDone;
         internal static Action SkillsChanged;   // ProgressionSync: refresh the open original skill page
@@ -68,6 +71,8 @@ namespace TS2MP.Plugin
                 _siPref = Fast.Getter<string>(si, "skill_pref"); _siName = Fast.Getter<string>(si, "skill_name"); _siLearned = Fast.Getter<bool>(si, "isLearned");
                 _siExtra = Fast.Getter<bool>(si, "is_extra_skill"); _siUpgrade = Fast.Getter<int>(si, "currentUpgrade");
                 _siSetLearned = Fast.Setter<bool>(si, "isLearned"); _siSetUpgrade = Fast.Setter<int>(si, "currentUpgrade");
+                _psLevelSound = Fast.Getter<AudioSource>(ps, "levelupSource");
+                var gmT = AccessTools.TypeByName("GameManager"); _gmLevelFlag = Fast.Getter<bool>(gmT, "play_next_level_when_can"); _setGmLevelFlag = Fast.Setter<bool>(gmT, "play_next_level_when_can");
                 _updBars = Fast.Call0(ps, "UpdateXPBars"); _checkSkills = Fast.Call0(inv, "CheckSkills"); _siSpecialSkill = Fast.Getter<bool>(si, "is_special_skill");
                 _invSpecial = Fast.Getter<int>(inv, "specialSkillsLearned"); _setInvSpecial = Fast.Setter<int>(inv, "specialSkillsLearned");
                 _invQuitAsk = Fast.Getter<object>(inv, "QuitAsk"); _invGameButtons = Fast.Getter<object>(inv, "GameButtons");
@@ -290,10 +295,27 @@ namespace TS2MP.Plugin
             bool newSkills = false; foreach (var i in sp.Xp.Learned) if (!live.Learned.Contains(i)) { newSkills = true; break; }
             string why = sp.Rev != _appliedRev ? "shared progression rev " + sp.Rev + " from the host" : "local drift corrected to shared rev " + sp.Rev + " (original load / local level-up)";
             if (sp.Rev == _appliedRev) _drifts++;
+            bool levelUp = NotifyRules.LevelUp(_xpFirst, sp.Rev != _appliedRev, live.Lvl, sp.Xp.Lvl);
             if (!ApplyXp(ProgressRules.ForClient(sp.Xp, live.CatWeek), why)) return;
             _appliedRev = sp.Rev; _xpFirst = false;
+            if (levelUp) PresentLevelUp(gm, live.Lvl, sp.Xp.Lvl);
             AfterApply(newSkills || !SameSkills(live, sp.Xp));
             LoadGate.Once(LifecycleMarkers.ProgressionReady, "shared progression rev " + sp.Rev + " applied after the original skill / player initialisation");
+        }
+
+        // The original presentation only (no XP / points: those came with the shared record). One flag = one original popup,
+        // also for several levels at once (the popup reads the applied level); it waits for PMB enabled / canMove / timeScale.
+        void PresentLevelUp(object gm, int from, int to)
+        {
+            try
+            {
+                var ps = Ps(); var src = ps != null && _psLevelSound != null ? _psLevelSound(ps) : null;
+                if (src != null) src.Play();
+                if (gm != null && _setGmLevelFlag != null && _gmLevelFlag != null && !_gmLevelFlag(gm)) _setGmLevelFlag(gm, true);
+                _levelUps++;
+                _log.Info("PERSONAL shared level " + from + " -> " + to + " (earned by the other player / shared XP): original level-up sound + popup queued (nothing granted here)");
+            }
+            catch (Exception ex) { _log.Error("PERSONAL level-up presentation failed", ex); }
         }
 
         static bool SameSkills(PersonalXp a, PersonalXp b)

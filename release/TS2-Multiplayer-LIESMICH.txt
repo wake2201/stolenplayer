@@ -1,4 +1,4 @@
-TS2-Multiplayer 0.37.0 - Koop-Mod für Thief Simulator 2 (2 Spieler, Direktverbindung)
+TS2-Multiplayer 0.37.1 - Koop-Mod für Thief Simulator 2 (2 Spieler, Direktverbindung)
 ========================================================================================
 
 INSTALLATION
@@ -82,7 +82,7 @@ BEKANNTE EINSCHRÄNKUNGEN
   gestartet wurde, wird sie erst nach erneutem Betreten aktiv.
 - Spieler 2 kann Beute in einer Region, die der Host in dieser Sitzung noch nicht geladen hat, nicht aufheben.
 - Beide Spieler teilen sich EINEN Fortschritt: Erfahrungspunkte, Stufe, Fähigkeitspunkte, gelernte Fähigkeiten und
-  Verbesserungen (der Host entscheidet; jede Fähigkeit wird nur einmal bezahlt). Bewohner laufen seit 0.37.0 auf beiden PCs gleich.
+  Verbesserungen (der Host entscheidet; jede Fähigkeit wird nur einmal bezahlt). Bewohner sollen seit 0.37.1 auf beiden PCs gleich laufen (noch nicht im Spiel abgenommen).
 - Geteilt in Madison Street, Hillville und im Versteck: normale Türen und Tore (auch aufgebrochene und langsam mit
   gehaltenem E geöffnete), Schubladen, Schränke, Kühlschränke, Aktenschränke, Vitrinen und Container, Schlösser
   (Dietrich-Minispiele, Schlüssel, Vorhängeschlösser, Brecheisen) und Fenster (von innen öffnen, Glas schneiden,
@@ -121,11 +121,18 @@ BEKANNTE EINSCHRÄNKUNGEN
   Adressen dieses PCs und den Port, an dem es lauscht, warnt bei aktivem VPN (z. B. Cloudflare WARP) und erstellt
   eine Einladung. Spieler 2 fügt sie mit einem Klick ein. Ohne Antwort vom Host nennt das Menü die wahrscheinliche
   Ursache statt eines Code-Fehlers. Während des Prologs (Intro) kann Spieler 2 nicht beitreten; das Menü sagt das klar.
-- Neu in 0.37.0 (noch nicht im Spiel abgenommen): Bewohner, Hunde und Gefängniswärter laufen auf beiden PCs gleich
+- Neu in 0.37.0 (im Zwei-PC-Test durchgefallen, in 0.37.1 repariert): Bewohner, Hunde und Gefängniswärter sollten auf beiden PCs gleich laufen
   (ein PC berechnet sie, der andere zeigt sie mit den Original-Animationen). Sie sehen und hören beide Spieler. Jeder
   Spieler hat seine eigene Verfolgung; die Polizei des anderen ist sichtbar und verschwindet bei einer Festnahme sofort
   auf beiden PCs. Der Mitspieler erscheint auf der Minikarte als Original-Pfeil (Spieler 1 pink, Spieler 2 rot).
   Wiederbelebung nie neben einem verfolgten Mitspieler. Der Komplize (Associate) ist noch nicht gemeinsam.
+- Neu in 0.37.1 (noch nicht im Spiel abgenommen): Reparatur nach dem fehlgeschlagenen Zwei-PC-Test von 0.37.0.
+  Der Pfeil des Mitspielers verschwindet von der Minikarte, solange er in einem Fahrzeug sitzt (Fahrer oder
+  Beifahrer); dann zeigt nur das Auto-Symbol ihn an. Bewohner werden jetzt tatsächlich gemeinsam berechnet (0.37.0
+  erfasste keinen einzigen). Wechselt der berechnende PC, laufen Tagesablauf und Schlaf weiter. Nach einer
+  Festnahme taucht kein Polizist und kein Polizeiwagen der alten Verfolgung mehr auf, auch nach vielen Festnahmen.
+  Lehnt ein Host wegen einer anderen Version ab, nennt das Log jetzt dessen Version. Alle 30 Sekunden schreiben
+  beide PCs eine SYNC_DIAG-Zeile ins Log. Beide PCs brauchen 0.37.1.
 - Einige ungespeicherte Erwerbungen von Spieler 1 haben eine Einschränkung bei der Dauerhaftigkeit.
 
 Protokolle: %LOCALAPPDATA%\TS2MP\logs (der Beitrittscode steht in keinem Protokoll).

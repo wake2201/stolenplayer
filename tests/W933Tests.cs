@@ -297,7 +297,7 @@ static class W933Tests
         var rc = Between(l, "internal Camera RenderCamera()", "Camera _lastCam;");
         Expect(rc.Contains("Camera.GetAllCameras(_camBuf)") && rc.Contains("c.targetTexture != null") && rc.Contains("c.depth > best.depth") && rc.Contains("!c.enabled"), "enabled on-screen camera with the highest depth (drone camera while flying), no allocation");
         var up = Between(l, "public void Update()", "string ReadLayout()");
-        Expect(up.Contains("TryGetRemotePose(out pos, out yaw)") && up.Contains("SetPositionAndRotation(pos, Quaternion.Euler(0f, yaw, 0f))") && !up.Contains("SetParent(avatar"), "arrow follows the synced pose (foot + vehicle), not the hidden avatar");
+        Expect(up.Contains("TryGetRemotePose(out pos, out yaw, out inVehicle)") && up.Contains("SetPositionAndRotation(pos, Quaternion.Euler(0f, yaw, 0f))") && !up.Contains("SetParent(avatar"), "arrow follows the synced pose on foot, not the hidden avatar (W10.1 supersedes \"in vehicles\": hidden while seated, the car icon shows the player)");
         Expect(up.Contains("now - _poseLostAt > 1.0) DropBlip()") && up.Contains("SlotColor(_remoteSlot)"), "stale pose drops it; colour by the other player's slot");
         // W10 (intentional change): the W9.3.3 template search (with its fallback to any icon) is replaced by the verified
         // original resident arrow sprite GameManager.newNPCicon at the original size - W10Tests 01-02 cover it.

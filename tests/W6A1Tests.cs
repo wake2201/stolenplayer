@@ -194,7 +194,7 @@ static class W6A1Tests
         foreach (var bad in new[] { "FindObjectsOfType", "GameObject.Find(", "Resources.FindObjectsOfTypeAll" }) Expect(ui.IndexOf(bad, StringComparison.Ordinal) < 0, "no scene-wide search in the menu UI: " + bad);
         var dev = Strip(Src("Plugin", "MultiplayerMenu.Dev.cs"));
         Expect(dev.Contains("if (_devInfo != null && now < _devInfoAt) return _devInfo;") && dev.Contains("if (_stepLabels == null)"), "developer status / list strings cached");
-        Expect(ProtocolInfo.ProtocolVersion == 51, "no wire change in W6A.1 (protocol 37 then; current 44)");
+        Expect(ProtocolInfo.ProtocolVersion == 52, "no wire change in W6A.1 (protocol 37 then; current 44)");
     }
 
     // ---------------------------------------------------------------- 08

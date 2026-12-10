@@ -579,3 +579,14 @@ M0 used an ad-hoc reflection helper (C# compiled with PowerShell `Add-Type`, loa
 - **Perception:** `src/Shared/ActorEvents.cs` (MsgType 26 / 27), `src/Plugin/NpcSync.Actors.cs` (remote context around the original method / AI.Update, consequence routing to PlayerScript methods).
 - **Dog Meat:** `WorldItemSync.DogSmellPrefix` (observer never claims). **Respawn:** `TeammateState.Pursued` (`src/Shared/Respawn.cs`, `PlayerSync` snapshot).
 - **Tests:** `tests/W10Tests.cs`, `tests/W10Tests.Police.cs` (01-29). IL notes: `docs/milestones/W10_EXECUTION_PLAN.md`.
+
+## 43. W10.1 sync repair (mod 0.37.1, protocol 52)
+- **NPC set:** `NpcSync.Rebuild` = census namespaces `IdentityNamespace.MainScene` (-1000, every resident) + the region's additive scene, every 3 s; `NpcSync.Manages(ai)` (NpcHearSync skips those).
+- **Takeover state:** `NpcBehaviour` / `NpcBehaviourCodec` / `NpcBehaviourRules` (`src/Shared/NpcState.cs`, MsgType 29), sent by the authority 1 Hz, written in `NpcSync.TakeOver` on observer → authority. Original AI fields: hourBhv, isSleeping, isSitting, sitting, OutOfHouse, outOfHouseAndDisabled, explore_home, player_was_located, sleeping_timer, feel_asleep, Escape_Home, checkItOut, sees_player, calling_cops, peace_amount.
+- **Perception:** `AI.FallAsleep(Single timerr, Boolean callCops)`; `ActorRules.ForwardNamespace`.
+- **Police ownership:** `IncidentEntities` (`src/Shared/Police.cs`); `PoliceIncidents.CarAwakePostfix` (CopCar.Awake), `Sweep` (late officers, copies out of `spawned_policemen`). IL: `spawned_cars` only in `<SpawnDelayPolice>d__46.MoveNext`; `SpawnNewPoliceCar` registers nothing; `CopCar.Update` instantiates the officer and sets `PolicemanAI.MyCar`.
+- **Copies:** `PoliceReplica.CopyPrefix`, `GameScripts` check after stripping (`stripFailed`).
+- **Minimap:** `BlipRules.ShowArrow`; `PlayerSync.TryGetRemotePose(out pos, out yaw, out inVehicle)`.
+- **Diagnostics:** `NpcWorld.LogDiag` → `SYNC_DIAG` lines every 30 s; `NpcSync.Diag()`, `NpcDeviation`.
+- **Rejections:** `RejectInfo` (`src/Shared/Protocol.cs`), used in `SessionNode.OnConnectionRequest` / `OnPeerDisconnected`.
+- **Tests:** `tests/W10Tests.Repair.cs` (cases 30–40; 32 = reflection lookups resolved with Mono.Cecil).

@@ -1,5 +1,19 @@
 # PROGRESS
 
+## W10.1 — Critical synchronization repair after the failed 0.37.0 two-PC test — **BUILT — AUTOMATED TESTS PASSED — PENDING TWO-PC QA (milestone stays OPEN)**, 2026-12-10
+- Plan / root causes: `docs/milestones/W10.1_EXECUTION_PLAN.md` (R1–R8 from both 0.37.0 LogOutput files). Release `TS2-Multiplayer-0.37.1.zip` (protocol 52), sha256 `af8957c6a67718794a5ba9665da53469c2e238e47de8a5251585c83fd8eb5be1`.
+- **R1 NPC set empty (DEFECTIVE in 0.37.0):** `NpcSync.Rebuild` read only the region namespace; all residents are MainScene census AIs → 0 NPCs, sync never ran. Now MainScene + region scene, re-checked every 3 s. IMPLEMENTED BUT UNVERIFIED.
+- **R2 perception layer off (DEFECTIVE):** `AI.FallAsleep` is `(float, bool)`; the `(float)` lookup returned null and `InstallActors` disabled the whole layer. Fixed lookup / forwarding / replay; MainScene residents forwarded. New Cecil test 32 resolves every reflection lookup of the W10 code against Assembly-CSharp (mutation-checked: fails on the old signature).
+- **R3 repeated arrests (DEFECTIVE):** only the first car is in `spawned_cars`; `SpawnNewPoliceCar` cars are in no list, so their officers survived the arrest and the next pursuit started with a leftover officer. Every car is recorded at `CopCar.Awake`; cars / officers of a terminated pursuit arriving later are removed (1 Hz sweep, respawn sweep); escape keeps the original drive-away. Offline: 10 cycles per player (test 36).
+- **R4 no counters in the logs:** `SYNC_DIAG` every 30 s while connected, independent of `Debug.PerfStats` (sent / recv / applied / unmapped / deviation / losses / takeovers / police late removals / strip failures).
+- **R5 marking:** `markingSkill=false` matches the save (no learned skills); original gate kept, purchases already refresh `Inventory.CheckSkills` on both PCs; state now logged (`MARK marking skill …`).
+- **R6 ProtocolMismatch:** the 0.37.0 host logged no request for the rejected attempt → another program answered (not provable from the logs). Version rejections now carry the answering host's protocol / mod (old clients keep 1 byte).
+- **R7 minimap:** arrow object deactivated while the teammate sits in a vehicle (driver / passenger), reactivated on foot (original OnDisable / OnEnable).
+- **R8 double reactions:** W9.1 hearing bridge skips NPCs managed by the NPC authority.
+- **NPC handover:** MsgType 29 decision state (routine hour, sleep, sitting, out of house, escape, alarm, peace) written into the original AI when this PC takes over.
+- **INCOMPLETE (reported, not faked):** police perception of the NON-pursued player (one pursuit per original Police_Manager bound to its local PlayerScript); shared associate (W10).
+- Hot paths: NpcSync behaviour snapshot 1 Hz (≤ 64 × 16 B), Rebuild every 3 s (one pass over ~100 census NPCs), police sweep 1 Hz only outside a pursuit, minimap one `activeSelf` check per frame, SYNC_DIAG 4 lines / 30 s. FPS not measured (needs real game).
+
 ## W10 — Full NPC, police & world AI synchronization — **PARTIAL — BUILT — AUTOMATED TESTS PASSED — PENDING TWO-PC QA**, 2026-12-10
 Plan + phase log: `docs/milestones/W10_EXECUTION_PLAN.md`. Mod 0.37.0 / protocol 51 (new MsgTypes 24-28, Session key `w9npcA`).
 - **Minimap (phase 1):** the teammate arrow is the original NPC arrow (`GameManager.newNPCicon`), size 8, P1 pink #EC4899 / P2 red #FF4C4C, no fallback icon. Root cause of "too big / missing / unrelated symbols": the fallback copied whatever minimap item was loaded first (garage icon, size 0 copies).

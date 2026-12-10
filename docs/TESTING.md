@@ -151,6 +151,30 @@ Setup: both instances need plugin **0.3.1** (older builds are refused with `Prot
 
 Known/expected: shared calendar, rent and bank interest advance only from the host's clock (see PROGRESS "Known limitations"). Send back both `plugin.log` files and the times you noted in rows 6, 10, 12, 14.
 
+## 74. W10.1 checklist — critical sync repair (release `TS2-Multiplayer-0.37.1.zip` on BOTH PCs, protocol 52)
+Install the same ZIP on both PCs, close every older TS2 Multiplayer instance first. Keep both `BepInEx\LogOutput.log` files after the session. Every 30 s while connected each PC writes `SYNC_DIAG` lines (NPCAUTH / NPCSYNC / POLICE / MARK): they are the evidence for each row, **a READY line alone is not**. Status: every row NOT TESTED (nothing verified in real multiplayer yet).
+
+| # | Steps | Expected (log evidence) | Result |
+|---|---|---|---|
+| 1 | P2 joins. If the first attempt is rejected | No ProtocolMismatch. If one appears: the P2 log names the answering host's protocol / mod (`the answering host runs protocol …`) or says no version was named; the host log shows a `HOST_CONNECT_REQUEST #n` for that attempt only if THIS host answered | NOT TESTED |
+| 2 | P1 on foot near P2: look at P2's minimap; P1 gets into a car as driver | Arrow visible on foot; as soon as P1 sits in the car only the car icon is shown (no arrow on top). Log `LABELS minimap arrow for … hidden` | NOT TESTED |
+| 3 | P1 gets out; then P1 becomes passenger of P2's car; then drives another car; P1 travels to another region seated, gets out there | Arrow back on foot (`shown again`); hidden as passenger; car change: never two icons; after the region change while seated: `created hidden`, arrow appears on exit | NOT TESTED |
+| 4 | Repeat 2-3 with roles swapped (P1 watches P2) | Same | NOT TESTED |
+| 5 | Both in Madison Street (or any region with residents), 2 min | Both logs: `NPCSYNC Madison…: N census NPC(s) (+N; MainScene M, … scene R)` with M > 0; one PC `mode Authority`, other `mode Observer`; observer: `first states of P… applied to N NPC(s)`; `SYNC_DIAG NPCSYNC … applied` growing, `unmapped` 0 or small, `dev avg` < 0.5 m, `lostNow 0` | NOT TESTED |
+| 6 | Watch the same 3 residents from both PCs (walking, sitting, sleeping, eating) | Same place, same activity, same animation on both PCs | NOT TESTED |
+| 7 | Observer player (non-authority) gets seen by a resident, makes noise, knocks one out | Resident reacts once on both PCs (scream / flee / call police / sleep); observer log `ACTOR` forwarded; authority log applied; `NPCHEAR_STATS … managedByNpcAuthority` increases (no second reaction) | NOT TESTED |
+| 8 | Authority player opens the pause menu / gets caught / dies / leaves the region | Other PC: `NPCSYNC takeover: N NPC(s) continue from the previous simulating PC's routine / sleep / escape state`; sleeping residents stay asleep, walking ones keep their route; no jump of routine | NOT TESTED |
+| 9 | P1 gets a pursuit (1 star), escalate to 2-3 stars (more cars), get arrested; respawn | Host log `POLICE_INCIDENT open`, `SYNC_DIAG POLICE … carsAtAwake` ≥ number of cars; at the arrest `removed at once …` all officers / cars; during the caught screen any `late car … removed on arrival` / `late officer(s)`; after respawn no officer of the old pursuit near P1 | NOT TESTED |
+| 10 | Repeat row 9 ten times for P1 | Every pursuit opens (`POLICE_INCIDENT open` 10×), police arrive every time, nothing of an earlier pursuit appears | NOT TESTED |
+| 11 | Repeat row 9 ten times for P2 | Same on the client | NOT TESTED |
+| 12 | P1 pursued, P2 gets its own pursuit, P2 arrested | P1's pursuit continues (P1 police keep chasing, P1 incident still active in both logs) | NOT TESTED |
+| 13 | During any pursuit: look at the other player's police from your PC | Officers / cars / helicopter shown as copies (`POLICECOPY … shown`), `stripFailed 0`; they vanish at the arrest | NOT TESTED |
+| 14 | Known limitation check: P2 stands next to P1's pursuing officer | The officer chases only P1 (police perception of the non-pursued player is per PC: INCOMPLETE, reported) | NOT TESTED |
+| 15 | Marking: check `MARK marking skill …` line on both PCs; buy the marking skill (either PC); mark an NPC on both PCs | Line says not learned before the purchase, `LEARNED` on BOTH PCs after it (one purchase, points charged once); marking works for host and client; the discovered routine appears for both; no double XP | NOT TESTED |
+| 16 | Disconnect / reconnect P2 mid-session, then die / respawn | Skill + routines kept; NPC sync resumes (`mode Observer` / `Authority` again), police lifecycle as in row 9 | NOT TESTED |
+| 17 | Regression: vehicles, inventory, missions, saves, respawn, drone, cameras | Unchanged | NOT TESTED |
+| 18 | Performance: F3 / FPS in Madison with both players, 5 min, compare with 0.36.6 / single player | No measurable drop (NPC state stream 10 Hz + behaviour 1 Hz, SYNC_DIAG every 30 s); note FPS | NOT TESTED |
+
 ## 73. W10 checklist — NPC, police & world AI (release `TS2-Multiplayer-0.37.0.zip` on BOTH PCs, protocol 51)
 Two separate PCs (or two instances), both 0.37.0, F8 session, a campaign copy (never a genuine save). Grep tags in `LogOutput.log` / instance log: `NPCAUTH`, `NPCSYNC`, `ACTOR`, `POLICE`, `POLICECOPY`, `MARK`, `PERF` (stats line: `MARK_STATS`, `POLICE_STATS`, `NPCAUTH_STATS`, `NPCSYNC_STATS`, `POLICECOPY_STATS`). Record FPS on both PCs (before / during a pursuit) for the performance criterion.
 

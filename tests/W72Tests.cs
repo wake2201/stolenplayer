@@ -442,7 +442,7 @@ static class W72Tests
         Expect(g.Contains("_labels.TryTag(") && g.Contains("EventType.Repaint"), "name tag drawn before (independent of) the debug overlay gate, Repaint only");
         var lb = Src("Plugin", "PlayerLabels.cs");
         Expect(lb.Contains("\"caughtTxt\"") && lb.Contains("MultiplayerMenu.GameFont"), "game font");
-        Expect(lb.Contains("_blipGo.transform.SetPositionAndRotation(pos, Quaternion.Euler(0f, yaw, 0f)); return; }") && lb.Contains("_nextBlip = now + 1.0;"), "blip (W9.3.3): one object kept while the pose is fresh, creation checked once per second (no per-frame recreation)");
+        Expect(lb.Contains("if (show) _blipGo.transform.SetPositionAndRotation(pos, Quaternion.Euler(0f, yaw, 0f));") && lb.Contains("if (_blipGo.activeSelf != show) SetBlipShown(show);") && lb.Contains("_nextBlip = now + 1.0;"), "blip (W9.3.3): one object kept while the pose is fresh, creation checked once per second (no per-frame recreation; W10.1: hidden, not recreated, while the teammate sits in a vehicle)");
     }
 
     // ---------------------------------------------------------------- 28

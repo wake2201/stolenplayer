@@ -62,6 +62,8 @@ namespace TS2MP.Plugin
             var menuKeyName = Config.Bind("Network", "MenuKey", "F8", "Opens / closes the multiplayer menu in the main menu (prepare Host before loading the save, or Join). Does nothing in a loaded world.").Value;
             try { menuKey = (KeyCode)Enum.Parse(typeof(KeyCode), menuKeyName, true); } catch { menuKey = KeyCode.F8; }
             settings.MenuKey = menuKey;
+            // W9.3.5: manual invitation address (router public IPv4 / DNS name); empty = this PC's LAN address. Set from the F8 host panel.
+            settings.InviteAddress = Config.Bind("Network", "InviteAddress", "", "F8 host: address written into the invitation for Player 2 (your router's public IPv4 or a DNS name for internet play). Empty = this PC's LAN address. Never the address of a VPN such as Cloudflare WARP.");
             // W6A.1: developer menu (isolated test campaign, story-step selector). Off by default; release packages ship no
             // config, so players never see it unless they switch it on here explicitly.
             settings.DevMenuEnabled = Config.Bind("Developer", "EnableDeveloperMenu", false, "Developers / testers only: enables the developer menu in the main menu (isolated multiplayer test campaign on a COPY of the save, story-step selector, scenario reset). Off for normal play.").Value;
@@ -152,6 +154,7 @@ namespace TS2MP.Plugin
         public SyncSettings Sync; public WorldSettings World; public VehicleSettings Vehicles;
         public KeyCode MenuKey = KeyCode.F8; public int HostPort = NetConfig.DefaultPort;
         public bool DevMenuEnabled; public KeyCode DevMenuKey = KeyCode.F10;   // W6A.1 developer menu (default off)
+        public BepInEx.Configuration.ConfigEntry<string> InviteAddress;      // W9.3.5 F8 invitation address override (null in tests)
         public string DataDir, LogDir;
     }
 

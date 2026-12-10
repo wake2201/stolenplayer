@@ -286,7 +286,7 @@ namespace TS2MP.Plugin
         }
 
         // ---------------------------------------------------------------- drawing
-        const float PanelW = 600, PanelH = 620;
+        const float PanelW = 600, PanelH = 760;   // W9.3.5: + invitation address section on the host panel
         internal const string CopiedText = "Code kopiert – an deinen Mitspieler weitergeben.";
 
         public void OnGUI()
@@ -349,7 +349,7 @@ namespace TS2MP.Plugin
             {
                 GUILayout.Space(14);
                 if (err != null) GUILayout.Label(err, st.Error);
-                if (_hint != null && _hint != err) { if (err != null) GUILayout.Space(6); GUILayout.Label(_hint, _hint == CopiedText ? st.Info : st.Error); }
+                if (_hint != null && _hint != err) { if (err != null) GUILayout.Space(6); GUILayout.Label(_hint, _hint == CopiedText || _hint == InviteCopiedText || _hint == InvitePastedText ? st.Info : st.Error); }
             }
             GUILayout.FlexibleSpace();
             DrawFooter(st);
@@ -395,6 +395,7 @@ namespace TS2MP.Plugin
             if (!a.Enabled) { GUILayout.Label(a.Reason, st.Info); return; }
             GUILayout.Label("ADRESSE DES HOSTS", st.Label);
             _joinHost = GUILayout.TextField(_joinHost ?? "", 253, st.Field, GUILayout.Height(42));
+            if (Endpoints.Classify(_joinHost) == AddressClass.Cloudflare) { GUILayout.Space(4); GUILayout.Label("Diese Adresse gehört Cloudflare (VPN wie WARP) – das ist nicht der PC des Hosts.", st.Error); }
             GUILayout.Space(12);
             GUILayout.BeginHorizontal();
             GUILayout.BeginVertical(GUILayout.Width(150));
@@ -418,7 +419,7 @@ namespace TS2MP.Plugin
             if (GUILayout.Button("Verbinden", st.Primary, GUILayout.Height(46))) { Click(); StartJoin(JoinKind.Public); }
             GUI.enabled = true;
             GUILayout.Space(10);
-            GUILayout.Label("Öffentliche IPv4-Adresse oder DNS-Name des Hosts. Deine Einzelspieler-Spielstände bleiben unverändert – Spieler 2 nutzt einen geschützten Bereich.", st.Muted);
+            GUILayout.Label("„Einfügen“ übernimmt die Einladung des Hosts (Adresse, Port und Code). Adresse: 127.0.0.1 = gleicher PC, 192.168.x / 10.x = Heimnetz, sonst die öffentliche Router-Adresse des Hosts. Deine Einzelspieler-Spielstände bleiben unverändert – Spieler 2 nutzt einen geschützten Bereich.", st.Muted);
         }
 
         void DrawHostingPublic(Styles st)
@@ -443,18 +444,58 @@ namespace TS2MP.Plugin
                 GUILayout.TextField(_hostCode, st.Code, GUILayout.Height(58));   // edits are discarded: the code stays as generated
                 GUILayout.Space(8);
                 GUILayout.BeginHorizontal();
-                if (GUILayout.Button("Code kopieren", st.Secondary, GUILayout.Width(170), GUILayout.Height(40))) { Click(); CopyCode(); }
-                GUILayout.Space(12);
-                GUILayout.Label("Markieren und Strg+C geht ebenfalls.", st.Muted, GUILayout.Height(40));
+                if (GUILayout.Button("Einladung kopieren", st.Primary, GUILayout.Width(210), GUILayout.Height(40))) { Click(); CopyInvite(); }
+                GUILayout.Space(10);
+                if (GUILayout.Button("Nur Code", st.Secondary, GUILayout.Width(120), GUILayout.Height(40))) { Click(); CopyCode(); }
+                GUILayout.FlexibleSpace();
                 GUILayout.EndHorizontal();
+                GUILayout.Space(12);
+                DrawInviteAddress(st);
             }
-            GUILayout.Space(12);
-            GUILayout.Label("Port: UDP " + _port + "   ·   Spieler 2: " + (p2 ? "verbunden" : "nicht verbunden"), st.Body);
-            GUILayout.Space(8);
-            GUILayout.Label("Gib deinem Mitspieler deine öffentliche IPv4-Adresse (oder DNS-Namen), den Port und den Code – er gilt nur für diese Sitzung. Schließe dann dieses Fenster und wähle „Fortsetzen“ (ohne Spielstand: ein Spiel beginnen). Zurück im Hauptmenü endet die Sitzung.", st.Muted);
+            GUILayout.Space(10);
+            GUILayout.Label("Lauscht auf UDP " + _port + " (alle Netzwerkkarten)   ·   Spieler 2: " + (p2 ? "verbunden" : "nicht verbunden"), st.Body);
+            GUILayout.Space(6);
+            GUILayout.Label("Die Einladung enthält Adresse, Port und Code – sie gilt nur für diese Sitzung. Schließe dann dieses Fenster und wähle „Fortsetzen“ (ohne Spielstand: ein Spiel beginnen). Zurück im Hauptmenü endet die Sitzung.", st.Muted);
             GUILayout.Space(14);
             if (GUILayout.Button("Hosten abbrechen", st.Secondary, GUILayout.Height(42))) { Click(); CancelHost("cancelled by the player in the main menu"); }
         }
+
+        // W9.3.5: which address goes into the invitation. Candidates are this PC's real addresses (no VPN / VM adapters);
+        // the field takes a manual entry (router public IPv4 or DNS name for internet play), stored on "Einladung kopieren".
+        void DrawInviteAddress(Styles st)
+        {
+            GUILayout.Label("ADRESSE FÜR SPIELER 2", st.Label);
+            GUILayout.BeginHorizontal();
+            int shown = 0;
+            foreach (var c in _endpoints)
+            {
+                if (shown++ >= 3) break;
+                bool on = (_inviteText ?? "").Trim() == c.Address || (string.IsNullOrEmpty((_inviteText ?? "").Trim()) && InviteEndpoint.Address == c.Address);
+                if (GUILayout.Button(c.Label + "\n" + c.Address, on ? st.TabOn : st.Tab, GUILayout.Height(44)) && !on) { Click(); _inviteText = c.Address; GUIUtility.keyboardControl = 0; }
+                GUILayout.Space(6);
+            }
+            GUILayout.EndHorizontal();
+            GUILayout.Space(6);
+            _inviteText = GUILayout.TextField(_inviteText ?? "", 253, st.Field, GUILayout.Height(36));
+            var inv = InviteEndpoint; string typed = (_inviteText ?? "").Trim();
+            string note = typed.Length > 0 && !NetConfig.ValidConnectAddress(typed) ? "Ungültige Adresse – verwendet wird " + inv.Address + "." : InviteScopeText(inv);
+            GUILayout.Label(note, Endpoints.Classify(inv.Address) == AddressClass.Cloudflare ? st.Error : st.Muted);
+            if (_vpns.Count > 0) GUILayout.Label("VPN aktiv (" + _vpns[0] + "): „Wie ist meine IP“-Seiten zeigen dann die VPN-Adresse – darüber kann Spieler 2 nicht beitreten. Für Internet-Spiele das VPN beenden.", st.Error);
+        }
+
+        string InviteScopeText(EndpointCandidate inv)
+        {
+            switch (Endpoints.Classify(inv.Address))
+            {
+                case AddressClass.Loopback: return "Gleicher PC: nur für ein zweites Spiel auf diesem PC.";
+                case AddressClass.Lan: return inv.Scope == EndpointScope.VirtualLan ? "Virtuelles Netz: Spieler 2 muss im selben Netz sein." : "Heimnetz: für einen PC im selben Netzwerk. Für das Internet hier die öffentliche Adresse deines Routers eintragen.";
+                case AddressClass.Cloudflare: return "Das ist eine Cloudflare-/VPN-Adresse, nicht dieser PC – Spieler 2 kann darüber nicht beitreten.";
+                case AddressClass.Cgnat: return "100.64.x: nur über ein gemeinsames virtuelles Netz erreichbar (Provider-NAT).";
+                default: return "Internet: im Router UDP " + _port + " an diesen PC weiterleiten" + (FirstLan() != null ? " (" + FirstLan() + ")" : "") + ", kein VPN. Der Spielverkehr ist nicht verschlüsselt.";
+            }
+        }
+
+        string FirstLan() { foreach (var c in _endpoints) if (c.Scope == EndpointScope.Lan) return c.Address; return null; }
 
         void DrawClientPublic(Styles st)
         {
@@ -513,20 +554,40 @@ namespace TS2MP.Plugin
 
         // Clipboard = Unity's GUIUtility.systemCopyBuffer (the OS clipboard on Windows standalone). The write is read back, so a
         // failed copy is reported instead of a false confirmation. The code itself is never logged.
-        void CopyCode()
+        void CopyCode() { CopyText(_hostCode, "join code", CopiedText); }
+
+        // W9.3.5: "TS2MP <address>:<port> <CODE>"; the chosen address is stored as the override (empty = LAN default again).
+        void CopyInvite()
         {
-            string code = _hostCode, back = null;
-            try { GUIUtility.systemCopyBuffer = code; back = GUIUtility.systemCopyBuffer; }
-            catch (Exception ex) { _log.Warn("MENU copy of the join code failed: " + ex.Message); }
-            bool ok = back == code;
-            _hint = ok ? CopiedText : "Kopieren nicht möglich – bitte den Code markieren und mit Strg+C kopieren.";
-            _log.Info("MENU join code copied to the clipboard: " + (ok ? "verified by read-back" : "NOT verified (read-back differs)"));
+            var inv = InviteEndpoint; string typed = (_inviteText ?? "").Trim();
+            if (_settings.InviteAddress != null && (typed.Length == 0 || NetConfig.ValidConnectAddress(typed))) _settings.InviteAddress.Value = typed;
+            CopyText(Invitation.Format(inv.Address, _port, _hostCode), "invitation (" + inv.Address + ":" + _port + ", " + inv.Scope + " / " + Endpoints.ClassName(Endpoints.Classify(inv.Address)) + ", code not logged)", InviteCopiedText);
         }
+
+        void CopyText(string code, string what, string confirm)
+        {
+            string back = null;
+            try { GUIUtility.systemCopyBuffer = code; back = GUIUtility.systemCopyBuffer; }
+            catch (Exception ex) { _log.Warn("MENU copy of the " + what + " failed: " + ex.Message); }
+            bool ok = back == code;
+            _hint = ok ? confirm : "Kopieren nicht möglich – bitte den Code markieren und mit Strg+C kopieren.";
+            _log.Info("MENU " + what + " copied to the clipboard: " + (ok ? "verified by read-back" : "NOT verified (read-back differs)"));
+        }
+
+        internal const string InviteCopiedText = "Einladung kopiert – an deinen Mitspieler schicken; er fügt sie mit „Einfügen“ ein.";
+        internal const string InvitePastedText = "Einladung übernommen: Adresse, Port und Code sind eingetragen.";
 
         void PasteCode()
         {
             string clip = null;
             try { clip = GUIUtility.systemCopyBuffer; } catch (Exception ex) { _log.Warn("MENU clipboard read failed: " + ex.Message); }
+            string ih, ic; int ip;
+            if (Invitation.TryParse(clip, out ih, out ip, out ic))
+            {
+                _joinHost = ih; _joinPort = ip.ToString(); _joinCode = JoinAuth.Format(ic); _hint = InvitePastedText; GUIUtility.keyboardControl = 0;
+                _log.Info("MENU invitation pasted: " + ih + ":" + ip + " (" + Endpoints.ClassName(Endpoints.Classify(ih)) + ", code not logged)");
+                return;
+            }
             string n = JoinAuth.Normalize(MenuRules.ExtractCode(clip));
             if (n != null) { _joinCode = JoinAuth.Format(n); _hint = null; GUIUtility.keyboardControl = 0; }
             else _hint = "Die Zwischenablage enthält keinen gültigen Beitrittscode.";

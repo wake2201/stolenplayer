@@ -31,12 +31,21 @@ namespace TS2MP.Shared
         public bool PersistenceReady;   // Player2Sync host book bound to this profile (p2inv loaded)
         public bool SystemsReady;       // session systems constructed without fatal init errors
         public bool VehiclesPending;    // W4.2B.3: vehicle sync runs but the host fleet of this profile is not registered / its holders not assigned yet
+        public bool Prologue;           // W9.3.5: host in the original single-player intro (region IntroHouse or committed story index 0..2)
         public double SecondsSinceSceneLoad;
     }
 
     public static class HostReadiness
     {
         public const double SettleSeconds = 3.0;
+        // W9.3.5: the prologue (StoryCatalog 0..2, IntroHouse) is host-only; joins open at the first regular story stage (3).
+        public const string PrologueText = "Prolog läuft – nur Host";
+        public const int FirstCoopStoryIndex = 3;
+        public const int IntroRegion = -1;   // Regions table: -1 = IntroHouse
+        public static bool IsPrologue(int localRegion, int committedStoryIndex)
+        {
+            return localRegion == IntroRegion || (committedStoryIndex >= 0 && committedStoryIndex < FirstCoopStoryIndex);
+        }
 
         // Null = gameplay-ready; otherwise a short German reason (shown in the F8 menu, logged).
         public static string Check(HostFacts f)
@@ -48,6 +57,7 @@ namespace TS2MP.Shared
             if (f.SecondsSinceSceneLoad < SettleSeconds) return "Welt wird noch initialisiert";
             if (!f.SystemsReady) return "Mehrspieler-Systeme nicht bereit";
             if (!f.RegionKnown) return "Region noch nicht erkannt";
+            if (f.Prologue) return PrologueText;
             if (!f.PersistenceReady) return "Speicherdaten von Spieler 2 noch nicht geladen";
             if (f.VehiclesPending) return "Fahrzeuge werden noch zugeordnet";
             return null;
@@ -400,6 +410,9 @@ namespace TS2MP.Shared
         public bool Busy() { return MenuRules.Busy(State); }
         public bool IsHostState { get { return State == MpState.HostStarting || State == MpState.HostArmed || State == MpState.HostReady || State == MpState.HostWaiting; } }
 
+        // W9.3.5: shown to Player 2 when the host is still in the original single-player intro.
+        public const string PrologueJoinText = "Der Host spielt noch den Prolog (Einzelspieler-Intro). Beitreten geht, sobald er die erste Story-Aufgabe nach dem Intro erreicht hat – dann erneut verbinden.";
+
         public static string Explain(string fatal, RejectCode? reject)
         {
             if (reject.HasValue)
@@ -413,6 +426,7 @@ namespace TS2MP.Shared
                     case RejectCode.RateLimited: return "Zu viele Fehlversuche – bitte 2 Minuten warten";
                     case RejectCode.HostNotReady: return "Host bereitet die Sitzung noch vor";
                     case RejectCode.ScenarioInvalid: return "Story-Test des Hosts ist ungültig (Ursache im F10-Menü des Hosts) – kein weiterer Versuch";
+                    case RejectCode.HostInPrologue: return PrologueJoinText;
                 }
             if (fatal != null)
             {

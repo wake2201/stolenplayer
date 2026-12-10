@@ -488,6 +488,8 @@ namespace TS2MP.Plugin
         }
 
         internal string CommittedText { get { return Committed(); } }   // W6C.1 death / respawn diagnostics
+        // W9.3.5 host readiness: the story index this host committed (-1 = none / not the host).
+        internal static int HostCommittedIndex { get { var i = Instance; return i != null && i._host ? i.CommittedIndex() : -1; } }
         int CommittedIndex() { var e = _world.Registry.Get(StateScope.Session, 0, WorldKeys.Story); StoryState s; return e != null && StoryState.TryParse(e.Value, out s) ? s.Index : -1; }
         double _boundAt; int _bindCommitted = -1; bool _held; long _heldLoads;
         int _savedStory = -1, _savedForBind = -1;   // W7: Story written by the last original save / captured at the scene bind

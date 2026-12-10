@@ -21,6 +21,7 @@
 // Developer.EnableDeveloperMenu = true. MenuRouting (src/Shared/MultiplayerLifecycle.cs) decides the open panel, the join
 // kind check after the host's Welcome and the availability of each action.
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using HarmonyLib;
@@ -165,6 +166,7 @@ namespace TS2MP.Plugin
             f.RegionKnown = w != null && w.RegionKnown;
             f.PersistenceReady = p2 != null && p2.HostBookReady;
             f.VehiclesPending = v != null && !v.HostFleetReady;   // W4.2B.3: the host's cars are bound and their holders assigned
+            f.Prologue = HostReadiness.IsPrologue(w != null ? w.LocalRegion : Regions.None, StorySync.HostCommittedIndex);   // W9.3.5 host-only intro
             return f;
         }
 
@@ -259,8 +261,24 @@ namespace TS2MP.Plugin
                     _log.Warn("JOIN_GAVE_UP (" + _joinKind + " join) -> " + node.ConnectAddress + ":" + node.Port + ": " + _lc.Error + " | failure=" + node.LastFailure + " attempts=" + node.ConnectAttempts + " noResponse=" + node.NoResponseCount + " transportConnects=" + node.TransportConnects + (node.LastReject.HasValue ? " lastReject=" + node.LastReject.Value : "") + " protocol=" + ProtocolInfo.ProtocolVersion + " mod=" + ProtocolInfo.ModVersion);
                     if (_joinKind == JoinKind.Developer && node.LastReject == RejectCode.AuthFailed) { _hint = MenuRouting.DevAuthFailedText; _log.Warn("JOIN developer test join refused by the host (AuthFailed): no developer test host at that address"); }
                     else if (_joinKind == JoinKind.Developer) _hint = MenuRouting.DevHostUnreachableText;
+                    // W9.3.5: no reply at all -> the likely cause for this destination; a reachable host is never reported as a code problem
+                    if (node.LastFailure == ConnectFailure.NoResponse && node.TransportConnects == 0)
+                    {
+                        string why = Endpoints.NoResponseHint(node.ConnectAddress, node.Port, _joinPortLocal, _joinOwnAddress);
+                        if (_joinKind != JoinKind.Developer) _hint = why;
+                        _log.Warn("JOIN_DIAGNOSIS no UDP reply from " + node.ConnectAddress + ":" + node.Port + " (" + Endpoints.ClassName(Endpoints.Classify(node.ConnectAddress)) + "): " + why);
+                    }
+                    if (_lastCode != null && node.LastReject != RejectCode.AuthFailed) _joinCode = JoinAuth.Format(_lastCode);
+                    _lastCode = null;
                     EndClient("connection ended: " + _lc.Error); break;
                 case ClientAction.EndSession: StopSession("player 2 returned to the main menu"); break;
+            }
+            if (_lc.State != _lastClientState)
+            {
+                // W9.3.5: one line per join stage (transport / authentication / save isolation / campaign loaded)
+                _log.Info("JOIN_STAGE " + _lastClientState + " -> " + _lc.State + ": " + (_lc.State == MpState.Error ? _lc.Error : _lc.Status));
+                _lastClientState = _lc.State;
+                if (_lc.State == MpState.Connected) _lastCode = null;
             }
             if (_joinKind == JoinKind.Developer && _lc.State == MpState.Connected) DevClientTick(ctx);   // W6A.4
         }
@@ -432,6 +450,48 @@ namespace TS2MP.Plugin
             _log.Info("HOST prepared in the main menu: UDP 0.0.0.0:" + _port + " listening, session systems attached before the save loads (join code shown in the menu only)"
                 + (node.TestCampaign ? " - MULTIPLAYER TEST CAMPAIGN" : "") + "; joins wait for the loaded world (HOST_READINESS)");
             if (test) DevAutoLoad(plan);   // W6A.3: the original load starts by itself (no click in the original menu)
+            else ScanHostEndpoints();
+        }
+
+        // ---------------------------------------------------------------- W9.3.5 endpoints + join diagnostics
+        // The mod never guesses a public address (a web lookup would report a VPN exit such as Cloudflare WARP): it lists
+        // this PC's real addresses, names VPN adapters, and lets the host enter the router address / DNS name by hand.
+        List<EndpointCandidate> _endpoints = new List<EndpointCandidate>(); List<string> _vpns = new List<string>();
+        string _inviteText = "";
+        string _lastCode; bool _joinPortLocal, _joinOwnAddress; MpState _lastClientState = MpState.Offline;
+
+        void ScanHostEndpoints()
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var adapters = Endpoints.Scan();
+            _endpoints = Endpoints.Candidates(adapters); _vpns = Endpoints.VpnAdapters(adapters);
+            sw.Stop();
+            _inviteText = _settings.InviteAddress != null ? (_settings.InviteAddress.Value ?? "").Trim() : "";
+            var inv = Endpoints.Invite(_endpoints, _inviteText);
+            var list = new System.Text.StringBuilder();
+            foreach (var c in _endpoints) list.Append(list.Length > 0 ? ", " : "").Append(c.Scope).Append(' ').Append(c.Address).Append(" (").Append(c.Adapter).Append(')');
+            _log.Info("HOST_ENDPOINTS listening=UDP 0.0.0.0:" + _port + " candidates=[" + list + "] invite=" + inv.Address + ":" + _port + " (" + inv.Scope + ", " + Endpoints.ClassName(Endpoints.Classify(inv.Address)) + ")"
+                + " adapters=" + adapters.Count + " scan=" + sw.Elapsed.TotalMilliseconds.ToString("0.0") + "ms");
+            if (_vpns.Count > 0)
+                _log.Warn("HOST_VPN_ACTIVE " + string.Join(", ", _vpns.ToArray()) + ": a 'what is my IP' page now shows the VPN exit address - Player 2 cannot reach this PC there."
+                    + " Internet joins also need the VPN off (replies would leave through the tunnel); same-PC and LAN joins are normally unaffected.");
+            if (Endpoints.Classify(inv.Address) == AddressClass.Cloudflare) _log.Warn("HOST_INVITE_SUSPECT " + inv.Address + " is a Cloudflare address (VPN exit / proxy), not this PC");
+        }
+
+        EndpointCandidate InviteEndpoint { get { return Endpoints.Invite(_endpoints, _inviteText); } }
+
+        void JoinDiagnostics(JoinRequest req)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var adapters = Endpoints.Scan();
+            _joinPortLocal = Endpoints.PortInUseLocally(req.Port);
+            _joinOwnAddress = Endpoints.IsOwnAddress(req.Host, adapters);
+            var vpn = Endpoints.VpnAdapters(adapters);
+            sw.Stop();
+            _log.Info("CONNECT_TARGET " + req.Host + ":" + req.Port + " class=" + Endpoints.ClassName(Endpoints.Classify(req.Host)) + " ownAddress=" + _joinOwnAddress
+                + " udpPortInUseOnThisPc=" + _joinPortLocal + (vpn.Count > 0 ? " vpnAdapters=[" + string.Join(", ", vpn.ToArray()) + "]" : "") + " check=" + sw.Elapsed.TotalMilliseconds.ToString("0.0") + "ms");
+            string warn = Endpoints.DestinationWarning(req.Host, req.Port, _joinPortLocal);
+            if (warn != null) _log.Warn("CONNECT_TARGET_SUSPECT " + warn);
         }
 
         void StartJoin(JoinKind kind)
@@ -450,7 +510,10 @@ namespace TS2MP.Plugin
             node.JoinKey = kind == JoinKind.Developer ? MenuRouting.SessionKey(true, null) : JoinAuth.DeriveKey(req.Code);
             node.AutoReady = SaveGuard.Armed;   // already isolated earlier in this process: no new preparation needed
             _mismatchChecked = false;
+            JoinDiagnostics(req);   // W9.3.5: destination class, same-PC host, VPN adapters (log only, never changes the target)
             if (!node.Start()) { node.Dispose(); _lc.Fail("Netzwerk konnte nicht gestartet werden", now); return; }
+            _lastCode = req.Code;   // W9.3.5: put back into the field after a failure that was not a wrong code
+            _lastClientState = MpState.ClientConnecting;
             _joinCode = "";   // the code is not kept in the field after use
             _hint = null;
             if (node.AutoReady)

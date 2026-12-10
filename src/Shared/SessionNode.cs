@@ -501,7 +501,7 @@ namespace TS2MP.Shared
             if (notReady != null)
             {
                 rej = JoinGate.Reject(notReady, GateFatal());
-                _log.Info((rej == RejectCode.ScenarioInvalid ? "JOIN_REFUSED " : "JOIN_DEFERRED ") + req.RemoteEndPoint + ": " + (rej == RejectCode.ScenarioInvalid ? "permanent" : "host not gameplay-ready") + " (" + notReady + ")");
+                _log.Info((rej == RejectCode.HostNotReady ? "JOIN_DEFERRED " : "JOIN_REFUSED ") + req.RemoteEndPoint + ": " + (rej == RejectCode.ScenarioInvalid ? "permanent" : rej == RejectCode.HostInPrologue ? "host in the prologue (host-only)" : "host not gameplay-ready") + " (" + notReady + ")");
             }
 
             if (rej != null)
@@ -800,7 +800,8 @@ namespace TS2MP.Shared
             {
                 FatalReason = "host rejected the connection with " + code.Value;
                 _log.Error("CONNECT_FAILED_FATAL: " + FatalReason + "; not retrying." + (code.Value == RejectCode.AuthFailed
-                    ? " Check the join code (a new code is generated each time the host starts)." : " Restart both instances via the launcher."));
+                    ? " Check the join code (a new code is generated each time the host starts)."
+                    : code.Value == RejectCode.HostInPrologue ? " Join again once the host has finished the intro." : " Restart both instances via the launcher."));
                 SetState(ConnState.Failed, "rejected " + code.Value);
                 return;
             }
@@ -823,6 +824,7 @@ namespace TS2MP.Shared
                 case RejectCode.SessionFull: return "another Player 2 is connected or joining";
                 case RejectCode.RateLimited: return "too many failed attempts from this address (retrying later)";
                 case RejectCode.ScenarioInvalid: return "host story test invalid (permanent)";
+                case RejectCode.HostInPrologue: return "host is in the single-player prologue (story 0..2); join again after the intro";
                 default: return "malformed or invalid request";
             }
         }

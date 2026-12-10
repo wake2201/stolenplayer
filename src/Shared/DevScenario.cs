@@ -152,7 +152,12 @@ namespace TS2MP.Shared
         // Permanent refusal (the client stops retrying): only an invalid scenario. Everything else is retryable HostNotReady.
         public static bool Fatal(ScenarioState s) { return s == ScenarioState.Invalid; }
 
-        public static RejectCode? Reject(string reason, bool fatal) { return reason == null ? (RejectCode?)null : fatal ? RejectCode.ScenarioInvalid : RejectCode.HostNotReady; }
+        public static RejectCode? Reject(string reason, bool fatal)
+        {
+            if (reason == null) return null;
+            if (fatal) return RejectCode.ScenarioInvalid;
+            return reason == HostReadiness.PrologueText ? RejectCode.HostInPrologue : RejectCode.HostNotReady;   // W9.3.5
+        }
 
         public static string LogLine(string reason, bool fatal) { return reason == null ? "ready: Player 2 may join" : (fatal ? "closed permanently: " : "not ready: ") + reason; }
     }

@@ -5,11 +5,16 @@
 //   original shows, drone, loading), behind the camera, farther than MaxDistance, while the game is paused (timeScale 0:
 //   pause menu / caught screen) and while the original HUD canvas is faded out (cutscenes, caught screen: MainCanvas alpha 0).
 //   Minimap blip: [UI] ShowPlayerBlip (default true). An ORIGINAL bl_MiniMapItem on a standalone mod object following the
-//   synced pose (W9.3.3: foot + vehicle); configuration copied from an original NPC item (arrow), IconColor = slot colour. The original OnEnable -> CreateIcon / RegisterItem draws it
-//   (verified IL: CreateIcon IL_0016..IL_0171; Target = own transform). Dropped after 1 s without a fresh pose
-//   (other scene, disconnect) and recreated with the next pose; the original OnDisable / OnDestroy remove the icon. No template -> no blip,
-//   logged once per scene.
-// Cost: name tag = one WorldToScreenPoint per Repaint; blip = one transform write per frame while shown, one FindObjectsOfType when created; tag camera = GetAllCameras into a reused buffer.
+//   synced pose (W9.3.3: foot + vehicle). W10 (definitive repair, 0.36.6 log: 'garage icon (no NPC item loaded)', size-0 copies):
+//   the sprite is ONLY the original resident arrow GameManager.newNPCicon (AI.Start IL_00f6..IL_010c), Size = 8 = the size
+//   AI.Update gives a visible resident arrow (IL_275e..IL_2769; 0 = hidden, IL_2770..IL_277b), OffScreenSize = Size; layout
+//   fields (never the icon / size / colour) from a resident's own item when one is loaded, else the last seen values, else the
+//   item's constructor defaults. IconColor = slot colour (FixedUpdate re-applies it to the item's OWN Image: vertex colour, no
+//   shared material). No newNPCicon -> no blip (logged; never another icon). The original OnEnable -> CreateIcon draws it
+//   (CreateIcon IL_0016..IL_0171: Instantiate(IconPrefab), Image.sprite = Icon; IconControl sizeDelta = Size, rotation from Target).
+//   Dropped after 1 s without a fresh pose (other scene, disconnect, death) and recreated with the next pose; the original
+//   OnDisable / OnDestroy remove the icon. One object per scene; a new scene / minimap owner rebuilds it.
+// Cost: name tag = one WorldToScreenPoint per Repaint; blip = one transform write per frame while shown, one FindObjectsOfType(AI) when created; tag camera = GetAllCameras into a reused buffer.
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -25,8 +30,9 @@ namespace TS2MP.Plugin
         readonly InstanceLog _log; readonly PlayerSync _players; readonly WorldSync _world; readonly bool _names, _blip; readonly byte _remoteSlot;
         Font _font; UnityEngine.Object _fontScene; GUIStyle _style, _shadow;
         Func<object, object> _gmCaughtTxt, _gmMainCanvas;
-        Type _itemT; FieldInfo[] _itemFields; FieldInfo _itemTarget, _itemColor;
-        Transform _blipFor; GameObject _blipGo; UnityEngine.Object _blipScene; bool _noTemplateLogged; double _nextBlip;
+        Type _itemT, _aiT; FieldInfo[] _itemFields; FieldInfo _itemTarget, _itemColor, _itemIcon, _itemSize, _itemOffSize, _itemCircle, _itemHoofd, _aiItem; Func<object, object> _gmNpcIcon;
+        object[] _layout;   // W10: last seen layout values of a resident arrow (same order as _itemFields)
+        GameObject _blipGo; UnityEngine.Object _blipScene; bool _noTemplateLogged; double _nextBlip;
         long _blips, _tagsDrawn;
 
         public PlayerLabels(InstanceLog log, PlayerSync players, WorldSync world, bool host, bool names, bool blip)
@@ -40,16 +46,14 @@ namespace TS2MP.Plugin
             {
                 var list = new List<FieldInfo>();
                 foreach (var f in _itemT.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
-                {
-                    bool serialized = f.IsPublic ? !f.IsNotSerialized : f.GetCustomAttributes(typeof(SerializeField), true).Length > 0;
-                    if (!serialized || f.IsInitOnly) continue;
-                    // runtime state written by CreateIcon / the minimap: never copied (IL_0045 cacheItem, IL_006b RectRoot,
-                    // IL_00a5 Graphic, IL_00aa GraphicRect, IL_0120 Target, IL_016d CircleAreaRect)
-                    if (f.Name == "cacheItem" || f.Name == "RectRoot" || f.Name == "Graphic" || f.Name == "GraphicRect" || f.Name == "Target" || f.Name == "CircleAreaRect") continue;
-                    list.Add(f);
-                }
+                    if (Array.IndexOf(LayoutFields, f.Name) >= 0 && !f.IsInitOnly) list.Add(f);
                 _itemFields = list.ToArray();
                 _itemTarget = AccessTools.Field(_itemT, "Target"); _itemColor = AccessTools.Field(_itemT, "IconColor");
+                _itemIcon = AccessTools.Field(_itemT, "Icon"); _itemSize = AccessTools.Field(_itemT, "Size"); _itemOffSize = AccessTools.Field(_itemT, "OffScreenSize");
+                _itemCircle = AccessTools.Field(_itemT, "ShowCircleArea"); _itemHoofd = AccessTools.Field(_itemT, "isHoofdPunt");
+                _aiT = AccessTools.TypeByName("AI"); _aiItem = _aiT != null ? AccessTools.Field(_aiT, "minimapItem") : null;
+                _gmNpcIcon = gm != null ? Fast.Getter<object>(gm, "newNPCicon") : null;
+                if (_itemIcon == null || _itemSize == null || _gmNpcIcon == null) { _log.Warn("LABELS original NPC arrow (GameManager.newNPCicon / bl_MiniMapItem.Icon / Size) not found: no minimap blip"); _itemT = null; }
             }
             _log.Info("LABELS name tag " + (_names ? "on" : "off (UI.ShowPlayerNames = false)") + ", minimap blip " + (!_blip ? "off (UI.ShowPlayerBlip = false)" : _itemT == null || _itemTarget == null ? "unavailable (bl_MiniMapItem not found)" : "on"));
         }
@@ -138,45 +142,57 @@ namespace TS2MP.Plugin
             var gm = _world.GameManagerObject;
             if (gm == null) return;
             if (!ReferenceEquals(gm, _blipScene)) { _blipScene = gm; _noTemplateLogged = false; }
-            var template = FindTemplate();
-            if (template == null)
+            var arrow = _gmNpcIcon(gm) as Sprite;   // W10: the ONLY sprite a player marker may use
+            if (arrow == null)
             {
-                if (!_noTemplateLogged) { _noTemplateLogged = true; _log.Info("LABELS no original NPC minimap item in this scene to copy: no blip for the other player here"); }
+                if (!_noTemplateLogged) { _noTemplateLogged = true; _log.Warn("LABELS GameManager.newNPCicon is not set in this scene: no blip for the other player here (never another icon)"); }
                 return;
             }
+            string layout = ReadLayout();
             var go = new GameObject("TS2MP_PlayerBlip");
             go.SetActive(false);
             go.transform.SetPositionAndRotation(pos, Quaternion.Euler(0f, yaw, 0f));
             var item = go.AddComponent(_itemT);
-            foreach (var f in _itemFields) { try { f.SetValue(item, f.GetValue(template)); } catch { } }
+            if (_layout != null) for (int i = 0; i < _itemFields.Length; i++) { try { _itemFields[i].SetValue(item, _layout[i]); } catch { } }
             _itemTarget.SetValue(item, go.transform);
+            _itemIcon.SetValue(item, arrow);
+            _itemSize.SetValue(item, ArrowSize);
+            if (_itemOffSize != null) _itemOffSize.SetValue(item, ArrowSize);
+            if (_itemCircle != null) _itemCircle.SetValue(item, false);
+            if (_itemHoofd != null) _itemHoofd.SetValue(item, false);
             string colour = "original colour (IconColor is not a Color)";
             if (_itemColor != null && _itemColor.FieldType == typeof(Color)) { _itemColor.SetValue(item, SlotColor(_remoteSlot)); colour = _remoteSlot == 1 ? "#EC4899" : "#FF4C4C"; }
             go.SetActive(true);                     // original OnEnable -> CreateIcon + RegisterItem
             _blipGo = go; _poseLostAt = -1; _blips++;
-            _log.Info("LABELS minimap arrow for " + Label + " created from the original NPC item on '" + _templateName + "', colour " + colour + " (slot " + _remoteSlot + "), follows the synced pose on foot and in vehicles");
+            _templateName = arrow.name;
+            _log.Info("LABELS minimap arrow for " + Label + ": original resident arrow sprite '" + arrow.name + "' (GameManager.newNPCicon), size " + ArrowSize + ", layout " + layout + ", colour " + colour + " (slot " + _remoteSlot + "), follows the synced pose on foot and in vehicles");
         }
 
-        object FindTemplate()
+        // Original visible resident arrow size (AI.Update IL_2764 ldc.r4 8 -> minimapItem.Size).
+        public const float ArrowSize = 8f;
+        // Layout-only fields copied from a resident's own item; never Icon / Size / colour / runtime state.
+        internal static readonly string[] LayoutFields = { "OffSet", "OffScreen", "BorderOffScreen", "keepTextAlwaysFacingUp", "RenderDelay", "m_Effect", "isInteractable", "InfoItem", "DestroyWithObject" };
+
+        // Layout of a loaded resident arrow (AI.minimapItem), remembered for scenes without residents.
+        string ReadLayout()
         {
-            object any = null; var aiT = AccessTools.TypeByName("AI"); var carT = AccessTools.TypeByName("CarController");
-            var icon = AccessTools.Field(_itemT, "Icon");
-            foreach (var o in UnityEngine.Object.FindObjectsOfType(_itemT))
+            if (_aiT == null || _aiItem == null) return _layout != null ? "remembered" : "item defaults";
+            foreach (var o in UnityEngine.Object.FindObjectsOfType(_aiT))
             {
-                var c = o as Component;
-                if (c == null || c.gameObject.name.StartsWith("TS2MP_", StringComparison.Ordinal)) continue;
-                if (icon == null || icon.GetValue(o) == null) continue;
-                if (aiT != null && c.GetComponentInParent(aiT) != null) { _templateName = c.gameObject.name; return o; }   // resident / NPC arrow
-                if (any == null && (carT == null || c.GetComponentInParent(carT) == null)) any = o;                            // never the car icon
+                var src = _aiItem.GetValue(o);
+                if (src == null || !(src is UnityEngine.Object) || !(UnityEngine.Object)src) continue;
+                var vals = new object[_itemFields.Length];
+                for (int i = 0; i < _itemFields.Length; i++) { try { vals[i] = _itemFields[i].GetValue(src); } catch { vals[i] = null; } }
+                _layout = vals;
+                return "of resident '" + ((Component)o).gameObject.name + "'";
             }
-            if (any != null) _templateName = ((Component)any).gameObject.name + " (no NPC item loaded)";
-            return any;
+            return _layout != null ? "remembered" : "item defaults";
         }
 
         void DropBlip()
         {
             if (_blipGo != null) UnityEngine.Object.Destroy(_blipGo);   // our own object only (original OnDestroy removes its icon)
-            _blipGo = null; _blipFor = null; _poseLostAt = -1;
+            _blipGo = null; _poseLostAt = -1;
         }
 
         public string Stats { get { return "LABELS_STATS tags " + _tagsDrawn + " camSwitches " + _camSwitches + " blips " + _blips + (_blipGo != null ? " (shown)" : ""); } }

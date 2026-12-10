@@ -61,6 +61,12 @@ namespace TS2MP.Plugin
         static Action<object, bool> _setShowDone; static MethodInfo _loadAll; static Action<object> _complete;
         static Func<string, int> _getInt; static Action<string, int> _setInt;
         static bool _resume; static int _resumePrime = -1;
+        // W9.3.4 original completion popup for a mission the other player completed (MissionComplete1 IL_0010..IL_005a minus the
+        // missionsCompleted count of PlayMissionComplete): OnPossesion.RefreshInfo, mission_complete_image.sprite, popup Animation.
+        static Func<object, Animation> _gmPopup; static Func<object, object> _gmImage, _misImage, _psPossesion; static Action<object> _refreshInfo;
+        static System.Reflection.PropertyInfo _imgSprite;
+        readonly Queue<Mis> _announce = new Queue<Mis>();
+        long _announced;
 
         sealed class Mis { public int House, Mission; public object Inv; public string Pref; }
         readonly List<Mis> _catalog = new List<Mis>(64);
@@ -106,6 +112,10 @@ namespace TS2MP.Plugin
                 _phMission = Fast.Getter<object>(_phT, "missionScript");
                 _complete = Fast.Call0(_miT, "Mission_Complete");
                 _loadAll = _miT != null ? AccessTools.Method(_miT, "LoadAll", Type.EmptyTypes) : null;
+                _gmPopup = Fast.Getter<Animation>(gm, "mission_complete_popup"); _gmImage = Fast.Getter<object>(gm, "mission_complete_image"); _misImage = Fast.Getter<object>(mis, "mission_image");
+                _psPossesion = Fast.Getter<object>(ps, "currentPossesion"); _refreshInfo = Fast.Call0(AccessTools.TypeByName("OnPossesion"), "RefreshInfo");
+                var imgT = AccessTools.TypeByName("UnityEngine.UI.Image"); _imgSprite = imgT != null ? imgT.GetProperty("sprite") : null;
+                if (_gmPopup == null || _gmImage == null || _misImage == null || _imgSprite == null) _log.Warn("MISSION original completion popup fields not found: the other player's completions are shown without the popup");
                 var gi = sp != null ? AccessTools.Method(sp, "GetInt", new[] { typeof(string) }) : null;
                 var si = sp != null ? AccessTools.Method(sp, "SetInt", new[] { typeof(string), typeof(int) }) : null;
                 if (gi != null) _getInt = (Func<string, int>)Delegate.CreateDelegate(typeof(Func<string, int>), gi);
@@ -191,7 +201,7 @@ namespace TS2MP.Plugin
 
         Mis Find(int house, int mission) { foreach (var m in _catalog) if (m.House == house && m.Mission == mission) return m; return null; }
 
-        void OnSceneLoaded(UnityEngine.SceneManagement.Scene s, UnityEngine.SceneManagement.LoadSceneMode m) { _catalog.Clear(); _nextCatalog = 0; _head = uint.MaxValue; _book = _host ? _book : new MissionBook(); }
+        void OnSceneLoaded(UnityEngine.SceneManagement.Scene s, UnityEngine.SceneManagement.LoadSceneMode m) { _catalog.Clear(); _nextCatalog = 0; _head = uint.MaxValue; _book = _host ? _book : new MissionBook(); }   // queued popups survive the load (shown once the new world UI exists)
 
         // ---------------------------------------------------------------- hooks
         static void PlantedPre(object __instance) { _ctxPlant = __instance; }
@@ -318,6 +328,7 @@ namespace TS2MP.Plugin
             string adv = "story unchanged";
             if (_misAdvance(m.Inv)) { var st = StorySync.Instance; if (st != null) adv = st.AdvanceIfStage(_misDesc(m.Inv)); }
             int shown = PresentDone(m.House, m.Mission);
+            Announce(m);   // W9.3.4: the original completion popup on the host too (no reward: the campaign part above ran once)
             _log.Info("MISSION host completed " + m.Pref + " for Player " + slot + ": key 2, pay " + pay + " once (shared cash " + before + " -> " + (ps != null ? _money(ps) : 0)
                 + "), missionsCompleted " + (inv != null ? _missionsDone(inv) : -1) + ", " + adv + ", " + shown + " loaded object(s) here");
         }
@@ -424,6 +435,7 @@ namespace TS2MP.Plugin
             try { _complete(p.Mi); }
             catch (Exception ex) { _log.Error("MISSION Player-2 " + p.Req + ": original Mission_Complete after the commit failed", ex); }
             finally { _resume = false; _resumePrime = -1; }
+            var inv = Inv(); if (inv != null && _missionsDone(inv) != _book.MissionsCompleted) _setMissionsDone(inv, _book.MissionsCompleted);   // PlayMissionComplete counted here; the host's count is the campaign's
             _log.Info("MISSION Player-2 " + p.Req + " committed (" + e + "): original step ran here (key " + _getInt(p.Req.Key) + ")");
         }
 
@@ -479,11 +491,40 @@ namespace TS2MP.Plugin
             return n;
         }
 
+        // ---------------------------------------------------------------- W9.3.4 completion popup for the other player's completion
+        // Queued: one popup at a time (the original Animation restarts on Play), only while the world UI exists; bounded.
+        void Announce(Mis m)
+        {
+            if (_gmPopup == null || _gmImage == null || _misImage == null || _imgSprite == null) return;
+            if (_announce.Count >= 8) { _log.Warn("MISSION completion popup queue full: " + m.Pref + " not shown"); return; }
+            _announce.Enqueue(m);
+        }
+
+        void DrainAnnounce()
+        {
+            var gm = Gm(); if (gm == null) return;                                       // world not loaded: kept for later
+            Animation anim; try { anim = _gmPopup(gm); } catch { anim = null; }
+            if (anim == null || anim.isPlaying) return;
+            var m = _announce.Dequeue();
+            try
+            {
+                var ps = Ps(); var pos = ps != null ? _psPossesion(ps) : null;
+                if (pos as UnityEngine.Object != null && _refreshInfo != null) _refreshInfo(pos);                        // MissionComplete1 IL_0010..IL_002e
+                var img = _gmImage(gm); if (img as UnityEngine.Object != null) _imgSprite.SetValue(img, _misImage(m.Inv), null);   // IL_0033..IL_0054
+                anim.Play();                                                                                           // the popup Animation only (IL_0000 of the game manager call; no count, no reward)
+                _announced++;
+                _log.Info("MISSION completion popup for " + m.Pref + " (completed by the other player; original UI only, nothing granted)");
+            }
+            catch (Exception ex) { _log.Error("MISSION completion popup failed for " + m.Pref, ex); }
+        }
+
         // ---------------------------------------------------------------- per frame
+
         public void Update()
         {
             if (!_ok) return;
             double now = Now;
+            if (_announce.Count > 0) DrainAnnounce();
             if (_host)
             {
                 if (now < _nextPoll || _world.Host == null || Gm() == null) return;
@@ -510,7 +551,9 @@ namespace TS2MP.Plugin
             for (int k = _awaiting.Count - 1; k >= 0; k--)
             {
                 var p = _awaiting[k]; var e = _book.Find(p.Req.House, p.Req.Mission);
-                if (e != null && e.Steps.Contains(p.Req.Step)) { _awaiting.RemoveAt(k); RunOriginal(p, e); FollowEntry(e, true); continue; }
+                var act = MissionBookRules.Await(e, p.Req.Step);   // W9.3.4: a done entry keeps its completing step id
+                if (act == MissionBookRules.AwaitAction.Run) { _awaiting.RemoveAt(k); RunOriginal(p, e); FollowEntry(e, true); continue; }
+                if (act == MissionBookRules.AwaitAction.Present) { _awaiting.RemoveAt(k); if (p.Mi as Component != null) PresentStep(p.Mi); _log.Info("MISSION Player-2 " + p.Req + ": counted, the mission was completed by another step (" + e + ") - presented, no second completion"); continue; }
                 if (now - p.At > BookWait) { _awaiting.RemoveAt(k); _timeouts++; if (p.Mi as Component != null) PresentStep(p.Mi); _log.Warn("MISSION Player-2 " + p.Req + ": accepted but no committed count within " + BookWait + " s - presented from the shared book"); }
             }
         }
@@ -528,20 +571,20 @@ namespace TS2MP.Plugin
                 if (waiting) continue;                                                       // its original step runs first (RunOriginal)
                 var o = old.Find(e.House, e.Mission);
                 if (o != null && o.Key == e.Key && o.Count == e.Count && o.Steps.Count == e.Steps.Count) continue;
-                FollowEntry(e, false);
+                FollowEntry(e, false, o);
             }
             foreach (var o in old.Entries) if (b.Find(o.House, o.Mission) == null) FollowEntry(new MissionEntry { House = o.House, Mission = o.Mission, Key = 0 }, false);
             var inv = Inv(); if (inv != null && _missionsDone(inv) != b.MissionsCompleted) _setMissionsDone(inv, b.MissionsCompleted);
             _log.Info("MISSION shared " + b.Summary());
         }
 
-        void FollowEntry(MissionEntry e, bool afterOwnStep)
+        void FollowEntry(MissionEntry e, bool afterOwnStep, MissionEntry before = null)
         {
             var m = Find(e.House, e.Mission); if (m == null) return;
             int local = _getInt(m.Pref);
             bool listed = Listed(e.House, e.Mission);                                         // W6B.3 sets listed keys; stars only here
             if (!listed && local != e.Key) _setInt(m.Pref, e.Key);
-            if (e.Key == 1) _setCur(m.Inv, e.Count);
+            if (e.Key == 1 || (e.Key >= 2 && !listed)) _setCur(m.Inv, e.Count);
             int stars = 0, shown = 0;
             if (e.Key == 1)
             {
@@ -549,10 +592,14 @@ namespace TS2MP.Plugin
                     if (_miHouse(o) == e.House && _miInt(o) == e.Mission && ((Behaviour)o).enabled && e.Steps.Contains(StepOf(o))) { PresentStep(o); shown++; }
                 if (MissionBookRules.ShowStars(local, e.Key) || afterOwnStep || local == 1) stars = RefreshStars(e.House, e.Mission);
             }
-            else if (!listed && MissionBookRules.PresentDone(local, e.Key)) { _setShowDone(m.Inv, true); shown = PresentDone(e.House, e.Mission); }
+            else if (!listed && MissionBookRules.PresentDone(local, e.Key))
+            {
+                _setShowDone(m.Inv, true); shown = PresentDone(e.House, e.Mission);
+                if (!afterOwnStep && MissionBookRules.Announce(before, e, false)) Announce(m);   // live completion by the host: original popup, no reward
+            }
             else if (MissionBookRules.RemoveStars(local, e.Key)) { _setCur(m.Inv, 0); stars = RemoveStars(e.House, e.Mission); }
             _followed++;
-            if (local != e.Key || shown > 0) _log.Info("MISSION " + e + " followed (local key " + local + "): " + shown + " object(s) presented, " + stars + " star(s) " + (e.Key == 0 ? "removed" : "shown"));
+            if (local != e.Key || shown > 0) _log.Info("MISSION " + e + " followed (local key " + local + " -> " + _getInt(m.Pref) + "): " + shown + " object(s) presented, " + stars + " star(s) " + (e.Key == 0 ? "removed" : "shown"));
         }
 
         public string Stats
@@ -560,7 +607,7 @@ namespace TS2MP.Plugin
             get
             {
                 return "MISSION_STATS catalog=" + _catalog.Count + " steps=" + _steps + " accepts=" + _accepts + " counted=" + _counted + " completed=" + _completed + " duplicates=" + _dups
-                    + " refused=" + _refused + " hostSteps=" + _hostSteps + " followed=" + _followed + " stars=" + _stars + " presented=" + _presented + " timeouts=" + _timeouts
+                    + " refused=" + _refused + " hostSteps=" + _hostSteps + " followed=" + _followed + " stars=" + _stars + " presented=" + _presented + " popups=" + _announced + " timeouts=" + _timeouts
                     + " pending=" + _pending.Count + " awaiting=" + _awaiting.Count + " | " + _book.Summary();
             }
         }

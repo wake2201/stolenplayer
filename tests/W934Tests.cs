@@ -22,6 +22,9 @@ static class W934Tests
         Run("03 join nonce: consumed only on acceptance (checked before the gate, added after it), F8 key = join code, F10 key never on F8, campaign kinds kept apart", NonceGlue);
         Run("04 mission objects: story lock / tutorial host-only (fail closed), residence-mission targets open to Player 2 while shared missions run, doors never protected", ProtectionRules);
         Run("05 mission-object wiring: census keeps story and mission sets apart, host validator asks MissionSync.Active, client gate matches, step counted by the mission book", ProtectionGlue);
+        Run("06 mission book: a done mission keeps its completing step on the wire, Player 2 runs its own final step once, a step counted before another completion is only presented, popup rule without replay", CompletionRules);
+        Run("07 original IL: MissionComplete1 presentation (RefreshInfo, mission_complete_image, PlayMissionComplete) and PlayMissionComplete = popup Play + missionsCompleted++", OriginalCompletionIl);
+        Run("08 completion glue: awaiting uses Await, missionsCompleted re-applied after the original, popup queue on both PCs (host for Player 2, client for the host), no reward calls in the popup", CompletionGlue);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9.3.4 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         else Console.WriteLine("W9.3.4 TESTS PASSED (" + _passed + ")");
@@ -139,7 +142,64 @@ static class W934Tests
         Expect(Calls(Method("DestroyObject", "Destroy_Thing"), "Mission_Item", "Mission_Complete") && Loads(Method("DestroyObject", "Destroy_Thing"), "activate_mission_completion"), "original: Destroy_Thing calls Mission_Complete behind activate_mission_completion");
     }
 
+    // ------------------------------------------------------------------ 6-8 mission completion on both PCs
+    static void CompletionRules()
+    {
+        // host book: Player 2's final photo completes 300_mission_1 (required 2); a parallel mission is still running
+        var host = new MissionBook { MissionsCompleted = 4 };
+        var e = host.Get(300, 1); e.Key = 1; string why;
+        Expect(MissionBookRules.Step(e, 2, 0xA1u, out why) == MissionStepResult.Counted, "first step (host)");
+        Expect(MissionBookRules.Step(e, 2, 0xB2u, out why) == MissionStepResult.Completed && e.Key == 2, "final step (Player 2) completes");
+        Expect(MissionBookRules.Step(e, 2, 0xC3u, out why) == MissionStepResult.Refused, "no step after completion");
+        var r = host.Get(301, 0); r.Key = 1; MissionBookRules.Step(r, 3, 0xD4u, out why);
+        host.MissionsCompleted = 5;
+        MissionBook wire; Expect(MissionBook.TryParse(host.ToBytes(), out wire), "codec");
+        var we = wire.Find(300, 1);
+        Expect(we.Key == 2 && we.Count == 2 && we.Steps.Count == 1 && we.Steps[0] == 0xB2u, "done entry carries only its completing step (0.36.4 dropped it -> 5 s timeout, no popup / XP on Player 2)");
+        Expect(wire.Find(301, 0).Steps.Count == 1 && wire.MissionsCompleted == 5, "running mission keeps its ids, count");
+        Expect(MissionBookRules.Await(we, 0xB2u) == MissionBookRules.AwaitAction.Run, "Player 2's own final step: original completion runs once there");
+        Expect(MissionBookRules.Await(we, 0xA1u) == MissionBookRules.AwaitAction.Present, "a step completed by another step: presented only");
+        Expect(MissionBookRules.Await(wire.Find(301, 0), 0xD4u) == MissionBookRules.AwaitAction.Run && MissionBookRules.Await(wire.Find(301, 0), 0xEEu) == MissionBookRules.AwaitAction.Wait && MissionBookRules.Await(null, 1) == MissionBookRules.AwaitAction.Wait, "counted / not yet / no entry");
+        var before = new MissionEntry { House = 300, Mission = 1, Key = 1, Count = 1 };
+        Expect(MissionBookRules.Announce(before, we, false), "live accepted -> done by the other player: popup");
+        Expect(!MissionBookRules.Announce(before, we, true), "own completion: the original already showed it");
+        Expect(!MissionBookRules.Announce(null, we, false), "first seen (join / snapshot / scene load): no replay");
+        Expect(!MissionBookRules.Announce(new MissionEntry { Key = 2 }, we, false) && !MissionBookRules.Announce(before, new MissionEntry { Key = 1 }, false), "already done / still running: no popup");
+        // all 51 original missions accepted with full step books still fit the 1000 B record
+        var big = new MissionBook();
+        for (int i = 0; i < 51; i++) { var x = big.Get(100 + i, 0); x.Key = i % 2 == 0 ? 1 : 2; for (int s = 0; s < 8; s++) x.Steps.Add((uint)(i * 16 + s + 1)); }
+        var bytes = big.ToBytes(); MissionBook back;
+        Expect(bytes.Length <= MissionBook.MaxBytes && MissionBook.TryParse(bytes, out back) && back.Find(101, 0).Steps.Count == 1 && back.Find(101, 0).Steps[0] == 16 + 8, "51 missions fit; done entries keep their last id");
+    }
+
+    static void OriginalCompletionIl()
+    {
+        var c1 = Method("Mission_Item", "MissionComplete1");
+        Expect(Calls(c1, "OnPossesion", "RefreshInfo") && Loads(c1, "mission_complete_image") && Loads(c1, "mission_image") && Calls(c1, "GameManager", "PlayMissionComplete"), "MissionComplete1 presentation");
+        Expect(Stores(c1, "moneyAm"), "MissionComplete1 pays: never called again for a presentation");
+        var pm = Method("GameManager", "PlayMissionComplete");
+        Expect(Loads(pm, "mission_complete_popup") && Calls(pm, "UnityEngine.Animation", "Play") && Stores(pm, "missionsCompleted"), "PlayMissionComplete = popup + count (the observer plays the Animation itself)");
+    }
+
+    static void CompletionGlue()
+    {
+        var ms = Src("Plugin", "MissionSync.cs");
+        var upd = Between(ms, "public void Update()", "bool NextExpired(");
+        Expect(upd.Contains("MissionBookRules.Await(e, p.Req.Step)") && upd.Contains("AwaitAction.Present") && upd.Contains("if (_announce.Count > 0) DrainAnnounce();"), "awaiting via Await, popup queue drained every frame");
+        var run = Between(ms, "void RunOriginal(", "static void PresentStep(");
+        Expect(run.Contains("_setMissionsDone(inv, _book.MissionsCompleted)"), "count re-applied after the original PlayMissionComplete");
+        var drain = Between(ms, "void DrainAnnounce()", "// ---------------------------------------------------------------- per frame");
+        Expect(drain.Contains("anim.Play()") && drain.Contains("anim.isPlaying") && drain.Contains("_refreshInfo(pos)") && drain.Contains("_imgSprite.SetValue"), "original popup, one at a time, residence info refreshed");
+        Expect(!drain.Contains("_complete(") && !drain.Contains("PlayMissionComplete") && !drain.Contains("_setMoney") && !drain.Contains("AddXP"), "no reward / count calls in the popup");
+        var hc = Between(ms, "void HostComplete(", "bool Publish(");
+        Expect(hc.Contains("Announce(m);"), "host shows Player 2's completion");
+        var fe = Between(ms, "void FollowEntry(", "public string Stats");
+        Expect(fe.Contains("!afterOwnStep && MissionBookRules.Announce(before, e, false)") && fe.Contains("\" -> \" + _getInt(m.Pref)"), "client popup for live host completions; log shows the key after application");
+        Expect(Between(ms, "void Follow(MissionBook b)", "void FollowEntry(").Contains("FollowEntry(e, false, o)"), "previous entry passed (no popup for first-seen entries)");
+    }
+
     // ------------------------------------------------------------------ helpers
+
     static bool Equal(byte[] a, byte[] b) { if (a.Length != b.Length) return false; for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false; return true; }
     static bool Stores(MethodDefinition m, string field) { return m.Body.Instructions.Any(i => i.OpCode == OpCodes.Stfld && ((FieldReference)i.Operand).Name == field); }
     static bool Loads(MethodDefinition m, string field) { return m.Body.Instructions.Any(i => (i.OpCode == OpCodes.Ldfld || i.OpCode == OpCodes.Ldflda) && ((FieldReference)i.Operand).Name == field); }

@@ -89,11 +89,12 @@ namespace TS2MP.Shared
 
         public byte[] ToBytes()
         {
-            // step ids only for accepted missions (done ones need none); ids that would exceed the registry limit stay host-only
+            // step ids for accepted missions; a done mission keeps only its completing step (the last id, W9.3.4: Player 2 recognises
+            // its own final step and runs the original completion once); ids that would exceed the registry limit stay host-only
             // (the host dedupes from its own book - only Player 2's presentation of those targets waits for the scene reload).
             int n = Math.Min(Entries.Count, MaxEntries), len = 6 + 6 * n;
             var keep = new int[n];
-            for (int i = 0; i < n; i++) { int s = Entries[i].Key == 1 ? Math.Min(Entries[i].Steps.Count, MaxSteps) : 0; if (len + 4 * s > MaxBytes) s = Math.Max(0, (MaxBytes - len) / 4); keep[i] = s; len += 4 * s; }
+            for (int i = 0; i < n; i++) { int s = Entries[i].Key == 1 ? Math.Min(Entries[i].Steps.Count, MaxSteps) : Entries[i].Key >= 2 ? Math.Min(Entries[i].Steps.Count, 1) : 0; if (len + 4 * s > MaxBytes) s = Math.Max(0, (MaxBytes - len) / 4); keep[i] = s; len += 4 * s; }
             var b = new byte[len];
             b[0] = Version; MissionOpRequest.PutI(b, 1, MissionsCompleted); b[5] = (byte)n;
             int o = 6;
@@ -103,7 +104,8 @@ namespace TS2MP.Shared
                 b[o] = (byte)(e.House & 0xFF); b[o + 1] = (byte)((e.House >> 8) & 0xFF); b[o + 2] = (byte)e.Mission;
                 b[o + 3] = (byte)(sbyte)Math.Max(-128, Math.Min(127, e.Key)); b[o + 4] = (byte)Math.Max(0, Math.Min(255, e.Count)); b[o + 5] = (byte)s;
                 o += 6;
-                for (int k = 0; k < s; k++) { MissionOpRequest.PutU(b, o, e.Steps[k]); o += 4; }
+                if (e.Key >= 2 && s == 1) { MissionOpRequest.PutU(b, o, e.Steps[e.Steps.Count - 1]); o += 4; }
+                else for (int k = 0; k < s; k++) { MissionOpRequest.PutU(b, o, e.Steps[k]); o += 4; }
             }
             return b;
         }
@@ -204,6 +206,25 @@ namespace TS2MP.Shared
             if (e.Key == hostKey) return;
             if (hostKey == 0) { e.Steps.Clear(); e.Count = 0; }
             e.Key = hostKey;
+        }
+
+        // W9.3.4 Player 2, a step the host accepted, against the committed entry: Wait (book not there yet), Run (this step is
+        // counted / completed it: the original step runs here once), Present (the mission was completed by another step or
+        // reset: only the object is presented, never a second completion).
+        public enum AwaitAction { Wait, Run, Present }
+        public static AwaitAction Await(MissionEntry e, uint step)
+        {
+            if (e == null) return AwaitAction.Wait;
+            if (e.Steps.Contains(step)) return AwaitAction.Run;
+            if (e.Key >= 2 || e.Key == 0) return AwaitAction.Present;
+            return AwaitAction.Wait;
+        }
+
+        // W9.3.4 notification: a live accepted -> completed change of a mission this PC did not complete itself shows the original
+        // completion popup (no reward). Nothing for entries first seen (join / snapshot / scene load: no replay).
+        public static bool Announce(MissionEntry before, MissionEntry after, bool ownCompletion)
+        {
+            return before != null && after != null && before.Key == 1 && after.Key >= 2 && !ownCompletion;
         }
 
         // What a PC does with a committed entry compared with its local state.

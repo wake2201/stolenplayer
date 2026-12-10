@@ -154,11 +154,11 @@ static class W933Tests
         MissionBookRules.Follow(ck, 0); Expect(ck.Key == 0 && ck.Count == 0 && ck.Steps.Count == 0, "rollback clears");
         // codec
         var book = new MissionBook { MissionsCompleted = 12 }; book.Entries.Add(e.Clone()); book.Get(207, 0).Key = 1; book.Get(110, 0).Key = 2; book.Get(402, 0).Key = 1; book.Get(402, 0).Count = 1; book.Get(402, 0).Steps.Add(9);
-        MissionBook back; Expect(MissionBook.TryParse(book.ToBytes(), out back) && back.MissionsCompleted == 12 && back.Find(102, 1).Key == 2 && back.Find(102, 1).Steps.Count == 0 && back.Find(402, 0).Steps[0] == 9 && back.Find(402, 0).Count == 1 && back.Find(207, 0).Key == 1, "book round trip (done missions without ids)");
+        MissionBook back; Expect(MissionBook.TryParse(book.ToBytes(), out back) && back.MissionsCompleted == 12 && back.Find(102, 1).Key == 2 && back.Find(102, 1).Steps.Count == 1 && back.Find(102, 1).Steps[0] == e.Steps[e.Steps.Count - 1] && back.Find(110, 0).Steps.Count == 0 && back.Find(402, 0).Steps[0] == 9 && back.Find(402, 0).Count == 1 && back.Find(207, 0).Key == 1, "book round trip (W9.3.4: a done mission keeps only its completing id)");
         var full = new MissionBook(); for (int h = 0; h < 51; h++) { var x = full.Get(100 + h, h % 3); x.Key = 1; for (int k = 0; k < MissionBook.MaxSteps; k++) x.Steps.Add((uint)(k + 1)); }
         Expect(full.ToBytes().Length <= 1024 && MissionBook.TryParse(full.ToBytes(), out back) && back.Entries.Count == 51, "51 accepted missions with 8 ids each stay under the 1024 B registry limit");
         var mix = new MissionBook(); for (int h = 0; h < 51; h++) { var x = mix.Get(100 + h, 0); x.Key = h < 16 ? 1 : 2; for (int k = 0; k < MissionBook.MaxSteps; k++) x.Steps.Add((uint)(k + 1)); }
-        Expect(MissionBook.TryParse(mix.ToBytes(), out back) && back.Find(100, 0).Steps.Count == 8 && back.Find(150, 0).Steps.Count == 0, "done missions carry no ids, 16 accepted keep all of theirs");
+        Expect(MissionBook.TryParse(mix.ToBytes(), out back) && back.Find(100, 0).Steps.Count == 8 && back.Find(150, 0).Steps.Count == 1 && back.Find(150, 0).Steps[0] == 8, "W9.3.4: done missions carry only their completing id, 16 accepted keep all of theirs");
         var trunc = book.ToBytes(); Array.Resize(ref trunc, trunc.Length - 1); Expect(!MissionBook.TryParse(trunc, out back), "truncated refused");
         Expect(MissionBookRules.ShowStars(0, 1) && !MissionBookRules.ShowStars(1, 1) && MissionBookRules.PresentDone(1, 2) && MissionBookRules.RemoveStars(1, 0), "client presentation rules");
         // router + host dispatch: only Player 2 speaking for itself

@@ -42,7 +42,7 @@ namespace TS2MP.Plugin
         double _nextXp; object _xpScene; bool _xpFirst = true;
         // W9.3.4 level-up presentation on Player 2 (PlayerScript.RefreshXP IL_00d4..IL_00da / CheckLevelUp IL_00a5): the level-up
         // sound and GameManager.play_next_level_when_can -> the original Level_Up_Popup queue (GameManager.Update IL_0247).
-        Func<object, AudioSource> _psLevelSound; Func<object, bool> _gmLevelFlag; Action<object, bool> _setGmLevelFlag; long _levelUps;
+        Func<object, AudioSource> _psLevelSound; Func<object, bool> _gmLevelFlag; Action<object, bool> _setGmLevelFlag; long _levelUps; int _appliedLvl = -1;   // level of the last shared revision taken over
         // W9.2 shared progression: host publication / client mirror
         PersonalXp _pubXp; uint _pubRev, _appliedRev; double _pendSince = -1; long _published, _drifts; bool _backupDone;
         internal static Action SkillsChanged;   // ProgressionSync: refresh the open original skill page
@@ -290,15 +290,17 @@ namespace TS2MP.Plugin
             var live = CaptureXp(); if (live == null) return;
             bool drift = !ProgressRules.SameShared(live, sp.Xp);
             if (!ProgressRules.ShouldApply(sp.Rev, _appliedRev, drift)) return;
-            if (!drift) { _appliedRev = sp.Rev; _xpFirst = false; LoadGate.Once(LifecycleMarkers.ProgressionReady, "shared progression rev " + sp.Rev + " already in place"); return; }
+            // W9.3.4: compared with the last SHARED level (not the live one: a provisional local level-up of Player 2 is undone by
+            // SharedXpSync and may already equal the new shared level when this revision arrives)
+            int prevLvl = _appliedLvl; bool levelUp = NotifyRules.LevelUp(_xpFirst || _appliedLvl < 0, sp.Rev != _appliedRev, _appliedLvl, sp.Xp.Lvl);
+            if (!drift) { if (levelUp) PresentLevelUp(gm, _appliedLvl, sp.Xp.Lvl); _appliedLvl = sp.Xp.Lvl; _appliedRev = sp.Rev; _xpFirst = false; LoadGate.Once(LifecycleMarkers.ProgressionReady, "shared progression rev " + sp.Rev + " already in place"); return; }
             if (_xpFirst && !_backupDone) Backup(p2, live, sp.Xp);
             bool newSkills = false; foreach (var i in sp.Xp.Learned) if (!live.Learned.Contains(i)) { newSkills = true; break; }
             string why = sp.Rev != _appliedRev ? "shared progression rev " + sp.Rev + " from the host" : "local drift corrected to shared rev " + sp.Rev + " (original load / local level-up)";
             if (sp.Rev == _appliedRev) _drifts++;
-            bool levelUp = NotifyRules.LevelUp(_xpFirst, sp.Rev != _appliedRev, live.Lvl, sp.Xp.Lvl);
             if (!ApplyXp(ProgressRules.ForClient(sp.Xp, live.CatWeek), why)) return;
-            _appliedRev = sp.Rev; _xpFirst = false;
-            if (levelUp) PresentLevelUp(gm, live.Lvl, sp.Xp.Lvl);
+            _appliedRev = sp.Rev; _xpFirst = false; _appliedLvl = sp.Xp.Lvl;
+            if (levelUp) PresentLevelUp(gm, prevLvl, sp.Xp.Lvl);
             AfterApply(newSkills || !SameSkills(live, sp.Xp));
             LoadGate.Once(LifecycleMarkers.ProgressionReady, "shared progression rev " + sp.Rev + " applied after the original skill / player initialisation");
         }

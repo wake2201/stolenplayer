@@ -152,7 +152,7 @@ static class W6A2Tests
         Expect(code.Contains("string kindErr = MenuRouting.JoinMismatch(_joinKind, test);"), "routing check after Welcome kept");
         var dev = Strip(Src("Plugin", "MultiplayerMenu.Dev.cs")); var ui = Strip(Src("Plugin", "MultiplayerMenu.Ui.cs"));
         Expect(dev.IndexOf("_joinCode", StringComparison.Ordinal) < 0 && dev.IndexOf("\"Code:\"", StringComparison.Ordinal) < 0, "F10 has no code field");
-        Expect(ui.Contains("_joinCode = GUILayout.TextField(_joinCode ?? \"\", 40, st.Field") && ui.Contains("StartJoin(JoinKind.Public);"), "F8 join keeps its code field");
+        Expect(ui.Contains("_joinCode = GUILayout.TextField(_joinCode ?? \"\", 64, st.Field") && ui.Contains("StartJoin(JoinKind.Public);"), "F8 join keeps its code field (W9.3.4: 64 chars for a pasted code with spaces)");
         Expect(ui.IndexOf("SessionKey(true", StringComparison.Ordinal) < 0 && ui.IndexOf("DevTestKey", StringComparison.Ordinal) < 0, "F8 never uses the developer key");
     }
 
@@ -187,7 +187,7 @@ static class W6A2Tests
         int a = dev.IndexOf("void DevStorySelector()", StringComparison.Ordinal);
         string sel = dev.Substring(a, dev.IndexOf("void DevJoinSection(", a, StringComparison.Ordinal) - a);
         foreach (var bad in new[] { "_spSet(", "SaveGuard.", "Learn_Skill", "StartHost(", "moneyAm" }) Expect(sel.IndexOf(bad, StringComparison.Ordinal) < 0, "the selector itself writes nothing: " + bad);
-        Expect(StoryCatalog.Steps.Length == 81 && ProtocolInfo.ProtocolVersion == 49 && ProtocolInfo.ModVersion == "0.36.4", "81 steps; protocol 37 / mod 0.26.2");
+        Expect(StoryCatalog.Steps.Length == 81 && ProtocolInfo.ProtocolVersion == 50 && ProtocolInfo.ModVersion == "0.36.5", "81 steps; protocol 37 / mod 0.26.2");
     }
 
     // ---------------------------------------------------------------- helpers

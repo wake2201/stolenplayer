@@ -31,6 +31,9 @@ static class W934Tests
         Run("12 discovery book: codec, buckets, report, original naming patterns written directly, any other key only through a loaded original object, no arbitrary keys", DiscoveryRules);
         Run("13 original IL: Diamond_Marker caches require_pref once in Start (Update reads the cache), SpotCamera / DestroyIcon / OnTriggerEnter write the discovery keys, StashTrigger.Start reads its key", OriginalDiscoveryIl);
         Run("14 knowledge glue: bulbs re-read on every tip change + scene pass, discoveries reported once, merged by the host, applied with the original methods, routed as w93 proposals", DiscoveryGlue);
+        Run("15 reward once: Player-2 completion pays once on the host, XP once through the shared ledger, client money excluded, the original completion runs once even when the book arrives before the answer", RewardOnce);
+        Run("16 level-up once: Player 2's provisional local level-up (taken-back XP) is not presented, the shared revision presents it once in either arrival order", LevelUpOnce);
+        Run("17 camera discovery vs sweep: disjoint original fields, a disabled camera is never re-spotted (OnEnable IL_015b), sweep untouched", CameraVsSweep);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9.3.4 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         else Console.WriteLine("W9.3.4 TESTS PASSED (" + _passed + ")");
@@ -201,7 +204,9 @@ static class W934Tests
         Expect(hc.Contains("Announce(m);"), "host shows Player 2's completion");
         var fe = Between(ms, "void FollowEntry(", "public string Stats");
         Expect(fe.Contains("!afterOwnStep && MissionBookRules.Announce(before, e, false)") && fe.Contains("\" -> \" + _getInt(m.Pref)"), "client popup for live host completions; log shows the key after application");
-        Expect(Between(ms, "void Follow(MissionBook b)", "void FollowEntry(").Contains("FollowEntry(e, false, o)"), "previous entry passed (no popup for first-seen entries)");
+        var fol = Between(ms, "void Follow(MissionBook b)", "void FollowEntry(");
+        Expect(fol.Contains("FollowEntry(e, false, o)"), "previous entry passed (no popup for first-seen entries)");
+        Expect(fol.Contains("foreach (var p in _pending.Values) if (p.Req.Op == MissionOp.Step"), "book committed before the answer: own unanswered step waits (no popup without the original)");
     }
 
     // ------------------------------------------------------------------ 9-11 shared original notifications
@@ -240,7 +245,7 @@ static class W934Tests
         var ks = Src("Plugin", "KnowledgeSync.cs");
         Expect(Between(ks, "ProposalCode HostTip(", "ProposalCode Remember(").Contains("NewTip(tip,") && ks.Contains("NotifyRules.NewTip(seen, false)") && ks.Contains("bool seen = _tipsRev != 0;"), "tip card on both PCs, silent first decode");
         var pss = Src("Plugin", "PersonalSaveSync.cs");
-        Expect(pss.Contains("NotifyRules.LevelUp(_xpFirst, sp.Rev != _appliedRev, live.Lvl, sp.Xp.Lvl)") && pss.Contains("_setGmLevelFlag(gm, true)") && pss.Contains("src.Play()"), "Player 2 level-up: original sound + popup queue");
+        Expect(pss.Contains("NotifyRules.LevelUp(_xpFirst || _appliedLvl < 0, sp.Rev != _appliedRev, _appliedLvl, sp.Xp.Lvl)") && pss.Contains("_setGmLevelFlag(gm, true)") && pss.Contains("src.Play()"), "Player 2 level-up: original sound + popup queue");
         var pl = Between(pss, "void PresentLevelUp(", "static bool SameSkills(");
         Expect(!pl.Contains("_setLvl") && !pl.Contains("_setSkillXp") && !pl.Contains("AddXP"), "no XP / points in the presentation");
     }
@@ -314,7 +319,63 @@ static class W934Tests
     }
     static AssemblyDefinition Game() { Method("PlayerScript", "Update"); return _game; }
 
+    // ------------------------------------------------------------------ 15-17 final review
+    static void RewardOnce()
+    {
+        // host book: Player 2's final step completes once; a resent proposal (same step) and a later step are refused
+        var host = new MissionBook(); var e = host.Get(400, 0); e.Key = 1; string why;
+        Expect(MissionBookRules.Step(e, 1, 0x51u, out why) == MissionStepResult.Completed, "completed once");
+        Expect(MissionBookRules.Step(e, 1, 0x51u, out why) == MissionStepResult.Refused && MissionBookRules.Step(e, 1, 0x52u, out why) == MissionStepResult.Refused, "no second completion (same or other step)");
+        MissionBook wire; MissionBook.TryParse(host.ToBytes(), out wire);
+        // client: book before answer -> entry waits (Follow skips it), answer -> Run exactly once, then nothing
+        var we = wire.Find(400, 0);
+        Expect(MissionBookRules.Await(we, 0x51u) == MissionBookRules.AwaitAction.Run, "own final step: run once");
+        Expect(!MissionBookRules.Announce(new MissionEntry { Key = 1 }, we, true), "own completion never announced (popup comes from the original once)");
+        var ms = Src("Plugin", "MissionSync.cs");
+        var hc = Between(ms, "void HostComplete(", "bool Publish(");
+        Expect(hc.Contains("_setMoney(ps, before + pay)") && !hc.Contains("AddXP") && !hc.Contains("_complete("), "host: pay once into the shared cash, no XP / original completion on the host");
+        var upd = Between(ms, "public void Update()", "bool NextExpired(");
+        Expect(upd.Contains("_awaiting.RemoveAt(k); RunOriginal(p, e)"), "awaiting entry removed before the original runs (never twice)");
+        Expect(Between(ms, "ProposalCode HostProposal(", "ProposalCode HostAccept(").Contains("_answered.TryGetValue(r.Nonce, out prev)"), "a resent proposal gets the stored answer");
+        Expect(Between(ms, "bool HostStepPre(", "uint _hostStepId;").Contains("WorldObjectBridge.Applying"), "host replica of Player 2's object change never runs a second step");
+        var wp = WalletPolicy.Writers.First(w => w.Type == "Mission_Item" && w.Method == "MissionComplete1");
+        Expect(wp.Policy == MoneyPolicy.Exclude, "client copy of mission pay excluded (host pays once)");
+        var xp = Src("Plugin", "SharedXpSync.cs");
+        Expect(xp.Contains("\"Mission_Item.MissionComplete1\", XpSource.Mission") && xp.Contains("Revert(ps, amount);"), "mission XP on Player 2 taken back and granted once by the host ledger");
+        var drain = Between(ms, "void DrainAnnounce()", "// ---------------------------------------------------------------- per frame");
+        Expect(!drain.Contains("_setMoney") && !drain.Contains("_complete(") && !drain.Contains("_setMissionsDone"), "popup grants nothing");
+    }
+
+    static void LevelUpOnce()
+    {
+        // order A: drift correction first (local level back to 7), then the new shared revision with 8
+        Expect(NotifyRules.LevelUp(false, true, 7, 8), "A: presented once from the last shared level");
+        // order B: the new revision (8) arrives while the provisional local level is already 8 -> still presented (last shared = 7)
+        Expect(NotifyRules.LevelUp(false, true, 7, 8), "B: same rule input (shared, not live), presented once");
+        Expect(!NotifyRules.LevelUp(false, false, 8, 8), "drift correction of the same revision afterwards: nothing");
+        var xp = Src("Plugin", "SharedXpSync.cs");
+        var undo = Between(xp, "void UndoLocalLevelUp(", "void Give(");
+        Expect(undo.Contains("src.Stop()") && undo.Contains("_setGmFlag(gm, false)") && undo.Contains("now <= _preLvl"), "provisional local level-up: sound stopped, popup flag restored");
+        Expect(Between(xp, "void Captured(", "void Revert(").Contains("Revert(ps, amount);\n            UndoLocalLevelUp(ps, where);"), "only on Player 2's taken-back XP");
+        Expect(Between(xp, "static void Pre(", "static void Post(").Contains("if (!i._host"), "level snapshot on Player 2 only (host level-ups are real)");
+        var pss = Src("Plugin", "PersonalSaveSync.cs");
+        Expect(pss.Contains("if (!drift) { if (levelUp) PresentLevelUp(gm, _appliedLvl, sp.Xp.Lvl);"), "presented also when the live level already matches");
+    }
+
+    static void CameraVsSweep()
+    {
+        var spot = Method("SecurityCamera", "SpotCamera");
+        foreach (var f in new[] { "rot1", "rotatingTowards", "addTime", "isDisabled", "disabledPerma", "reenable" }) Expect(!Stores(spot, f), "SpotCamera never writes sweep / disable field " + f);
+        var oe = Method("SecurityCamera", "OnEnable");
+        Expect(Loads(oe, "isDisabled") && Loads(oe, "discovered_camera_prefs") && Calls(oe, "SecurityCamera", "SpotCamera"), "original re-spot from the key only for an enabled camera");
+        var kd = Src("Plugin", "KnowledgeSync.Discovery.cs");
+        Expect(kd.Contains("_camPref(o) == e.Key && !_camDisabled(o)") && kd.Contains("cams.Contains(k) && !_camDisabled(o)"), "applies skip disabled cameras (light stays off)");
+        var sw = Src("Plugin", "CameraSweepSync.cs");
+        Expect(!sw.Contains("\"SpotCamera\"") && !sw.Contains("\"spotted\"") && !sw.Contains("\"discovered_camera_prefs\"") && !kd.Contains("_setRot1") && !kd.Contains("localRotation"), "sweep and discovery never touch each other's fields");
+    }
+
     // ------------------------------------------------------------------ helpers
+
 
 
 

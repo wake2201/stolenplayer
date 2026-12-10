@@ -26,6 +26,11 @@ namespace TS2MP.Plugin
         Harmony _h; bool _ok;
         Func<object, object> _gmPs; Func<object, float> _xp; Action<object, float> _setXp; MethodInfo _refresh, _addXp;
         static int _depth; static bool _applying;
+        // W9.3.4 Player 2: a level-up the original RefreshXP / CheckLevelUp performs on the provisional local XP (taken back in the
+        // same frame) is not a shared event - its sound (levelupSource) and popup flag (GameManager.play_next_level_when_can) are
+        // undone; the shared revision presents the level-up exactly once (PersonalSaveSync.PresentLevelUp).
+        Func<object, int> _lvl; Func<object, AudioSource> _lvlSound; Func<object, bool> _gmFlag; Action<object, bool> _setGmFlag;
+        static int _preLvl = int.MinValue; static bool _preFlag; long _localLevelUpsUndone;
         // host
         XpLedger _led; FleetWriter _writer; int _profile = int.MinValue; string _path;
         // client
@@ -61,6 +66,8 @@ namespace TS2MP.Plugin
                 _gmPs = Fast.Getter<object>(gm, "PS"); _xp = Fast.Getter<float>(ps, "currentXPPoints"); _setXp = Fast.Setter<float>(ps, "currentXPPoints");
                 _refresh = ps != null ? AccessTools.Method(ps, "RefreshXP", Type.EmptyTypes) : null;
                 _addXp = gm != null ? AccessTools.Method(gm, "AddXP", new[] { typeof(int) }) : null;
+                _lvl = Fast.Getter<int>(ps, "currentLvl"); _lvlSound = Fast.Getter<AudioSource>(ps, "levelupSource");
+                _gmFlag = Fast.Getter<bool>(gm, "play_next_level_when_can"); _setGmFlag = Fast.Setter<bool>(gm, "play_next_level_when_can");
                 if (_gmPs == null || _xp == null || _setXp == null || _refresh == null || _addXp == null) { _log.Error("XP game API incomplete: shared XP NOT installed (XP stays personal)"); return; }
                 _h = new Harmony("com.ts2mp.multiplayer.sharedxp");
                 var pre = new HarmonyMethod(AccessTools.Method(typeof(SharedXpSync), "Pre")); var post = new HarmonyMethod(AccessTools.Method(typeof(SharedXpSync), "Post"));
@@ -94,6 +101,8 @@ namespace TS2MP.Plugin
             _depth++;
             if (_depth != 1) return;
             var ps = i.Ps(); if (ps != null) __state = i._xp(ps);
+            _preLvl = int.MinValue;
+            if (!i._host && ps != null && i._lvl != null) { try { _preLvl = i._lvl(ps); var gm = i._world.GameManagerObject; _preFlag = gm != null && i._gmFlag != null && i._gmFlag(gm); } catch { _preLvl = int.MinValue; } }
         }
 
         static void Post(object __instance, MethodBase __originalMethod, float __state)
@@ -139,6 +148,7 @@ namespace TS2MP.Plugin
             // Player 2: the host decides; the XP comes back in the shared progression (own delta taken back now: no double count)
             if (!ClientBound()) { _log.Info("XP P2 +" + amount + " (" + where + ") before the delivery state is bound: personal only"); return; }
             Revert(ps, amount);
+            UndoLocalLevelUp(ps, where);
             var r = new XpReport { Id = NewId(), Amount = amount, Source = s, Key = key };
             _cs.Unsent.Add(r); PersistClient();
             _log.Info("XP P2 +" + amount + " " + XpRules.SourceName(s) + " (" + where + ") reported to the host as " + r.Id.ToString("X16") + " (applied back through the shared queue, exactly once)");
@@ -149,6 +159,21 @@ namespace TS2MP.Plugin
         {
             _setXp(ps, _xp(ps) - amount); _reverted++;
             try { _refresh.Invoke(ps, null); } catch { }
+        }
+
+        void UndoLocalLevelUp(object ps, string where)
+        {
+            if (_preLvl == int.MinValue || _lvl == null) return;
+            int now; try { now = _lvl(ps); } catch { return; }
+            if (now <= _preLvl) return;
+            try
+            {
+                var src = _lvlSound != null ? _lvlSound(ps) : null; if (src != null && src.isPlaying) src.Stop();
+                var gm = _world.GameManagerObject; if (gm != null && _setGmFlag != null && !_preFlag) _setGmFlag(gm, false);
+                _localLevelUpsUndone++;
+                _log.Info("XP P2 provisional local level-up " + _preLvl + " -> " + now + " (" + where + ") not presented: the shared revision shows it once");
+            }
+            catch (Exception ex) { _log.Warn("XP P2 local level-up undo failed (" + ex.Message + ")"); }
         }
 
         void Give(int amount, bool showText)

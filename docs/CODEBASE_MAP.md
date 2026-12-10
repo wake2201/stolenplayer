@@ -1,4 +1,4 @@
-﻿# CODEBASE_MAP — Thief Simulator 2 Multiplayer
+# CODEBASE_MAP — Thief Simulator 2 Multiplayer
 
 Navigation index. Created M0 (2026-11-09). **V** = verified locally, **H** = hypothesis, **U** = unknown.
 Verify an entry against the current binaries before patching it. Method names/signatures below were read with .NET reflection; method *bodies* were inspected only through IL call/field-reference scans, not full decompilation.
@@ -550,3 +550,13 @@ M0 used an ad-hoc reflection helper (C# compiled with PowerShell `Add-Type`, loa
 - **Keys:** `WorldKeys.MissionBookKey / MissionAccept / MissionStep / HabitPrefix / TipPrefix / HabitReport / TipBuy`, `IsW933` (dispatched before the `w9` family in `WorldHost`).
 - **Logs:** `MISSION` / `MISSION_STATS`, `KNOW` / `KNOW_STATS`, `THROW … shared`, `WITEM_STATS … meatPlaced / meatEaten / dogRefused`, `PURSUIT … retired / chaseCleared`, `LABELS … camera / minimap arrow`.
 - **Tests:** `tests/W933Tests.cs` 01-14 (Cecil IL facts with `Mono.Cecil.dll`, codecs, rules, glue).
+
+## 40. W9.3.4 mission completion, notifications, knowledge & F8 hotfix (mod 0.36.5, protocol 50)
+- **F8 join:** `SessionNode.OnConnectionRequest` (nonce `Contains` before the gate, `Add` right before `Accept`), `NonceCache.Contains` (`src/Shared/JoinAuth.cs`); menu `MultiplayerMenu.Ui.cs` `FitCode` / `CopyCode` (read-back) / `PasteCode`, `MenuRules.JoinCodeHint` / `ExtractCode` (`src/Shared/MultiplayerLifecycle.cs`).
+- **Mission objects:** `ObjectProtectionRules` (`src/Shared/RegionState.cs`), `WorldCensus.Protection` / `ProtectionOf` / `ObjectRestricted` (story set `_restricted`, mission set `_missionObjs`).
+- **Mission completion:** `MissionBook.ToBytes` (done entry = completing id), `MissionBookRules.Await` / `Announce`, `MissionSync` `Announce` / `DrainAnnounce` (MissionComplete1 presentation without reward), `NewTask`.
+- **Notifications:** `src/Plugin/OriginalNotify.cs` (Side_Info_Spawner.AddNew via tag, GleyLocalization), `NotifyRules` (`src/Shared/ResidenceMissions.cs`), `PersonalSaveSync.PresentLevelUp` (levelupSource + `play_next_level_when_can`).
+- **Knowledge:** `src/Plugin/KnowledgeSync.Discovery.cs` (`RefreshMarkers` = Diamond_Marker.Start re-read, `ScenePass`, Camera/Stash/Residence postfixes, `HostDiscovery`, `FollowDiscoveries`), `DiscoveryBook` (`w93d0..7`, `w93dsc`, `Persistable` patterns).
+- **Logs:** `NOTIFY …`, `MISSION completion popup …`, `MISSION … followed (local key a -> b)`, `PERSONAL shared level …`, `KNOW … discovered …`, `KNOW scene pass …`, `KNOW_STATS … discoveries= bulbRefresh=`, `WORLD_CENSUS_OBJECTS … storyLocked= missionTargets=`, `MENU join code copied …`.
+- **Level-up once:** `SharedXpSync.UndoLocalLevelUp` (Player 2 provisional level-up), `PersonalSaveSync._appliedLvl`.
+- **Tests:** `tests/W934Tests.cs` 01-17, `tests/NetAuthTests.cs` 17.

@@ -19,7 +19,7 @@ namespace TS2MP.Plugin
     {
         static Type _camT, _stashT, _posT, _dmT;
         static Func<object, string> _camPref, _stashPref, _posPref, _dmReq; static Action<object> _spotCamera, _destroyIcon;
-        static Action<object, int> _dmSetPref; static Func<object, bool> _stashDeleted;
+        static Action<object, int> _dmSetPref; static Func<object, bool> _stashDeleted, _camDisabled;
         static bool _dApplying;
         readonly Dictionary<long, DiscoveryEntry> _disc = new Dictionary<long, DiscoveryEntry>();   // merged (host) / committed (client)
         readonly HashSet<long> _discReported = new HashSet<long>();                               // client: proposed, not yet committed
@@ -33,14 +33,14 @@ namespace TS2MP.Plugin
         void InitDiscovery()
         {
             _camT = AccessTools.TypeByName("SecurityCamera"); _stashT = AccessTools.TypeByName("StashTrigger"); _posT = AccessTools.TypeByName("OnPossesion"); _dmT = AccessTools.TypeByName("Diamond_Marker");
-            _camPref = Fast.Getter<string>(_camT, "discovered_camera_prefs"); _spotCamera = Fast.Call0(_camT, "SpotCamera");
+            _camPref = Fast.Getter<string>(_camT, "discovered_camera_prefs"); _spotCamera = Fast.Call0(_camT, "SpotCamera"); _camDisabled = Fast.Getter<bool>(_camT, "isDisabled");
             _stashPref = Fast.Getter<string>(_stashT, "pref"); _destroyIcon = Fast.Call0(_stashT, "DestroyIcon"); _stashDeleted = Fast.Getter<bool>(_stashT, "deleted");
             _posPref = Fast.Getter<string>(_posT, "prefDiscover");
             _dmReq = Fast.Getter<string>(_dmT, "require_pref"); _dmSetPref = Fast.Setter<int>(_dmT, "pref");
             var spot = _camT != null ? AccessTools.Method(_camT, "SpotCamera", Type.EmptyTypes) : null;
             var icon = _stashT != null ? AccessTools.Method(_stashT, "DestroyIcon", Type.EmptyTypes) : null;
             var enter = _posT != null ? AccessTools.Method(_posT, "OnTriggerEnter", new[] { typeof(Collider) }) : null;
-            if (_camPref == null || _spotCamera == null || _stashPref == null || _destroyIcon == null || _stashDeleted == null || _posPref == null || spot == null || icon == null || enter == null)
+            if (_camPref == null || _spotCamera == null || _stashPref == null || _destroyIcon == null || _stashDeleted == null || _camDisabled == null || _posPref == null || spot == null || icon == null || enter == null)
             { _log.Warn("KNOW original discovery API incomplete: cameras / stash icons / residences stay per PC"); }
             else
             {
@@ -150,7 +150,7 @@ namespace TS2MP.Plugin
                 if (!_discOk) return 0;
                 if (e.Kind == DiscoveryKind.Camera)
                 {
-                    foreach (var o in UnityEngine.Object.FindObjectsOfType(_camT)) if (_camPref(o) == e.Key) { _spotCamera(o); n++; }
+                    foreach (var o in UnityEngine.Object.FindObjectsOfType(_camT)) if (_camPref(o) == e.Key && !_camDisabled(o)) { _spotCamera(o); n++; }   // OnEnable IL_015b: a disabled camera is not re-spotted (its light stays off)
                 }
                 else if (e.Kind == DiscoveryKind.Stash)
                 {
@@ -206,7 +206,7 @@ namespace TS2MP.Plugin
                     foreach (var e in _disc.Values) if (DiscoveryBook.Persistable(e.Kind, e.Key) && _getInt(e.Key) != 1) _setInt(e.Key, 1);
                     if (_discOk)
                     {
-                        if (cams.Count > 0) foreach (var o in UnityEngine.Object.FindObjectsOfType(_camT)) { var k = _camPref(o); if (k != null && cams.Contains(k)) { _spotCamera(o); objs++; } }
+                        if (cams.Count > 0) foreach (var o in UnityEngine.Object.FindObjectsOfType(_camT)) { var k = _camPref(o); if (k != null && cams.Contains(k) && !_camDisabled(o)) { _spotCamera(o); objs++; } }
                         if (stashes.Count > 0) foreach (var o in UnityEngine.Object.FindObjectsOfType(_stashT)) { var k = _stashPref(o); if (k != null && stashes.Contains(k) && !_stashDeleted(o)) { _destroyIcon(o); objs++; } }
                         if (res.Count > 0) foreach (var o in UnityEngine.Object.FindObjectsOfType(_posT)) { var k = _posPref(o); if (k != null && res.Contains(k)) { if (_getInt(k) != 1) _setInt(k, 1); objs++; } }
                     }

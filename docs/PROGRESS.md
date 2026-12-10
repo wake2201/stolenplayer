@@ -1,6 +1,24 @@
-﻿# PROGRESS
+# PROGRESS
 
-## W9.3.3 — Shared missions, police cleanup & UI hotfix — **BUILT — AUTOMATED TESTS PASSED — PENDING TWO-PC QA**, 2026-12-09
+## W9.3.4 — Mission completion, shared notifications, knowledge & F8 connection hotfix — **BUILT — AUTOMATED TESTS PASSED — PENDING TWO-PC QA**, 2026-12-10
+Plan + phase log: `docs/milestones/W9.3.4_EXECUTION_PLAN.md`. Mod 0.36.5 / protocol 50.
+- F8: root cause of the reported join failure = a retransmitted connection request after a `HostNotReady` deferral reused the burned client nonce -> `REPLAY` -> fatal `AuthFailed`. The nonce is now consumed only when the host accepts (replay protection kept, NetAuth 17). Join code: fitted selectable field, "Code kopieren" with clipboard read-back, "Einfügen" + validation on the join tab, panel scaled into small windows; code length / entropy unchanged.
+- Mission objects: host census split story locks (host-only) from residence-mission targets (open to Player 2 while shared missions run); no ids hardcoded.
+- Mission completion: done book entries keep their completing step id -> Player 2's own final step runs the original completion once (popup, XP); other player's completions show the original popup only (no reward); `missionsCompleted` re-applied; log shows the key after application.
+- Notifications: `OriginalNotify` (original side-info cards "new_task" / "new_tip"), Player-2 level-up sound + original popup queue; live only, never replayed on join.
+- Knowledge: hint bulbs (Diamond_Marker cache) re-read on tip changes + scene load; shared camera / stash / residence discoveries (`w93d0..7`, `w93dsc`) via the original methods.
+- Final review: the host commits the mission book before answering the step proposal - an own unanswered step waits for its answer (no popup without the original, no second original run); pending timeout forces a full re-follow. Reward once verified (host pays once, client mission pay excluded, XP once via the shared ledger, popups grant nothing). Player 2's provisional local level-up (XP taken back the same frame) is no longer presented (sound stopped, popup flag restored); the shared revision presents it once, compared with the last shared level (either arrival order). Camera discovery vs sweep: disjoint original fields; a disabled camera is never re-spotted (OnEnable IL_015b), so its light stays off.
+- Tests: new suite W934 (17 cases, Cecil IL facts), NetAuth 17; pins moved to 0.36.5 / 50; W933 05 (done entries now carry one id) and W6A2 06 (join field 64 chars) follow the intended design change. `.\tools\build.ps1 -Test -Release`: ALL 61 SUITES PASSED (1081 PASS lines, launcher 21/21, developer launcher 18/18, package 17/17, N1 smoke 6/6).
+### Release
+`build/release/TS2-Multiplayer-0.36.5.zip` sha256 `f22f7b544b5e5464085156fade9cea3a594466432b1152216118244f8ad003c8` (27 files, plugin `45ec8084…`); `.sha256` file matches; the 12 older release ZIPs verified byte-identical.
+
+### Performance
+Event-driven: discovery postfixes (one string read + hash lookup; residence trigger also one SPrefs read), one FindObjectsOfType per type only on a discovery / tip event and once per scene load (+1 s). Per frame: popup queue check (empty = one int compare), side-info queue (empty = one compare). Network: one proposal per new discovery / accept / step; host commits one bucket (< 1 KB) per change. No per-frame GC. FPS: not measured in game.
+### PENDING MANUAL QA
+Everything above (TESTING §71).
+
+## W9.3.3 — Shared missions, police cleanup & UI hotfix
+ — **BUILT — AUTOMATED TESTS PASSED — PENDING TWO-PC QA**, 2026-12-09
 Plan + phase log: `docs/milestones/W9.3.3_EXECUTION_PLAN.md`. Mod 0.36.4 / protocol 49. Includes the death-penalty commit `a4f8f80`.
 - Dog Meat: resting thrown meat = shared world item (`ItemOp.Place` / `Consume`, `WorldItemSync.RegisterThrown`, `AI.DogSmellMeat` claim, one winner pickup vs dog); in-flight copies not pickable.
 - Residence missions: `MissionSync` + `MissionBook` (`w93mis`, proposals `w93acc` / `w93step`): all 51 original missions, one step count per target, reward once into the shared cash, `missionsCompleted`, story; original stars via `Mission_Item.LoadAll`; P2 mission windows / breakables usable. Listed W6B.3 tasks unchanged.

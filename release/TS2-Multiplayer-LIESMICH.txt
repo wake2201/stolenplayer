@@ -1,4 +1,4 @@
-TS2-Multiplayer 0.36.4 - Koop-Mod für Thief Simulator 2 (2 Spieler, Direktverbindung)
+TS2-Multiplayer 0.36.5 - Koop-Mod für Thief Simulator 2 (2 Spieler, Direktverbindung)
 ========================================================================================
 
 INSTALLATION
@@ -19,14 +19,15 @@ Host (Spieler 1):
   - Einmalig im Router UDP-Port 27960 an den eigenen PC weiterleiten
     (Anleitung: BepInEx\plugins\TS2MP\DIRECT_CONNECT_SETUP_DE.md).
   - Spiel starten und im HAUPTMENÜ F8 -> "Hosten vorbereiten". Das Menü zeigt den Beitrittscode
-    ("Code kopieren" legt ihn in die Zwischenablage).
+    ("Code kopieren" legt ihn in die Zwischenablage; der Code lässt sich auch markieren und mit Strg+C kopieren).
   - Dem Mitspieler schicken: öffentliche IPv4-Adresse (Router-Übersicht) oder DynDNS-Name, Port 27960, Beitrittscode.
   - F8 schließen und den Spielstand wie gewohnt laden ("Fortsetzen"). Der Mehrspieler startet automatisch;
     Spieler 2 kann beitreten, sobald deine Welt vollständig geladen ist (vorher wartet sein Spiel einfach).
   - Zurück ins Hauptmenü beendet die Sitzung. Erneut hosten: wieder im Hauptmenü F8 -> "Hosten vorbereiten".
 Mitspieler (Spieler 2):
   - Spiel starten und im HAUPTMENÜ bleiben.
-  - F8 -> Adresse, Port und Beitrittscode eintragen -> "Verbinden".
+  - F8 -> Adresse, Port und Beitrittscode eintragen ("Einfügen" übernimmt den Code aus der Zwischenablage,
+    auch mitten aus einer Chat-Nachricht) -> "Verbinden". Bei einem Tippfehler zeigt das Menü einen Hinweis.
   - Zurück ins Hauptmenü beendet die Sitzung; erneut beitreten wieder mit F8 im Hauptmenü.
   - Nach erfolgreicher Verbindung lädt das Spiel automatisch die Welt des Hosts (nie den eigenen Einzelspieler-
     Spielstand); das Inventar von Spieler 2 kommt vom Host.
@@ -103,6 +104,13 @@ BEKANNTE EINSCHRÄNKUNGEN
   nie beides). Polizisten einer beendeten Verfolgung tasern nicht mehr und verschwinden mit dem Original-Abgang.
   Namensschild passt auch im Drohnenmodus; auf der Minikarte zeigt ein Pfeil den anderen Spieler (Spieler 1 pink,
   Spieler 2 rot), zu Fuß und im Auto. Der Prolog (F10, Index 0) bleibt nur für den Host.
+- Neu in 0.36.5 (noch nicht im Spiel abgenommen): Beitreten klappt auch, wenn der Host noch lädt (vorher brach der
+  Beitritt dann mit "falscher Code" ab). Beitrittscode vollständig sichtbar, Kopieren mit Bestätigung, Einfügen beim
+  Beitreten. Spieler 2 darf Auftragsziele nutzen (Toiletten, Waschbecken, Teller, Auftragsfenster). Schließt Spieler 2
+  einen Auftrag ab, sieht er die Original-Abschlussanzeige und bekommt die Erfahrung; der andere Spieler sieht die
+  Abschlussanzeige ebenfalls (Belohnung nur einmal). Neue Aufträge, gekaufte Tipps und Stufenaufstiege zeigt das Spiel
+  auf beiden PCs mit seinen eigenen Hinweisen an. Gekaufte Tipps lassen ihre Glühbirnen-Hinweise sofort bei beiden
+  erscheinen; entdeckte Kameras, Verstecke und Wohnhäuser gelten für beide.
 - Einige ungespeicherte Erwerbungen von Spieler 1 haben eine Einschränkung bei der Dauerhaftigkeit.
 
 Protokolle: %LOCALAPPDATA%\TS2MP\logs (der Beitrittscode steht in keinem Protokoll).

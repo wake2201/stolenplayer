@@ -551,7 +551,7 @@ namespace TS2MP.Plugin
                 var dead = new List<uint>();
                 foreach (var kv in _pending) if (!_node.IsConnected || now - kv.Value.At > StepTimeout) dead.Add(kv.Key);
                 foreach (var id in dead) { var p = _pending[id]; _pending.Remove(id); _timeouts++; if (p.Req.Op == MissionOp.Step) Undo(p.Plant, p.Photo); _log.Warn("MISSION Player-2 " + p.Req + " #" + id + " unanswered: nothing counted here; a late host commit is shown from the shared book"); }
-                _head = uint.MaxValue;
+                _head = uint.MaxValue; _book = new MissionBook();   // W9.3.4: full re-follow (an entry skipped for an unanswered step is applied now; first-seen = no popup)
             }
             var reg = _world.Registry;
             if (reg.HeadRev == _head && reg.Epoch == _epoch && _awaiting.Count == 0) return;
@@ -582,6 +582,9 @@ namespace TS2MP.Plugin
             foreach (var e in b.Entries)
             {
                 bool waiting = false; foreach (var p in _awaiting) if (p.Req.House == e.House && p.Req.Mission == e.Mission && e.Steps.Contains(p.Req.Step)) waiting = true;
+                // W9.3.4: the host commits the book before it answers the proposal - an own step still unanswered but already in
+                // the book waits for its answer (then RunOriginal), never a popup without the original completion here
+                foreach (var p in _pending.Values) if (p.Req.Op == MissionOp.Step && p.Req.House == e.House && p.Req.Mission == e.Mission && e.Steps.Contains(p.Req.Step)) waiting = true;
                 if (waiting) continue;                                                       // its original step runs first (RunOriginal)
                 var o = old.Find(e.House, e.Mission);
                 if (o != null && o.Key == e.Key && o.Count == e.Count && o.Steps.Count == e.Steps.Count) continue;

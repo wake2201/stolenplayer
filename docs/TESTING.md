@@ -1,4 +1,4 @@
-﻿# TESTING
+# TESTING
 
 Results use PASS / FAIL / NOT TESTED. Only the user's actual in-game results can mark PASS.
 
@@ -151,7 +151,28 @@ Setup: both instances need plugin **0.3.1** (older builds are refused with `Prot
 
 Known/expected: shared calendar, rent and bank interest advance only from the host's clock (see PROGRESS "Known limitations"). Send back both `plugin.log` files and the times you noted in rows 6, 10, 12, 14.
 
-## 70. W9.3.3 checklist — shared missions, routines, RobTips, Dog Meat, police cleanup, name tag, minimap (release `TS2-Multiplayer-0.36.4.zip` on BOTH PCs, protocol 49)
+## 71. W9.3.4 checklist — F8 join, mission objects, mission completion, notifications, hint bulbs, discoveries (release `TS2-Multiplayer-0.36.5.zip` on BOTH PCs, protocol 50)
+Setup: install 0.36.5 on both PCs (delete `BepInEx\cache` first). Developer menu OFF (normal F8 only). P1 = host, P2 = client. Note the shared cash before each money step.
+
+| # | Who | Steps | Expected | Result |
+|---|---|---|---|---|
+| 1 | P1 | Main menu, F8 -> "Hosten vorbereiten". | The whole code is visible in one line inside the panel; it can be marked with the mouse. | NOT TESTED |
+| 2 | P1 | Click "Code kopieren", paste into a chat / Notepad. | Green "Code kopiert – …" line; the pasted text is exactly the shown code. Log: `MENU join code copied … verified by read-back`. | NOT TESTED |
+| 3 | P2 | F8 -> Join tab, copy the code from the chat message (with text around it), click "Einfügen". | Field shows the formatted code; "Verbinden" enabled. Typing one wrong character shows a hint and disables "Verbinden". | NOT TESTED |
+| 4 | P1+P2 | P1 loads the save; P2 clicks "Verbinden" immediately while P1 still loads. | P2 waits ("host not ready") and joins once P1 is in the world; no "wrong code". Host log: `JOIN_DEFERRED` then `AUTH_OK`, no `REPLAY`. | NOT TESTED |
+| 5 | P2 | Accept a mission whose target is a breakable / window (e.g. toilet / dishes / plate / mission window); break / open it as P2. | Allowed (no `story/mission object` refusal in the host log); the mission counts once. | NOT TESTED |
+| 6 | P2 | A tutorial / story lock (prologue / story door). | Still host-only (unchanged). | NOT TESTED |
+| 7 | P2 | Complete the final step of a mission as P2. | P2: original mission-complete popup, XP bar rises once. P1: same popup (no second payment). Shared cash +pay once. HellNeighbour list shows it done on both; stars gone. No `accepted but no committed count` warning. | NOT TESTED |
+| 8 | P1 | Complete a mission as P1 while P2 is online. | P2 sees the original popup; counter / list / stars match on both. | NOT TESTED |
+| 9 | P1 / P2 | Accept a new mission on one PC. | The other PC shows the original "new task" card with the mission text. The accepter sees it once (original). | NOT TESTED |
+| 10 | P1 / P2 | Earn XP to the next level (once by P1, once by P2). | Each time P2 hears the level-up sound ONCE and gets ONE original level-up popup with the same level as P1; skill points equal on both. | NOT TESTED |
+| 11 | P2 | Buy a RobTip for a house (e.g. house 102 tip 1) while P1 stands near that house. | Charged once; both PCs show the "new tip" card; the yellow hint bulb at that house appears on BOTH PCs without reloading. Other bulbs stay hidden. | NOT TESTED |
+| 12 | P1 / P2 | Spot a security camera / find a stash icon / enter a residence. | The other PC shows the camera highlighted / stash icon gone / residence discovered; still true after travel, death, P2 reconnect and a host checkpoint load. | NOT TESTED |
+| 13 | P2 | Leave and rejoin. | No old popups / cards replayed; state identical. | NOT TESTED |
+| 14 | Both | Logs. | No `ERROR`; `MISSION_STATS … popups=`, `KNOW_STATS … discoveries= bulbRefresh=` plausible. | NOT TESTED |
+
+## 70. W9.3.3 checklist
+ — shared missions, routines, RobTips, Dog Meat, police cleanup, name tag, minimap (release `TS2-Multiplayer-0.36.4.zip` on BOTH PCs, protocol 49)
 Setup: install 0.36.4 on both PCs (delete `BepInEx\cache` first), P1 hosts a campaign past the prologue, P2 joins. Developer cash refill OFF (F10) for every money check. Note the shared cash before each money step.
 
 | # | Who | Steps | Expected | Result |

@@ -38,7 +38,9 @@ namespace TS2MP.Plugin
         Action<object, int> _pmSetAmount; Action<object, bool> _pmSetHeli; Func<object, GameObject> _copCar;
         object _pm;                                                       // the Police_Manager the local incident belongs to
         uint _local; uint _epoch = 1; bool _arrestPending, _wasConnected;
-        readonly HashSet<int> _preOfficers = new HashSet<int>(), _carIds = new HashSet<int>();
+        readonly IncidentEntities _ent = new IncidentEntities();   // W10.1: ownership + late arrivals (src/Shared/Police.cs)
+        readonly HashSet<int> _carIds = new HashSet<int>();
+        Type _carT; double _nextSweep; long _carsHooked, _lateCars, _lateOfficers, _copiesInList;
         readonly List<GameObject> _cars = new List<GameObject>(8), _helis = new List<GameObject>(2);
         readonly Dictionary<object, uint> _steps = new Dictionary<object, uint>(8);
         double _nextPoll;
@@ -76,11 +78,14 @@ namespace TS2MP.Plugin
                     var mn = nested != null ? AccessTools.Method(nested, "MoveNext") : null;
                     if (mn != null) { _h.Patch(mn, new HarmonyMethod(AccessTools.Method(typeof(PoliceIncidents), "StepPrefix"))); steps++; }
                 }
+                _carT = AccessTools.TypeByName("CopCar"); var carAwake = _carT != null ? AccessTools.Method(_carT, "Awake", Type.EmptyTypes) : null;
+                if (carAwake != null) _h.Patch(carAwake, postfix: new HarmonyMethod(AccessTools.Method(typeof(PoliceIncidents), "CarAwakePostfix")));
+                else _log.Warn("POLICE CopCar.Awake not found: cars of later stars (SpawnNewPoliceCar, in no original list) are not recorded");
                 var heliStart = heliT != null ? AccessTools.Method(heliT, "Start", Type.EmptyTypes) : null;
                 if (heliStart != null) _h.Patch(heliStart, postfix: new HarmonyMethod(AccessTools.Method(typeof(PoliceIncidents), "HeliPostfix")));
                 Instance = this; _ok = true;
                 _node.MessageReceived += OnMessage;
-                _log.Info("POLICE incidents ready: per-player pursuit incidents (reliable), immediate arrest cleanup (" + steps + "/2 original coroutine gates, helicopter " + (heliStart != null ? "tracked" : "NOT tracked") + ")");
+                _log.Info("POLICE incidents ready: per-player pursuit incidents (reliable), immediate arrest cleanup (" + steps + "/2 original coroutine gates, every car recorded at CopCar.Awake: " + (carAwake != null) + ", late officers / cars of a terminated pursuit removed on arrival, helicopter " + (heliStart != null ? "tracked" : "NOT tracked") + ")");
             }
             catch (Exception ex) { _log.Error("POLICE incident hooks failed (W9 respawn cleanup only)", ex); if (_h != null) { _h.UnpatchSelf(); _h = null; } }
         }
@@ -160,12 +165,14 @@ namespace TS2MP.Plugin
             PoliceIncident cur;
             if (_book.TryActive(Slot, out cur)) { Poll(pm, true); return; }
             _pm = pm; _arrestPending = false;
-            _preOfficers.Clear(); _carIds.Clear(); _cars.Clear(); _helis.Clear();
+            _carIds.Clear(); _cars.Clear(); _helis.Clear();
+            var pre = new List<int>();
             var cops = _pmCops(pm) as IList;
-            if (cops != null) foreach (var c in cops) { var u = c as UnityEngine.Object; if (u != null) _preOfficers.Add(u.GetInstanceID()); }
+            if (cops != null) foreach (var c in cops) { var u = c as UnityEngine.Object; if (u != null) pre.Add(u.GetInstanceID()); }
+            _ent.Open(pre);
             var i = _book.Open(Slot, _world.LocalRegion, PoliceRules.Clamp(_pmStars(pm)));
             _local = i.Id; _opened++;
-            _log.Info("POLICE_INCIDENT open " + i + " (original Activate_Chase; " + _preOfficers.Count + " officer(s) already in the scene are not part of it)");
+            _log.Info("POLICE_INCIDENT open " + i + " (original Activate_Chase; " + pre.Count + " officer(s) already in the scene are not part of it)");
             Send(i);
             _nextPoll = Now + 1.0;
         }
@@ -176,7 +183,7 @@ namespace TS2MP.Plugin
             if (_local == 0 || pm == null || !ReferenceEquals(pm, _pm)) return;
             PoliceIncident i; if (!_book.TryGet(_local, out i) || i.Terminal) return;
             var cars = _pmCars(pm) as IList;
-            if (cars != null) foreach (var c in cars) { var cc = c as Component; if (cc != null && _carIds.Add(cc.gameObject.GetInstanceID())) _cars.Add(cc.gameObject); }
+            if (cars != null) foreach (var c in cars) { var cc = c as Component; if (cc != null) AddCar(cc.gameObject); }
             int officers = 0; var cops = _pmCops(pm) as IList;
             if (cops != null) foreach (var c in cops) if (Owned(c as Component)) officers++;
             int liveCars = 0; foreach (var g in _cars) if (g != null) liveCars++;
@@ -185,11 +192,54 @@ namespace TS2MP.Plugin
             if (_book.Change(_local, PoliceRules.Clamp(_pmStars(pm)), PoliceRules.Clamp(officers), PoliceRules.Clamp(liveCars), heli, out ch)) Send(ch);
         }
 
+        void AddCar(GameObject g) { if (g != null && _carIds.Add(g.GetInstanceID())) { _cars.Add(g); _ent.CarCreated(g.GetInstanceID()); } }
+
+        // W10.1: CopCar.Awake runs inside every original car creation (SpawnDelayPolice's first car AND SpawnNewPoliceCar of
+        // AddNewStar / NewHouseCalled, whose cars are in no list). Recorded while this player's pursuit is active; created
+        // between the arrest and the respawn (or for a terminated pursuit) -> removed at once, it never reaches the player.
+        static void CarAwakePostfix(object __instance)
+        {
+            var p = Instance; var c = __instance as Component; if (p == null || c == null) return;
+            try { p.OnCarCreated(c.gameObject); } catch (Exception ex) { p._log.Warn("POLICE car hook (" + ex.Message + ")"); }
+        }
+
+        void OnCarCreated(GameObject car)
+        {
+            var pm = LocalPm(); if (pm == null) return;
+            PoliceIncident i;
+            if (_local != 0 && ReferenceEquals(pm, _pm) && _book.TryGet(_local, out i) && !i.Terminal) { _carsHooked++; AddCar(car); return; }
+            if (_ent.CarCreated(car.GetInstanceID()) == EntityDecision.RemoveLate)
+            {
+                _lateCars++; UnityEngine.Object.Destroy(car);
+                _log.Info("POLICE late car of a terminated pursuit removed on arrival (created during the caught screen / after the arrest; it would have spawned an officer for the next pursuit)");
+            }
+        }
+
+        // W10.1: officers that show up after the arrest (before the respawn) or belong to a car of a terminated pursuit are
+        // removed from spawned_policemen + destroyed; stripped copies of the other player's police never belong in the list.
+        // Runs 1 Hz while there is something to watch (arrest pending, dead cars known); a few list entries per pass.
+        void Sweep(object pm, string why)
+        {
+            var cops = pm != null ? _pmCops(pm) as IList : null; if (cops == null) return;
+            int late = 0, copies = 0;
+            for (int k = cops.Count - 1; k >= 0; k--)
+            {
+                var cop = cops[k] as Component;
+                if (cop == null) { cops.RemoveAt(k); continue; }
+                if (cop.gameObject.name.StartsWith(PoliceReplica.CopyPrefix, StringComparison.Ordinal)) { cops.RemoveAt(k); copies++; continue; }
+                var car = _copCar(cop);
+                if (_ent.Officer(cop.GetInstanceID(), car != null ? car.GetInstanceID() : 0) != EntityDecision.RemoveLate) continue;
+                cops.RemoveAt(k); UnityEngine.Object.Destroy(cop.gameObject); late++;
+            }
+            _lateOfficers += late; _copiesInList += copies;
+            if (late > 0 || copies > 0) _log.Info("POLICE " + why + ": " + late + " late officer(s) of a terminated pursuit removed" + (copies > 0 ? ", " + copies + " police copy entr(ies) dropped from the original list" : ""));
+        }
+
         bool Owned(Component cop)
         {
             if (cop == null) return false;
             var car = _copCar(cop);
-            return PoliceRules.IncidentOfficer(true, car != null && _carIds.Contains(car.GetInstanceID()), !_preOfficers.Contains(cop.GetInstanceID()));
+            return _ent.Owned(cop.GetInstanceID(), car != null ? car.GetInstanceID() : 0);
         }
 
         // ---- arrest / end ----
@@ -204,7 +254,7 @@ namespace TS2MP.Plugin
             bool active = _local != 0 && _book.TryGet(_local, out i) && !i.Terminal && ReferenceEquals(pm, _pm);
             if (!active && chase && pm != null) { OnChase(pm); active = _local != 0; }   // pursuit that started before this session hooked it
             if (!active) _pm = pm;   // the pending arrest belongs to this scene's Police_Manager (a scene change clears it)
-            _arrestPending = true;
+            _arrestPending = true; _ent.ArrestBegin();
             if (!active) return;
             EndLocal(PoliceRules.CaughtState(police), true, "GotCaught(" + reason + ")");
         }
@@ -214,7 +264,8 @@ namespace TS2MP.Plugin
         {
             if (!_ok) return;
             if (_local != 0) { PoliceIncident i; if (_book.TryGet(_local, out i) && !i.Terminal) EndLocal(IncidentState.Ended, true, "respawn"); }
-            _arrestPending = false;
+            var pm = LocalPm(); if (pm != null && ReferenceEquals(pm, _pm)) Sweep(pm, "respawn");   // nothing of the old pursuit may meet the respawned player
+            _arrestPending = false; _ent.Respawned();
         }
 
         void EndLocal(IncidentState state, bool remove, string why)
@@ -229,14 +280,15 @@ namespace TS2MP.Plugin
             if (state == IncidentState.Escaped) _escaped++; else _terminated++;
             _log.Info("POLICE_INCIDENT terminate " + i + " by " + why + (remove ? ": removed at once " + o + " officer(s), " + c + " car(s), " + h + " helicopter(s), pending spawns cancelled" : "") + " in " + _lastTermMs.ToString("0.00") + " ms");
             Send(i);
-            _local = 0; _preOfficers.Clear(); _carIds.Clear(); _cars.Clear(); _helis.Clear();
+            _ent.Terminate(state != IncidentState.Escaped);   // arrest / end: late officers of these cars are removed on arrival; an escape keeps the original drive-away
+            _local = 0; _carIds.Clear(); _cars.Clear(); _helis.Clear();
         }
 
         void RemoveEntities(object pm, out int officers, out int cars, out int helis)
         {
             officers = 0; cars = 0; helis = 0;
             var carList = _pmCars(pm) as IList;
-            if (carList != null) foreach (var x in carList) { var cc = x as Component; if (cc != null && _carIds.Add(cc.gameObject.GetInstanceID())) _cars.Add(cc.gameObject); }
+            if (carList != null) foreach (var x in carList) { var cc = x as Component; if (cc != null) AddCar(cc.gameObject); }
             var cops = _pmCops(pm) as IList;
             if (cops != null)
                 for (int k = cops.Count - 1; k >= 0; k--)
@@ -284,16 +336,16 @@ namespace TS2MP.Plugin
                 if (conn) { PoliceIncident i; if (_local != 0 && _book.TryGet(_local, out i) && !i.Terminal) Send(i); }
                 else { int n = _book.DropSlot((byte)(Slot == 1 ? 2 : 1)); if (n > 0) _log.Info("POLICE_INCIDENT " + n + " remote incident(s) ended with the disconnect"); }
             }
-            if (_local == 0 && !_arrestPending) return;
             var pm = LocalPm();
-            if (!ReferenceEquals(pm, _pm))
+            if (!ReferenceEquals(pm, _pm) && (_local != 0 || _arrestPending || _pm != null))
             {
                 // scene change (jail / hideout / load): the original Police_Manager and its pursuit are gone with the scene
                 if (_local != 0) EndLocal(IncidentState.Ended, false, "scene change");
-                _arrestPending = false; _pm = pm; _steps.Clear();
+                _arrestPending = false; _pm = pm; _steps.Clear(); _ent.SceneChanged();
                 return;
             }
             if (_local != 0 && Now >= _nextPoll) { _nextPoll = Now + 1.0; Poll(pm, false); }
+            if (_local == 0 && pm != null && Now >= _nextSweep) { _nextSweep = Now + 1.0; Sweep(pm, _arrestPending ? "caught screen" : "after the pursuit"); }
         }
 
         public string Stats
@@ -302,7 +354,8 @@ namespace TS2MP.Plugin
             {
                 return "POLICE_STATS incidents opened " + _opened + " escaped " + _escaped + " terminated " + _terminated + " removed officers " + _removedOfficers + " cars " + _removedCars
                     + " helis " + _removedHelis + " stepsCancelled " + _stepsCancelled + " endChaseRefused " + _endChaseRefused + " lastTerm " + _lastTermMs.ToString("0.00") + " ms sent " + _sent
-                    + " recv " + _recv + " rejected " + _book.Rejected + " ownRejected " + _ownRejected + " malformed " + _malformed + " book " + _book.Count;
+                    + " recv " + _recv + " rejected " + _book.Rejected + " ownRejected " + _ownRejected + " malformed " + _malformed + " book " + _book.Count
+                    + " carsAtAwake " + _carsHooked + " lateCars " + _lateCars + " lateOfficers " + _lateOfficers + " copiesDroppedFromList " + _copiesInList + (_arrestPending ? " (arrest pending)" : "");
             }
         }
 

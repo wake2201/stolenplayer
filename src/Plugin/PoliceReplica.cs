@@ -155,7 +155,15 @@ namespace TS2MP.Plugin
             var car = kind == PoliceReplicaRules.Car ? go.GetComponent(_carT) : null;
             if (car != null) { c.Lights = _carLights(car); c.Siren = _carSound(car); }
             Strip(go);
-            go.name = "TS2MP police copy (P" + IncidentIds.Slot(incident) + " incident #" + IncidentIds.Seq(incident) + ")";
+            int leftover = GameScripts(go);
+            if (leftover > 0)
+            {
+                // W10.1: a copy that still carries a game script could act on its own (a second police) - never shown
+                UnityEngine.Object.Destroy(go); _stripFailed++;
+                _log.Warn("POLICECOPY copy of P" + IncidentIds.Slot(incident) + "'s incident #" + IncidentIds.Seq(incident) + " discarded: " + leftover + " game script(s) survived stripping (no acting duplicate)");
+                return null;
+            }
+            go.name = CopyPrefix + " (P" + IncidentIds.Slot(incident) + " incident #" + IncidentIds.Seq(incident) + ")";
             go.transform.SetParent(null, true);
             if (c.Lights != null) foreach (var l in c.Lights) if (l != null) l.SetActive(false);
             if (c.Siren != null) c.Siren.Stop();
@@ -163,6 +171,15 @@ namespace TS2MP.Plugin
             _spawned++;
             _log.Info("POLICECOPY " + (kind == PoliceReplicaRules.Officer ? "officer" : kind == PoliceReplicaRules.Car ? "car" : "helicopter") + " of P" + IncidentIds.Slot(incident) + "'s incident #" + IncidentIds.Seq(incident) + " shown (original prefab, scripts stripped)");
             return c;
+        }
+
+        internal const string CopyPrefix = "TS2MP police copy";
+        long _stripFailed;
+        static int GameScripts(GameObject go)
+        {
+            int k = 0;
+            foreach (var c in go.GetComponentsInChildren<Component>(true)) { if (c == null || c is Transform || c is Rigidbody) continue; var t = c.GetType(); if (!PoliceReplicaRules.KeepComponent(t.Assembly.GetName().Name, t.Name)) k++; }
+            return k;
         }
 
         // Tags too: original code finds police by tag (CodenameAI.CallOffPolice FindGameObjectWithTag -> GetComponent<PolicemanAI>()),
@@ -228,7 +245,7 @@ namespace TS2MP.Plugin
         {
             get
             {
-                return "POLICECOPY_STATS copies " + _copies.Count + " spawned " + _spawned + " removed term " + _despawnedTerm + " unseen " + _despawnedUnseen + " stripped " + _stripped
+                return "POLICECOPY_STATS copies " + _copies.Count + " spawned " + _spawned + " removed term " + _despawnedTerm + " unseen " + _despawnedUnseen + " stripped " + _stripped + " stripFailed " + _stripFailed
                     + " sent " + _sent + " (" + _sentBytes + " B) recv " + _recv + " accepted " + _accepted + " refused " + _refused + " stale " + _filter.Stale + " malformed " + _malformed;
             }
         }

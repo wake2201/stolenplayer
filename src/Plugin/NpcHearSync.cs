@@ -6,6 +6,8 @@
 //   same spot. Host: appends to "w9hearLog" (Session arg 0) directly; Player 2: proposal "w9hear", the host appends it.
 //   Replay: every 0.2 s new log entries of the OTHER player are applied with the same original call on the same resident if
 //   that scene is loaded here. Cost: one dictionary lookup per original reaction (rare), one registry read per 0.2 s.
+//   W10.1: residents managed by the regional NPC authority (NpcSync.Manages: state stream + forwarded hearing) are neither
+//   reported nor replayed - one simulation, one reaction. The bridge stays for NPCs outside that set (no session authority).
 using System;
 using System.Reflection;
 using HarmonyLib;
@@ -51,6 +53,7 @@ namespace TS2MP.Plugin
         void OnHeard(Component ai, Vector3 pos, bool flag, float time)
         {
             if (ai == null || !_node.IsConnected) return;
+            if (NpcSync.Manages(ai)) { _managedSkips++; return; }   // W10.1: the region's NPC authority shares this resident (state stream + forwarded hearing): no second reaction
             if ((_heardPos(ai) - pos).sqrMagnitude > 0.01f) return;   // an early return of the original: no reaction happened
             var census = WorldCensus.Instance; WorldObjectId id;
             if (census == null || !census.TryNpcId(ai, out id)) return;
@@ -101,6 +104,7 @@ namespace TS2MP.Plugin
                 if (h.Origin == _world.LocalSlot || census == null) continue;
                 var ai = census.Npc(h.Ns, h.Hash);
                 if (ai == null || !ai.gameObject.activeInHierarchy) { _missing++; continue; }   // that scene / resident is not here
+                if (NpcSync.Manages(ai)) { _managedSkips++; continue; }   // W10.1: already the one simulation of the NPC authority
                 _replaying = true;
                 try { _heard.Invoke(ai, new object[] { new Vector3(h.Pos.X, h.Pos.Y, h.Pos.Z), h.Flag, h.Time }); _replayed++; }
                 catch (Exception ex) { _log.Warn("NPCHEAR replay failed (" + ex.Message + ")"); }
@@ -111,7 +115,8 @@ namespace TS2MP.Plugin
             _seen = log.Seq;
         }
 
-        public string Stats { get { return "NPCHEAR_STATS reported " + _reported + " replayed " + _replayed + " notHere " + _missing + " refused " + _refused; } }
+        long _managedSkips;
+        public string Stats { get { return "NPCHEAR_STATS reported " + _reported + " replayed " + _replayed + " notHere " + _missing + " refused " + _refused + " managedByNpcAuthority " + _managedSkips; } }
 
         public void Dispose()
         {

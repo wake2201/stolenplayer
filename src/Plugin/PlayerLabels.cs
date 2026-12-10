@@ -14,6 +14,11 @@
 //   (CreateIcon IL_0016..IL_0171: Instantiate(IconPrefab), Image.sprite = Icon; IconControl sizeDelta = Size, rotation from Target).
 //   Dropped after 1 s without a fresh pose (other scene, disconnect, death) and recreated with the next pose; the original
 //   OnDisable / OnDestroy remove the icon. One object per scene; a new scene / minimap owner rebuilds it.
+//   W10.1 (0.37.0 QA: arrow and car icon on top of each other): while the other player sits in a vehicle (snapshot
+//   MoveFlags.InVehicle = driver is_in_vehicle or passenger seat) the arrow object is deactivated (original OnDisable removes
+//   its icon), so only the car's own original minimap icon shows them; on exit it is activated again (original OnEnable ->
+//   CreateIcon). A car change passes through on foot or stays seated; a scene change drops the object (recreated from the
+//   next pose, hidden when seated).
 // Cost: name tag = one WorldToScreenPoint per Repaint; blip = one transform write per frame while shown, one FindObjectsOfType(AI) when created; tag camera = GetAllCameras into a reused buffer.
 using System;
 using System.Collections.Generic;
@@ -128,11 +133,19 @@ namespace TS2MP.Plugin
         {
             if (!_blip || _itemT == null || _itemTarget == null) return;
             double now = Time.realtimeSinceStartup;
-            Vector3 pos = Vector3.zero; float yaw = 0f;
-            bool pose = _players != null && _players.TryGetRemotePose(out pos, out yaw);
+            Vector3 pos = Vector3.zero; float yaw = 0f; bool inVehicle = false;
+            bool pose = _players != null && _players.TryGetRemotePose(out pos, out yaw, out inVehicle);
             if (_blipGo != null)
             {
-                if (pose) { _poseLostAt = -1; _blipGo.transform.SetPositionAndRotation(pos, Quaternion.Euler(0f, yaw, 0f)); return; }   // per frame: one transform write
+                if (pose)
+                {
+                    _poseLostAt = -1;
+                    // W10.1: seated (driver or passenger) -> only the car's own original minimap icon; the arrow comes back on exit
+                    bool show = BlipRules.ShowArrow(true, inVehicle);
+                    if (_blipGo.activeSelf != show) SetBlipShown(show);
+                    if (show) _blipGo.transform.SetPositionAndRotation(pos, Quaternion.Euler(0f, yaw, 0f));   // per frame: one transform write
+                    return;
+                }
                 if (_poseLostAt < 0) _poseLostAt = now;
                 if (now - _poseLostAt > 1.0) DropBlip();
                 return;
@@ -162,8 +175,9 @@ namespace TS2MP.Plugin
             if (_itemHoofd != null) _itemHoofd.SetValue(item, false);
             string colour = "original colour (IconColor is not a Color)";
             if (_itemColor != null && _itemColor.FieldType == typeof(Color)) { _itemColor.SetValue(item, SlotColor(_remoteSlot)); colour = _remoteSlot == 1 ? "#EC4899" : "#FF4C4C"; }
-            go.SetActive(true);                     // original OnEnable -> CreateIcon + RegisterItem
             _blipGo = go; _poseLostAt = -1; _blips++;
+            if (BlipRules.ShowArrow(true, inVehicle)) go.SetActive(true);   // original OnEnable -> CreateIcon + RegisterItem
+            else { _hiddenInCar = true; _log.Info("LABELS minimap arrow for " + Label + " created hidden: the other player sits in a vehicle (the car's own icon shows them)"); }
             _templateName = arrow.name;
             _log.Info("LABELS minimap arrow for " + Label + ": original resident arrow sprite '" + arrow.name + "' (GameManager.newNPCicon), size " + ArrowSize + ", layout " + layout + ", colour " + colour + " (slot " + _remoteSlot + "), follows the synced pose on foot and in vehicles");
         }
@@ -189,13 +203,22 @@ namespace TS2MP.Plugin
             return _layout != null ? "remembered" : "item defaults";
         }
 
+        // Original bl_MiniMapItem: OnDisable removes the icon, OnEnable -> CreateIcon draws it again (one icon, never two).
+        bool _hiddenInCar; long _carHides;
+        void SetBlipShown(bool show)
+        {
+            _blipGo.SetActive(show);
+            if (!show) { _hiddenInCar = true; _carHides++; _log.Info("LABELS minimap arrow for " + Label + " hidden: the other player got into a vehicle (only the car's own original icon is shown)"); }
+            else { _hiddenInCar = false; _log.Info("LABELS minimap arrow for " + Label + " shown again: the other player is on foot"); }
+        }
+
         void DropBlip()
         {
             if (_blipGo != null) UnityEngine.Object.Destroy(_blipGo);   // our own object only (original OnDestroy removes its icon)
-            _blipGo = null; _poseLostAt = -1;
+            _blipGo = null; _poseLostAt = -1; _hiddenInCar = false;
         }
 
-        public string Stats { get { return "LABELS_STATS tags " + _tagsDrawn + " camSwitches " + _camSwitches + " blips " + _blips + (_blipGo != null ? " (shown)" : ""); } }
+        public string Stats { get { return "LABELS_STATS tags " + _tagsDrawn + " camSwitches " + _camSwitches + " blips " + _blips + " carHides " + _carHides + (_blipGo != null ? (_hiddenInCar ? " (hidden: in a vehicle)" : " (shown)") : ""); } }
 
         public void Dispose() { DropBlip(); }
     }

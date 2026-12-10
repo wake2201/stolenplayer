@@ -105,3 +105,63 @@ namespace TS2MP.Shared
         public void Reset() { _any = false; }
     }
 }
+
+namespace TS2MP.Shared
+{
+    // W10.1: the decision state of a simulated NPC (authority -> observer, MsgType 29, 1 Hz, unreliable). The observer never
+    // runs the behaviour part of AI.Update, so its copy of these original fields is stale; they are written into the original
+    // AI only when this PC TAKES OVER the simulation (authority handover after death / respawn / pause / sleep / leaving), so
+    // the original AI continues the routine / sleep / escape exactly where the previous simulating PC was.
+    public struct NpcBehaviour
+    {
+        public const int WireSize = 4 + 2 + 2 + 4 + 4;   // 16 B
+        public const ushort Sleeping = 1, IsSitting = 2, Sitting = 4, OutOfHouse = 8, OutDisabled = 16, ExploreHome = 32, FeelAsleep = 64,
+            EscapeHome = 128, CheckItOut = 256, SeesPlayer = 512, PlayerLocated = 1024, CallingCops = 2048;
+        public uint Hash; public short Hour; public ushort Bits; public float SleepTimer, Peace;
+        public bool Has(ushort b) { return (Bits & b) == b; }
+        public void Write(NetDataWriter w) { w.Put(Hash); w.Put(Hour); w.Put(Bits); w.Put(SleepTimer); w.Put(Peace); }
+        public static NpcBehaviour Read(NetDataReader r) { return new NpcBehaviour { Hash = r.GetUInt(), Hour = r.GetShort(), Bits = r.GetUShort(), SleepTimer = r.GetFloat(), Peace = r.GetFloat() }; }
+        public bool Valid { get { return Hash != 0 && Hour >= -1 && Hour <= 48 && !float.IsNaN(SleepTimer) && !float.IsInfinity(SleepTimer) && !float.IsNaN(Peace) && !float.IsInfinity(Peace) && SleepTimer >= -1f && SleepTimer <= 100000f; } }
+    }
+
+    public static class NpcBehaviourCodec
+    {
+        public const int MaxEntries = 64, HeaderSize = 1 + 4 + 2 + 1 + 4 + 1;   // 64 x 16 + 13 = 1037 B
+        public static void Write(NetDataWriter w, int region, ushort generation, byte sender, uint seq, List<NpcBehaviour> list, int from, int count)
+        {
+            w.Put((byte)MsgType.NpcBehaviour); w.Put(region); w.Put(generation); w.Put(sender); w.Put(seq); w.Put((byte)count);
+            for (int i = from; i < from + count; i++) list[i].Write(w);
+        }
+        public static bool TryRead(NetDataReader r, out int region, out ushort generation, out byte sender, out uint seq, List<NpcBehaviour> into)
+        {
+            region = 0; generation = 0; sender = 0; seq = 0; into.Clear();
+            try
+            {
+                if (r.AvailableBytes < HeaderSize - 1) return false;
+                region = r.GetInt(); generation = r.GetUShort(); sender = r.GetByte(); seq = r.GetUInt(); int n = r.GetByte();
+                if (n == 0 || n > MaxEntries || r.AvailableBytes != n * NpcBehaviour.WireSize || sender == 0 || sender > 7) return false;
+                for (int i = 0; i < n; i++) { var b = NpcBehaviour.Read(r); if (!b.Valid) { into.Clear(); return false; } into.Add(b); }
+                return true;
+            }
+            catch { into.Clear(); return false; }
+        }
+    }
+
+    public static class NpcBehaviourRules
+    {
+        public const double SendSeconds = 1.0, FreshSeconds = 3.0;
+        // Written at a takeover only from the snapshot of the PREVIOUS simulating PC (any generation older than the new one),
+        // received recently; otherwise the original AI keeps its own (stale) fields and recomputes from the shared clock.
+        public static bool ApplyAtTakeover(bool have, double ageSeconds) { return have && ageSeconds >= 0 && ageSeconds <= FreshSeconds; }
+    }
+
+    // W10.1 diagnostics: observer position deviation (streamed target vs. shown pose) and losses.
+    public sealed class NpcDeviation
+    {
+        public long Samples; public double Sum; public float Max; public long Snaps;
+        public void Add(float d, bool snapped) { Samples++; Sum += d; if (d > Max) Max = d; if (snapped) Snaps++; }
+        public double Avg { get { return Samples > 0 ? Sum / Samples : 0; } }
+        public void Reset() { Samples = 0; Sum = 0; Max = 0; Snaps = 0; }
+        public override string ToString() { var c = System.Globalization.CultureInfo.InvariantCulture; return "dev avg " + Avg.ToString("0.00", c) + " m max " + Max.ToString("0.00", c) + " m (" + Samples + " samples, " + Snaps + " snaps)"; }
+    }
+}

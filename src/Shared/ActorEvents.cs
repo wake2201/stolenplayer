@@ -62,6 +62,8 @@ namespace TS2MP.Shared
 
     public static class ActorRules
     {
+        // W10.1: census namespace of a forwarded NPC: the region's additive scene or MainScene (all residents live there).
+        public static bool ForwardNamespace(int ns, int region) { return ns == region || ns == IdentityNamespace.MainScene; }
         public const double CalmRelease = 5.0, PollSeconds = 0.5;
 
         public static ActorEventKind? Of(string originalMethod)

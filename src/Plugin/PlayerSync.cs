@@ -569,13 +569,16 @@ namespace TS2MP.Plugin
         }
 
         // W9.3.3 minimap arrow (PlayerLabels): the remote player's pose on foot AND in a vehicle (same scene, fresh data only)
-        internal bool TryGetRemotePose(out Vector3 pos, out float yaw)
+        internal bool TryGetRemotePose(out Vector3 pos, out float yaw) { bool v; return TryGetRemotePose(out pos, out yaw, out v); }
+
+        // W10.1 minimap: + whether the remote player sits in a vehicle (MoveFlags.InVehicle: driver is_in_vehicle or passenger LocalSeated)
+        internal bool TryGetRemotePose(out Vector3 pos, out float yaw, out bool inVehicle)
         {
-            pos = Vector3.zero; yaw = 0f;
+            pos = Vector3.zero; yaw = 0f; inVehicle = false;
             if (!_node.IsConnected || !_remotePresent || !_buffer.HasData || Now - _lastRecvAt > 3.0 || _remoteSceneHash != _sceneHash) return false;
             RemoteSample s;
             if (!_buffer.TrySample(Now, out s)) return false;
-            pos = new Vector3(s.Pos.X, s.Pos.Y, s.Pos.Z); yaw = s.Yaw;
+            pos = new Vector3(s.Pos.X, s.Pos.Y, s.Pos.Z); yaw = s.Yaw; inVehicle = (s.Flags & MoveFlags.InVehicle) != 0;
             return true;
         }
 

@@ -429,6 +429,7 @@ static partial class W10Tests
     }
 
     static partial void PhasesIntegration();
+    static partial void PhasesRepair();
 
     static void DogsAndMeat()
     {
@@ -468,7 +469,8 @@ static partial class W10Tests
     {
         Add("27 respawn: never next to a pursued / down teammate (own checkpoint instead), other teammate rules unchanged", RespawnPursued);
         Add("28 pause / caught screen: the frozen PC hands the shared NPC simulation to the running player; its pursuit ends at once", PauseIntegration);
-        Add("29 versions: protocol 51 / mod 0.37.0, message types 24..28 unique, W10 suite wired into the build", Versions);
+        Add("29 versions: protocol 52 / mod 0.37.1, message types 24..29 unique, W10 suite wired into the build", Versions);
+        PhasesRepair();
     }
 
     static void RespawnPursued()
@@ -495,9 +497,9 @@ static partial class W10Tests
 
     static void Versions()
     {
-        Expect(ProtocolInfo.ProtocolVersion == 51 && ProtocolInfo.ModVersion == "0.37.0", "protocol 51 / mod 0.37.0");
+        Expect(ProtocolInfo.ProtocolVersion == 52 && ProtocolInfo.ModVersion == "0.37.1", "protocol 52 / mod 0.37.1");
         var vals = Enum.GetValues(typeof(MsgType)).Cast<byte>().ToList();
-        Expect(vals.Count == vals.Distinct().Count() && (byte)MsgType.PoliceIncident == 24 && (byte)MsgType.PoliceState == 28, "message types unique, W10 = 24..28");
+        Expect(vals.Count == vals.Distinct().Count() && (byte)MsgType.PoliceIncident == 24 && (byte)MsgType.PoliceState == 28 && (byte)MsgType.NpcBehaviour == 29, "message types unique, W10 = 24..29");
         var b = File.ReadAllText(Path.Combine(Root(), "tools", "build.ps1"));
         Expect(b.Contains("'TS2MP.W10Tests', 'W10Tests*.cs'"), "W10 suite (all W10Tests*.cs parts) in the build");
     }

@@ -52,7 +52,7 @@ namespace TS2MP.Plugin
             _psSetVeh = Fast.Setter<bool>(ps, "is_in_vehicle"); _psSetHide = Fast.Setter<bool>(ps, "isHiding"); _psSetMove = Fast.Setter<bool>(ps, "isMoving");
             _psSetSeen = Fast.Setter<bool>(ps, "isSeenByNPC"); _psSetIllegal = Fast.Setter<bool>(ps, "wasSeenIllegal"); _gmSetStealth = Fast.Setter<bool>(gm, "was_seen_stealth");
             _seenCall = Fast.Call0(ai, "Player_Is_Seen"); _lostCall = Fast.Call0(ai, "Player_Lost"); _inHearCall = Fast.Call0(ai, "Player_In_Hear_Range"); _outHearCall = Fast.Call0(ai, "Player_Out_Hear_Range");
-            _heardM = AccessTools.Method(ai, "HeardSoundAction", new[] { typeof(Vector3), typeof(bool), typeof(float) }); _asleepM = AccessTools.Method(ai, "FallAsleep", new[] { typeof(float) });
+            _heardM = AccessTools.Method(ai, "HeardSoundAction", new[] { typeof(Vector3), typeof(bool), typeof(float) }); _asleepM = AccessTools.Method(ai, "FallAsleep", new[] { typeof(float), typeof(bool) });   // W10.1: original FallAsleep(float timerr, bool callCops) (0.37.0 looked up (float): the whole layer stayed off)
             _psStart = AccessTools.Method(ps, "StartPoliceChase", new[] { typeof(int), ai }); _psTaze = AccessTools.Method(ps, "GetTazed", new[] { typeof(Transform), typeof(int) });
             _psSpotted = AccessTools.Method(ps, "PlaySpotted", Type.EmptyTypes); _psDetection = AccessTools.Method(ps, "Detection", Type.EmptyTypes);
             if (_gmPS == null || _aiPlayer == null || _aiSetPlayer == null || _psVeh == null || _psHide == null || _psMove == null || _psSeen == null || _psIllegal == null || _gmStealth == null
@@ -81,13 +81,13 @@ namespace TS2MP.Plugin
             var kind = ActorRules.Of(method);
             var c = ai as Component; var auth = NpcAuthoritySync.Instance; var census = WorldCensus.Instance;
             if (!_actorsOk || kind == null || c == null || auth == null || census == null || !_node.IsConnected) return;
-            WorldObjectId id; if (!census.TryNpcId(c, out id) || id.Namespace != _region) return;
+            WorldObjectId id; if (!census.TryNpcId(c, out id) || !ActorRules.ForwardNamespace(id.Namespace, _region)) return;   // W10.1: MainScene residents too
             double now = Now; long key = ((long)id.Hash << 8) | (byte)kind.Value; double at;
             if (ActorRules.Perception(kind.Value) && _evAt.TryGetValue(key, out at) && now - at < 0.25) return;   // sensor repeats
             if (_evAt.Count > 256) _evAt.Clear(); _evAt[key] = now;
             var e = new ActorEvent { Region = _region, Generation = auth.Generation, Npc = id.Hash, Kind = kind.Value, Actor = _world.LocalSlot };
             if (kind == ActorEventKind.Heard && args != null && args.Length == 3) { var p = (Vector3)args[0]; e.X = p.x; e.Y = p.y; e.Z = p.z; e.B = (bool)args[1]; e.F = (float)args[2]; }
-            else if (kind == ActorEventKind.Asleep && args != null && args.Length == 1) e.F = (float)args[0];
+            else if (kind == ActorEventKind.Asleep && args != null && args.Length == 2) { e.F = (float)args[0]; e.B = (bool)args[1]; }
             else { var gm = _world.GameManagerObject; var ps = gm != null ? _gmPS(gm) as Component : null; if (ps != null) { var p = ps.transform.position; e.X = p.x; e.Y = p.y; e.Z = p.z; } }
             _wa.Reset(); e.Write(_wa); _node.Send(_wa, DeliveryMethod.ReliableOrdered, SessionNode.ChannelReliable); _evSent++;
         }
@@ -151,7 +151,7 @@ namespace TS2MP.Plugin
                 try
                 {
                     if (e.Kind == ActorEventKind.Heard) _heardM.Invoke(n.Ai, new object[] { new Vector3(e.X, e.Y, e.Z), e.B, e.F });   // position-based: shared hearing, one reaction
-                    else _asleepM.Invoke(n.Ai, new object[] { e.F });
+                    else _asleepM.Invoke(n.Ai, new object[] { e.F, e.B });   // original FallAsleep(timerr, callCops)
                 }
                 finally { _applying = false; }
             }

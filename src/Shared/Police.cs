@@ -227,3 +227,73 @@ namespace TS2MP.Shared
         }
     }
 }
+
+namespace TS2MP.Shared
+{
+    public enum EntityDecision : byte { Ignore = 0, Record = 1, RemoveLate = 2 }
+
+    // W10.1 (0.37.0 QA: the second incident of the host found a leftover officer): which original police objects belong to
+    // this PC's pursuit, and which arrive LATE for an already terminated one. Original facts (1.27c IL):
+    //   Police_Manager.spawned_cars is only filled by <SpawnDelayPolice>d__46.MoveNext IL_0124 (the first car);
+    //   AddNewStar IL_0055 / NewHouseCalled -> SpawnNewPoliceCar instantiate further cars that are in NO list;
+    //   CopCar.Update IL_084c instantiates its officer on arrival and sets PolicemanAI.MyCar afterwards (IL_0863);
+    //   PolicemanAI.OnEnable IL_012e adds every officer to spawned_policemen.
+    // So a car is recorded when it is created (CopCar.Awake) while the pursuit is active; at the arrest all recorded cars are
+    // removed (no car survives to spawn an officer later); an officer or car that still shows up after the arrest, before the
+    // respawn, or whose car belongs to a terminated pursuit, is removed on arrival instead of joining the next pursuit.
+    public sealed class IncidentEntities
+    {
+        public const int MaxDead = 64;
+        readonly HashSet<int> _pre = new HashSet<int>(), _cars = new HashSet<int>(), _dead = new HashSet<int>();
+        readonly Queue<int> _deadOrder = new Queue<int>();
+        public bool Active { get; private set; }
+        public bool ArrestPending { get; private set; }
+        public int CarCount { get { return _cars.Count; } }
+        public long LateRemoved;
+
+        public void Open(IEnumerable<int> officersAlreadyThere)
+        {
+            _pre.Clear(); _cars.Clear(); Active = true; ArrestPending = false;
+            if (officersAlreadyThere != null) foreach (var o in officersAlreadyThere) _pre.Add(o);
+        }
+
+        public bool IsPre(int officer) { return _pre.Contains(officer); }
+        public bool IsCar(int car) { return _cars.Contains(car); }
+        public bool IsDeadCar(int car) { return car != 0 && _dead.Contains(car); }
+
+        // A police car was created (CopCar.Awake) or found in spawned_cars.
+        public EntityDecision CarCreated(int car)
+        {
+            if (car == 0) return EntityDecision.Ignore;
+            if (Active) { _cars.Add(car); return EntityDecision.Record; }
+            if (ArrestPending || _dead.Contains(car)) { LateRemoved++; return EntityDecision.RemoveLate; }
+            return EntityDecision.Ignore;   // no pursuit of this player (scene cars, the other PC's copies never run CopCar)
+        }
+
+        // An officer is in spawned_policemen (car = its MyCar, 0 while CopCar.Update has not set it yet).
+        public EntityDecision Officer(int officer, int car)
+        {
+            if (Active) return car != 0 && _cars.Contains(car) || !_pre.Contains(officer) ? EntityDecision.Record : EntityDecision.Ignore;
+            if (car != 0 && _dead.Contains(car)) { LateRemoved++; return EntityDecision.RemoveLate; }
+            if (ArrestPending && !_pre.Contains(officer)) { LateRemoved++; return EntityDecision.RemoveLate; }
+            return EntityDecision.Ignore;
+        }
+
+        public bool Owned(int officer, int car) { return Active && (car != 0 && _cars.Contains(car) || !_pre.Contains(officer)); }
+
+        // The pursuit ended. markDead (arrest / end, NOT an original escape): every recorded car becomes a dead car - its late
+        // officer is removed on arrival. After an escape the original drive-away / return-to-car of those officers stays.
+        public List<int> Terminate(bool markDead)
+        {
+            var list = new List<int>(_cars);
+            if (markDead) foreach (var c in _cars) { if (_dead.Add(c)) _deadOrder.Enqueue(c); }
+            while (_deadOrder.Count > MaxDead) _dead.Remove(_deadOrder.Dequeue());
+            _cars.Clear(); Active = false;
+            return list;
+        }
+
+        public void ArrestBegin() { ArrestPending = true; }
+        public void Respawned() { ArrestPending = false; }
+        public void SceneChanged() { _pre.Clear(); _cars.Clear(); _dead.Clear(); _deadOrder.Clear(); Active = false; ArrestPending = false; }
+    }
+}

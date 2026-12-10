@@ -49,6 +49,10 @@ namespace TS2MP.Plugin
             if (!_ok) return;
             var gm = _world.GameManagerObject; if (gm == null) return;
             var ps = _gmPs(gm); if (ps == null || !(ps is UnityEngine.Object) || !(UnityEngine.Object)ps) return;
+            // W10.1 (0.37.0 QA: markingSkill=false on both PCs was only visible at a refused press): the original gate state
+            // (PlayerScript.markingSkill, set by Inventory.CheckSkills from the learned "marking_skill") logged at every change.
+            bool mk = _psMarking(ps);
+            if (_marking != (mk ? 1 : 0)) { _marking = mk ? 1 : 0; _log.Info("MARK marking skill " + (mk ? "LEARNED: NPC marking (Mark NPC prompt) available on this PC" : "not learned on this PC (original Skill_Manager \"marking_skill\"; buy it on the skill page - shared with the other player)")); }
             if (_pendingFrame >= 0 && Time.frameCount > _pendingFrame)
             {
                 bool ran = KnowledgeSync.DiscoverCalls > _discBefore;
@@ -103,6 +107,7 @@ namespace TS2MP.Plugin
             catch (Exception ex) { return "gate check failed (" + ex.Message + ")"; }
         }
 
-        public string Stats { get { return "MARK_STATS presses " + _presses + " discovered " + _discovered + " blocked " + _blocked + (_lastGate != null ? " last '" + _lastGate + "'" : ""); } }
+        int _marking = -1;
+        public string Stats { get { return "MARK_STATS markingSkill " + (_marking == 1) + " presses " + _presses + " discovered " + _discovered + " blocked " + _blocked + (_lastGate != null ? " last '" + _lastGate + "'" : ""); } }
     }
 }

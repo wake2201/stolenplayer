@@ -15,10 +15,14 @@ namespace TS2MP.Plugin
     {
         readonly InstanceLog _log;
         MarkDiag _mark; PoliceIncidents _police; NpcAuthoritySync _auth; NpcSync _npc; PoliceReplica _copies;
+        readonly SessionNode _node; double _nextDiag;
+        // W10.1 (0.37.0 QA: no counter was ever logged - they lived only in Debug.PerfStats PERF lines, default off): one
+        // SYNC_DIAG line per system every 30 s while connected, always on. Cost: a few string concatenations per 30 s.
+        public const double DiagSeconds = 30.0;
 
         public NpcWorld(SessionNode node, InstanceLog log, WorldSync world, PlayerSync players)
         {
-            _log = log;
+            _log = log; _node = node;
             try { _mark = new MarkDiag(log, world); } catch (Exception ex) { log.Error("MARK init failed", ex); _mark = null; }
             try { _auth = new NpcAuthoritySync(node, log, world, players); } catch (Exception ex) { log.Error("NPCAUTH init failed", ex); _auth = null; }
             try { _npc = new NpcSync(node, log, world, players); if (!_npc.Ready) { _npc.Dispose(); _npc = null; } } catch (Exception ex) { log.Error("NPCSYNC init failed", ex); _npc = null; }
@@ -33,9 +37,24 @@ namespace TS2MP.Plugin
             if (_npc != null) { try { _npc.Update(); } catch (Exception ex) { _log.Error("NPCSYNC update exception (observer mode off: every PC simulates its own NPCs)", ex); _npc.Dispose(); _npc = null; } }
             if (_copies != null) { try { _copies.Update(); } catch (Exception ex) { _log.Error("POLICECOPY update exception (teammate pursuit invisible)", ex); _copies.Dispose(); _copies = null; } }
             if (_police != null) { try { _police.Update(); } catch (Exception ex) { _log.Error("POLICE incident update exception (incidents off; the respawn still ends the pursuit)", ex); _police.Dispose(); _police = null; } }
+            double now = UnityEngine.Time.realtimeSinceStartup;
+            if (_node.IsConnected && now >= _nextDiag) { _nextDiag = now + DiagSeconds; LogDiag(); }
+            else if (!_node.IsConnected) _nextDiag = now + 10.0;
         }
 
         public void LateUpdate() { }
+
+        void LogDiag()
+        {
+            try
+            {
+                _log.Info("SYNC_DIAG " + (_auth != null ? _auth.Stats : "NPCAUTH off"));
+                _log.Info("SYNC_DIAG " + (_npc != null ? _npc.Diag() : "NPCSYNC off (init failed or AI layout not as verified)"));
+                _log.Info("SYNC_DIAG " + (_police != null ? _police.Stats : "POLICE off") + " | " + (_copies != null ? _copies.Stats : "POLICECOPY off"));
+                if (_mark != null) _log.Info("SYNC_DIAG " + _mark.Stats);
+            }
+            catch (Exception ex) { _log.Warn("SYNC_DIAG failed (" + ex.Message + ")"); }
+        }
 
         public string Stats
         {

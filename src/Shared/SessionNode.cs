@@ -508,7 +508,7 @@ namespace TS2MP.Shared
             {
                 _log.Warn("REJECT " + req.RemoteEndPoint + " code=" + rej.Value + " (" + (byte)rej.Value + ")"
                     + (hello != null ? " client protocol=" + hello.ProtocolVersion + " mod=" + Trim(hello.ModVersion) + " game=" + Trim(hello.GameVersion) + " instance=" + Trim(hello.InstanceId) : ""));
-                req.Reject(new[] { (byte)rej.Value });
+                req.Reject(RejectInfo.Payload(rej.Value, hello != null ? hello.ProtocolVersion : 0));   // W10.1: + host versions for a version rejection
                 return;
             }
             if (JoinKey != null) _seenClientNonces.Add(hello.ClientNonce);   // single use from here: one challenge per client nonce
@@ -739,14 +739,15 @@ namespace TS2MP.Shared
             _log.Error("CONNECT_FAILED_FATAL: " + why + "; not retrying.");
         }
 
+        int _rejHostProtocol = -1; string _rejHostMod;
         void OnPeerDisconnected(NetPeer peer, DisconnectInfo info)
         {
-            string extra = "";
+            string extra = ""; _rejHostProtocol = -1; _rejHostMod = null;
             RejectCode? code = null;
             if ((info.Reason == DisconnectReason.ConnectionRejected || info.Reason == DisconnectReason.RemoteConnectionClose)
-                && info.AdditionalData != null && info.AdditionalData.AvailableBytes == 1)
+                && info.AdditionalData != null && info.AdditionalData.AvailableBytes >= 1)
             {
-                code = (RejectCode)info.AdditionalData.GetByte();
+                RejectCode rc; RejectInfo.TryRead(info.AdditionalData, out rc, out _rejHostProtocol, out _rejHostMod); code = rc;
                 extra = " rejectCode=" + code.Value + " (" + (byte)code.Value + ")";
             }
             if (info.SocketErrorCode != SocketError.Success) extra += " socketError=" + info.SocketErrorCode + " (" + (int)info.SocketErrorCode + ")";
@@ -775,7 +776,8 @@ namespace TS2MP.Shared
             {
                 LastFailure = ConnectFailure.Rejected;
                 _log.Warn("CONNECT_REJECTED by the host: " + code.Value + " (" + (byte)code.Value + ") - " + RejectMeaning(code.Value)
-                    + " [this PC: protocol=" + ProtocolInfo.ProtocolVersion + " mod=" + ProtocolInfo.ModVersion + " game=" + GameVersion + "]");
+                    + " [this PC: protocol=" + ProtocolInfo.ProtocolVersion + " mod=" + ProtocolInfo.ModVersion + " game=" + GameVersion + "]"
+                    + (RejectInfo.Extended(code.Value) ? " " + RejectInfo.Explain(code.Value, _rejHostProtocol, _rejHostMod) : ""));
             }
             else if (info.Reason == DisconnectReason.ConnectionFailed)
             {
@@ -801,7 +803,8 @@ namespace TS2MP.Shared
                 FatalReason = "host rejected the connection with " + code.Value;
                 _log.Error("CONNECT_FAILED_FATAL: " + FatalReason + "; not retrying." + (code.Value == RejectCode.AuthFailed
                     ? " Check the join code (a new code is generated each time the host starts)."
-                    : code.Value == RejectCode.HostInPrologue ? " Join again once the host has finished the intro." : " Restart both instances via the launcher."));
+                    : code.Value == RejectCode.HostInPrologue ? " Join again once the host has finished the intro."
+                    : RejectInfo.Extended(code.Value) ? " " + RejectInfo.Explain(code.Value, _rejHostProtocol, _rejHostMod) + "." : " Restart both instances via the launcher."));
                 SetState(ConnState.Failed, "rejected " + code.Value);
                 return;
             }

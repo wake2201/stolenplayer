@@ -163,3 +163,56 @@ static partial class W10Tests
         Expect(!p.Contains("FindObjectsOfType"), "no scene search");
     }
 }
+
+static partial class W10Tests
+{
+    static partial void PhasesNpc()
+    {
+        Add("12 NPC authority choice: Player 1 first, frozen PCs skipped, all frozen keeps the owner, alone = owner, nobody = none", AuthorityChoice);
+        Add("13 NPC authority record: generations on owner / epoch change only, hysteresis, stale sender / generation refused, codec", AuthorityRecord);
+        Add("14 NPC authority glue: host-only commit, WOBJ membership, frozen = Paused / Down / Busy, no scene search", AuthorityGlue);
+        PhasesSync();
+    }
+
+    static partial void PhasesSync();
+
+    static byte Bit(params int[] s) { int b = 0; foreach (var x in s) b |= 1 << x; return (byte)b; }
+
+    static void AuthorityChoice()
+    {
+        Expect(NpcAuthorityRules.Choose(Bit(1, 2), 0, 0) == 1 && NpcAuthorityRules.Choose(Bit(1, 2), 0, 2) == 1, "both present and running: Player 1");
+        Expect(NpcAuthorityRules.Choose(Bit(2), 0, 1) == 2 && NpcAuthorityRules.Choose(Bit(1), 0, 2) == 1, "alone in the region = owner (different regions: each its own)");
+        Expect(NpcAuthorityRules.Choose(Bit(1, 2), Bit(1), 1) == 2, "Player 1 paused / caught: Player 2 simulates");
+        Expect(NpcAuthorityRules.Choose(Bit(1, 2), Bit(1, 2), 2) == 2 && NpcAuthorityRules.Choose(Bit(1, 2), Bit(1, 2), 0) == 1, "everyone frozen: keep (never a handover to a paused PC)");
+        Expect(NpcAuthorityRules.Choose(0, 0, 1) == 0, "nobody present: none");
+        Expect(NpcAuthorityRules.Frozen(LifeBits.Paused) && NpcAuthorityRules.Frozen(LifeBits.Down) && NpcAuthorityRules.Frozen(LifeBits.Busy) && !NpcAuthorityRules.Frozen(LifeBits.Pursuit) && !NpcAuthorityRules.Frozen(LifeBits.None), "frozen bits");
+    }
+
+    static void AuthorityRecord()
+    {
+        NpcAuthorityRecord n, cur = default(NpcAuthorityRecord);
+        Expect(NpcAuthorityRules.Next(cur, false, 7, 1, out n) && n.Generation == 1 && n.Owner == 1 && n.RegionEpoch == 7, "first record gen 1");
+        Expect(!NpcAuthorityRules.Next(n, true, 7, 1, out cur), "unchanged: no commit");
+        Expect(NpcAuthorityRules.Next(n, true, 7, 2, out cur) && cur.Generation == 2 && cur.Owner == 2, "owner change: gen + 1");
+        Expect(NpcAuthorityRules.Next(cur, true, 8, 2, out n) && n.Generation == 3, "new region epoch: gen + 1");
+        Expect(!NpcAuthorityRules.TransferNow(1, 2, true, 10.0, 10.5) && NpcAuthorityRules.TransferNow(1, 2, true, 10.0, 11.0), "hysteresis 1 s");
+        Expect(NpcAuthorityRules.TransferNow(1, 2, false, 10.0, 10.0) && NpcAuthorityRules.TransferNow(0, 1, false, 0, 0), "vanished / no owner: at once");
+        Expect(NpcAuthorityRules.Accept(n, true, 2, 3) && !NpcAuthorityRules.Accept(n, true, 1, 3) && !NpcAuthorityRules.Accept(n, true, 2, 2) && !NpcAuthorityRules.Accept(n, false, 2, 3), "only the committed owner with the committed generation");
+        NpcAuthorityRecord p;
+        Expect(NpcAuthorityRecord.TryParse(n.ToBytes(), out p) && p.Owner == 2 && p.Generation == 3 && p.RegionEpoch == 8 && n.ToBytes().Length == NpcAuthorityRecord.Size, "codec");
+        Expect(!NpcAuthorityRecord.TryParse(new byte[] { 2, 0, 0, 0, 0, 1 }, out p) && !NpcAuthorityRecord.TryParse(new byte[] { 1, 0, 0, 0, 0, 9 }, out p), "bad version / slot rejected");
+        Expect(WorldKeys.IsW9(NpcAuthorityRules.Key), "host commits through CommitW9 (w9 key)");
+    }
+
+    static void AuthorityGlue()
+    {
+        var a = Src("Plugin", "NpcAuthoritySync.cs");
+        Expect(a.Contains("if (_host && now >= _next)") && a.Contains("_world.Host.CommitW9(region, NpcAuthorityRules.Key, next.ToBytes())"), "only the host commits");
+        Expect(a.Contains("byte present = (byte)(rr.Members & ~rr.Away);") && a.Contains("ObjectStateRules.RegionKey"), "membership from the host-committed WOBJ region record");
+        Expect(a.Contains("NpcAuthorityRules.Frozen((LifeBits)LifeSync.LocalBits)") && a.Contains("!_players.RemoteFresh || NpcAuthorityRules.Frozen(_players.RemoteLifeBits)"), "frozen from both PCs' life bits");
+        Expect(!a.Contains("FindObjectsOfType") && !a.Contains("GetComponent"), "no scene search");
+        var l = Src("Plugin", "LifeSync.cs");
+        Expect(l.Contains("if (!down && Time.timeScale <= 0f) b |= (byte)LifeBits.Paused;") && l.Contains("if (!loaded || sleeping) b |= (byte)LifeBits.Busy;"), "pause / loading / sleep bits exist in the snapshot");
+        Expect(Src("Plugin", "WorldCensus.cs").Contains("public Component Npc(int ns, uint hash)"), "stable NPC identities from the census (path hash, duplicates refused)");
+    }
+}

@@ -98,7 +98,7 @@ is present, so the living player's world keeps running; the original local `Time
 | 1 | Minimap player arrow repair | sprite only `GameManager.newNPCicon`, Size 8 (original NPC arrow), own item per marker, slot colours, never another icon, rebuilt per scene | AUTOMATED TESTS PASSED |
 | 2 | Discovery diagnostics + planning isolation | `MARK` diagnostic of the original gates (the passenger hint already forces the prompt alpha only while shown - verified, unchanged); planning/spotted stay local (tests) | AUTOMATED TESTS PASSED |
 | 3 | Police incident core + immediate arrest cleanup | incident book (host), generations, Terminated refuses late packets, arrest removes the incident's entities at once, no 6-30 s retirement | AUTOMATED TESTS PASSED |
-| 4 | Regional NPC authority + identities | `w10auth` record, P1-first / pause-aware / generation, stale rejection, identity table with duplicate refusal | PLANNED |
+| 4 | Regional NPC authority + identities | `w10auth` record, P1-first / pause-aware / generation, stale rejection, identity table with duplicate refusal | AUTOMATED TESTS PASSED |
 | 5 | Resident / dog / jail guard state sync + observer mode | stream codec, observer apply, presentation shim, door use routed, authority transfer keeps pose | PLANNED |
 | 6 | Actor perception + hearing + consequence routing | engaged actor, field swap, remote sightings / noise, routed police call / taser / spotted | PLANNED |
 | 7 | Police entity replication | officer / car / helicopter copies on the other PC, despawn on Terminated, no AI on copies | PLANNED |
@@ -135,3 +135,9 @@ is present, so the living player's world keeps running; the original local `Time
   is pending (no escape credit). Intentional test changes: W933Tests 11 and W9Tests 21 (guard assertion) (they pinned
   the removed W9.3.3 6 s / 30 s retirement, `PursuitRules.Retire` deleted). Officers present before the incident opened,
   jail guards and the other player's incident are never removed. W10Tests 06-11.
+- **Phase 4 (NPC authority).** `Shared/NpcAuthority.cs` (record owner + generation + WOBJ region epoch, 6 B; Choose:
+  lowest present running member, frozen = Paused / Down / Busy skipped, all frozen keeps the owner; 1 s hysteresis;
+  Accept = committed owner + committed generation). `Plugin/NpcAuthoritySync.cs`: the host decides per region every
+  0.25 s from the WOBJ region record membership and both PCs' life bits, commits "w9npcA" (Session, arg = region) via
+  CommitW9 on change; both PCs read their region's record (IsAuthority / Generation / Accept). Identities: reused from
+  the WOBJ census (`WorldCensus.Npc(ns, hash)`, scene + path + occurrence hash, ambiguous duplicates refused). W10Tests 12-14.

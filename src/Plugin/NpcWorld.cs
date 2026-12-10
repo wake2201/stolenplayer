@@ -14,7 +14,7 @@ namespace TS2MP.Plugin
     internal sealed class NpcWorld : IDisposable
     {
         readonly InstanceLog _log;
-        MarkDiag _mark; PoliceIncidents _police; NpcAuthoritySync _auth; NpcSync _npc;
+        MarkDiag _mark; PoliceIncidents _police; NpcAuthoritySync _auth; NpcSync _npc; PoliceReplica _copies;
 
         public NpcWorld(SessionNode node, InstanceLog log, WorldSync world, PlayerSync players)
         {
@@ -23,6 +23,7 @@ namespace TS2MP.Plugin
             try { _auth = new NpcAuthoritySync(node, log, world, players); } catch (Exception ex) { log.Error("NPCAUTH init failed", ex); _auth = null; }
             try { _npc = new NpcSync(node, log, world, players); if (!_npc.Ready) { _npc.Dispose(); _npc = null; } } catch (Exception ex) { log.Error("NPCSYNC init failed", ex); _npc = null; }
             try { _police = new PoliceIncidents(node, log, world); if (!_police.Ready) { _police.Dispose(); _police = null; } } catch (Exception ex) { log.Error("POLICE incident init failed", ex); _police = null; }
+            if (_police != null) { try { _copies = new PoliceReplica(node, log, world, _police); if (!_copies.Ready) { _copies.Dispose(); _copies = null; } } catch (Exception ex) { log.Error("POLICECOPY init failed", ex); _copies = null; } }
         }
 
         public void Update()
@@ -30,6 +31,7 @@ namespace TS2MP.Plugin
             if (_mark != null) { try { _mark.Update(); } catch (Exception ex) { _log.Error("MARK update exception (diagnostics off)", ex); _mark = null; } }
             if (_auth != null) { try { _auth.Update(); } catch (Exception ex) { _log.Error("NPCAUTH update exception (authority off: every PC simulates its own NPCs)", ex); _auth.Dispose(); _auth = null; } }
             if (_npc != null) { try { _npc.Update(); } catch (Exception ex) { _log.Error("NPCSYNC update exception (observer mode off: every PC simulates its own NPCs)", ex); _npc.Dispose(); _npc = null; } }
+            if (_copies != null) { try { _copies.Update(); } catch (Exception ex) { _log.Error("POLICECOPY update exception (teammate pursuit invisible)", ex); _copies.Dispose(); _copies = null; } }
             if (_police != null) { try { _police.Update(); } catch (Exception ex) { _log.Error("POLICE incident update exception (incidents off; the respawn still ends the pursuit)", ex); _police.Dispose(); _police = null; } }
         }
 
@@ -37,9 +39,9 @@ namespace TS2MP.Plugin
 
         public string Stats
         {
-            get { return (_mark != null ? _mark.Stats : "MARK_STATS off") + " | " + (_police != null ? _police.Stats : "POLICE_STATS off") + " | " + (_auth != null ? _auth.Stats : "NPCAUTH_STATS off") + " | " + (_npc != null ? _npc.Stats : "NPCSYNC_STATS off"); }
+            get { return (_mark != null ? _mark.Stats : "MARK_STATS off") + " | " + (_police != null ? _police.Stats : "POLICE_STATS off") + " | " + (_auth != null ? _auth.Stats : "NPCAUTH_STATS off") + " | " + (_npc != null ? _npc.Stats : "NPCSYNC_STATS off") + " | " + (_copies != null ? _copies.Stats : "POLICECOPY_STATS off"); }
         }
 
-        public void Dispose() { _mark = null; if (_npc != null) { _npc.Dispose(); _npc = null; } if (_auth != null) { _auth.Dispose(); _auth = null; } if (_police != null) { _police.Dispose(); _police = null; } }
+        public void Dispose() { _mark = null; if (_copies != null) { _copies.Dispose(); _copies = null; } if (_npc != null) { _npc.Dispose(); _npc = null; } if (_auth != null) { _auth.Dispose(); _auth = null; } if (_police != null) { _police.Dispose(); _police = null; } }
     }
 }

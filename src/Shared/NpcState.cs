@@ -22,9 +22,12 @@ namespace TS2MP.Shared
     {
         public const int MaxEntries = 48, HeaderSize = 1 + 4 + 2 + 1 + 4 + 1;   // 48 x 24 + 13 = 1165 B < one UDP MTU
 
-        public static void Write(NetDataWriter w, int region, ushort generation, byte sender, uint seq, List<NpcState> list, int from, int count)
+        public static void Write(NetDataWriter w, int region, ushort generation, byte sender, uint seq, List<NpcState> list, int from, int count) { WriteAs(w, MsgType.NpcState, region, generation, sender, seq, list, from, count); }
+
+        // W10 phase 7: the same layout carries the police entities of an incident (MsgType 28 PoliceState).
+        public static void WriteAs(NetDataWriter w, MsgType type, int region, ushort generation, byte sender, uint seq, List<NpcState> list, int from, int count)
         {
-            w.Put((byte)MsgType.NpcState); w.Put(region); w.Put(generation); w.Put(sender); w.Put(seq); w.Put((byte)count);
+            w.Put((byte)type); w.Put(region); w.Put(generation); w.Put(sender); w.Put(seq); w.Put((byte)count);
             for (int i = from; i < from + count; i++)
             {
                 var s = list[i];

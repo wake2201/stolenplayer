@@ -94,6 +94,20 @@ namespace TS2MP.Plugin
         public bool Ready { get { return _ok; } }
         internal bool ArrestPending { get { return _arrestPending; } }
         internal IncidentBook Book { get { return _book; } }
+        internal uint LocalIncident { get { return _local; } }
+
+        // W10 phase 7 (PoliceReplica): the entities of this PC's active incident, from the original lists.
+        internal void Entities(List<Component> officers, List<GameObject> cars, List<GameObject> helis)
+        {
+            officers.Clear(); cars.Clear(); helis.Clear();
+            if (_local == 0 || _pm == null || !ReferenceEquals(_pm, LocalPm())) return;
+            var cops = _pmCops(_pm) as IList;
+            if (cops != null) foreach (var c in cops) { var cc = c as Component; if (cc != null && Owned(cc)) officers.Add(cc); }
+            foreach (var g in _cars) if (g != null) cars.Add(g);
+            foreach (var g in _helis) if (g != null) helis.Add(g);
+        }
+
+        internal object CurrentPm { get { return LocalPm(); } }
         byte Slot { get { return _world.LocalSlot; } }
 
         object LocalPm()

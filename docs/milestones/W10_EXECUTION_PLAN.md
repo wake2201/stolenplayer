@@ -101,7 +101,7 @@ is present, so the living player's world keeps running; the original local `Time
 | 4 | Regional NPC authority + identities | `w10auth` record, P1-first / pause-aware / generation, stale rejection, identity table with duplicate refusal | AUTOMATED TESTS PASSED |
 | 5 | Resident / dog / jail guard state sync + observer mode | stream codec, observer apply, presentation shim, door use routed, authority transfer keeps pose | AUTOMATED TESTS PASSED |
 | 6 | Actor perception + hearing + consequence routing | engaged actor, field swap, remote sightings / noise, routed police call / taser / spotted | AUTOMATED TESTS PASSED |
-| 7 | Police entity replication | officer / car / helicopter copies on the other PC, despawn on Terminated, no AI on copies | PLANNED |
+| 7 | Police entity replication | officer / car / helicopter copies on the other PC, despawn on Terminated, no AI on copies | AUTOMATED TESTS PASSED |
 | 8 | Dogs + Dog Meat, associate, cameras | authority-only meat consumption, associate hire once + shared actions + routed commands, camera detection per actor audit | PLANNED |
 | 9 | Respawn / pause integration, docs, release 0.37.0 | respawn avoids a pursued teammate, full test run, docs, release ZIP + SHA-256 | PLANNED |
 
@@ -165,3 +165,11 @@ is present, so the living player's world keeps running; the original local `Time
   reactions are forwarded instead, so no duplicate). Limitations: other PlayerScript inputs of AI.Update (illegal, closeUp,
   torch, vehicle, inventory distances) use the simulating PC's values in the remote context; ThiefRating counters.
   W10Tests 19-21.
+- **Phase 7 (police copies).** `Plugin/PoliceReplica.cs` + `PoliceReplicaRules` (Police.cs): the target's PC streams its
+  incident's officers (pose + PolicemanAI.anim clip), cars (pose + siren) and helicopter (MsgType 28, NpcState layout,
+  entity id = incident sequence + index). The other PC instantiates the SAME original prefabs of its own Police_Manager
+  under an inactive holder, strips every game / pathfinding script (never acts, never registers, never perceives /
+  tasers), makes rigidbodies kinematic, activates; copies follow the stream and are destroyed at once when the incident
+  is terminated in the book, after 2.5 s unseen, on region change / disconnect. Only the sender's ACTIVE incident is
+  accepted (late packets of a terminated incident never respawn copies). Limitations: officer / car one-shot sounds other
+  than the siren are not replicated; copies have no minimap icon. W10Tests 22-23.

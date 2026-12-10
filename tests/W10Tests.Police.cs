@@ -374,3 +374,46 @@ static partial class W10Tests
         Expect(!a.Contains("FindObjectsOfType"), "no scene search");
     }
 }
+
+static partial class W10Tests
+{
+    static partial void PhasesWorld()
+    {
+        Add("22 police copies (rules): entity ids per incident, only the sender's active incident, despawn at termination / unseen, component policy", PoliceCopyRules);
+        Add("23 police copies (IL + glue): original prefabs, inactive holder before strip (PolicemanAI.OnEnable never registers a copy), late packets never respawn", PoliceCopyGlue);
+        PhasesFinal();
+    }
+
+    static partial void PhasesFinal();
+
+    static void PoliceCopyRules()
+    {
+        uint inc = IncidentIds.Make(2, 0x10005);
+        Expect(PoliceReplicaRules.EntityId(inc, 0) == 0x00050001u && PoliceReplicaRules.EntityId(inc, 2) == 0x00050003u && PoliceReplicaRules.Generation(inc) == 5, "id = incident sequence (16 bit) + index");
+        Expect(PoliceReplicaRules.ValidKind(PoliceReplicaRules.Car | PoliceReplicaRules.Siren) && PoliceReplicaRules.ValidKind(PoliceReplicaRules.Officer) && !PoliceReplicaRules.ValidKind(0) && !PoliceReplicaRules.ValidKind(PoliceReplicaRules.Officer | PoliceReplicaRules.Car), "one kind per entity");
+        Expect(PoliceReplicaRules.Accept(true, 5, 5, 97, 97) && !PoliceReplicaRules.Accept(false, 5, 5, 97, 97) && !PoliceReplicaRules.Accept(true, 6, 5, 97, 97) && !PoliceReplicaRules.Accept(true, 5, 5, 97, 1), "only the sender's active incident in this region");
+        Expect(PoliceReplicaRules.Despawn(true, 0) && PoliceReplicaRules.Despawn(false, 2.5) && !PoliceReplicaRules.Despawn(false, 2.4), "removed at termination at once, or unseen 2.5 s");
+        Expect(PoliceReplicaRules.KeepComponent("UnityEngine.AnimationModule", "Animation") && PoliceReplicaRules.KeepComponent("UnityEngine.CoreModule", "MeshRenderer") && PoliceReplicaRules.KeepComponent("UnityEngine.AudioModule", "AudioSource"), "presentation kept");
+        Expect(!PoliceReplicaRules.KeepComponent("Assembly-CSharp", "PolicemanAI") && !PoliceReplicaRules.KeepComponent("Pathfinding.Core", "RichAI") && !PoliceReplicaRules.KeepComponent("UnityEngine.AIModule", "NavMeshAgent") && !PoliceReplicaRules.KeepComponent(null, "X"), "behaviour removed");
+        // scenario: copies of P2's incident #5; P2 arrested -> termination booked -> copies removed, late batch refused
+        var b = new IncidentBook(); b.Apply(new PoliceIncident { Id = inc, Target = 2, Generation = 1, State = IncidentState.Active, Region = 97 });
+        PoliceIncident a; Expect(b.TryActive(2, out a) && PoliceReplicaRules.Accept(true, PoliceReplicaRules.Generation(a.Id), 5, 97, 97), "shown while active");
+        b.Apply(new PoliceIncident { Id = inc, Target = 2, Generation = 2, State = IncidentState.Arrested, Region = 97 });
+        Expect(!b.TryActive(2, out a) && b.IsTerminated(inc) && PoliceReplicaRules.Despawn(b.IsTerminated(inc), 0), "termination removes the copies");
+    }
+
+    static void PoliceCopyGlue()
+    {
+        Expect(Loads(Method("PolicemanAI", "OnEnable"), "spawned_policemen") && Type("Police_Manager").Fields.Any(f => f.Name == "policeWoman") && Type("Police_Manager").Fields.Any(f => f.Name == "PoliceCar") && Type("Police_Manager").Fields.Any(f => f.Name == "helicopter"), "original prefabs on Police_Manager; OnEnable self-registration exists");
+        Expect(Type("CopCar").Fields.Any(f => f.Name == "sirensWorking") && Type("CopCar").Fields.Any(f => f.Name == "sirenLights") && Type("PolicemanAI").Fields.Any(f => f.Name == "anim"), "siren / officer animation fields");
+        var s = Src("Plugin", "PoliceReplica.cs");
+        var sp = Between(s, "Copy Spawn(NpcState s, uint incident)", "void Strip(GameObject go)");
+        int inst = sp.IndexOf("Instantiate(prefab, pos, rot, _holder.transform)", StringComparison.Ordinal), strip = sp.IndexOf("Strip(go);", StringComparison.Ordinal), act = sp.IndexOf("go.transform.SetParent(null, true);", StringComparison.Ordinal);
+        Expect(sp.Contains("_holder.SetActive(false)") && inst > 0 && strip > inst && act > strip, "inactive holder -> strip -> activate");
+        Expect(s.Contains("_inc.Book.TryActive(sender, out inc)") && s.Contains("PoliceReplicaRules.Despawn(terminal, now - c.SeenAt)"), "accept / despawn by the incident book");
+        Expect(s.Contains("if (c is Rigidbody) { ((Rigidbody)c).isKinematic = true; continue; }"), "kinematic copies");
+        Expect(!s.Contains("FindObjectsOfType") && !s.Contains("spawned_policemen.Add"), "no scene search, never registered");
+        var p = Src("Plugin", "PoliceIncidents.cs");
+        Expect(Between(p, "void RemoveEntities(", "// ---- network ----").Contains("if (!Owned(cop)) continue;"), "an arrest never removes copies of the other player's incident (copies are not in the original lists)");
+    }
+}

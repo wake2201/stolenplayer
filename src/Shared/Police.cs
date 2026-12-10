@@ -192,3 +192,38 @@ namespace TS2MP.Shared
         }
     }
 }
+
+namespace TS2MP.Shared
+{
+    // W10 phase 7: the other player's incident entities (officers / cars / helicopter) shown on this PC. Same 24 B entry layout
+    // as the NPC stream (MsgType 28): Hash = entity id (incident sequence << 16 | index + 1), Flags = kind bits.
+    public static class PoliceReplicaRules
+    {
+        public const byte Officer = 1, Car = 2, Heli = 4, Siren = 8;
+        public const double UnseenSeconds = 2.5;
+
+        public static uint EntityId(uint incidentId, int index) { return ((IncidentIds.Seq(incidentId) & 0xFFFFu) << 16) | (uint)((index + 1) & 0xFFFF); }
+        public static ushort Generation(uint incidentId) { return (ushort)(IncidentIds.Seq(incidentId) & 0xFFFF); }
+        public static byte Kind(byte flags) { return (byte)(flags & (Officer | Car | Heli)); }
+        public static bool ValidKind(byte flags) { byte k = Kind(flags); return k == Officer || k == Car || k == Heli; }
+
+        // A batch is shown only for the sender's ACTIVE incident (book), in this PC's region; a terminated incident never
+        // respawns copies (late packets).
+        public static bool Accept(bool senderIncidentActive, ushort activeGeneration, ushort packetGeneration, int localRegion, int packetRegion)
+        {
+            return senderIncidentActive && activeGeneration == packetGeneration && localRegion == packetRegion;
+        }
+
+        public static bool Despawn(bool incidentTerminal, double unseenSeconds) { return incidentTerminal || unseenSeconds >= UnseenSeconds; }
+
+        // Components of an original prefab copy: UnityEngine presentation stays (renderers, Animation, audio, colliders);
+        // every game / pathfinding script (PolicemanAI, CopCar, HelicopterAI, RichAI, sensors, minimap items) is removed so the
+        // copy never acts, registers itself (PolicemanAI.OnEnable -> spawned_policemen) or perceives anyone.
+        public static bool KeepComponent(string assemblyName, string typeName)
+        {
+            if (assemblyName == null) return false;
+            if (!assemblyName.StartsWith("UnityEngine", System.StringComparison.Ordinal)) return false;
+            return typeName != "NavMeshAgent" && typeName != "NavMeshObstacle";
+        }
+    }
+}

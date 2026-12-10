@@ -96,7 +96,7 @@ is present, so the living player's world keeps running; the original local `Time
 | # | Phase | Acceptance | Status |
 |---|---|---|---|
 | 1 | Minimap player arrow repair | sprite only `GameManager.newNPCicon`, Size 8 (original NPC arrow), own item per marker, slot colours, never another icon, rebuilt per scene | AUTOMATED TESTS PASSED |
-| 2 | Discovery diagnostics + planning isolation | `MARK` diagnostic of the original gates; passenger hint no longer forces the prompt alpha while not shown; planning/spotted stay local (tests) | PLANNED |
+| 2 | Discovery diagnostics + planning isolation | `MARK` diagnostic of the original gates; passenger hint no longer forces the prompt alpha while not shown; planning/spotted stay local (tests) | AUTOMATED TESTS PASSED |
 | 3 | Police incident core + immediate arrest cleanup | incident book (host), generations, Terminated refuses late packets, arrest removes the incident's entities at once, no 6-30 s retirement | PLANNED |
 | 4 | Regional NPC authority + identities | `w10auth` record, P1-first / pause-aware / generation, stale rejection, identity table with duplicate refusal | PLANNED |
 | 5 | Resident / dog / jail guard state sync + observer mode | stream codec, observer apply, presentation shim, door use routed, authority transfer keeps pose | PLANNED |
@@ -119,3 +119,9 @@ is present, so the living player's world keeps running; the original local `Time
   OffScreenSize 8, circle area / main point off, layout-only fields from a loaded resident item (remembered across
   scenes), no sprite -> no blip (logged). W933Tests 12 updated intentionally (it asserted the removed template search).
   W10Tests 01-02. Hot path unchanged (one transform write per frame while shown).
+- **Phase 2 (discovery / planning).** `MarkDiag` (read-only): on the original `mark_npc` press it evaluates the original
+  gates in IL order and logs the first failing one or the original discovery (`KnowledgeSync.DiscoverCalls`). Planning
+  mode, spotted and highlight are verified per-PC original code (W10Tests 05 scans the mod: nothing drives PlanningMode,
+  only the phase-5 observer shim may write `spotted`). `NpcWorld` hub wired in `Plugin.cs`. W10Tests 03-05.
+  Root cause of the reported regression: NOT ESTABLISHED offline (no discovery attempt reached the original method in the
+  supplied logs); the next QA log names the failing gate.

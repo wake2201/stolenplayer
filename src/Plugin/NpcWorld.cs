@@ -1,0 +1,39 @@
+// W10 hub: owns the NPC / police / world-AI systems of the milestone so Plugin.cs wires one object. Each system is optional:
+// a failing init or update disables only that system (logged once), the others keep running.
+//   MarkDiag          phase 2  original mark_npc gate diagnostics (no behaviour change)
+//   PoliceIncidents   phase 3  per-player pursuit incidents, immediate arrest cleanup, incident despawn replication
+//   NpcAuthoritySync  phase 4  host-committed regional NPC authority (P1 first, pause aware, generations)
+//   NpcSync           phase 5-6 resident / dog / jail-guard state stream, observer mode, actor perception
+//   PoliceReplica     phase 7  the other player's incident officers / cars as original-prefab copies
+//   AssociateSync     phase 8  one shared associate (hire once, shared action points, routed commands)
+using System;
+using TS2MP.Shared;
+
+namespace TS2MP.Plugin
+{
+    internal sealed class NpcWorld : IDisposable
+    {
+        readonly InstanceLog _log;
+        MarkDiag _mark;
+
+        public NpcWorld(SessionNode node, InstanceLog log, WorldSync world, PlayerSync players)
+        {
+            _log = log;
+            try { _mark = new MarkDiag(log, world); } catch (Exception ex) { log.Error("MARK init failed", ex); _mark = null; }
+        }
+
+        public void Update()
+        {
+            if (_mark != null) { try { _mark.Update(); } catch (Exception ex) { _log.Error("MARK update exception (diagnostics off)", ex); _mark = null; } }
+        }
+
+        public void LateUpdate() { }
+
+        public string Stats
+        {
+            get { return (_mark != null ? _mark.Stats : "MARK_STATS off"); }
+        }
+
+        public void Dispose() { _mark = null; }
+    }
+}

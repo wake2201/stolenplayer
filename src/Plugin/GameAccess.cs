@@ -40,6 +40,27 @@ namespace TS2MP.Plugin
             return Expression.Lambda<Action<object, T>>(Expression.Call(Expression.Convert(p, owner), m, a), p, a).Compile();
         }
 
+        // W10: instance method with one argument and a result (e.g. Rewired Player.GetButtonDown(string)), no boxing per call.
+        public static Func<object, TArg, TRet> Func<TArg, TRet>(Type owner, string method)
+        {
+            var m = owner == null ? null : AccessTools.Method(owner, method, new[] { typeof(TArg) });
+            if (m == null || m.ReturnType != typeof(TRet)) return null;
+            var p = Expression.Parameter(typeof(object), "o");
+            var a = Expression.Parameter(typeof(TArg), "a");
+            return Expression.Lambda<Func<object, TArg, TRet>>(Expression.Call(Expression.Convert(p, owner), m, a), p, a).Compile();
+        }
+
+        // W10: property getter (e.g. UltimateRadialMenu.RadialMenuActive).
+        public static Func<object, T> Prop<T>(Type owner, string prop)
+        {
+            var pi = owner == null ? null : AccessTools.Property(owner, prop);
+            if (pi == null || pi.GetGetMethod(true) == null) return null;
+            var p = Expression.Parameter(typeof(object), "o");
+            Expression body = Expression.Property(Expression.Convert(p, owner), pi);
+            if (body.Type != typeof(T)) body = Expression.Convert(body, typeof(T));
+            return Expression.Lambda<Func<object, T>>(body, p).Compile();
+        }
+
         public static Action<object> Call0(Type owner, string method)
         {
             var m = owner == null ? null : AccessTools.Method(owner, method, Type.EmptyTypes);

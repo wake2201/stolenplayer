@@ -157,5 +157,54 @@ static partial class W10Tests
     // phase cases (filled in by later phases)
     static void Phases()
     {
+        Add("03 original IL: marking branch gates (prompt alpha < 0.2, SpotNPCMaskActual ray, tag NPC, markingSkill, block_habit_learning, feel_asleep, mark_npc) and DiscoverHabit(10)", MarkIl);
+        Add("04 mark diagnostics: read-only, only on the original mark_npc press, gates in IL order, rate-limited, discovery counted by the original postfix", MarkGlue);
+        Add("05 planning stays personal: PlanningMode + spotted / highlight computed from the local GameManager.PS; the mod never opens planning mode or writes another player's selection", PlanningPersonal);
+        Phases3();
+    }
+    static partial void Phases3();
+
+    // ------------------------------------------------------------------ phase 2 discovery / planning
+    static void MarkIl()
+    {
+        var u = Method("PlayerScript", "Update"); var ins = u.Body.Instructions;
+        int disc = ins.ToList().FindIndex(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "DiscoverHabit");
+        Expect(disc > 0 && ins[disc - 1].OpCode == OpCodes.Ldc_I4_S && (sbyte)ins[disc - 1].Operand == 10, "DiscoverHabit(10) on the mark press");
+        var before = ins.Take(disc).Reverse().Take(260).ToList();
+        Func<string, bool> ld = f => before.Any(i => (i.OpCode == OpCodes.Ldfld) && ((FieldReference)i.Operand).Name == f);
+        Expect(ld("alphaInteractPrompts") && ld("SpotNPCMaskActual") && ld("noticeDist") && ld("markingSkill") && ld("block_habit_learning") && ld("feel_asleep"), "gates read before the call");
+        Expect(before.Any(i => i.OpCode == OpCodes.Ldstr && (string)i.Operand == "mark_npc") && before.Any(i => i.OpCode == OpCodes.Ldstr && (string)i.Operand == "NPC"), "mark_npc button + NPC tag");
+        Expect(Calls(Method("AI", "DiscoverHabit"), "SPrefs", "SetInt") && Stores(Method("AI", "DiscoverHabit"), "spottedPeople"), "DiscoverHabit writes the routine keys + spot reward");
+    }
+
+    static void MarkGlue()
+    {
+        var m = Src("Plugin", "MarkDiag.cs");
+        Expect(m.Contains("_buttonDown(rw, \"mark_npc\")") && m.Contains("if (!down) return;"), "only on the original mark_npc press");
+        Expect(!m.Contains("Fast.Setter") && !m.Contains(".alpha =") && !m.Contains("SetActive(") && !m.Contains("DiscoverHabit\")"), "read-only: no field write, no UI change, no discovery call");
+        var g = Between(m, "string Gates(object gm, object ps)", "public string Stats");
+        string[] order = { "drone active", "PlayerMotorBehavior disabled", "phone call", "keyfob", "EnterWindowInfo", "radial menu", "timeScale 0", "interaction prompt visible", "ray hit nothing", "pickpocketing", "(not an NPC)", "no AI component", "marking skill", "block_habit_learning", "feel_asleep" };
+        int last = -1; foreach (var o in order) { int i = g.IndexOf(o, StringComparison.Ordinal); Expect(i > last, "gate order: " + o); last = i; }
+        Expect(m.Contains("_nextLog = now + 2.0;") && m.Contains("KnowledgeSync.DiscoverCalls > _discBefore"), "one line per 2 s; discovery seen through the original postfix");
+        var k = Src("Plugin", "KnowledgeSync.cs");
+        Expect(Between(k, "static void HabitPostfix(object __instance)", "static bool _applying;").Contains("DiscoverCalls++;"), "postfix counts every original discovery");
+        var w = Src("Plugin", "NpcWorld.cs"); var p = Src("Plugin", "Plugin.cs");
+        Expect(w.Contains("_mark = new MarkDiag(log, world)") && p.Contains("_npcWorld.Update();") && p.Contains("_npcWorld.LateUpdate();") && p.Contains("Release(ref _npcWorld, \"NPCWORLD\")"), "hub wired (init, update, late update, dispose)");
+    }
+
+    static void PlanningPersonal()
+    {
+        var pu = Method("PlanningMode", "Update");
+        Expect(Loads(pu, "PS") && Loads(pu, "GM") && Calls(pu, "AI", "SpotNPC"), "PlanningMode follows GameManager.PS (the local player)");
+        var callers = CallersOf("PlanningMode", "ActivatePlanning").ToList();
+        Expect(callers.Count == 1 && callers[0] == "PlayerScript::Update", "planning opens only from the local PlayerScript.Update");
+        var u = Method("AI", "Update");
+        Expect(Loads(u, "detectNPCDistance") && Loads(u, "closeUp") && Calls(u, "HighlightEffect", "set_highlighted"), "spotted / highlight from the local player's distance + binoculars");
+        foreach (var f in Directory.GetFiles(Path.Combine(Root(), "src", "Plugin"), "*.cs"))
+        {
+            var s = File.ReadAllText(f);
+            Expect(!s.Contains("\"ActivatePlanning\"") && !s.Contains("\"DisablePlanningMode\"") && !s.Contains("\"planningActive\""), Path.GetFileName(f) + " never drives PlanningMode");
+            if (Path.GetFileName(f) != "NpcSync.cs") Expect(!s.Contains("\"spotted\"") && !s.Contains("\"SpotNPC\""), Path.GetFileName(f) + " never writes a resident's spotted state");
+        }
     }
 }

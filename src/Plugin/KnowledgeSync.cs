@@ -108,8 +108,10 @@ namespace TS2MP.Plugin
         }
 
         // ---------------------------------------------------------------- routines
+        internal static long DiscoverCalls;   // W10 MarkDiag: original discoveries seen (any PC role)
         static void HabitPostfix(object __instance)
         {
+            DiscoverCalls++;
             var i = _inst; if (i == null || _applying) return;
             try { i.OnDiscovered(__instance); } catch (Exception ex) { i._log.Error("KNOW habit postfix", ex); }
         }

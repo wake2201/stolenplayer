@@ -96,8 +96,8 @@ is present, so the living player's world keeps running; the original local `Time
 | # | Phase | Acceptance | Status |
 |---|---|---|---|
 | 1 | Minimap player arrow repair | sprite only `GameManager.newNPCicon`, Size 8 (original NPC arrow), own item per marker, slot colours, never another icon, rebuilt per scene | AUTOMATED TESTS PASSED |
-| 2 | Discovery diagnostics + planning isolation | `MARK` diagnostic of the original gates; passenger hint no longer forces the prompt alpha while not shown; planning/spotted stay local (tests) | AUTOMATED TESTS PASSED |
-| 3 | Police incident core + immediate arrest cleanup | incident book (host), generations, Terminated refuses late packets, arrest removes the incident's entities at once, no 6-30 s retirement | PLANNED |
+| 2 | Discovery diagnostics + planning isolation | `MARK` diagnostic of the original gates (the passenger hint already forces the prompt alpha only while shown - verified, unchanged); planning/spotted stay local (tests) | AUTOMATED TESTS PASSED |
+| 3 | Police incident core + immediate arrest cleanup | incident book (host), generations, Terminated refuses late packets, arrest removes the incident's entities at once, no 6-30 s retirement | AUTOMATED TESTS PASSED |
 | 4 | Regional NPC authority + identities | `w10auth` record, P1-first / pause-aware / generation, stale rejection, identity table with duplicate refusal | PLANNED |
 | 5 | Resident / dog / jail guard state sync + observer mode | stream codec, observer apply, presentation shim, door use routed, authority transfer keeps pose | PLANNED |
 | 6 | Actor perception + hearing + consequence routing | engaged actor, field swap, remote sightings / noise, routed police call / taser / spotted | PLANNED |
@@ -125,3 +125,13 @@ is present, so the living player's world keeps running; the original local `Time
   only the phase-5 observer shim may write `spotted`). `NpcWorld` hub wired in `Plugin.cs`. W10Tests 03-05.
   Root cause of the reported regression: NOT ESTABLISHED offline (no discovery attempt reached the original method in the
   supplied logs); the next QA log names the failing gate.
+- **Phase 3 (police incidents).** `Shared/Police.cs` (IncidentBook: one active incident per player, generation per change,
+  final idempotent termination, remote Apply refusing stale / after-termination / older-sequence packets, bounded memory;
+  PoliceRules; codec MsgType 24, 17 B reliable). `Plugin/PoliceIncidents.cs`: Activate_Chase / AddNewStar / End_Chase /
+  HelicopterAI.Start hooks, 1 Hz list scan while active; at the FIRST GotCaught of an episode (DeathSync prefix) the
+  incident is terminated in the same frame: epoch++ (pending SpawnDelayPolice / PolicemanKilledResponse steps refused
+  via MoveNext prefix), incident officers (MyCar = incident car or registered during the incident) / cars / helicopter
+  unregistered + destroyed, spawnedCopsAmount 0, spawnedHeli false, termination sent; End_Chase refused while the arrest
+  is pending (no escape credit). Intentional test changes: W933Tests 11 and W9Tests 21 (guard assertion) (they pinned
+  the removed W9.3.3 6 s / 30 s retirement, `PursuitRules.Retire` deleted). Officers present before the incident opened,
+  jail guards and the other player's incident are never removed. W10Tests 06-11.

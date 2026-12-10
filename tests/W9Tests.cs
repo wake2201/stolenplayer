@@ -352,7 +352,7 @@ static class W9Tests
         Expect(d.Contains("if (_guard != null) _guard.Arm();") && d.Contains("if (_guard != null) _guard.Update();") && d.Contains("_guard.Dispose()"), "pursuit guard armed after the in-place respawn, polled, disposed");
         Expect(Src("Shared", "PersonalSave.cs").Contains("LoadSaveKey = DeathRules.RespawnLabelKey"), "respawn button shows the original Continue key");
         var g = Src("Plugin", "PursuitGuard.cs");
-        Expect(g.Contains("\"StartPoliceChase\", new[] { typeof(int), _aiT }") && g.Contains("PursuitRules.Refuse(true, age)") && !g.Contains("End_Chase(") && g.Replace(Between(g, "void RetireStale()", "static bool Visible("), "").IndexOf("Destroy(", StringComparison.Ordinal) < 0, "guard: prefix on the verified overload, no End_Chase, nothing destroyed outside the W9.3.3 original arrival step (RetireStale)");
+        Expect(g.Contains("\"StartPoliceChase\", new[] { typeof(int), _aiT }") && g.Contains("PursuitRules.Refuse(true, age)") && !g.Contains("End_Chase(") && g.IndexOf("Destroy(", StringComparison.Ordinal) < 0, "guard: prefix on the verified overload, no End_Chase, nothing destroyed (W10: incident removal lives in PoliceIncidents)");
         Expect(g.Contains("if (_esc(o) && !_called(o)) { _setCalled(o, true);"), "escaping NPC: original arrival skips the call and returns home");
     }
 

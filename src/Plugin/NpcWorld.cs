@@ -14,26 +14,28 @@ namespace TS2MP.Plugin
     internal sealed class NpcWorld : IDisposable
     {
         readonly InstanceLog _log;
-        MarkDiag _mark;
+        MarkDiag _mark; PoliceIncidents _police;
 
         public NpcWorld(SessionNode node, InstanceLog log, WorldSync world, PlayerSync players)
         {
             _log = log;
             try { _mark = new MarkDiag(log, world); } catch (Exception ex) { log.Error("MARK init failed", ex); _mark = null; }
+            try { _police = new PoliceIncidents(node, log, world); if (!_police.Ready) { _police.Dispose(); _police = null; } } catch (Exception ex) { log.Error("POLICE incident init failed", ex); _police = null; }
         }
 
         public void Update()
         {
             if (_mark != null) { try { _mark.Update(); } catch (Exception ex) { _log.Error("MARK update exception (diagnostics off)", ex); _mark = null; } }
+            if (_police != null) { try { _police.Update(); } catch (Exception ex) { _log.Error("POLICE incident update exception (incidents off; the respawn still ends the pursuit)", ex); _police.Dispose(); _police = null; } }
         }
 
         public void LateUpdate() { }
 
         public string Stats
         {
-            get { return (_mark != null ? _mark.Stats : "MARK_STATS off"); }
+            get { return (_mark != null ? _mark.Stats : "MARK_STATS off") + " | " + (_police != null ? _police.Stats : "POLICE_STATS off"); }
         }
 
-        public void Dispose() { _mark = null; }
+        public void Dispose() { _mark = null; if (_police != null) { _police.Dispose(); _police = null; } }
     }
 }

@@ -320,6 +320,8 @@ namespace TS2MP.Plugin
             _dupBegin = false;
             _epGm = gm as UnityEngine.Object; _epLoc = _world.LocalRegion; _deaths++; _localDown = true;
             LifeSync.OnLocalDeath(reason, _epLoc);   // W9: one penalty transaction per episode (never on caught-screen choice / respawn)
+            // W10: the caught player's pursuit incident ends NOW (officers / cars / helicopter / pending spawns of that incident)
+            var pol = PoliceIncidents.Instance; if (pol != null) { try { pol.OnCaught(reason, !DeathRules.IsDeath(reason)); } catch (Exception ex) { _log.Warn("POLICE arrest cleanup failed (" + ex.Message + "): the respawn ends the pursuit") ; } }
             var ps = _gmPS(gm);
             RememberPresentation(gm, ps);
             TravelHooks.LastLoadReason = "caught (GotCaught " + reason + ")";
@@ -579,6 +581,7 @@ namespace TS2MP.Plugin
             _sanityPending = true; _sanityAt = Now + (seat != null ? 2.0 : 1.5);
             _respawns++; _inPlace++;
             _ep.Complete(); _epGm = null; _relabelled.Clear(); _ourText.Clear(); _localDown = false;
+            var polR = PoliceIncidents.Instance; if (polR != null) polR.OnRespawned();   // W10: the arrest is over, new pursuits are legitimate
             return true;
         }
 

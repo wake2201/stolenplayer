@@ -28,7 +28,7 @@ static class W933Tests
         Run("08 routines + RobTips rules: OR merge, spot once, bounded buckets, tip once at the original price from the shared cash, codecs, HostTxn policy", KnowledgeRules);
         Run("09 routines + RobTips glue: original hooks, host merge + charge once, client request before any purchase, original BuyTipp after the commit", KnowledgeGlue);
         Run("10 original IL: PolicemanAI arrival step (Remove, Destroy, DriveAway); taser branch writes taze fields before GetTazed", OriginalPoliceIl);
-        Run("11 police cleanup: stale officers never enter the taser branch, dynamic officers of the ended pursuit retired with the original arrival step, guards untouched", PoliceRetire);
+        Run("11 police cleanup: stale officers never enter the taser branch, incident officers removed at the arrest (W10), guards untouched", PoliceRetire);
         Run("12 name tag + minimap: rendering camera (drone), arrow from the original NPC item on the synced pose (foot + vehicle), slot colours P1 #EC4899 / P2 #FF4C4C", LabelsGlue);
         Run("13 death penalty audit: one original money write (hardcore reason 6), shared penalty 5 % / 10 % of cash + bank from the cash once per episode", PenaltyAudit);
         Run("14 prologue: index 0 kept, F10 explains host-only", PrologueHostOnly);
@@ -276,17 +276,15 @@ static class W933Tests
 
     static void PoliceRetire()
     {
-        Expect(!PursuitRules.Retire(5, false, true) && PursuitRules.Retire(6, false, true), "out of sight: retired after 6 s");
-        Expect(!PursuitRules.Retire(20, true, true) && PursuitRules.Retire(30, true, true), "seen: retired at the latest after 30 s");
-        Expect(!PursuitRules.Retire(100, false, false), "never a jail guard / permanent officer (not in spawned_policemen)");
+        // W10 (intentional change): the W9.3.3 timed retirement (6 s out of sight / 30 s) is replaced by the immediate removal
+        // of the caught player's incident at the arrest (src/Plugin/PoliceIncidents.cs, W10Tests police cases).
         var g = Src("Plugin", "PursuitGuard.cs");
-        var r = Between(g, "void RetireStale()", "static bool Visible(");
-        Expect(r.Contains("list.Contains(cop)") && r.Contains("list.Remove(cop)") && r.Contains("UnityEngine.Object.Destroy(cop.gameObject)") && r.Contains("_driveAway.Invoke(cc, null)"), "original arrival step on dynamic officers only");
-        Expect(r.IndexOf("list.Remove(cop)", StringComparison.Ordinal) < r.IndexOf("Destroy(cop.gameObject)", StringComparison.Ordinal), "original order");
+        Expect(!g.Contains("RetireStale") && !g.Contains("Destroy("), "no timed retirement left in the guard, nothing destroyed there");
+        var p = Src("Plugin", "PoliceIncidents.cs");
+        Expect(p.Contains("cops.RemoveAt(k); UnityEngine.Object.Destroy(cop.gameObject);") && p.Contains("if (!Owned(cop)) continue;"), "incident officers unregistered and despawned at the arrest, others kept");
         var u = Between(g, "static void StaleUpdatePrefix(", "static bool TazePrefix(");
         Expect(u.Contains("_stale.ContainsKey") && u.Contains("_copSetSeesChase(__instance, false)") && u.Contains("_copSetTry(__instance, false)"), "stale officers never enter the taser branch");
         Expect(g.Contains("_h.Patch(upd, new HarmonyMethod(AccessTools.Method(typeof(PursuitGuard), \"StaleUpdatePrefix\")))"), "Update prefix installed");
-        Expect(g.Contains("_staleSince[u.GetInstanceID()] = Now;") && g.Contains("RetireStale();"), "timed from the mark, polled at 1 Hz");
         Expect(Src("Plugin", "DeathSync.cs").Contains("if (cars != null) foreach (var c in cars) { var o = c as UnityEngine.Object; if (o != null) _dismissedCars.Add(o.GetInstanceID()); }"), "dismissed cars never count down a new chase");
     }
 

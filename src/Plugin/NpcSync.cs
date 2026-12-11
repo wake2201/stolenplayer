@@ -1,4 +1,4 @@
-// W10 phase 5: resident / dog / jail-guard state sync + observer mode (wire / rules: src/Shared/NpcState.cs; authority:
+﻿// W10 phase 5: resident / dog / jail-guard state sync + observer mode (wire / rules: src/Shared/NpcState.cs; authority:
 // NpcAuthoritySync). Census-identified AI only (WorldCensus.NpcsOf: scene + path hash, ambiguous duplicates never synced).
 //   Authority PC: the ORIGINAL AI runs unchanged. Every 0.1 s the changed NPCs (all every 1 s) are sent: position, yaw, the
 //     dominant playing clip of the original legacy Animation NPCAnim, flags (active, Escape_Home, sees_player, calling_cops,
@@ -41,7 +41,7 @@ namespace TS2MP.Plugin
             public uint Hash; public int Ns; public Component Ai; public Transform T; public GameObject Go; public Animation Anim; public Behaviour Agent; public bool AgentWas;
             public AnimationState[] St; public string[] Names; public uint[] Hashes;
             public bool Observed, Sent, HasTarget; public NpcState Last, Rx; public Vector3 Target; public float Yaw; public uint Clip; public double SentAt, RxAt;
-            public NpcBehaviour Beh; public bool HasBeh; public double BehAt;   // W10.1: last decision state of the simulating PC (applied at a takeover)
+            public NpcBehaviour Beh; public bool HasBeh; public double BehAt; public bool Ped;   // W10.3: Ped = original SidewalkAI   // W10.1: last decision state of the simulating PC (applied at a takeover)
         }
         static readonly HashSet<int> _managed = new HashSet<int>();   // W10.1: census AIs whose simulation this sync decides (NpcHearSync stays off for them)
         static bool _active;   // mode Authority or Observer
@@ -111,6 +111,7 @@ namespace TS2MP.Plugin
                 var call = AccessTools.Method(ps, "StartPoliceChase", new[] { typeof(int), ai });
                 if (call != null) { _h.Patch(call, new HarmonyMethod(AccessTools.Method(typeof(NpcSync), "CallPrefix"))); n++; }
                 n += InstallActors(ai, ps, upd);
+                int pn = InstallPedestrians(); n += pn;   // W10.3
                 _node.MessageReceived += OnMessage;
                 Instance = this; _ok = true;
                 _log.Info("NPCSYNC ready: authority streams census AI state (MsgType 25), observer runs only the original presentation block of AI.Update (" + n + " decision entry points refused for observed AIs)");
@@ -206,10 +207,11 @@ namespace TS2MP.Plugin
                     if (_mode == Mode.Authority) n.Sent = false;
                 }
             }
+            added += AddPedestrians(census);   // W10.3: the region scene's pedestrians (SidewalkAI)
             if (added == 0) return;
             foreach (var n in _npcs) { if (n.Ns == IdentityNamespace.MainScene) main++; else reg++; }
             _mainSceneNpcs = main; _regionNpcs = reg; _rebuildAdds += added;
-            _log.Info("NPCSYNC " + Regions.Name(_region) + ": " + _npcs.Count + " census NPC(s) (+" + added + "; MainScene " + main + ", " + Regions.Name(_region) + " scene " + reg + (_collisions > 0 ? ", " + _collisions + " id collision(s) skipped" : "") + "), mode " + _mode);
+            _log.Info("NPCSYNC " + Regions.Name(_region) + ": " + _npcs.Count + " census NPC(s) (+" + added + "; MainScene " + main + ", " + Regions.Name(_region) + " scene " + reg + " incl. " + PedCount + " pedestrian(s)" + (_collisions > 0 ? ", " + _collisions + " id collision(s) skipped" : "") + "), mode " + _mode);
         }
 
         static void CacheClips(N n)
@@ -230,7 +232,7 @@ namespace TS2MP.Plugin
                 // W10.1: this PC takes over (or the session ends): continue from the previous simulating PC's decision state
                 int took = 0, stale = 0; double now = Now;
                 if (m == Mode.Authority && _behOk)
-                    foreach (var n in _npcs) { if (TakeOver(n, now)) took++; else stale++; }
+                    foreach (var n in _npcs) { if (n.Ped) continue; if (TakeOver(n, now)) took++; else stale++; }
                 foreach (var n in _npcs) Release(n, true);
                 _handovers++;
                 if (m == Mode.Authority) _log.Info("NPCSYNC takeover: " + took + " NPC(s) continue from the previous simulating PC's routine / sleep / escape state, " + stale + " without a fresh snapshot (own state + shared clock)");
@@ -310,11 +312,15 @@ namespace TS2MP.Plugin
             var p = n.T.position; var o = n.Ai;
             byte f = 0;
             if (n.Go.activeInHierarchy) f |= NpcState.Active;
-            if (_esc(o)) f |= NpcState.EscapeHome; if (_sees(o)) f |= NpcState.SeesPlayer; if (_calling(o)) f |= NpcState.CallingCops;
-            if (_asleep(o)) f |= NpcState.Asleep; if (_sitting(o)) f |= NpcState.Sitting; if (_check(o)) f |= NpcState.CheckItOut; if (_isDog(o)) f |= NpcState.Dog;
+            if (n.Ped) f |= PedFlags(o);   // W10.3
+            else
+            {
+                if (_esc(o)) f |= NpcState.EscapeHome; if (_sees(o)) f |= NpcState.SeesPlayer; if (_calling(o)) f |= NpcState.CallingCops;
+                if (_asleep(o)) f |= NpcState.Asleep; if (_sitting(o)) f |= NpcState.Sitting; if (_check(o)) f |= NpcState.CheckItOut; if (_isDog(o)) f |= NpcState.Dog;
+            }
             uint clip = 0; float best = 0f;
             for (int i = 0; i < n.St.Length; i++) { var st = n.St[i]; if (st == null || !st.enabled) continue; if (st.weight > best) { best = st.weight; clip = n.Hashes[i]; } }
-            return new NpcState { Hash = n.Hash, X = p.x, Y = p.y, Z = p.z, Yaw = NpcStateRules.Yaw(n.T.eulerAngles.y), Clip = clip, Flags = f, Peace = NpcStateRules.Peace(_peace(o)) };
+            return new NpcState { Hash = n.Hash, X = p.x, Y = p.y, Z = p.z, Yaw = NpcStateRules.Yaw(n.T.eulerAngles.y), Clip = clip, Flags = f, Peace = NpcStateRules.Peace(n.Ped ? _pPeace(o) : _peace(o)) };
         }
 
         // ---- W10.1 decision state (authority 1 Hz) / takeover ----
@@ -323,7 +329,7 @@ namespace TS2MP.Plugin
             _behOut.Clear();
             foreach (var n in _npcs)
             {
-                if (n.Ai == null) continue;
+                if (n.Ai == null || n.Ped) continue;   // W10.3: the decision snapshot is the resident AI's
                 var o = n.Ai; ushort b = 0;
                 if (_sleeping(o)) b |= NpcBehaviour.Sleeping; if (_isSitting(o)) b |= NpcBehaviour.IsSitting; if (_sitting(o)) b |= NpcBehaviour.Sitting;
                 if (_outHouse(o)) b |= NpcBehaviour.OutOfHouse; if (_outDisabled(o)) b |= NpcBehaviour.OutDisabled; if (_explore(o)) b |= NpcBehaviour.ExploreHome;
@@ -473,7 +479,7 @@ namespace TS2MP.Plugin
             var s = "NPCSYNC mode " + _mode + " region " + Regions.Name(_region) + " npcs " + _npcs.Count + " (MainScene " + _mainSceneNpcs + ", region scene " + _regionNpcs + ") observed " + _observed.Count
                 + " sent " + _sent + " recv " + _recv + " applied " + _applied + " unmapped " + _unknown + " notAuthority " + _notAuthority + " stale " + _model.Stale + " malformed " + _malformed
                 + " lostNow " + lost + " " + _dev + " | behaviour sent " + _behSent + " recv " + _behRecv + " takeovers " + _behApplied + " takeoverWithoutState " + _behStaleAtTakeover
-                + " handovers " + _handovers + " refused " + _refused + " | stream " + StreamStats + " | " + ActorStats;
+                + " handovers " + _handovers + " refused " + _refused + " | " + PedStats + " | stream " + StreamStats + " | " + ActorStats;
             _dev.Reset();
             return s;
         }
@@ -482,6 +488,7 @@ namespace TS2MP.Plugin
         {
             var o = n.Ai; var old = n.Rx;
             bool first = !n.HasTarget;
+            if (n.Ped) { PedApplyFlags(n, s, first); return; }   // W10.3
             if (first || old.Flags != s.Flags)
             {
                 _setEsc(o, s.Has(NpcState.EscapeHome)); _setSees(o, s.Has(NpcState.SeesPlayer)); _setCalling(o, s.Has(NpcState.CallingCops));

@@ -1,4 +1,4 @@
-// M5 W1: world object identity census (design + rules: src/Shared/WorldIdentity.cs). Read-only observer of the original scene:
+﻿// M5 W1: world object identity census (design + rules: src/Shared/WorldIdentity.cs). Read-only observer of the original scene:
 // it never enables, moves, renames or destroys anything. Runs once per loaded scene instance inside
 // SceneManager.sceneLoaded (after Awake/OnEnable, before any Start of that scene, so the hierarchy is the pristine serialized
 // asset on every instance). Work: one GetComponentsInChildren(type, includeInactive) per census kind and scene root, one
@@ -123,11 +123,24 @@ namespace TS2MP.Plugin
             foreach (var kv in _npcIds) { if (kv.Value.Namespace != ns) continue; var c = Npc(ns, kv.Value.Hash); if (c != null) into.Add(new KeyValuePair<uint, Component>(kv.Value.Hash, c)); }
         }
 
+        // W10.3: unambiguous scene pedestrians (original SidewalkAI placed by SidewalkSpawner, never instantiated), same identity
+        // rule as residents; kept apart from _npcIds (the W9.1 hearing bridge / W10 actor layer address AI components only).
+        readonly Dictionary<int, WorldObjectId> _pedIds = new Dictionary<int, WorldObjectId>();
+        readonly Dictionary<long, Component> _pedByHash = new Dictionary<long, Component>();
+        public void PedestriansOf(int ns, List<KeyValuePair<uint, Component>> into)
+        {
+            into.Clear();
+            foreach (var kv in _pedIds) { if (kv.Value.Namespace != ns) continue; Component c; if (_pedByHash.TryGetValue(NK(ns, kv.Value.Hash), out c) && c != null) into.Add(new KeyValuePair<uint, Component>(kv.Value.Hash, c)); }
+        }
+
         void ForgetObjects(int ns)
         {
             var drop = new List<int>();
             foreach (var kv in _npcIds) if (kv.Value.Namespace == ns) drop.Add(kv.Key);
             foreach (var k in drop) { WorldObjectId id; if (_npcIds.TryGetValue(k, out id)) _npcByHash.Remove(NK(id.Namespace, id.Hash)); _npcIds.Remove(k); }
+            drop.Clear();
+            foreach (var kv in _pedIds) if (kv.Value.Namespace == ns) drop.Add(kv.Key);
+            foreach (var k in drop) { WorldObjectId id; if (_pedIds.TryGetValue(k, out id)) _pedByHash.Remove(NK(id.Namespace, id.Hash)); _pedIds.Remove(k); }
             List<ObjectRef> l;
             if (!_objByNs.TryGetValue(ns, out l)) return;
             foreach (var r in l) { if ((object)r.Comp == null) continue; int iid = r.Comp.GetInstanceID(); _objIds.Remove(iid); _windowDoor.Remove(iid); }
@@ -366,6 +379,8 @@ namespace TS2MP.Plugin
                         if (info.Kind == ObjectKind.FileCabinet && res == AddResult.Added) _cabinetIds[comp.GetInstanceID()] = hash;   // W4.2D cabinet roll seed
                         if (info.Kind == ObjectKind.Resident && res == AddResult.Added && comp.GetType().Name == "AI")   // W9.1 (WP11) NPC hearing bridge identity
                         { var nid = new WorldObjectId(ns, hash); _npcIds[comp.GetInstanceID()] = nid; _npcByHash[NK(ns, hash)] = comp; }
+                        if (info.Kind == ObjectKind.Pedestrian && res == AddResult.Added && comp.GetType().Name == "SidewalkAI")   // W10.3 pedestrian identity
+                        { var pid = new WorldObjectId(ns, hash); _pedIds[comp.GetInstanceID()] = pid; _pedByHash[NK(ns, hash)] = comp; }
                         if (Shared(info.Kind) && res == AddResult.Added && !_personal.Contains(comp.GetInstanceID()))
                         {
                             var oref = new ObjectRef { Id = new WorldObjectId(ns, hash), Kind = info.Kind, Comp = comp };

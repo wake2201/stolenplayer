@@ -1,4 +1,4 @@
-// W10 phase 6: two-player NPC perception + routed consequences (rules / wire: src/Shared/ActorEvents.cs).
+﻿// W10 phase 6: two-player NPC perception + routed consequences (rules / wire: src/Shared/ActorEvents.cs).
 //   Observer PC: an original decision entry point refused for an observed AI (sensor callbacks, HeardSoundAction, FallAsleep)
 //     is sent to the authority (MsgType 26) with this PC's slot as the actor - nothing is decided here.
 //   Authority PC: the same original method runs on its NPC (perception events only while that actor is the engaged one;
@@ -111,14 +111,14 @@ namespace TS2MP.Plugin
                 ActorEvent e; if (!ActorEvent.TryRead(r, out e)) { _malformed++; return; }
                 var auth = NpcAuthoritySync.Instance;
                 if (_mode != Mode.Authority || auth == null || e.Region != _region || e.Generation != auth.Generation || e.Actor == _world.LocalSlot) { _evStale++; return; }
-                N n; if (!_byHash.TryGetValue(e.Npc, out n) || n.Ai == null) { _unknown++; return; }
+                N n; if (!_byHash.TryGetValue(e.Npc, out n) || n.Ai == null || n.Ped) { _unknown++; return; }
                 ApplyEvent(n, e);
                 return;
             }
             _consRecv++;
             ActorConsequence c; if (!ActorConsequence.TryRead(r, out c)) { _malformed++; return; }
             if (c.Target != _world.LocalSlot || c.Region != _region) { _evStale++; return; }
-            N t; if (!_byHash.TryGetValue(c.Npc, out t) || t.Ai == null) { _unknown++; return; }
+            N t; if (!_byHash.TryGetValue(c.Npc, out t) || t.Ai == null || t.Ped) { _unknown++; return; }
             ApplyConsequence(t, c);
         }
 

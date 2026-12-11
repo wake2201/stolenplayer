@@ -198,9 +198,11 @@ namespace TS2MP.Shared
         public static KindDigest Of(EntityKind k, IEnumerable<uint> ids) { var d = new KindDigest { Kind = k }; foreach (var id in ids) d.Add(id); return d; }
 
         // Layout: type u8 | region i32 | generation u16 | sender u8 | n u8 | n x 11 B.
-        public static void Write(NetDataWriter w, int region, ushort generation, byte sender, List<KindDigest> list)
+        public static void Write(NetDataWriter w, int region, ushort generation, byte sender, List<KindDigest> list) { Write(w, MsgType.EntityDigest, region, generation, sender, list); }
+        // W10.4: same layout for the per-owner traffic digest (MsgType 35)
+        public static void Write(NetDataWriter w, MsgType type, int region, ushort generation, byte sender, List<KindDigest> list)
         {
-            w.Put((byte)MsgType.EntityDigest); w.Put(region); w.Put(generation); w.Put(sender); w.Put((byte)list.Count);
+            w.Put((byte)type); w.Put(region); w.Put(generation); w.Put(sender); w.Put((byte)list.Count);
             foreach (var d in list) { w.Put((byte)d.Kind); w.Put(d.Count); w.Put(d.Xor); w.Put(d.Sum); }
         }
 
@@ -239,6 +241,17 @@ namespace TS2MP.Shared
             }
             return bad;
         }
+        // W10.4: bit (1 << kind) for every category whose digests differ (also a local-only category) - the receiver asks
+        // only the subsystem that owns that category for a resync (0.37.3 sent a full NPC snapshot for a traffic mismatch).
+        public static int MismatchMask(List<KindDigest> remote, List<KindDigest> local)
+        {
+            int m = 0;
+            foreach (var r in remote) { KindDigest l = new KindDigest { Kind = r.Kind }; foreach (var x in local) if (x.Kind == r.Kind) { l = x; break; } if (!r.SameAs(l)) m |= 1 << (int)r.Kind; }
+            foreach (var l in local) { bool seen = false; foreach (var r in remote) if (r.Kind == l.Kind) { seen = true; break; } if (!seen && l.Count > 0) m |= 1 << (int)l.Kind; }
+            return m;
+        }
+        public static bool NpcCategories(int mask) { return (mask & ((1 << (int)EntityKind.Resident) | (1 << (int)EntityKind.Dog) | (1 << (int)EntityKind.JailGuard) | (1 << (int)EntityKind.Pedestrian))) != 0; }
+        public static bool TrafficCategory(int mask) { return (mask & (1 << (int)EntityKind.TrafficCar)) != 0; }
     }
 
     // Observer: consecutive digest mismatches -> resync.

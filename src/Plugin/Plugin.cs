@@ -733,10 +733,14 @@ namespace TS2MP.Plugin
         // M5.0: observed cars are kinematic bodies moved in the physics step.
         void FixedUpdate()
         {
-            if (_vehicles == null || LoadGate.Suspended) return;
+            if (LoadGate.Suspended || (_vehicles == null && _npcWorld == null)) return;
             long t0 = _frameStats != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-            try { _vehicles.FixedStep(); }
-            catch (Exception ex) { _log.Error("VEHICLE fixed step exception (vehicle sync disabled)", ex); _vehicles.Dispose(); _vehicles = null; }
+            if (_vehicles != null)
+            {
+                try { _vehicles.FixedStep(); }
+                catch (Exception ex) { _log.Error("VEHICLE fixed step exception (vehicle sync disabled)", ex); _vehicles.Dispose(); _vehicles = null; }
+            }
+            if (_npcWorld != null) _npcWorld.FixedUpdate();   // W10.4: traffic / police copies move in the physics step (exceptions handled per system)
             if (_frameStats != null) _frameTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
         }
 

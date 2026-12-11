@@ -31,12 +31,13 @@ namespace TS2MP.Plugin
         readonly List<Component> _officers = new List<Component>(8); readonly List<GameObject> _cars = new List<GameObject>(8), _helis = new List<GameObject>(2);
         readonly Dictionary<int, int> _index = new Dictionary<int, int>();
         readonly Dictionary<uint, NpcState> _last = new Dictionary<uint, NpcState>();
+        readonly Dictionary<uint, GameObject> _byId = new Dictionary<uint, GameObject>();   // W10.4: entity id -> original (impulses routed here)
         readonly Dictionary<int, KeyValuePair<AnimationState[], uint[]>> _clips = new Dictionary<int, KeyValuePair<AnimationState[], uint[]>>();
         readonly List<NpcState> _out = new List<NpcState>(16), _rx = new List<NpcState>(16);
         readonly NetDataWriter _w = new NetDataWriter();
         uint _streamIncident, _seq; double _nextSend, _nextBeat;
         // observer
-        sealed class Copy { public uint Id, Incident; public byte Kind; public GameObject Go; public Animation Anim; public AudioSource Siren; public GameObject[] Lights; public bool SirenOn; public Vector3 Target; public float Yaw; public uint Clip, ShownClip; public double SeenAt; public Dictionary<uint, string> Names; }
+        sealed class Copy { public uint Id, Incident; public byte Kind; public GameObject Go; public Animation Anim; public AudioSource Siren; public GameObject[] Lights; public bool SirenOn; public Rigidbody Rb; public bool Placed; public Vector3 Target; public float Yaw; public uint Clip, ShownClip; public double SeenAt; public Dictionary<uint, string> Names; }
         readonly Dictionary<uint, Copy> _copies = new Dictionary<uint, Copy>();
         readonly List<uint> _drop = new List<uint>(8);
         readonly SnapshotModel<NpcState> _model = new SnapshotModel<NpcState>(s => s.Hash);   // W10.1.2: per-entity newest snapshot
@@ -77,7 +78,7 @@ namespace TS2MP.Plugin
         void Stream(double now)
         {
             uint inc = _inc.LocalIncident;
-            if (inc != _streamIncident) { _streamIncident = inc; _index.Clear(); _last.Clear(); _clips.Clear(); _nextBeat = 0; }
+            if (inc != _streamIncident) { _streamIncident = inc; _index.Clear(); _last.Clear(); _clips.Clear(); _byId.Clear(); _nextBeat = 0; }
             _inc.Entities(_officers, _cars, _helis);
             bool beat = now >= _nextBeat; if (beat) _nextBeat = now + NpcStateRules.HeartbeatSeconds;
             _out.Clear();
@@ -102,6 +103,7 @@ namespace TS2MP.Plugin
             if (!_index.TryGetValue(k, out idx)) { idx = _index.Count; _index[k] = idx; }
             var p = go.transform.position;
             var s = new NpcState { Hash = PoliceReplicaRules.EntityId(inc, idx), X = p.x, Y = p.y, Z = p.z, Yaw = NpcStateRules.Yaw(go.transform.eulerAngles.y), Clip = clip, Flags = flags };
+            _byId[s.Hash] = go;
             NpcState last;
             if (!beat && _last.TryGetValue(s.Hash, out last) && !NpcStateRules.Changed(last, s)) return;
             _last[s.Hash] = s; _out.Add(s);
@@ -140,6 +142,7 @@ namespace TS2MP.Plugin
                 Copy c;
                 if (!_copies.TryGetValue(s.Hash, out c)) { c = Spawn(s, inc.Id); if (c == null) continue; _copies[s.Hash] = c; }
                 c.Target = new Vector3(s.X, s.Y, s.Z); c.Yaw = NpcStateRules.Degrees(s.Yaw); c.Clip = s.Clip; c.SeenAt = now;
+                if (!c.Placed || Vector3.Distance(c.Go.transform.position, c.Target) > NpcStateRules.SnapDistance) { CopyMotion.Place(c.Go, c.Rb, c.Target, c.Yaw); c.Placed = true; }
                 bool siren = (s.Flags & PoliceReplicaRules.Siren) != 0;
                 if (siren != c.SirenOn) { c.SirenOn = siren; if (c.Lights != null) foreach (var l in c.Lights) if (l != null) l.SetActive(siren); if (c.Siren != null) { if (siren) c.Siren.Play(); else c.Siren.Stop(); } }
             }
@@ -170,6 +173,8 @@ namespace TS2MP.Plugin
             }
             go.name = CopyPrefix + " (P" + IncidentIds.Slot(incident) + " incident #" + IncidentIds.Seq(incident) + ")";
             go.transform.SetParent(null, true);
+            if (kind == PoliceReplicaRules.Car) c.Rb = CopyMotion.Prepare(go);   // W10.4: solid moving car (MovePosition), never a transform teleport into the player's car
+            ReplicaIndex.Add(go, kind == PoliceReplicaRules.Officer ? EntityKind.PoliceOfficer : kind == PoliceReplicaRules.Car ? EntityKind.PoliceCar : EntityKind.Helicopter, s.Hash, IncidentIds.Slot(incident));
             if (c.Lights != null) foreach (var l in c.Lights) if (l != null) l.SetActive(false);
             if (c.Siren != null) c.Siren.Stop();
             if (c.Anim != null) { c.Names = new Dictionary<uint, string>(); foreach (AnimationState st in c.Anim) if (st != null) c.Names[NpcStateRules.ClipHash(st.name)] = st.name; }
@@ -213,12 +218,28 @@ namespace TS2MP.Plugin
             foreach (var c in _copies.Values)
             {
                 if (c.Go == null) continue;
-                var t = c.Go.transform; float d = Vector3.Distance(t.position, c.Target); float k = NpcStateRules.Blend(dt, d);
-                if (d > 0.001f) t.position = k >= 1f ? c.Target : Vector3.Lerp(t.position, c.Target, k);
-                t.rotation = Quaternion.Slerp(t.rotation, Quaternion.Euler(0f, c.Yaw, 0f), k);
+                if (c.Rb == null) CopyMotion.Blend(c.Go.transform, c.Target, c.Yaw, dt);   // cars: FixedStep
                 if (c.Anim != null && c.Clip != c.ShownClip) { string n; if (c.Names != null && c.Names.TryGetValue(c.Clip, out n)) c.Anim.CrossFade(n, 0.2f); c.ShownClip = c.Clip; }
             }
         }
+
+        // W10.4: car copies follow the stream in the physics step (kinematic MovePosition).
+        public void FixedStep()
+        {
+            if (!_ok || _copies.Count == 0) return;
+            float dt = Time.fixedDeltaTime;
+            foreach (var c in _copies.Values) if (c.Rb != null && c.Go != null) CopyMotion.Step(c.Rb, c.Target, c.Yaw, dt);
+        }
+
+        // W10.4 owner: the teammate's driven car hit the copy of one of this PC's incident cars (HitRouter) - impulse once on the original.
+        internal bool ApplyImpulse(EntityHit h)
+        {
+            GameObject go; if (!_byId.TryGetValue(h.Id, out go) || go == null) return false;
+            var rb = go.GetComponent<Rigidbody>(); if (rb == null || rb.isKinematic) return false;
+            rb.AddForceAtPosition(new Vector3(h.Ax, h.Ay, h.Az), new Vector3(h.Px, h.Py, h.Pz), ForceMode.Impulse); _impulses++;
+            return true;
+        }
+        long _impulses;
 
         void CheckDespawn(double now)
         {
@@ -230,7 +251,7 @@ namespace TS2MP.Plugin
                 if (c.Go == null || PoliceReplicaRules.Despawn(terminal, now - c.SeenAt))
                 {
                     if (terminal) _despawnedTerm++; else _despawnedUnseen++;
-                    if (c.Go != null) UnityEngine.Object.Destroy(c.Go);
+                    if (c.Go != null) { ReplicaIndex.Remove(c.Go); UnityEngine.Object.Destroy(c.Go); }
                     _drop.Add(kv.Key);
                 }
             }
@@ -241,7 +262,7 @@ namespace TS2MP.Plugin
         void DespawnAll(string why)
         {
             if (_copies.Count == 0) return;
-            foreach (var c in _copies.Values) if (c.Go != null) UnityEngine.Object.Destroy(c.Go);
+            foreach (var c in _copies.Values) if (c.Go != null) { ReplicaIndex.Remove(c.Go); UnityEngine.Object.Destroy(c.Go); }
             _log.Info("POLICECOPY " + _copies.Count + " copy(ies) removed (" + why + ")");
             _copies.Clear();
         }
@@ -251,7 +272,7 @@ namespace TS2MP.Plugin
             get
             {
                 return "POLICECOPY_STATS copies " + _copies.Count + " spawned " + _spawned + " removed term " + _despawnedTerm + " unseen " + _despawnedUnseen + " stripped " + _stripped + " stripFailed " + _stripFailed
-                    + " sent " + _sent + " (" + _sentBytes + " B) recv " + _recv + " accepted " + _accepted + " refused " + _refused + " stale " + _model.Stale + " malformed " + _malformed + " largest " + _largest + " B partRefused " + _partRefused;
+                    + " sent " + _sent + " (" + _sentBytes + " B) recv " + _recv + " accepted " + _accepted + " refused " + _refused + " stale " + _model.Stale + " malformed " + _malformed + " largest " + _largest + " B partRefused " + _partRefused + " impulsesApplied " + _impulses;
             }
         }
 

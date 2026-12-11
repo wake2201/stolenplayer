@@ -600,7 +600,7 @@ static class W103Tests
     // ------------------------------------------------------------------ 11
     static void Versions()
     {
-        Expect(ProtocolInfo.ProtocolVersion == 54 && ProtocolInfo.ModVersion == "0.37.3", "protocol 54 / mod 0.37.3");
+        Expect(ProtocolInfo.ProtocolVersion == 55 && ProtocolInfo.ModVersion == "0.37.4", "protocol 54 / mod 0.37.3");
         Expect((byte)MsgType.EntityLife == 31 && (byte)MsgType.TrafficState == 32 && (byte)MsgType.EntityDigest == 33, "31..33");
         var vals = Enum.GetValues(typeof(MsgType)).Cast<byte>().ToList();
         Expect(vals.Distinct().Count() == vals.Count, "message types unique");

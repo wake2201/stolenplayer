@@ -6,8 +6,9 @@
 //   NpcSync           phase 5-6 resident / dog / jail-guard state stream, observer mode, actor perception
 //   PoliceReplica     phase 7  the other player's incident officers / cars as original-prefab copies
 //   AssociateSync     phase 8  one shared associate (hire once, shared action points, routed commands)
-//   TrafficSync       W10.3    civilian street traffic: authority lifecycle + poses, observer copies, own traffic suppressed
+//   TrafficSync       W10.4    civilian street traffic per owner: own original traffic + the teammate's cars as physical copies
 //   EntityDiag        W10.3    per-category registry digest (MsgType 33) + ENTITY diagnostics lines
+//   HitRouter         W10.4    routed consequences (MsgType 34): impulses on the teammate's car copies, NPC ragdolls
 using System;
 using TS2MP.Shared;
 
@@ -16,7 +17,7 @@ namespace TS2MP.Plugin
     internal sealed class NpcWorld : IDisposable
     {
         readonly InstanceLog _log;
-        MarkDiag _mark; PoliceIncidents _police; NpcAuthoritySync _auth; NpcSync _npc; PoliceReplica _copies; TrafficSync _traffic; EntityDiag _entities;
+        MarkDiag _mark; PoliceIncidents _police; NpcAuthoritySync _auth; NpcSync _npc; PoliceReplica _copies; TrafficSync _traffic; EntityDiag _entities; HitRouter _hits;
         readonly SessionNode _node; double _nextDiag;
         // W10.1 (0.37.0 QA: no counter was ever logged - they lived only in Debug.PerfStats PERF lines, default off): one
         // SYNC_DIAG line per system every 30 s while connected, always on. Cost: a few string concatenations per 30 s.
@@ -30,7 +31,8 @@ namespace TS2MP.Plugin
             try { _npc = new NpcSync(node, log, world, players); if (!_npc.Ready) { _npc.Dispose(); _npc = null; } } catch (Exception ex) { log.Error("NPCSYNC init failed", ex); _npc = null; }
             try { _police = new PoliceIncidents(node, log, world); if (!_police.Ready) { _police.Dispose(); _police = null; } } catch (Exception ex) { log.Error("POLICE incident init failed", ex); _police = null; }
             if (_police != null) { try { _copies = new PoliceReplica(node, log, world, _police); if (!_copies.Ready) { _copies.Dispose(); _copies = null; } } catch (Exception ex) { log.Error("POLICECOPY init failed", ex); _copies = null; } }
-            try { _traffic = new TrafficSync(node, log, world); if (!_traffic.Ready) { _traffic.Dispose(); _traffic = null; } } catch (Exception ex) { log.Error("TRAFFIC init failed", ex); _traffic = null; }
+            try { _hits = new HitRouter(node, log, world); if (_copies != null) _hits.PoliceImpulse = _copies.ApplyImpulse; } catch (Exception ex) { log.Error("HITS init failed (consequences stay local)", ex); _hits = null; }
+            try { _traffic = new TrafficSync(node, log, world, players); if (!_traffic.Ready) { _traffic.Dispose(); _traffic = null; } } catch (Exception ex) { log.Error("TRAFFIC init failed", ex); _traffic = null; }
             try { _entities = new EntityDiag(node, log, world, () => _npc, () => _traffic); } catch (Exception ex) { log.Error("ENTITY digest init failed", ex); _entities = null; }
         }
 
@@ -71,6 +73,13 @@ namespace TS2MP.Plugin
 
         public void LateUpdate() { }
 
+        // W10.4: copies move in the physics step (kinematic MovePosition)
+        public void FixedUpdate()
+        {
+            if (_traffic != null) { try { _traffic.FixedStep(); } catch (Exception ex) { _log.Error("TRAFFIC fixed step exception (street traffic per PC from now on)", ex); _traffic.Dispose(); _traffic = null; } }
+            if (_copies != null) { try { _copies.FixedStep(); } catch (Exception ex) { _log.Error("POLICECOPY fixed step exception (teammate pursuit invisible)", ex); _copies.Dispose(); _copies = null; } }
+        }
+
         void LogDiag()
         {
             try
@@ -85,6 +94,7 @@ namespace TS2MP.Plugin
                 foreach (var l in lines) _log.Info("SYNC_DIAG " + l);
                 _log.Info("SYNC_DIAG " + (_traffic != null ? _traffic.Diag() : "ENTITY TrafficCar off (no AITrafficController API)"));
                 if (_entities != null) _log.Info("SYNC_DIAG " + _entities.Stats);
+                if (_hits != null) _log.Info("SYNC_DIAG " + _hits.Stats);
             }
             catch (Exception ex) { _log.Warn("SYNC_DIAG failed (" + ex.Message + ")"); }
         }
@@ -94,6 +104,6 @@ namespace TS2MP.Plugin
             get { return (_mark != null ? _mark.Stats : "MARK_STATS off") + " | " + (_police != null ? _police.Stats : "POLICE_STATS off") + " | " + (_auth != null ? _auth.Stats : "NPCAUTH_STATS off") + " | " + (_npc != null ? _npc.Stats : "NPCSYNC_STATS off") + " | " + (_copies != null ? _copies.Stats : "POLICECOPY_STATS off"); }
         }
 
-        public void Dispose() { _mark = null; if (_entities != null) { _entities.Dispose(); _entities = null; } if (_traffic != null) { _traffic.Dispose(); _traffic = null; } if (_copies != null) { _copies.Dispose(); _copies = null; } if (_npc != null) { _npc.Dispose(); _npc = null; } if (_auth != null) { _auth.Dispose(); _auth = null; } if (_police != null) { _police.Dispose(); _police = null; } }
+        public void Dispose() { _mark = null; if (_hits != null) { _hits.Dispose(); _hits = null; } if (_entities != null) { _entities.Dispose(); _entities = null; } if (_traffic != null) { _traffic.Dispose(); _traffic = null; } if (_copies != null) { _copies.Dispose(); _copies = null; } if (_npc != null) { _npc.Dispose(); _npc = null; } if (_auth != null) { _auth.Dispose(); _auth = null; } if (_police != null) { _police.Dispose(); _police = null; } }
     }
 }

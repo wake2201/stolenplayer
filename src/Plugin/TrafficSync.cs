@@ -1,22 +1,27 @@
-﻿// W10.3 phase 4: civilian street traffic in the regional simulation (wire / rules: src/Shared/Entities.cs, NpcState layout
-// for poses in MsgType 32). Original system: TurnTheGameOn.SimpleTrafficSystem (Assembly-CSharp 1.27c, Cecil):
-//   AITrafficController.Instance (static), carList (List<AITrafficCar>, index = AITrafficCar.assignedIndex from
-//   RegisterCarAI), trafficPrefabs (AITrafficCar[]); spawn = SpawnTraffic IL_01b5 GetCarFromPool -> EnableCar
-//   (SetActive(true) + StartDriving) at a random available spawn point near the LOCAL player (centerPosition), also
-//   SpawnRandomFromPool / SpawnTypeFromPool; despawn = MoveCarToPool(index) (StopDriving + SetActive(false), pool entry) from
-//   FixedUpdate IL_13d4 (out of the active zone), SpawnStartupTraffic, ReturnToPoolOnTriggerEnter, AITrafficCar.MoveCarToPool.
-// Authority PC (regional NPC authority): the ORIGINAL traffic runs. Every activation of an original car gets an entity id
-//   (EnableCar postfix / first sight of an active car), every MoveCarToPool despawns it (prefix) -> reliable ordered
-//   lifecycle messages (31, variant = index into trafficPrefabs by prefab name). Poses go out every 0.1 s (changed) /
-//   1 s (all) as snapshot parts (32). A resync request (30) or a new observer gets a full set.
-// Observer PC: its own traffic never spawns (the 3 callers of GetCarFromPool are skipped: counted "suppressed"), its active
-//   original cars are sent to the pool by the original MoveAllCarsToPool once; the authority's cars appear as copies of the
-//   SAME original prefab (trafficPrefabs[variant]: renderers, colliders, wheels, lights; every game script stripped, rigidbody
-//   kinematic, untagged - the PoliceReplica rule), placed and blended from the stream, removed at their despawn.
-// Handover observer -> authority: copies removed, the original traffic of this PC resumes (new cars from its pool around
-//   this player) - traffic is NOT continuous across an authority change (INCOMPLETE, documented).
-// Cost: authority one pass over carList per 0.1 s (~10-40 cars), lifecycle 22 B per spawn / despawn; observer one dictionary
-// lookup per pose entry + pose blend per copy per frame. No per-frame allocation in steady state.
+﻿// W10.3 / W10.4: civilian street traffic (wire / rules: src/Shared/Entities.cs lifecycle 31 + src/Shared/WorldConsequences.cs
+// ownership, NpcState layout for poses in MsgType 32). Original system: TurnTheGameOn.SimpleTrafficSystem (Assembly-CSharp
+// 1.27c, Cecil): AITrafficController.Instance (static), carList (List<AITrafficCar>, index = assignedIndex), trafficPrefabs;
+// spawn = SpawnTraffic IL_01b5 GetCarFromPool -> EnableCar (SetActive(true) + StartDriving) at a random spawn point within
+// spawnZone of the LOCAL player (centerPosition), also SpawnRandomFromPool / SpawnTypeFromPool; despawn = MoveCarToPool(index)
+// from FixedUpdate IL_13d4 (out of the zone), ReturnToPoolOnTriggerEnter, AITrafficCar.MoveCarToPool.
+//
+// W10.4 per-car ownership (0.37.3 evidence: one authority's traffic only, an observer far away saw an empty street, an
+// authority change pooled every car, and the traffic full set was never resent - TrafficCar 4/0 for the whole session):
+//   Owner (every PC in the region): its ORIGINAL controller runs around its own player. Every activation gets an id
+//     (EnableCar postfix / first sight), every MoveCarToPool despawns it -> reliable ordered lifecycle (31, sender = this
+//     PC, generation = owner epoch), poses 10 Hz changed / 1 Hz all (32), digest every 5 s (35), full set on start and on
+//     request (36). Authority changes of the NPC region do not touch cars.
+//   Spawn gate: while this PC's player is inside the traffic zone (spawnZone) of the region authority's player, its three
+//     GetCarFromPool callers are skipped and own cars inside that zone go back to the original pool (MoveCarToPool): the
+//     authority's cars fill that street (no double density, no two cars on one spawn point). Apart: each PC fills the street
+//     around its own player, both see all cars.
+//   Viewer: the teammate's cars as copies of the SAME original prefab (trafficPrefabs[variant]; renderers, colliders,
+//     wheels, lights; every game script stripped, untagged), kinematic rigidbody moved by MovePosition / MoveRotation in the
+//     physics step (W10.4: a transform teleport of a kinematic body depenetrates the player's car without a contact impulse).
+//   Hits: this PC's driven car hitting a copy -> EntityHit Impulse to the owner (HitRouter), applied there once to the
+//     original rigidbody + original SidewalkAI.PlayAngry (the reaction CarController.OnCollisionEnter IL_0134..IL_013e makes).
+// Cost: owner one pass over carList per 1 s + changed poses per 0.1 s; viewer one dictionary lookup per pose entry, one
+// MovePosition per copy per physics step. No per-frame allocation in steady state.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -31,16 +36,15 @@ namespace TS2MP.Plugin
     internal sealed class TrafficSync : IDisposable
     {
         internal static TrafficSync Instance { get; private set; }
-        enum Mode : byte { Off, Authority, Observer }
-        sealed class Copy { public uint Id; public ushort Variant; public GameObject Go; public Vector3 Target; public float Yaw; public bool HasTarget; public double RxAt; }
+        sealed class Copy { public uint Id; public ushort Variant; public GameObject Go; public Rigidbody Rb; public Vector3 Target; public float Yaw; public bool HasTarget; public double RxAt; }
 
-        readonly SessionNode _node; readonly InstanceLog _log; readonly WorldSync _world;
-        Harmony _h; bool _ok; Type _ctrlT; System.Reflection.FieldInfo _instF;
-        Func<object, object> _carList, _prefabs;
-        Action<object> _moveAll;
-        Mode _mode = Mode.Off; int _region = Regions.None; ushort _gen;
-        object _ctrl; double _nextCtrl, _nextSend, _nextBeat, _nextCheck;
-        // authority
+        readonly SessionNode _node; readonly InstanceLog _log; readonly WorldSync _world; readonly PlayerSync _players;
+        Harmony _h; bool _ok; Type _ctrlT, _swT; System.Reflection.FieldInfo _instF;
+        Func<object, object> _carList, _prefabs, _gmPs; Func<object, float> _spawnZone;
+        Action<object> _moveAll, _playAngry; Action<object, int> _moveToPool;
+        bool _live; int _region = Regions.None;
+        object _ctrl; double _nextCtrl, _nextSend, _nextBeat, _nextCheck, _nextGate, _nextDigest;
+        // owner
         readonly EntityLedger _ledger = new EntityLedger();
         readonly Dictionary<int, uint> _idOfCar = new Dictionary<int, uint>();      // car instance id -> entity id
         readonly Dictionary<uint, Component> _carOf = new Dictionary<uint, Component>();
@@ -48,30 +52,39 @@ namespace TS2MP.Plugin
         readonly List<NpcState> _out = new List<NpcState>(64);
         readonly Dictionary<uint, NpcState> _last = new Dictionary<uint, NpcState>();
         readonly List<EntityLife> _full = new List<EntityLife>(64);
-        uint _lifeSeq, _snap; bool _sendFull;
-        // observer
+        uint _lifeSeq, _snap; bool _sendFull; ushort _epoch;
+        static bool _spawnBlocked; float _shareRadius = TrafficOwnerRules.DefaultShareRadius;
+        // viewer
         readonly EntityBook _book = new EntityBook();
         readonly Dictionary<uint, Copy> _copies = new Dictionary<uint, Copy>();
         readonly SnapshotModel<NpcState> _model = new SnapshotModel<NpcState>(s => s.Hash);
         readonly List<NpcState> _rx = new List<NpcState>(64), _fresh = new List<NpcState>(64);
         readonly List<EntityLife> _lifeRx = new List<EntityLife>(64), _spawned = new List<EntityLife>(32), _despawned = new List<EntityLife>(32);
+        readonly List<KindDigest> _dRx = new List<KindDigest>(2), _dMine = new List<KindDigest>(2);
+        readonly DigestWatch _watch = new DigestWatch();
+        readonly TrafficOwnerGate _gate = new TrafficOwnerGate(); bool _teammateHere;
         GameObject _holder;
         readonly NetDataWriter _w = new NetDataWriter(), _scratch = new NetDataWriter(); readonly List<int> _ends = new List<int>(8);
         Func<NetDataWriter, bool> _sendFn; Func<SnapshotHeader, bool> _authFn;
         readonly NpcDeviation _dev = new NpcDeviation();
-        static long _suppressed; long _pooledOnObserve, _lifeSent, _lifeRecv, _lifeRefused, _statesSent, _statesRecv, _statesApplied, _unmapped, _notAuthority, _malformed, _copyFailed, _variantUnknown, _stripped, _fullSent, _missedEnable;
+        static long _suppressed; long _gatePooled, _lifeSent, _lifeRecv, _lifeRefused, _statesSent, _statesRecv, _statesApplied, _unmapped, _notOwner, _malformed, _copyFailed, _variantUnknown, _stripped, _fullSent, _missedEnable,
+            _resyncServed, _resyncAsked, _digestSent, _digestRecv, _digestMismatch, _impulsesApplied, _impulsesUnknown, _gateChanges;
         static double Now { get { return Time.realtimeSinceStartup; } }
 
-        public TrafficSync(SessionNode node, InstanceLog log, WorldSync world)
+        public TrafficSync(SessionNode node, InstanceLog log, WorldSync world, PlayerSync players)
         {
-            _node = node; _log = log; _world = world;
+            _node = node; _log = log; _world = world; _players = players;
             _ctrlT = AccessTools.TypeByName("TurnTheGameOn.SimpleTrafficSystem.AITrafficController");
             if (_ctrlT == null) { _log.Warn("TRAFFIC AITrafficController not found: street traffic stays per PC"); return; }
             _instF = AccessTools.Field(_ctrlT, "Instance");
             _carList = Fast.Getter<object>(_ctrlT, "carList"); _prefabs = Fast.Getter<object>(_ctrlT, "trafficPrefabs"); _moveAll = Fast.Call0(_ctrlT, "MoveAllCarsToPool");
+            _spawnZone = Fast.Getter<float>(_ctrlT, "spawnZone");
+            _swT = AccessTools.TypeByName("SidewalkAI"); _playAngry = _swT != null ? Fast.Call0(_swT, "PlayAngry") : null;
+            var gm = AccessTools.TypeByName("GameManager"); _gmPs = gm != null ? Fast.Getter<object>(gm, "PS") : null;
             var enable = AccessTools.Method(_ctrlT, "EnableCar"); var pool = AccessTools.Method(_ctrlT, "MoveCarToPool", new[] { typeof(int) });
-            if (_instF == null || _carList == null || _prefabs == null || _moveAll == null || enable == null || pool == null)
-            { _log.Warn("TRAFFIC original traffic API incomplete (Instance / carList / trafficPrefabs / MoveAllCarsToPool / EnableCar / MoveCarToPool): street traffic stays per PC"); return; }
+            if (_instF == null || _carList == null || _prefabs == null || _moveAll == null || enable == null || pool == null || _gmPs == null)
+            { _log.Warn("TRAFFIC original traffic API incomplete (Instance / carList / trafficPrefabs / MoveAllCarsToPool / EnableCar / MoveCarToPool / GameManager.PS): street traffic stays per PC"); return; }
+            _moveToPool = (o, i) => pool.Invoke(o, new object[] { i });   // only on a gate change (rare): reflection is fine
             try
             {
                 _h = new Harmony("com.ts2mp.multiplayer.w103traffic");
@@ -81,29 +94,29 @@ namespace TS2MP.Plugin
                 foreach (var tm in new[] { new[] { "TurnTheGameOn.SimpleTrafficSystem.AITrafficController", "SpawnTraffic" }, new[] { "TurnTheGameOn.SimpleTrafficSystem.SpawnRandomFromPool", "Update" }, new[] { "TurnTheGameOn.SimpleTrafficSystem.SpawnTypeFromPool", "Update" } })
                 {
                     var tt = AccessTools.TypeByName(tm[0]); var mm = tt != null ? AccessTools.Method(tt, tm[1], Type.EmptyTypes) : null;
-                    if (mm == null) { _log.Warn("TRAFFIC " + tm[0] + "." + tm[1] + " not found: that spawn path is not suppressed on the observer"); continue; }
+                    if (mm == null) { _log.Warn("TRAFFIC " + tm[0] + "." + tm[1] + " not found: that spawn path is not gated"); continue; }
                     _h.Patch(mm, spawnPx); n++;
                 }
                 _h.Patch(enable, postfix: new HarmonyMethod(AccessTools.Method(typeof(TrafficSync), "EnablePostfix"))); n++;
                 _h.Patch(pool, new HarmonyMethod(AccessTools.Method(typeof(TrafficSync), "PoolPrefix"))); n++;
                 _node.MessageReceived += OnMessage;
                 Instance = this; _ok = true;
-                _log.Info("TRAFFIC ready: the region's simulation authority runs the original street traffic and announces every car activation (MsgType 31) + poses (32); the observer suppresses its own traffic (" + n + " hooks)");
+                _log.Info("TRAFFIC ready: per-car ownership - each PC's original street traffic runs around its own player and announces every car activation (MsgType 31) + poses (32) + digest (35); the teammate's cars are physical copies; spawning pauses inside the region authority player's traffic zone (" + n + " hooks)");
             }
             catch (Exception ex) { _log.Error("TRAFFIC hooks failed (street traffic stays per PC)", ex); if (_h != null) { _h.UnpatchSelf(); _h = null; } }
         }
 
         public bool Ready { get { return _ok; } }
-        internal bool IsObserver { get { return _mode == Mode.Observer; } }
+        internal bool IsObserver { get { return _live && _spawnBlocked; } }
 
         // ---- original hooks ----
         static bool SpawnPrefix()
         {
-            var s = Instance; if (s == null || s._mode != Mode.Observer) return true;
-            _suppressed++; return false;   // no own random traffic on the observer (every GetCarFromPool caller skipped)
+            if (!_spawnBlocked || Instance == null) return true;
+            _suppressed++; return false;   // inside the authority player's traffic zone: no own activation (every GetCarFromPool caller skipped)
         }
-        static void EnablePostfix(object __instance, int __0) { var s = Instance; if (s != null && s._mode == Mode.Authority) s.OnEnabled(__instance, __0); }
-        static void PoolPrefix(object __instance, int __0) { var s = Instance; if (s != null && s._mode == Mode.Authority) s.OnPooled(__instance, __0); }
+        static void EnablePostfix(object __instance, int __0) { var s = Instance; if (s != null && s._live) s.OnEnabled(__instance, __0); }
+        static void PoolPrefix(object __instance, int __0) { var s = Instance; if (s != null && s._live) s.OnPooled(__instance, __0); }
 
         Component CarAt(object ctrl, int index)
         {
@@ -150,33 +163,73 @@ namespace TS2MP.Plugin
             if (!_ok) return;
             double now = Now;
             int region = _world.LocalRegion;
-            if (region != _region) { SetMode(Mode.Off, "region change"); _region = region; _ctrl = null; _variantOf.Clear(); _nextCtrl = 0; }
-            if (now >= _nextCtrl) { _nextCtrl = now + 1.0; var c = _instF.GetValue(null); _ctrl = (c as UnityEngine.Object) != null ? c : null; }
+            if (region != _region) { Stop("region change"); _region = region; _ctrl = null; _variantOf.Clear(); _nextCtrl = 0; }
+            if (now >= _nextCtrl) { _nextCtrl = now + 1.0; var c = _instF.GetValue(null); _ctrl = (c as UnityEngine.Object) != null ? c : null; if (_ctrl != null) { float z = _spawnZone != null ? _spawnZone(_ctrl) : 0f; _shareRadius = z > 10f && z < 2000f ? z : TrafficOwnerRules.DefaultShareRadius; } }
+            bool live = _node.IsConnected && _world.Synced && region != Regions.None && _ctrl != null;
+            if (live != _live) { if (live) Start(); else Stop("no session / no AITrafficController"); }
+            if (!_live) return;
+            if (now >= _nextGate) { _nextGate = now + 0.5; Gate(); }
+            OwnerTick(now);
+            ViewerTick(now);
+        }
+
+        void Start()
+        {
+            _live = true; _epoch++; if (_epoch == 0) _epoch = 1;
+            _ledger.Clear(); _idOfCar.Clear(); _carOf.Clear(); _last.Clear();
+            _sendFull = true; _nextBeat = 0; _nextCheck = 0; _nextDigest = Now + 1.0;
+            ResetViewer(); AskFull();
+            _log.Info("TRAFFIC " + Regions.Name(_region) + ": owner epoch " + _epoch + " started (own original traffic around this player, traffic zone " + _shareRadius.ToString("0") + " m), viewer of the teammate's cars");
+        }
+
+        void Stop(string why)
+        {
+            if (!_live) { _spawnBlocked = false; return; }
+            _live = false; _spawnBlocked = false;
+            _ledger.Clear(); _idOfCar.Clear(); _carOf.Clear(); _last.Clear();
+            ResetViewer();
+            _log.Info("TRAFFIC " + Regions.Name(_region) + ": stopped (" + why + ")");
+        }
+
+        void ResetViewer() { ClearCopies(); _book.Reset(null); _model.Reset(); _gate.Reset(); _watch.Reset(); }
+
+        // Spawn gate (0.5 s): teammate in this region + this PC not the region authority + inside its traffic zone.
+        void Gate()
+        {
+            var tv = _players != null ? _players.Teammate() : default(TeammateView);
+            bool here = tv.Connected && tv.HasData && tv.Present && tv.SameScene && tv.AgeSeconds < RespawnRules.MaxSnapshotAge;
+            if (_teammateHere && !here) ResetViewer();   // the teammate left this region: its cars are gone here
+            _teammateHere = here;
             var auth = NpcAuthoritySync.Instance;
-            bool live = _node.IsConnected && _world.Synced && auth != null && auth.Known && auth.Region == region && region != Regions.None;
-            var want = !live ? Mode.Off : auth.IsAuthority ? Mode.Authority : Mode.Observer;
-            if (live && auth.Generation != _gen) { if (want == _mode) SetMode(Mode.Off, "new generation"); _gen = auth.Generation; }
-            SetMode(want, live ? "committed regional authority" : "no session / authority record");
-            if (_mode == Mode.Authority) AuthorityTick(now);
-            else if (_mode == Mode.Observer) ObserverTick(now);
+            bool authority = auth != null && auth.Known && auth.Region == _region ? auth.IsAuthority : _world.LocalSlot == 1;
+            Vector3 me; float dist = float.MaxValue; var tf = new Vector3(tv.Feet.X, tv.Feet.Y, tv.Feet.Z);
+            if (here && LocalPos(out me)) dist = Vector3.Distance(me, tf);
+            bool allowed = TrafficOwnerRules.SpawnAllowed(true, here, authority, dist, _shareRadius);
+            if (_spawnBlocked == allowed) { _gateChanges++; _log.Info("TRAFFIC " + Regions.Name(_region) + ": own spawning " + (allowed ? "ON (apart from the teammate / authority)" : "PAUSED (inside the region authority player's traffic zone, " + dist.ToString("0") + " m)")); }
+            _spawnBlocked = !allowed;
+            if (_spawnBlocked && _carOf.Count > 0)
+            {
+                var list = _carList(_ctrl) as IList; if (list == null) return;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    var car = list[i] as Component; if (car == null || !car.gameObject.activeInHierarchy) continue;
+                    if (!TrafficOwnerRules.PoolOwnCar(allowed, Vector3.Distance(car.transform.position, tf), _shareRadius)) continue;
+                    try { _moveToPool(_ctrl, i); _gatePooled++; } catch (Exception ex) { _log.Warn("TRAFFIC MoveCarToPool failed: " + ex.Message); return; }   // original pool path (PoolPrefix despawns the id)
+                }
+            }
         }
 
-        void SetMode(Mode m, string why)
+        bool LocalPos(out Vector3 p)
         {
-            if (m == _mode) return;
-            var was = _mode; _mode = m;
-            if (was == Mode.Authority) { _ledger.Clear(); _idOfCar.Clear(); _carOf.Clear(); _last.Clear(); }
-            if (was == Mode.Observer) { ClearCopies(); _book.Reset(null); _model.Reset(); }
-            if (m == Mode.Authority) { _sendFull = true; _nextBeat = 0; _nextCheck = 0; }
-            if (m == Mode.Observer) { _nextCheck = 0; AskFull(NpcResyncCodec.ReasonJoin); }
-            _log.Info("TRAFFIC " + Regions.Name(_region) + ": " + was + " -> " + m + " (" + why + (_ctrl == null ? ", no AITrafficController in this scene" : "") + ")");
+            p = Vector3.zero; var gm = _world.GameManagerObject; var ps = gm != null ? _gmPs(gm) as Component : null;
+            if (ps == null) return false; p = ps.transform.position; return true;
         }
 
-        void AuthorityTick(double now)
+        void OwnerTick(double now)
         {
-            if (_ctrl == null) return;
-            if (now >= _nextCheck) { _nextCheck = now + 1.0; Reconcile(); }   // cars activated before this PC became authority / without EnableCar
+            if (now >= _nextCheck) { _nextCheck = now + 1.0; Reconcile(); }   // cars activated before the owner started / without EnableCar
             FlushLife();
+            if (now >= _nextDigest) { _nextDigest = now + TrafficOwnerRules.DigestSeconds; SendDigest(); }
             if (now < _nextSend) return;
             _nextSend = now + NpcStateRules.SendSeconds;
             bool beat = now >= _nextBeat; if (beat) _nextBeat = now + NpcStateRules.HeartbeatSeconds;
@@ -191,7 +244,7 @@ namespace TS2MP.Plugin
             }
             if (_out.Count == 0) return;
             if (_sendFn == null) _sendFn = w => _node.TrySend(w, DeliveryMethod.Unreliable, SessionNode.ChannelState);
-            var res = SnapshotStream.Send(_node, _w, _scratch, _ends, MsgType.TrafficState, _region, _gen, _world.LocalSlot, ++_snap, _out, NpcStateCodec.PutEntry, _sendFn, null);
+            var res = SnapshotStream.Send(_node, _w, _scratch, _ends, MsgType.TrafficState, _region, _epoch, _world.LocalSlot, ++_snap, _out, NpcStateCodec.PutEntry, _sendFn, null);
             _statesSent += res.Sent;
             if (!res.Planned || res.Refused > 0) _nextBeat = 0;
         }
@@ -236,68 +289,76 @@ namespace TS2MP.Plugin
                 byte flags = 0;
                 if (full && from == 0) flags |= EntityLifeHeader.FullBegin;
                 if (full && from + k >= n) flags |= EntityLifeHeader.FullEnd;
-                _w.Reset(); EntityLifeCodec.Write(_w, _region, _gen, _world.LocalSlot, ++_lifeSeq, flags, list, from, k);
+                _w.Reset(); EntityLifeCodec.Write(_w, _region, _epoch, _world.LocalSlot, ++_lifeSeq, flags, list, from, k);
                 if (_node.TrySend(_w, DeliveryMethod.ReliableOrdered, SessionNode.ChannelReliable)) _lifeSent++; else _lifeRefused++;
                 from += k;
             } while (from < n);
         }
 
-        void ObserverTick(double now)
+        void SendDigest()
         {
-            if (now >= _nextCheck)
-            {
-                _nextCheck = now + 1.0;
-                if (_ctrl != null && ActiveOriginals() > 0) { try { _moveAll(_ctrl); _pooledOnObserve++; } catch (Exception ex) { _log.Warn("TRAFFIC MoveAllCarsToPool failed: " + ex.Message); } }   // original: every own car back to the pool
-            }
+            _dMine.Clear(); var d = new KindDigest { Kind = EntityKind.TrafficCar }; foreach (var kv in _ledger.Active) d.Add(kv.Key); _dMine.Add(d);
+            _w.Reset(); EntityDigests.Write(_w, MsgType.TrafficDigest, _region, _epoch, _world.LocalSlot, _dMine);
+            if (_node.TrySend(_w, DeliveryMethod.ReliableOrdered, SessionNode.ChannelReliable)) _digestSent++;
+        }
+
+        void ViewerTick(double now)
+        {
             float dt = Time.deltaTime;
-            foreach (var c in _copies.Values)
-            {
-                if (c.Go == null || !c.HasTarget) continue;
-                var t = c.Go.transform; float d = Vector3.Distance(t.position, c.Target); float k = NpcStateRules.Blend(dt, d);
-                if (d > 0.001f) t.position = k >= 1f ? c.Target : Vector3.Lerp(t.position, c.Target, k);
-                t.rotation = Quaternion.Slerp(t.rotation, Quaternion.Euler(0f, c.Yaw, 0f), k);
-            }
+            foreach (var c in _copies.Values) if (c.Go != null && c.Rb == null && c.HasTarget) CopyMotion.Blend(c.Go.transform, c.Target, c.Yaw, dt);   // no rigidbody: plain transform blend
         }
 
-        int ActiveOriginals()
+        // Physics step: copies with a (kinematic) rigidbody follow the stream through MovePosition / MoveRotation.
+        public void FixedStep()
         {
-            var list = _ctrl != null ? _carList(_ctrl) as IList : null; if (list == null) return 0;
-            int k = 0; foreach (var o in list) { var c = o as Component; if (c != null && c.gameObject.activeInHierarchy) k++; }
-            return k;
+            if (!_ok || _copies.Count == 0) return;
+            float dt = Time.fixedDeltaTime;
+            foreach (var c in _copies.Values) if (c.Rb != null && c.HasTarget) CopyMotion.Step(c.Rb, c.Target, c.Yaw, dt);
         }
 
-        void AskFull(byte reason)
+        void AskFull()
         {
-            var auth = NpcAuthoritySync.Instance; if (auth == null) return;
-            _w.Reset(); NpcResyncCodec.Write(_w, _region, auth.Generation, _world.LocalSlot, reason);
-            _node.TrySend(_w, DeliveryMethod.ReliableOrdered, SessionNode.ChannelReliable);
+            _w.Reset(); TrafficResyncCodec.Write(_w, _region, _hasEpoch ? _theirEpoch : (ushort)0, _world.LocalSlot, _world.RemoteSlot != 0 ? _world.RemoteSlot : (byte)(_world.LocalSlot == 1 ? 2 : 1));
+            if (_node.TrySend(_w, DeliveryMethod.ReliableOrdered, SessionNode.ChannelReliable)) _resyncAsked++;
         }
 
         // ---- messages ----
         void OnMessage(NetPeer peer, byte type, NetPacketReader r)
         {
             if (!_ok) return;
-            if (type == (byte)MsgType.NpcResync) { OnResync(r); return; }
+            if (type == (byte)MsgType.TrafficResync) { OnResync(r); return; }
             if (type == (byte)MsgType.EntityLife) { OnLife(r); return; }
             if (type == (byte)MsgType.TrafficState) { OnStates(r); return; }
+            if (type == (byte)MsgType.TrafficDigest) { OnDigest(r); return; }
         }
 
         void OnResync(NetPacketReader r)
         {
-            int region; ushort gen; byte who, why;
-            if (!NpcResyncCodec.TryRead(r, out region, out gen, out who, out why)) return;
-            if (_mode != Mode.Authority || region != _region || gen != _gen) return;
-            _sendFull = true;
+            int region; ushort epoch; byte who, owner;
+            if (!TrafficResyncCodec.TryRead(r, out region, out epoch, out who, out owner)) { _malformed++; return; }
+            if (!_live || region != _region || owner != _world.LocalSlot) return;
+            _sendFull = true; _resyncServed++;
         }
 
-        bool AuthorityOk(int region, byte sender, ushort gen) { var a = NpcAuthoritySync.Instance; return _mode == Mode.Observer && a != null && a.Accept(region, sender, gen); }
+        // Owner check of the viewer: the teammate's slot, this region, current or newer owner epoch (a newer epoch = the owner
+        // restarted: everything of the old epoch is despawned by the book's period reset).
+        bool OwnerOk(int region, byte sender, ushort epoch)
+        {
+            bool fresh;
+            if (!_gate.Accept(_live, _world.LocalSlot, _region, region, sender, epoch, out fresh)) return false;
+            if (fresh) _model.Reset();
+            return true;
+        }
+        bool _hasEpoch { get { return _gate.Has; } }
+        ushort _theirEpoch { get { return _gate.Epoch; } }
+        byte _theirSlot { get { return _gate.Slot; } }
 
         void OnLife(NetPacketReader r)
         {
             _lifeRecv++;
             EntityLifeHeader h;
             if (!EntityLifeCodec.TryRead(r, out h, _lifeRx)) { _malformed++; return; }
-            if (!AuthorityOk(h.Region, h.Sender, h.Generation)) { _notAuthority++; return; }   // a former authority's late messages create / remove nothing
+            if (!OwnerOk(h.Region, h.Sender, h.Generation)) { _notOwner++; return; }
             _spawned.Clear(); _despawned.Clear();
             _book.Apply(h, _lifeRx, _spawned, _despawned);
             foreach (var e in _despawned) RemoveCopy(e.Id);
@@ -308,10 +369,10 @@ namespace TS2MP.Plugin
         {
             _statesRecv++;
             SnapshotHeader h;
-            if (_authFn == null) _authFn = x => AuthorityOk(x.Region, x.Sender, x.Generation);
+            if (_authFn == null) _authFn = x => OwnerOk(x.Region, x.Sender, x.Generation);
             var rxr = SnapshotStream.ReceiveStates(r, _authFn, _model, _rx, _fresh, out h);
             if (rxr == SnapshotRx.Malformed) { _malformed++; return; }
-            if (rxr == SnapshotRx.NotAuthority) { _notAuthority++; return; }
+            if (rxr == SnapshotRx.NotAuthority) { _notOwner++; return; }
             if (rxr == SnapshotRx.Stale) return;
             double now = Now;
             foreach (var s in _fresh)
@@ -319,9 +380,32 @@ namespace TS2MP.Plugin
                 Copy c; if (!_copies.TryGetValue(s.Hash, out c) || c.Go == null) { _unmapped++; continue; }   // pose before its spawn (other channel) / copy not possible
                 c.Target = new Vector3(s.X, s.Y, s.Z); c.Yaw = NpcStateRules.Degrees(s.Yaw); c.RxAt = now;
                 float d = Vector3.Distance(c.Go.transform.position, c.Target);
-                if (!c.HasTarget) { c.Go.transform.SetPositionAndRotation(c.Target, Quaternion.Euler(0f, c.Yaw, 0f)); c.HasTarget = true; } else _dev.Add(d, d > NpcStateRules.SnapDistance);
+                if (!c.HasTarget || d > NpcStateRules.SnapDistance) { CopyMotion.Place(c.Go, c.Rb, c.Target, c.Yaw); c.HasTarget = true; } else _dev.Add(d, false);
                 _statesApplied++;
             }
+        }
+
+        void OnDigest(NetPacketReader r)
+        {
+            _digestRecv++;
+            int region; ushort epoch; byte sender;
+            if (!EntityDigests.TryRead(r, out region, out epoch, out sender, _dRx)) { _malformed++; return; }
+            if (!OwnerOk(region, sender, epoch)) return;
+            _dMine.Clear(); var d = new KindDigest { Kind = EntityKind.TrafficCar }; foreach (var kv in _book.All) d.Add(kv.Key); _dMine.Add(d);
+            int bad = EntityDigests.Compare(_dRx, _dMine, null);
+            if (bad > 0) { _digestMismatch++; if (_digestMismatch <= 5 || _digestMismatch % 20 == 0) _log.Warn("TRAFFIC_DIGEST " + Regions.Name(region) + " P" + sender + " epoch " + epoch + ": MISMATCH " + (_dRx.Count > 0 ? _dRx[0].Count : 0) + "/" + d.Count + " (owner/here)"); }
+            if (_watch.OnCompare(bad)) { _log.Warn("TRAFFIC_DIGEST 2 mismatches in a row: full set requested from P" + sender); AskFull(); }
+        }
+
+        // ---- owner: a hit on one of this PC's original cars, decided on the teammate's PC (HitRouter) ----
+        internal bool ApplyImpulse(uint id, Vector3 impulse, Vector3 point)
+        {
+            Component car; if (!_carOf.TryGetValue(id, out car) || car == null) { _impulsesUnknown++; return false; }
+            var rb = car.GetComponent<Rigidbody>();
+            if (rb != null && !rb.isKinematic) rb.AddForceAtPosition(impulse, point, ForceMode.Impulse);
+            if (_playAngry != null && _swT != null) { var sw = car.GetComponentInChildren(_swT); if (sw != null) { try { _playAngry(sw); } catch { } } }   // original reaction of the hit traffic car
+            _impulsesApplied++;
+            return true;
         }
 
         // ---- copies of the original prefabs ----
@@ -337,39 +421,33 @@ namespace TS2MP.Plugin
             int left = ReplicaCopy.Strip(go, ref _stripped);
             if (left > 0) { UnityEngine.Object.Destroy(go); _copyFailed++; return; }
             go.name = CopyPrefix + " #" + e.Id;
+            var rb = CopyMotion.Prepare(go);
             go.transform.SetParent(null, true);
-            _copies[e.Id] = new Copy { Id = e.Id, Variant = e.Variant, Go = go, Target = pos, Yaw = NpcStateRules.Degrees(e.Yaw), HasTarget = true, RxAt = Now };
+            _copies[e.Id] = new Copy { Id = e.Id, Variant = e.Variant, Go = go, Rb = rb, Target = pos, Yaw = NpcStateRules.Degrees(e.Yaw), HasTarget = true, RxAt = Now };
+            ReplicaIndex.Add(go, EntityKind.TrafficCar, e.Id, _theirSlot);
             // no minimap marker on a copy: the original traffic marker (SidewalkNPCDetect.minimapItem, Size 30 only while that car is
             // alerted by THIS PC's player, SidewalkNPCDetect.Update IL_029f..IL_02bc) needs a per-PC discovery a copy cannot have
         }
 
-        void RemoveCopy(uint id) { Copy c; if (!_copies.TryGetValue(id, out c)) return; _copies.Remove(id); if (c.Go != null) UnityEngine.Object.Destroy(c.Go); }
-        void ClearCopies() { foreach (var c in _copies.Values) if (c.Go != null) UnityEngine.Object.Destroy(c.Go); _copies.Clear(); }
+        void RemoveCopy(uint id) { Copy c; if (!_copies.TryGetValue(id, out c)) return; _copies.Remove(id); if (c.Go != null) { ReplicaIndex.Remove(c.Go); UnityEngine.Object.Destroy(c.Go); } }
+        void ClearCopies() { foreach (var c in _copies.Values) if (c.Go != null) { ReplicaIndex.Remove(c.Go); UnityEngine.Object.Destroy(c.Go); } _copies.Clear(); }
 
         internal const string CopyPrefix = "TS2MP traffic copy";
 
-        // ---- registry / diagnostics ----
-        internal void Digest(List<KindDigest> into)
-        {
-            var d = new KindDigest { Kind = EntityKind.TrafficCar };
-            if (_mode == Mode.Authority) foreach (var kv in _ledger.Active) d.Add(kv.Key);
-            else if (_mode == Mode.Observer) foreach (var kv in _book.All) d.Add(kv.Key);
-            into.Add(d);
-        }
-        internal void ForceFull() { if (_mode == Mode.Authority) _sendFull = true; else if (_mode == Mode.Observer) AskFull(NpcResyncCodec.ReasonDigest); }
-
+        // ---- diagnostics ----
         internal string Diag()
         {
             int originals = 0, active = 0;
             var list = _ctrl != null ? _carList(_ctrl) as IList : null;
             if (list != null) { originals = list.Count; foreach (var o in list) { var c = o as Component; if (c != null && c.gameObject.activeInHierarchy) active++; } }
             int missing = 0; foreach (var kv in _book.All) { Copy c; if (!_copies.TryGetValue(kv.Key, out c) || c.Go == null) missing++; }
-            var s = "ENTITY TrafficCar mode " + _mode + " region " + Regions.Name(_region) + " controller " + (_ctrl != null) + " originals " + originals + " activeOriginals " + active
-                + " authoritative " + (_mode == Mode.Authority ? _ledger.Count : 0) + " replicated " + _copies.Count + " book " + _book.Count + " missing " + missing
-                + " extraLocal " + (_mode == Mode.Observer ? active : 0) + " spawnMsgs " + (_mode == Mode.Authority ? _ledger.Spawns : _book.Spawns) + " despawnMsgs " + (_mode == Mode.Authority ? _ledger.Despawns : _book.Despawns)
-                + " lifeSent " + _lifeSent + " lifeRecv " + _lifeRecv + " fullSets " + (_mode == Mode.Authority ? _fullSent : _book.FullSets) + " dupSpawns " + _book.DuplicateSpawns + " unknownDespawns " + _book.UnknownDespawns
-                + " statesSent " + _statesSent + " statesRecv " + _statesRecv + " applied " + _statesApplied + " unmapped " + _unmapped + " notAuthority " + _notAuthority + " stale " + _model.Stale + " malformed " + _malformed
-                + " suppressedLocalSpawns " + _suppressed + " pooledOnObserve " + _pooledOnObserve + " missedEnable " + _missedEnable + " copyFailed " + _copyFailed + " variantUnknown " + _variantUnknown + " " + _dev;
+            var s = "ENTITY TrafficCar live " + _live + " region " + Regions.Name(_region) + " controller " + (_ctrl != null) + " zone " + _shareRadius.ToString("0") + " m spawning " + (_spawnBlocked ? "PAUSED" : "on") + " teammateHere " + _teammateHere
+                + " | owner epoch " + _epoch + " originals " + originals + " activeOriginals " + active + " owned " + _ledger.Count + " spawnMsgs " + _ledger.Spawns + " despawnMsgs " + _ledger.Despawns + " lifeSent " + _lifeSent + " refused " + _lifeRefused + " fullSets " + _fullSent
+                + " resyncServed " + _resyncServed + " statesSent " + _statesSent + " digestSent " + _digestSent + " gatePooled " + _gatePooled + " suppressedSpawns " + _suppressed + " gateChanges " + _gateChanges + " missedEnable " + _missedEnable + " variantUnknown " + _variantUnknown
+                + " impulsesApplied " + _impulsesApplied + " impulsesUnknown " + _impulsesUnknown
+                + " | viewer P" + (_hasEpoch ? _theirSlot.ToString() + " epoch " + _theirEpoch : "- epoch -") + " book " + _book.Count + " replicated " + _copies.Count + " missing " + missing + " spawns " + _book.Spawns + " despawns " + _book.Despawns + " fullSets " + _book.FullSets
+                + " dupSpawns " + _book.DuplicateSpawns + " unknownDespawns " + _book.UnknownDespawns + " lifeRecv " + _lifeRecv + " statesRecv " + _statesRecv + " applied " + _statesApplied + " unmapped " + _unmapped + " notOwner " + _notOwner + " epochRefused " + _gate.EpochRefused
+                + " stale " + _model.Stale + " malformed " + _malformed + " digestRecv " + _digestRecv + " digestMismatch " + _digestMismatch + " resyncAsked " + _resyncAsked + " copyFailed " + _copyFailed + " " + _dev;
             _dev.Reset();
             return s;
         }
@@ -377,6 +455,7 @@ namespace TS2MP.Plugin
         public void Dispose()
         {
             if (ReferenceEquals(Instance, this)) Instance = null;
+            _spawnBlocked = false;
             if (_ok) _node.MessageReceived -= OnMessage;
             ClearCopies(); if (_holder != null) UnityEngine.Object.Destroy(_holder);
             _ok = false;
@@ -408,5 +487,59 @@ namespace TS2MP.Plugin
             }
             return left;
         }
+    }
+
+    // W10.4: physical motion of a vehicle / NPC copy. The root carries a kinematic, interpolated rigidbody moved with
+    // MovePosition / MoveRotation in the physics step: PhysX then sees a moving kinematic body with a velocity and pushes a
+    // dynamic car it touches like a solid moving object (0.37.3 teleported the transform: depenetration without velocity
+    // lifted / launched the player's car - "floating after police impacts").
+    internal static class CopyMotion
+    {
+        internal static Rigidbody Prepare(GameObject go)
+        {
+            var rb = go.GetComponent<Rigidbody>();
+            if (rb == null && go.GetComponentInChildren<Collider>(true) == null) return null;   // nothing solid: transform blend
+            if (rb == null) rb = go.AddComponent<Rigidbody>();
+            rb.isKinematic = true; rb.useGravity = false; rb.interpolation = RigidbodyInterpolation.Interpolate;
+            return rb;
+        }
+
+        internal static void Place(GameObject go, Rigidbody rb, Vector3 p, float yaw)
+        {
+            var q = Quaternion.Euler(0f, yaw, 0f);
+            go.transform.SetPositionAndRotation(p, q);
+            if (rb != null) { rb.position = p; rb.rotation = q; }
+        }
+
+        internal static void Step(Rigidbody rb, Vector3 target, float yaw, float dt)
+        {
+            var p = rb.position; float d = Vector3.Distance(p, target); float k = NpcStateRules.Blend(dt, d);
+            if (d > 0.001f) rb.MovePosition(k >= 1f ? target : Vector3.Lerp(p, target, k));
+            rb.MoveRotation(Quaternion.Slerp(rb.rotation, Quaternion.Euler(0f, yaw, 0f), k));
+        }
+
+        internal static void Blend(Transform t, Vector3 target, float yaw, float dt)
+        {
+            float d = Vector3.Distance(t.position, target); float k = NpcStateRules.Blend(dt, d);
+            if (d > 0.001f) t.position = k >= 1f ? target : Vector3.Lerp(t.position, target, k);
+            t.rotation = Quaternion.Slerp(t.rotation, Quaternion.Euler(0f, yaw, 0f), k);
+        }
+    }
+
+    // W10.4: copy root -> (kind, network id, owner slot), so a collision of this PC's car with a copy can be routed to the
+    // owner (HitRouter). Main thread only.
+    internal static class ReplicaIndex
+    {
+        internal struct Ref { public EntityKind Kind; public uint Id; public byte Owner; }
+        static readonly Dictionary<int, Ref> _byRoot = new Dictionary<int, Ref>();
+        internal static void Add(GameObject root, EntityKind kind, uint id, byte owner) { if (root != null) _byRoot[root.GetInstanceID()] = new Ref { Kind = kind, Id = id, Owner = owner }; }
+        internal static void Remove(GameObject root) { if (root != null) _byRoot.Remove(root.GetInstanceID()); }
+        internal static bool TryFind(Transform hit, out Ref r)
+        {
+            r = default(Ref);
+            for (var t = hit; t != null; t = t.parent) if (_byRoot.TryGetValue(t.gameObject.GetInstanceID(), out r)) return true;
+            return false;
+        }
+        internal static int Count { get { return _byRoot.Count; } }
     }
 }

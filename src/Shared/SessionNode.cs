@@ -96,7 +96,41 @@ namespace TS2MP.Shared
         public const byte ChannelReliable = 0, ChannelState = 1, ChannelVehicle = 2;   // 2 = M4.1 vehicle snapshots (own sequence)
 
         // Post-handshake messages other than Welcome. Raised on the thread calling Tick() (Unity main thread in game).
-        public event Action<NetPeer, byte, NetPacketReader> MessageReceived;
+        // W10.4: every subscriber gets the reader at the payload start. Before 0.37.4 ONE reader was passed to the whole
+        // multicast delegate: the first subscriber that read a message type consumed it and a second subscriber of the same
+        // type (NpcResync 30: NpcSync + TrafficSync) failed its TryRead silently -> the traffic full set was never resent
+        // (0.37.3 "TrafficCar 4/0" for the whole session). Invocation list cached on subscribe / unsubscribe (no per-message
+        // allocation).
+        Action<NetPeer, byte, NetPacketReader>[] _handlers = new Action<NetPeer, byte, NetPacketReader>[0];
+        readonly object _handlerLock = new object();
+        public event Action<NetPeer, byte, NetPacketReader> MessageReceived
+        {
+            add { if (value == null) return; lock (_handlerLock) { var a = new Action<NetPeer, byte, NetPacketReader>[_handlers.Length + 1]; Array.Copy(_handlers, a, _handlers.Length); a[_handlers.Length] = value; _handlers = a; } }
+            remove
+            {
+                if (value == null) return;
+                lock (_handlerLock)
+                {
+                    int i = Array.LastIndexOf(_handlers, value); if (i < 0) return;
+                    var a = new Action<NetPeer, byte, NetPacketReader>[_handlers.Length - 1];
+                    Array.Copy(_handlers, 0, a, 0, i); Array.Copy(_handlers, i + 1, a, i, _handlers.Length - i - 1); _handlers = a;
+                }
+            }
+        }
+        public int MessageHandlerCount { get { return _handlers.Length; } }
+
+        // Each handler starts at the same payload position (type byte already read). An exception in one handler is logged
+        // and does not stop the others.
+        void Dispatch(NetPeer peer, byte type, NetPacketReader reader)
+        {
+            var hs = _handlers; int start = reader.Position;
+            for (int i = 0; i < hs.Length; i++)
+            {
+                if (i > 0) reader.SetPosition(start);
+                try { hs[i](peer, type, reader); }
+                catch (Exception ex) { if (_log != null) _log.Error("message handler failed for type " + type, ex); }
+            }
+        }
         public event Action<string> RemoteConnected;    // remote instance id
         public event Action<string> RemoteDisconnected; // reason
 
@@ -669,10 +703,10 @@ namespace TS2MP.Shared
                 if (type == (byte)MsgType.Welcome) { OnWelcome(peer, reader); return; }
             }
 
-            if (State == ConnState.Connected && peer == _peer && MessageReceived != null && type != (byte)MsgType.Welcome
+            if (State == ConnState.Connected && peer == _peer && _handlers.Length != 0 && type != (byte)MsgType.Welcome
                 && type != (byte)MsgType.AuthChallenge && type != (byte)MsgType.AuthResponse && type != (byte)MsgType.ClientReady)
             {
-                MessageReceived(peer, type, reader);
+                Dispatch(peer, type, reader);
                 return;
             }
             _log.Warn("Unexpected message type " + type + " from " + peer + " in state " + State);

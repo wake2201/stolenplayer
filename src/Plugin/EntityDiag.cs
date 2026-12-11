@@ -2,7 +2,7 @@
 //   Authority of the region: every EntityDigests.DigestSeconds a reliable MsgType 33 with one KindDigest per category
 //   (Resident, Dog, Pedestrian from NpcSync; TrafficCar from TrafficSync) over the SAME network ids the streams use.
 //   Observer: compares with its own registry of the same categories. Mismatch -> ENTITY_DIGEST line (category
-//   authority/local); two in a row -> full resync (NpcResync reason Digest: full NPC snapshot + full traffic set).
+//   authority/local); two in a row -> resync of the mismatching subsystem only (W10.4: NPC snapshot and / or traffic set).
 // "100/100 residents" alone is no completeness proof any more: every synced category is in the digest.
 // Cost: a few hundred id mixes per 5 s on each PC; one ~50 B reliable message per 5 s.
 using System;
@@ -22,7 +22,7 @@ namespace TS2MP.Plugin
         readonly List<string> _diff = new List<string>(8);
         readonly NetDataWriter _w = new NetDataWriter();
         readonly DigestWatch _watch = new DigestWatch();
-        double _next; long _sent, _recv, _rejected, _malformed; string _last = "none";
+        double _next; long _sent, _recv, _rejected, _malformed; string _last = "none"; int _mask;
 
         public EntityDiag(SessionNode node, InstanceLog log, WorldSync world, Func<NpcSync> npc, Func<TrafficSync> traffic)
         {
@@ -35,7 +35,6 @@ namespace TS2MP.Plugin
         {
             into.Clear();
             var n = _npc(); if (n != null) n.Digest(into);
-            var t = _traffic(); if (t != null) t.Digest(into);
         }
 
         public void Update()
@@ -62,12 +61,14 @@ namespace TS2MP.Plugin
             int bad = EntityDigests.Compare(_theirs, _mine, _diff);
             _last = bad == 0 ? "match (" + string.Join(", ", _theirs.ConvertAll(d => d.Kind + " " + d.Count).ToArray()) + ")" : "MISMATCH " + string.Join("; ", _diff.ToArray());
             if (bad > 0 && (_watch.Mismatches < 5 || _watch.Mismatches % 20 == 0)) _log.Warn("ENTITY_DIGEST " + Regions.Name(region) + " P" + sender + " gen " + gen + ": " + _last + " (authority/local)");
+            if (bad > 0) _mask |= EntityDigests.MismatchMask(_theirs, _mine);
             if (_watch.OnCompare(bad))
             {
-                _log.Warn("ENTITY_DIGEST " + EntityDigests.MismatchesForResync + " mismatches in a row: full resync requested (NPC snapshot + traffic set)");
-                n.AskResyncNow(NpcResyncCodec.ReasonDigest);
-                var t = _traffic(); if (t != null) t.ForceFull();
+                bool npc = EntityDigests.NpcCategories(_mask); _mask = 0;
+                _log.Warn("ENTITY_DIGEST " + EntityDigests.MismatchesForResync + " mismatches in a row: resync of the NPC snapshot requested" + (npc ? "" : " (no NPC category differs: none sent)"));
+                if (npc) n.AskResyncNow(NpcResyncCodec.ReasonDigest);   // W10.4: only the subsystem whose category differs
             }
+            else if (bad == 0) _mask = 0;
         }
 
         internal string Stats { get { return "ENTITY_DIGEST sent " + _sent + " recv " + _recv + " rejected " + _rejected + " malformed " + _malformed + " checks " + _watch.Checks + " mismatches " + _watch.Mismatches + " resyncs " + _watch.ResyncsAsked + " last " + _last; } }

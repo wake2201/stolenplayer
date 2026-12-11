@@ -1,6 +1,6 @@
-// W10 phase 4: regional NPC simulation authority, Unity side (rules / record: src/Shared/NpcAuthority.cs).
+﻿// W10 phase 4: regional NPC simulation authority, Unity side (rules / record: src/Shared/NpcAuthority.cs).
 //   Host: every 0.25 s, for every region with an active WOBJ region record (host-committed membership: present = members
-//   not away), chooses the owner (Player 1 first, frozen members skipped while another runs, hysteresis 1 s) and commits
+//   not away), chooses the owner (W10.3: first active player keeps it, frozen owner hands over, no reclaim, hysteresis 1 s) and commits
 //   "w9npcA" (Session, arg = region) with owner + generation + region epoch when it changes. Frozen = the PC's simulation
 //   does not advance: LifeBits Paused / Down (caught screen) / Busy (loading, sleeping) - the host's own bits from LifeSync,
 //   the client's from its newest player snapshot (a missing / stale snapshot counts as Busy).
@@ -20,6 +20,7 @@ namespace TS2MP.Plugin
         readonly SessionNode _node; readonly InstanceLog _log; readonly WorldSync _world; readonly PlayerSync _players; readonly bool _host;
         struct Cand { public byte Slot; public double Since; }
         readonly Dictionary<int, Cand> _cand = new Dictionary<int, Cand>();
+        readonly Dictionary<int, double[]> _arrivals = new Dictionary<int, double[]>();   // W10.3: host time each slot entered the region
         double _next;
         NpcAuthorityRecord _rec; bool _recOk; uint _recRev = uint.MaxValue; int _recRegion = Regions.None; bool _wasAuthority = true;
         long _commits, _transfers, _localChanges;
@@ -29,7 +30,7 @@ namespace TS2MP.Plugin
         {
             _node = node; _log = log; _world = world; _players = players; _host = node.Role == Role.Host;
             Instance = this;
-            _log.Info("NPCAUTH regional NPC authority ready (" + (_host ? "host decides" : "client follows") + ": Player 1 first, frozen PCs skipped, " + NpcAuthorityRules.HoldSeconds + " s hysteresis, generations)");
+            _log.Info("NPCAUTH regional NPC authority ready (" + (_host ? "host decides" : "client follows") + ": first active player keeps the region, frozen PCs skipped, no reclaim, " + NpcAuthorityRules.HoldSeconds + " s hysteresis, generations)");
         }
 
         bool Live { get { return _node.IsConnected && _world.Synced; } }
@@ -63,11 +64,13 @@ namespace TS2MP.Plugin
             {
                 var re = reg.Get(StateScope.Region, region, ObjectStateRules.RegionKey);
                 RegionObjectRecord rr;
-                if (re == null || !RegionObjectRecord.TryParse(re.Value, out rr) || !rr.Active) { _cand.Remove(region); continue; }
+                if (re == null || !RegionObjectRecord.TryParse(re.Value, out rr) || !rr.Active) { _cand.Remove(region); _arrivals.Remove(region); continue; }
                 byte present = (byte)(rr.Members & ~rr.Away);
+                double[] since; if (!_arrivals.TryGetValue(region, out since)) { since = NpcAuthorityRules.NewArrivals(); _arrivals[region] = since; }
+                NpcAuthorityRules.TrackArrivals(present, since, now);
                 var ae = reg.Get(StateScope.Session, region, NpcAuthorityRules.Key);
                 NpcAuthorityRecord cur = default(NpcAuthorityRecord); bool has = ae != null && NpcAuthorityRecord.TryParse(ae.Value, out cur);
-                byte cand = NpcAuthorityRules.Choose(present, frozen, cur.Owner);
+                byte cand = NpcAuthorityRules.Choose(present, frozen, has ? cur.Owner : (byte)0, since);   // a new region epoch keeps a still present running owner too
                 Cand c; if (!_cand.TryGetValue(region, out c) || c.Slot != cand) { c = new Cand { Slot = cand, Since = now }; _cand[region] = c; }
                 bool curPresent = cur.Owner != 0 && (present & (1 << cur.Owner)) != 0;
                 byte owner = (has && cur.RegionEpoch == rr.Epoch && !NpcAuthorityRules.TransferNow(cur.Owner, cand, curPresent, c.Since, now)) ? cur.Owner : cand;
@@ -114,7 +117,7 @@ namespace TS2MP.Plugin
         public void Dispose()
         {
             if (ReferenceEquals(Instance, this)) Instance = null;
-            _cand.Clear();
+            _cand.Clear(); _arrivals.Clear();
             if (_host && _world.Host != null) _world.Host.Objects.NpcOwner = null;
         }
     }

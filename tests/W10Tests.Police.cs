@@ -1,4 +1,4 @@
-// W10 tests, phases 3+ (partial of W10Tests.cs).
+﻿// W10 tests, phases 3+ (partial of W10Tests.cs).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -168,7 +168,7 @@ static partial class W10Tests
 {
     static partial void PhasesNpc()
     {
-        Add("12 NPC authority choice: Player 1 first, frozen PCs skipped, all frozen keeps the owner, alone = owner, nobody = none", AuthorityChoice);
+        Add("12 NPC authority choice (W10.3): first active player keeps the region, no reclaim, frozen owner hands over, all frozen keeps the owner, alone = owner, nobody = none", AuthorityChoice);
         Add("13 NPC authority record: generations on owner / epoch change only, hysteresis, stale sender / generation refused, codec", AuthorityRecord);
         Add("14 NPC authority glue: host-only commit, WOBJ membership, frozen = Paused / Down / Busy, no scene search", AuthorityGlue);
         PhasesSync();
@@ -180,11 +180,16 @@ static partial class W10Tests
 
     static void AuthorityChoice()
     {
-        Expect(NpcAuthorityRules.Choose(Bit(1, 2), 0, 0) == 1 && NpcAuthorityRules.Choose(Bit(1, 2), 0, 2) == 1, "both present and running: Player 1");
-        Expect(NpcAuthorityRules.Choose(Bit(2), 0, 1) == 2 && NpcAuthorityRules.Choose(Bit(1), 0, 2) == 1, "alone in the region = owner (different regions: each its own)");
-        Expect(NpcAuthorityRules.Choose(Bit(1, 2), Bit(1), 1) == 2, "Player 1 paused / caught: Player 2 simulates");
-        Expect(NpcAuthorityRules.Choose(Bit(1, 2), Bit(1, 2), 2) == 2 && NpcAuthorityRules.Choose(Bit(1, 2), Bit(1, 2), 0) == 1, "everyone frozen: keep (never a handover to a paused PC)");
-        Expect(NpcAuthorityRules.Choose(0, 0, 1) == 0, "nobody present: none");
+        // W10.3: first active player keeps the region (0.37.2 "Player 1 first" superseded)
+        var p2first = NpcAuthorityRules.NewArrivals(); p2first[2] = 1.0; p2first[1] = 5.0;
+        var tie = NpcAuthorityRules.NewArrivals(); tie[1] = 3.0; tie[2] = 3.0;
+        Expect(NpcAuthorityRules.Choose(Bit(1, 2), 0, 0, p2first) == 2 && NpcAuthorityRules.Choose(Bit(1, 2), 0, 2, p2first) == 2, "both present and running: the one who came first (P2) keeps it");
+        Expect(NpcAuthorityRules.Choose(Bit(1, 2), 0, 0, tie) == 1, "exact tie (same host poll): lower slot");
+        Expect(NpcAuthorityRules.Choose(Bit(2), 0, 1, null) == 2 && NpcAuthorityRules.Choose(Bit(1), 0, 2, null) == 1, "alone in the region = owner (different regions: each its own)");
+        Expect(NpcAuthorityRules.Choose(Bit(1, 2), Bit(1), 1, tie) == 2, "owner P1 paused / caught: Player 2 simulates");
+        Expect(NpcAuthorityRules.Choose(Bit(1, 2), 0, 2, tie) == 2, "former owner P1 runs again: no reclaim");
+        Expect(NpcAuthorityRules.Choose(Bit(1, 2), Bit(1, 2), 2, tie) == 2 && NpcAuthorityRules.Choose(Bit(1, 2), Bit(1, 2), 0, p2first) == 2, "everyone frozen: keep / earliest (never a handover to a paused PC)");
+        Expect(NpcAuthorityRules.Choose(0, 0, 1, null) == 0, "nobody present: none");
         Expect(NpcAuthorityRules.Frozen(LifeBits.Paused) && NpcAuthorityRules.Frozen(LifeBits.Down) && NpcAuthorityRules.Frozen(LifeBits.Busy) && !NpcAuthorityRules.Frozen(LifeBits.Pursuit) && !NpcAuthorityRules.Frozen(LifeBits.None), "frozen bits");
     }
 
@@ -487,8 +492,9 @@ static partial class W10Tests
     {
         // P1 owner; P1 opens the caught screen / pause menu (timeScale 0 -> Down / Paused) -> P2 simulates after the hold
         byte present = Bit(1, 2);
-        Expect(NpcAuthorityRules.Choose(present, Bit(1), 1) == 2 && NpcAuthorityRules.TransferNow(1, 2, true, 0, NpcAuthorityRules.HoldSeconds), "caught / paused P1: P2 takes the shared NPC simulation");
-        Expect(NpcAuthorityRules.Choose(present, 0, 2) == 1 && !NpcAuthorityRules.TransferNow(2, 1, true, 5.0, 5.5) && NpcAuthorityRules.TransferNow(2, 1, true, 5.0, 6.0), "P1 back: authority returns after the hold (no flapping)");
+        var since = NpcAuthorityRules.NewArrivals(); since[1] = 0; since[2] = 1;
+        Expect(NpcAuthorityRules.Choose(present, Bit(1), 1, since) == 2 && NpcAuthorityRules.TransferNow(1, 2, true, 0, NpcAuthorityRules.HoldSeconds), "caught / paused P1: P2 takes the shared NPC simulation");
+        Expect(NpcAuthorityRules.Choose(present, 0, 2, since) == 2, "P1 back: P2 stays authority (W10.3: no reclaim by the former owner / host)");
         Expect(Src("Plugin", "LifeSync.cs").Contains("if (down) b |= (byte)LifeBits.Down;"), "caught screen = Down bit");
         Expect(Src("Plugin", "DeathSync.cs").Contains("pol.OnCaught(reason, !DeathRules.IsDeath(reason))"), "the caught player's pursuit ends at the arrest, not when the screen closes");
         // pause menus / planning / drone do not change timeScale on the OTHER PC: each PC pauses only itself (original)

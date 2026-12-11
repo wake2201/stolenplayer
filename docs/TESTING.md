@@ -151,6 +151,22 @@ Setup: both instances need plugin **0.3.1** (older builds are refused with `Prot
 
 Known/expected: shared calendar, rent and bank interest advance only from the host's clock (see PROGRESS "Known limitations"). Send back both `plugin.log` files and the times you noted in rows 6, 10, 12, 14.
 
+## 75. W10.1.2 checklist — NPC transport bugfix (release `TS2-Multiplayer-0.37.2.zip` on BOTH PCs, protocol 53)
+Same setup as section 74 (both PCs same ZIP, keep both `LogOutput.log`). Rows 2–4 and 9–17 of section 74 stay valid and are repeated after these.
+
+| # | Steps | Expected (log evidence) | Result |
+|---|---|---|---|
+| 1 | Both PCs in Madison Street, 2 min | No `TooBigPacketException`, no `NET_OVERSIZE`, no `NPCSYNC update exception` in either log. Authority log: `NPCSYNC stream: full snapshot … of 100 NPC(s) in 3 part(s), largest ≤ 1023 B (limit … B …)`. Observer log: `first states of P… applied to … NPC(s)`; `SYNC_DIAG NPCSYNC mode Observer … applied` growing, `lostNow 0`, `stream parts … refused 0 planFailed 0 model 100` | NOT TESTED |
+| 2 | Watch 3 residents from both PCs (walking / sitting / sleeping) | Same place, same activity on both PCs; observer `dev avg` small (< 0.5 m) | NOT TESTED |
+| 3 | Authority player pauses / dies / gets caught / leaves the region | Other PC: `NPCSYNC takeover: N NPC(s) continue …` with N ≈ 100 (behaviour now arrives: `behaviour recv` > 0 before), routines continue | NOT TESTED |
+| 4 | Swap back (the first PC becomes authority again) | `Observer -> Authority` / `Authority -> Observer` lines, states flow again on both, no exception | NOT TESTED |
+| 5 | Disconnect / reconnect P2 in Madison | After reconnect: observer `resync requested` (if states were missing) and authority `resync request of P… full state …`; model back to 100 | NOT TESTED |
+| 6 | Buy the marking skill once (either PC), then look at / press Mark on a resident on both PCs | `MARK marking skill LEARNED` on BOTH PCs; resident highlighted, `MARK original AI.DiscoverHabit ran` on both; routine visible on both | NOT TESTED |
+| 7 | Pursuit while the pursued player drives away | Officers run back to the car and vanish on the owner PC (original); on the other PC the copy disappears ≤ 2.5 s later, new copies at the next stop (`POLICECOPY … shown`), `largest` in POLICECOPY_STATS ≤ 1023, `partRefused 0` | NOT TESTED |
+| 8 | Performance: FPS in Madison 5 min with both players, compare with single player | No measurable drop; note FPS | NOT TESTED |
+
+Offline evidence (Claude): `tools\build.ps1 -Test` incl. `TS2MP.NpcTransportTests` (real LiteNetLib); negative control `powershell -File tests\npc-transport-negative.ps1` (must exit 1 on 0.37.1).
+
 ## 74. W10.1 checklist — critical sync repair (release `TS2-Multiplayer-0.37.1.zip` on BOTH PCs, protocol 52)
 Install the same ZIP on both PCs, close every older TS2 Multiplayer instance first. Keep both `BepInEx\LogOutput.log` files after the session. Every 30 s while connected each PC writes `SYNC_DIAG` lines (NPCAUTH / NPCSYNC / POLICE / MARK): they are the evidence for each row, **a READY line alone is not**. Status: every row NOT TESTED (nothing verified in real multiplayer yet).
 

@@ -39,7 +39,8 @@ namespace TS2MP.Plugin
         sealed class Copy { public uint Id, Incident; public byte Kind; public GameObject Go; public Animation Anim; public AudioSource Siren; public GameObject[] Lights; public bool SirenOn; public Vector3 Target; public float Yaw; public uint Clip, ShownClip; public double SeenAt; public Dictionary<uint, string> Names; }
         readonly Dictionary<uint, Copy> _copies = new Dictionary<uint, Copy>();
         readonly List<uint> _drop = new List<uint>(8);
-        readonly NpcStreamFilter _filter = new NpcStreamFilter();
+        readonly SnapshotModel<NpcState> _model = new SnapshotModel<NpcState>(s => s.Hash);   // W10.1.2: per-entity newest snapshot
+        readonly List<NpcState> _fresh = new List<NpcState>(16); readonly List<int> _ends = new List<int>(2); readonly NetDataWriter _scratch = new NetDataWriter(); Func<NetDataWriter, bool> _sendFn; int _largest; long _partRefused;
         GameObject _holder; int _region = Regions.None; double _nextCheck;
         long _sent, _sentBytes, _recv, _accepted, _refused, _spawned, _despawnedTerm, _despawnedUnseen, _stripped, _malformed;
         static double Now { get { return Time.realtimeSinceStartup; } }
@@ -64,7 +65,7 @@ namespace TS2MP.Plugin
             if (!_ok) return;
             double now = Now;
             int region = _world.LocalRegion;
-            if (region != _region) { DespawnAll("region change"); _region = region; _filter.Reset(); }
+            if (region != _region) { DespawnAll("region change"); _region = region; _model.Reset(); }
             if (_node.IsConnected && region != Regions.None && _inc.LocalIncident != 0 && now >= _nextSend) { _nextSend = now + NpcStateRules.SendSeconds; Stream(now); }
             if (_copies.Count == 0) return;
             if (!_node.IsConnected) { DespawnAll("disconnected"); return; }
@@ -83,12 +84,15 @@ namespace TS2MP.Plugin
             foreach (var o in _officers) Add(inc, o.gameObject, PoliceReplicaRules.Officer, ClipOf(o), beat);
             foreach (var c in _cars) { var cc = c.GetComponent(_carT); Add(inc, c, (byte)(PoliceReplicaRules.Car | (cc != null && _carSiren(cc) ? PoliceReplicaRules.Siren : 0)), 0, beat); }
             foreach (var h in _helis) Add(inc, h, PoliceReplicaRules.Heli, 0, beat);
-            for (int i = 0; i < _out.Count; i += NpcStateCodec.MaxEntries)
-            {
-                int n = Math.Min(NpcStateCodec.MaxEntries, _out.Count - i);
-                _w.Reset(); NpcStateCodec.WriteAs(_w, MsgType.PoliceState, _world.LocalRegion, PoliceReplicaRules.Generation(inc), _world.LocalSlot, ++_seq, _out, i, n);
-                _node.Send(_w, DeliveryMethod.Unreliable, SessionNode.ChannelState); _sent++; _sentBytes += _w.Length;
-            }
+            if (_out.Count == 0) return;
+            // W10.1.2: one snapshot number per tick, parts bounded by GetMaxSinglePacketSize (same path as MsgType 25)
+            int limit = _node.MaxSinglePacket(DeliveryMethod.Unreliable);
+            if (!SnapshotParts.Plan(_scratch, _out, NpcStateCodec.PutEntry, limit, _ends)) { _partRefused++; _nextBeat = 0; return; }
+            if (_sendFn == null) _sendFn = w => _node.TrySend(w, DeliveryMethod.Unreliable, SessionNode.ChannelState);
+            int refused = 0, largest = 0;
+            int ok = SnapshotParts.Send(_w, MsgType.PoliceState, _world.LocalRegion, PoliceReplicaRules.Generation(inc), _world.LocalSlot, ++_seq, _out, NpcStateCodec.PutEntry, _ends, _sendFn, ref largest, ref refused, null);
+            _sent += ok; _sentBytes += (long)ok * largest; if (largest > _largest) _largest = largest;
+            if (refused > 0) { _partRefused += refused; _nextBeat = 0; }
         }
 
         void Add(uint inc, GameObject go, byte flags, uint clip, bool beat)
@@ -122,14 +126,15 @@ namespace TS2MP.Plugin
         {
             if (type != (byte)MsgType.PoliceState || !_ok) return;
             _recv++;
-            int region; ushort gen; byte sender; uint seq;
-            if (!NpcStateCodec.TryRead(r, out region, out gen, out sender, out seq, _rx)) { _malformed++; return; }
+            SnapshotHeader h;
+            if (!NpcStateCodec.TryRead(r, out h, _rx)) { _malformed++; return; }
+            int region = h.Region; ushort gen = h.Generation; byte sender = h.Sender;
             PoliceIncident inc = default(PoliceIncident); bool active = sender != _world.LocalSlot && _inc.Book.TryActive(sender, out inc);
             if (!PoliceReplicaRules.Accept(active, active ? PoliceReplicaRules.Generation(inc.Id) : (ushort)0, gen, _world.LocalRegion, region)) { _refused++; return; }
-            if (!_filter.Accept(region, gen, sender, seq)) return;
+            if (_model.Accept(h, _rx, _fresh) == 0) return;
             _accepted++;
             double now = Now;
-            foreach (var s in _rx)
+            foreach (var s in _fresh)
             {
                 if (!PoliceReplicaRules.ValidKind(s.Flags)) continue;
                 Copy c;
@@ -246,7 +251,7 @@ namespace TS2MP.Plugin
             get
             {
                 return "POLICECOPY_STATS copies " + _copies.Count + " spawned " + _spawned + " removed term " + _despawnedTerm + " unseen " + _despawnedUnseen + " stripped " + _stripped + " stripFailed " + _stripFailed
-                    + " sent " + _sent + " (" + _sentBytes + " B) recv " + _recv + " accepted " + _accepted + " refused " + _refused + " stale " + _filter.Stale + " malformed " + _malformed;
+                    + " sent " + _sent + " (" + _sentBytes + " B) recv " + _recv + " accepted " + _accepted + " refused " + _refused + " stale " + _model.Stale + " malformed " + _malformed + " largest " + _largest + " B partRefused " + _partRefused;
             }
         }
 

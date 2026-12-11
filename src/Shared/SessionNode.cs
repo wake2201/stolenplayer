@@ -106,6 +106,8 @@ namespace TS2MP.Shared
         long _lastBytesSent, _lastBytesRecv;
 
         NetManager _net;
+        internal NetManager Net { get { return _net; } }   // W10.1.2 transport test: LiteNetLib loss / latency simulation switches
+        internal NetPeer Peer { get { return _peer; } }
         EventBasedNetListener _listener;
         NetPeer _peer;
         readonly Stopwatch _clock = Stopwatch.StartNew();
@@ -446,18 +448,52 @@ namespace TS2MP.Shared
         public bool IsConnected { get { return State == ConnState.Connected && _peer != null; } }
 
         // Sends to the connected remote (client: the host; host: the authenticated client).
-        public void Send(NetDataWriter w, DeliveryMethod method, byte channel)
+        public void Send(NetDataWriter w, DeliveryMethod method, byte channel) { TrySend(w, method, channel); }
+
+        // W10.1.2 (0.37.1 QA: NpcSync sent 1165 B MsgType 25 datagrams, LiteNetLib threw TooBigPacketException at 1023 B and
+        // the exception switched the whole NPC sync off): Unreliable / Sequenced / ReliableSequenced are never fragmented by
+        // LiteNetLib 1.3.1, their limit is NetPeer.GetMaxSinglePacketSize(method) of THIS connection (MTU 1024 at connect,
+        // MTU discovery may raise it later). An oversized datagram is refused here - logged with its MsgType, size, limit and
+        // delivery method - instead of throwing into the caller; the caller splits by MaxSinglePacket (SnapshotParts).
+        public bool TrySend(NetDataWriter w, DeliveryMethod method, byte channel)
         {
-            if (!IsConnected) return;
-            _peer.Send(w, channel, method);
+            if (!IsConnected) return false;
+            int max = MaxSinglePacket(method);
+            if (!Fragmentable(method) && w.Length > max) { Oversize(w, method, channel, max, null); return false; }
+            try { _peer.Send(w, channel, method); return true; }
+            catch (TooBigPacketException ex) { Oversize(w, method, channel, max, ex.Message); return false; }
         }
+
+        public static bool Fragmentable(DeliveryMethod m) { return m == DeliveryMethod.ReliableOrdered || m == DeliveryMethod.ReliableUnordered; }
+
+        // Largest datagram (bytes incl. our MsgType byte) one Send may carry with `method` on the current connection.
+        // Without a connection: the LiteNetLib minimum (initial MTU 1024 minus the method's header).
+        public int MaxSinglePacket(DeliveryMethod method)
+        {
+            var p = _peer;
+            if (p != null) { try { return p.GetMaxSinglePacketSize(method); } catch { } }
+            return MinSinglePacket(method);
+        }
+        public static int MinSinglePacket(DeliveryMethod method) { return NetConstants.InitialMtu - (method == DeliveryMethod.Unreliable ? NetConstants.HeaderSize : NetConstants.ChanneledHeaderSize); }
+
+        public long OversizeRefused;
+        readonly Dictionary<byte, long> _oversizeByType = new Dictionary<byte, long>();
+        void Oversize(NetDataWriter w, DeliveryMethod method, byte channel, int max, string ex)
+        {
+            OversizeRefused++;
+            byte t = w.Length > 0 ? w.Data[0] : (byte)0; long k; _oversizeByType.TryGetValue(t, out k); _oversizeByType[t] = ++k;
+            if (k <= 5 || k % 100 == 0)
+                _log.Error("NET_OVERSIZE MsgType " + t + " (" + (Enum.IsDefined(typeof(MsgType), t) ? ((MsgType)t).ToString() : "?") + ") " + w.Length + " B > " + max + " B allowed for " + method + " on channel " + channel
+                    + " (mtu " + (_peer != null ? _peer.Mtu : 0) + "): datagram NOT sent (#" + k + " of this type)" + (ex != null ? " | " + ex : ""));
+        }
+        public string OversizeStats { get { var s = "oversizeRefused " + OversizeRefused; foreach (var kv in _oversizeByType) s += " t" + kv.Key + "=" + kv.Value; return s; } }
 
         // Host relay: send to the authenticated client unless it is `except` (MaxClients = 1). Never reaches a peer that
         // is still in the join-code challenge.
         public void SendToOthers(NetDataWriter w, DeliveryMethod method, byte channel, NetPeer except)
         {
             if (_net == null || Role != Role.Host || !IsConnected || _peer == except) return;
-            _peer.Send(w, channel, method);
+            TrySend(w, method, channel);
         }
 
         // ---- host side ----

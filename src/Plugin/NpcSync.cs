@@ -55,7 +55,12 @@ namespace TS2MP.Plugin
         readonly Dictionary<uint, N> _byHash = new Dictionary<uint, N>();
         readonly List<KeyValuePair<uint, Component>> _census = new List<KeyValuePair<uint, Component>>();
         readonly List<NpcState> _out = new List<NpcState>(64), _rx = new List<NpcState>(64);
-        readonly NpcStreamFilter _filter = new NpcStreamFilter();
+        // W10.1.2: size-bounded snapshot parts + per-NPC receive model (src/Shared/SnapshotParts.cs)
+        readonly SnapshotModel<NpcState> _model = new SnapshotModel<NpcState>(s => s.Hash);
+        readonly SnapshotModel<NpcBehaviour> _behModel = new SnapshotModel<NpcBehaviour>(b => b.Hash);
+        readonly List<NpcState> _fresh = new List<NpcState>(64); readonly List<NpcBehaviour> _behFresh = new List<NpcBehaviour>(64);
+        readonly List<int> _ends = new List<int>(8); readonly NetDataWriter _scratch = new NetDataWriter(); Func<NetDataWriter, bool> _sendFn; Func<SnapshotHeader, bool> _authFn;
+        long _parts, _partRefused, _planFailed, _resyncAsked, _resyncServed, _starvedReleases; int _largest, _lastLimit, _lastParts; bool _streamLogged, _starved; double _observingSince, _lastAsk;
         readonly NetDataWriter _w = new NetDataWriter();
         int _region = Regions.None; Mode _mode = Mode.Off; uint _seq, _behSeq; double _nextSend, _nextBeat, _nextRebuild, _lastRx, _nextBeh, _firstApplyLogged = -1;
         long _sent, _sentBytes, _recv, _applied, _unknown, _malformed, _notAuthority, _handovers, _crossfades;
@@ -164,7 +169,7 @@ namespace TS2MP.Plugin
             if (!_ok) return;
             double now = Now;
             int region = _world.LocalRegion;
-            if (region != _region) { SetMode(Mode.Off, "region change"); Clear(); _region = region; _nextRebuild = now + 1.0; _filter.Reset(); }
+            if (region != _region) { SetMode(Mode.Off, "region change"); Clear(); _region = region; _nextRebuild = now + 1.0; _model.Reset(); _behModel.Reset(); }
             if (region == Regions.None) return;
             if (_npcs.Count > 0 && _npcs[0].Ai == null) { SetMode(Mode.Off, "scene reloaded"); Clear(); _nextRebuild = now + 1.0; }
             if (now >= _nextRebuild) Rebuild(now);
@@ -173,7 +178,7 @@ namespace TS2MP.Plugin
             SetMode(!live ? Mode.Off : auth.IsAuthority ? Mode.Authority : Mode.Observer, live ? "committed regional authority" : "no session / authority record");
             if (_mode == Mode.Authority) ActorPoll(now);
             if (_mode == Mode.Authority && now >= _nextSend) { _nextSend = now + NpcStateRules.SendSeconds; Stream(now, auth); }
-            else if (_mode == Mode.Observer) Present(Time.deltaTime);
+            else if (_mode == Mode.Observer) { Starvation(now, auth); Present(Time.deltaTime); }
             if (_mode == Mode.Authority && _behOk && now >= _nextBeh) { _nextBeh = now + NpcBehaviourRules.SendSeconds; StreamBehaviour(auth); }
         }
 
@@ -232,8 +237,8 @@ namespace TS2MP.Plugin
             }
             ClearActors();   // engagements belong to one authority period
             if (m == Mode.Observer) foreach (var n in _npcs) Observe(n);
-            if (m == Mode.Authority) { foreach (var n in _npcs) n.Sent = false; _nextBeat = 0; }
-            _filter.Reset();
+            if (m == Mode.Authority) { foreach (var n in _npcs) n.Sent = false; _nextBeat = 0; _nextBeh = 0; _streamLogged = false; }
+            _model.Reset(); _behModel.Reset(); _observingSince = Now; _lastAsk = 0; _starved = false;
             _log.Info("NPCSYNC " + Regions.Name(_region) + ": " + was + " -> " + m + " (" + _npcs.Count + " NPCs; " + why + ")");
         }
 
@@ -271,11 +276,32 @@ namespace TS2MP.Plugin
                 if (!beat && n.Sent && !NpcStateRules.Changed(n.Last, s)) continue;
                 n.Last = s; n.Sent = true; n.SentAt = now; _out.Add(s);
             }
-            for (int i = 0; i < _out.Count; i += NpcStateCodec.MaxEntries)
+            if (_out.Count == 0) return;
+            SendParts(MsgType.NpcState, auth.Generation, ++_seq, _out, NpcStateCodec.PutEntry, beat);
+        }
+
+        // W10.1.2: one snapshot number per tick, parts bounded by the connection's real limit (asked every tick). A refused or
+        // unplannable part forces the next tick to a full snapshot (all NPCs) instead of throwing.
+        void SendParts<T>(MsgType type, ushort gen, uint snap, List<T> list, SnapshotParts.Put<T> put, bool full)
+        {
+            if (_sendFn == null) _sendFn = w => _node.TrySend(w, DeliveryMethod.Unreliable, SessionNode.ChannelState);
+            var res = SnapshotStream.Send(_node, _w, _scratch, _ends, type, _region, gen, _world.LocalSlot, snap, list, put, _sendFn, null);
+            int limit = res.Limit; _lastLimit = limit;
+            if (!res.Planned)
             {
-                int c = Math.Min(NpcStateCodec.MaxEntries, _out.Count - i);
-                _w.Reset(); NpcStateCodec.Write(_w, _region, auth.Generation, _world.LocalSlot, ++_seq, _out, i, c);
-                _node.Send(_w, DeliveryMethod.Unreliable, SessionNode.ChannelState); _sent++; _sentBytes += _w.Length;
+                if (_planFailed++ < 5) _log.Error("NPCSYNC " + type + " snapshot " + snap + " not sent: " + list.Count + " entries do not fit " + limit + " B parts (Unreliable)");
+                _nextBeat = 0; return;
+            }
+            int refused = res.Refused, largest = res.Largest, ok = res.Sent;
+            if (largest > _largest) _largest = largest;
+            _parts += ok; _lastParts = _ends.Count;
+            if (type == MsgType.NpcState) { _sent += ok; } else _behSent += ok;
+            _sentBytes += (long)ok * largest;   // upper bound (parts are <= largest)
+            if (refused > 0) { _partRefused += refused; _nextBeat = 0; _nextBeh = 0; }
+            if (!_streamLogged && type == MsgType.NpcState && full)
+            {
+                _streamLogged = true;
+                _log.Info("NPCSYNC stream: full snapshot " + snap + " of " + list.Count + " NPC(s) in " + _ends.Count + " part(s), largest " + largest + " B (limit " + limit + " B = GetMaxSinglePacketSize(Unreliable), mtu-bound), " + refused + " refused");
             }
         }
 
@@ -308,12 +334,8 @@ namespace TS2MP.Plugin
                 var e = new NpcBehaviour { Hash = n.Hash, Hour = (short)Mathf.Clamp(_hourBhv(o), -1, 48), Bits = b, SleepTimer = Mathf.Clamp(st, -1f, 100000f), Peace = peace };
                 if (e.Valid) _behOut.Add(e);
             }
-            for (int i = 0; i < _behOut.Count; i += NpcBehaviourCodec.MaxEntries)
-            {
-                int c = Math.Min(NpcBehaviourCodec.MaxEntries, _behOut.Count - i);
-                _w.Reset(); NpcBehaviourCodec.Write(_w, _region, auth.Generation, _world.LocalSlot, ++_behSeq, _behOut, i, c);
-                _node.Send(_w, DeliveryMethod.Unreliable, SessionNode.ChannelState); _behSent++; _sentBytes += _w.Length;
-            }
+            if (_behOut.Count == 0) return;
+            SendParts(MsgType.NpcBehaviour, auth.Generation, ++_behSeq, _behOut, NpcBehaviourCodec.PutEntry, true);
         }
 
         bool TakeOver(N n, double now)
@@ -339,15 +361,19 @@ namespace TS2MP.Plugin
             if (!_ok) return;
             if (type == (byte)MsgType.ActorEvent || type == (byte)MsgType.ActorConsequence) { OnActorMessage(type, r); return; }
             if (type == (byte)MsgType.NpcBehaviour) { OnBehaviour(r); return; }
+            if (type == (byte)MsgType.NpcResync) { OnResync(r); return; }
             if (type != (byte)MsgType.NpcState) return;
             _recv++;
-            int region; ushort gen; byte sender; uint seq;
-            if (!NpcStateCodec.TryRead(r, out region, out gen, out sender, out seq, _rx)) { _malformed++; return; }
-            var auth = NpcAuthoritySync.Instance;
-            if (_mode != Mode.Observer || auth == null || !auth.Accept(region, sender, gen)) { _notAuthority++; return; }   // outdated authority / generation never overrides
-            if (!_filter.Accept(region, gen, sender, seq)) return;
+            SnapshotHeader h;
+            if (_authFn == null) _authFn = x => { var a = NpcAuthoritySync.Instance; return _mode == Mode.Observer && a != null && a.Accept(x.Region, x.Sender, x.Generation); };   // outdated authority / generation never overrides
+            var rxr = SnapshotStream.ReceiveStates(r, _authFn, _model, _rx, _fresh, out h);
+            if (rxr == SnapshotRx.Malformed) { _malformed++; return; }
+            if (rxr == SnapshotRx.NotAuthority) { _notAuthority++; return; }
+            if (rxr == SnapshotRx.Stale) return;   // every entry older than what each NPC already shows
+            ushort gen = h.Generation; byte sender = h.Sender;
             double now = Now; _lastRx = now; int applied = 0;
-            foreach (var s in _rx)
+            if (_starved) { _starved = false; int k = 0; foreach (var n in _npcs) if (!n.Observed) { Observe(n); k++; } _log.Info("NPCSYNC states of P" + sender + " arrive again: " + k + " NPC(s) observed again (generation " + gen + ")"); }
+            foreach (var s in _fresh)
             {
                 N n;
                 if (!_byHash.TryGetValue(s.Hash, out n) || n.Ai == null)
@@ -373,13 +399,64 @@ namespace TS2MP.Plugin
         void OnBehaviour(NetPacketReader r)
         {
             _behRecv++;
-            int region; ushort gen; byte sender; uint seq;
-            if (!NpcBehaviourCodec.TryRead(r, out region, out gen, out sender, out seq, _behRx)) { _malformed++; return; }
-            var auth = NpcAuthoritySync.Instance;
-            if (_mode != Mode.Observer || auth == null || !auth.Accept(region, sender, gen)) { _notAuthority++; return; }
+            SnapshotHeader h;
+            if (_authFn == null) _authFn = x => { var a = NpcAuthoritySync.Instance; return _mode == Mode.Observer && a != null && a.Accept(x.Region, x.Sender, x.Generation); };
+            var rxr = SnapshotStream.ReceiveBehaviour(r, _authFn, _behModel, _behRx, _behFresh, out h);   // a late part of an older snapshot never overwrites a newer decision state
+            if (rxr == SnapshotRx.Malformed) { _malformed++; return; }
+            if (rxr == SnapshotRx.NotAuthority) { _notAuthority++; return; }
             double now = Now;
-            foreach (var b in _behRx) { N n; if (_byHash.TryGetValue(b.Hash, out n)) { n.Beh = b; n.HasBeh = true; n.BehAt = now; } else _unknown++; }
+            foreach (var b in _behFresh) { N n; if (_byHash.TryGetValue(b.Hash, out n)) { n.Beh = b; n.HasBeh = true; n.BehAt = now; } else _unknown++; }
         }
+
+        // ---- W10.1.2 resync / starvation / recovery ----
+        // Authority: an observer asks for a full snapshot (initial state, missing NPCs, after its own recovery).
+        void OnResync(NetPacketReader r)
+        {
+            int region; ushort gen; byte who, why;
+            if (!NpcResyncCodec.TryRead(r, out region, out gen, out who, out why)) { _malformed++; return; }
+            var auth = NpcAuthoritySync.Instance;
+            if (_mode != Mode.Authority || auth == null || region != _region || gen != auth.Generation) return;
+            _nextBeat = 0; _nextSend = 0; _nextBeh = 0; _resyncServed++;
+            if (_resyncServed <= 5 || _resyncServed % 50 == 0) _log.Info("NPCSYNC resync request of P" + who + " (reason " + why + ", generation " + gen + "): full state + behaviour snapshot on the next tick (#" + _resyncServed + ")");
+        }
+
+        // Observer: NPCs without a valid state ask for a full snapshot (every 2 s); no accepted state at all for 8 s hands the
+        // NPCs back to this PC's original AI (logged, degraded) instead of leaving them frozen; the next packet observes again.
+        void Starvation(double now, NpcAuthoritySync auth)
+        {
+            if (_starved) { if (now - _lastAsk >= ObserverRules.ResyncEverySeconds) AskResync(now, auth, NpcResyncCodec.ReasonNoState); return; }
+            double observing = now - _observingSince;
+            int missing = 0;
+            if (observing >= ObserverRules.ResyncAfterSeconds && now - _lastAsk >= ObserverRules.ResyncEverySeconds)   // one pass at most every 2 s
+                foreach (var n in _npcs) if (n.Observed && (!n.HasTarget || now - n.RxAt > NpcStateRules.StaleSeconds)) missing++;
+            if (ObserverRules.AskResync(observing, missing, now - _lastAsk)) AskResync(now, auth, _lastRx > _observingSince ? NpcResyncCodec.ReasonStale : NpcResyncCodec.ReasonNoState);
+            double sinceRx = _lastRx > _observingSince ? now - _lastRx : observing;
+            if (ObserverRules.Release(sinceRx, observing))
+            {
+                _starved = true; _starvedReleases++; int k = 0;
+                foreach (var n in _npcs) if (n.Observed) { Release(n, true); k++; }
+                _log.Warn("NPCSYNC no NPC state of the authority for " + sinceRx.ToString("0.0") + " s (generation " + auth.Generation + "): " + k + " NPC(s) handed back to this PC's original AI until states arrive (resync requested every " + ObserverRules.ResyncEverySeconds + " s)");
+            }
+        }
+
+        void AskResync(double now, NpcAuthoritySync auth, byte reason)
+        {
+            _lastAsk = now; _resyncAsked++;
+            _w.Reset(); NpcResyncCodec.Write(_w, _region, auth.Generation, _world.LocalSlot, reason);
+            _node.TrySend(_w, DeliveryMethod.ReliableOrdered, SessionNode.ChannelReliable);
+            if (_resyncAsked <= 5 || _resyncAsked % 50 == 0) _log.Info("NPCSYNC resync requested from the authority (generation " + auth.Generation + ", reason " + reason + ", " + _model.Count + " NPC state(s) held, #" + _resyncAsked + ")");
+        }
+
+        // NpcWorld after an exception: every NPC back to this PC's original AI, state dropped, rebuilt after the backoff.
+        internal void Recover(string why)
+        {
+            try { foreach (var n in _npcs) Release(n, true); } catch { }
+            _mode = Mode.Off; _active = false; Clear(); _model.Reset(); _behModel.Reset(); _starved = false; _streamLogged = false;
+            _nextRebuild = Now + RecoveryGate.BackoffSeconds;
+            _log.Warn("NPCSYNC recovering (" + why + "): NPCs back to this PC's original AI, census rebuilt in " + RecoveryGate.BackoffSeconds + " s, then a full snapshot / resync");
+        }
+
+        internal string StreamStats { get { return "parts " + _parts + " lastParts " + _lastParts + " largest " + _largest + " B limit " + _lastLimit + " B refused " + _partRefused + " planFailed " + _planFailed + " model " + _model.Count + " (periods " + _model.PeriodResets + ") resync asked " + _resyncAsked + " served " + _resyncServed + " starvedReleases " + _starvedReleases + (_starved ? " STARVED" : ""); } }
 
         // W10.1 losses: observed NPCs without a state for 3 s while the authority streams (heartbeat 1 s) - counted per diagnosis window
         int CountLost(double now)
@@ -394,9 +471,9 @@ namespace TS2MP.Plugin
         {
             double now = Now; int lost = CountLost(now); _lost += lost;
             var s = "NPCSYNC mode " + _mode + " region " + Regions.Name(_region) + " npcs " + _npcs.Count + " (MainScene " + _mainSceneNpcs + ", region scene " + _regionNpcs + ") observed " + _observed.Count
-                + " sent " + _sent + " recv " + _recv + " applied " + _applied + " unmapped " + _unknown + " notAuthority " + _notAuthority + " stale " + _filter.Stale + " malformed " + _malformed
+                + " sent " + _sent + " recv " + _recv + " applied " + _applied + " unmapped " + _unknown + " notAuthority " + _notAuthority + " stale " + _model.Stale + " malformed " + _malformed
                 + " lostNow " + lost + " " + _dev + " | behaviour sent " + _behSent + " recv " + _behRecv + " takeovers " + _behApplied + " takeoverWithoutState " + _behStaleAtTakeover
-                + " handovers " + _handovers + " refused " + _refused + " | " + ActorStats;
+                + " handovers " + _handovers + " refused " + _refused + " | stream " + StreamStats + " | " + ActorStats;
             _dev.Reset();
             return s;
         }
@@ -438,7 +515,7 @@ namespace TS2MP.Plugin
             get
             {
                 return "NPCSYNC_STATS mode " + _mode + " npcs " + _npcs.Count + " observed " + _observed.Count + " sent " + _sent + " (" + _sentBytes + " B) recv " + _recv + " applied " + _applied
-                    + " unknown " + _unknown + " notAuthority " + _notAuthority + " stale " + _filter.Stale + " malformed " + _malformed + " updateSkipped " + _skipped + " refused " + _refused
+                    + " unknown " + _unknown + " notAuthority " + _notAuthority + " stale " + _model.Stale + " malformed " + _malformed + " updateSkipped " + _skipped + " refused " + _refused
                     + " crossfades " + _crossfades + " handovers " + _handovers + " | " + ActorStats + (_mode == Mode.Observer ? " lastRx " + (Now - _lastRx).ToString("0.0") + " s" : "");
             }
         }

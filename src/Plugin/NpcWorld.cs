@@ -34,12 +34,33 @@ namespace TS2MP.Plugin
         {
             if (_mark != null) { try { _mark.Update(); } catch (Exception ex) { _log.Error("MARK update exception (diagnostics off)", ex); _mark = null; } }
             if (_auth != null) { try { _auth.Update(); } catch (Exception ex) { _log.Error("NPCAUTH update exception (authority off: every PC simulates its own NPCs)", ex); _auth.Dispose(); _auth = null; } }
-            if (_npc != null) { try { _npc.Update(); } catch (Exception ex) { _log.Error("NPCSYNC update exception (observer mode off: every PC simulates its own NPCs)", ex); _npc.Dispose(); _npc = null; } }
+            if (_npc != null && _npcGate.CanRun(UnityEngine.Time.realtimeSinceStartup)) NpcUpdate();
             if (_copies != null) { try { _copies.Update(); } catch (Exception ex) { _log.Error("POLICECOPY update exception (teammate pursuit invisible)", ex); _copies.Dispose(); _copies = null; } }
             if (_police != null) { try { _police.Update(); } catch (Exception ex) { _log.Error("POLICE incident update exception (incidents off; the respawn still ends the pursuit)", ex); _police.Dispose(); _police = null; } }
             double now = UnityEngine.Time.realtimeSinceStartup;
             if (_node.IsConnected && now >= _nextDiag) { _nextDiag = now + DiagSeconds; LogDiag(); }
             else if (!_node.IsConnected) _nextDiag = now + 10.0;
+        }
+
+        // W10.1.2 (0.37.1: one TooBigPacketException disposed the NPC sync for the whole session): an exception now recovers -
+        // NPCs back to this PC's original AI, state dropped, retried after RecoveryGate.BackoffSeconds with a fresh census and
+        // a full snapshot / resync. Disabled only after RecoveryGate.MaxFailures exceptions within WindowSeconds.
+        readonly RecoveryGate _npcGate = new RecoveryGate();
+        void NpcUpdate()
+        {
+            double now = UnityEngine.Time.realtimeSinceStartup;
+            try
+            {
+                _npc.Update();
+                if (_npcGate.OnSuccess()) _log.Info("NPCSYNC recovered after " + _npcGate.Failures + " exception(s) this session (recovery #" + _npcGate.Recoveries + ")");
+            }
+            catch (Exception ex)
+            {
+                bool retry = _npcGate.OnFailure(now);
+                _log.Error("NPCSYNC update exception #" + _npcGate.Failures + (retry ? " - controlled recovery, retry in " + RecoveryGate.BackoffSeconds + " s" : " - " + RecoveryGate.MaxFailures + " failures within " + RecoveryGate.WindowSeconds + " s: NPC sync OFF for this session (every PC simulates its own NPCs)"), ex);
+                try { _npc.Recover(ex.GetType().Name); } catch (Exception rex) { _log.Error("NPCSYNC recovery failed", rex); retry = false; }
+                if (!retry) { _npc.Dispose(); _npc = null; }
+            }
         }
 
         public void LateUpdate() { }

@@ -145,11 +145,11 @@ static partial class W10Tests
     {
         var list = new List<NpcBehaviour>();
         for (int i = 0; i < 70; i++) list.Add(new NpcBehaviour { Hash = (uint)(1000 + i), Hour = (short)(i % 24), Bits = (ushort)(NpcBehaviour.Sleeping | (i % 2 == 0 ? NpcBehaviour.OutOfHouse : 0)), SleepTimer = i * 1.5f, Peace = 0.5f });
-        var w = new NetDataWriter(); NpcBehaviourCodec.Write(w, 99, 7, 1, 42, list, 0, NpcBehaviourCodec.MaxEntries);
-        Expect(w.Length == NpcBehaviourCodec.HeaderSize + NpcBehaviourCodec.MaxEntries * NpcBehaviour.WireSize && w.Length < 1100, "64 entries in one datagram (" + w.Length + " B)");
+        var w = new NetDataWriter(); NpcBehaviourCodec.Write(w, 99, 7, 1, 42, list, 0, 63);   // W10.1.2: 15 + 63 x 16 = 1023 B, the real Unreliable limit at MTU 1024
+        Expect(w.Length == NpcBehaviourCodec.HeaderSize + 63 * NpcBehaviour.WireSize && w.Length <= SessionNode.MinSinglePacket(LiteNetLib.DeliveryMethod.Unreliable), "63 entries = " + w.Length + " B <= 1023 B (0.37.1 asserted 64 entries < 1100 B: wrong bound, 1037 B was refused by LiteNetLib)");
         var r = new NetDataReader(w.CopyData()); Expect(r.GetByte() == (byte)MsgType.NpcBehaviour, "type byte");
         int region; ushort gen; byte sender; uint seq; var got = new List<NpcBehaviour>();
-        Expect(NpcBehaviourCodec.TryRead(r, out region, out gen, out sender, out seq, got) && region == 99 && gen == 7 && sender == 1 && seq == 42 && got.Count == 64, "round trip header");
+        Expect(NpcBehaviourCodec.TryRead(r, out region, out gen, out sender, out seq, got) && region == 99 && gen == 7 && sender == 1 && seq == 42 && got.Count == 63, "round trip header");
         Expect(got[3].Hash == 1003 && got[3].Hour == 3 && got[3].Has(NpcBehaviour.Sleeping) && !got[3].Has(NpcBehaviour.OutOfHouse) && got[4].Has(NpcBehaviour.OutOfHouse) && got[5].SleepTimer == 7.5f, "round trip entries");
         var bad = new List<NpcBehaviour> { new NpcBehaviour { Hash = 1, Hour = 3, SleepTimer = float.NaN } };
         w = new NetDataWriter(); NpcBehaviourCodec.Write(w, 1, 1, 1, 1, bad, 0, 1); r = new NetDataReader(w.CopyData()); r.GetByte();
@@ -160,7 +160,7 @@ static partial class W10Tests
         var s = Src("Plugin", "NpcSync.cs");
         var sm = Between(s, "void SetMode(Mode m, string why)", "// ---- authority ----");
         Expect(sm.IndexOf("if (TakeOver(n, now)) took++;", StringComparison.Ordinal) >= 0 && sm.IndexOf("if (TakeOver(n, now))", StringComparison.Ordinal) < sm.IndexOf("Release(n, true)", StringComparison.Ordinal) && sm.Contains("if (m == Mode.Authority && _behOk)"), "observer -> authority: decision state written before the original AI resumes");
-        Expect(s.Contains("if (_mode == Mode.Authority && _behOk && now >= _nextBeh)") && s.Contains("if (_mode != Mode.Observer || auth == null || !auth.Accept(region, sender, gen)) { _notAuthority++; return; }"), "sent by the authority (1 Hz), kept by an observer only from the committed authority");
+        Expect(s.Contains("if (_mode == Mode.Authority && _behOk && now >= _nextBeh)") && s.Contains("SnapshotStream.ReceiveBehaviour(r, _authFn, _behModel, _behRx, _behFresh, out h)") && s.Contains("return _mode == Mode.Observer && a != null && a.Accept(x.Region, x.Sender, x.Generation);"), "sent by the authority (1 Hz), kept by an observer only from the committed authority");
         foreach (var f in new[] { "hourBhv", "isSleeping", "isSitting", "sitting", "OutOfHouse", "outOfHouseAndDisabled", "explore_home", "player_was_located", "sleeping_timer", "feel_asleep", "Escape_Home", "checkItOut", "sees_player", "calling_cops", "peace_amount" })
             Expect(FindField(Type("AI"), f) != null, "original AI field " + f);
     }

@@ -254,7 +254,7 @@ static partial class W10Tests
         var list = new List<NpcState>();
         for (int i = 0; i < 3; i++) list.Add(new NpcState { Hash = (uint)(100 + i), X = i, Y = 2.5f, Z = -7f, Yaw = NpcStateRules.Yaw(90f * i), Clip = NpcStateRules.ClipHash("walk"), Flags = (byte)(NpcState.Active | NpcState.Sitting), Peace = 77 });
         var w = new NetDataWriter(); NpcStateCodec.Write(w, 97, 5, 2, 9, list, 0, 3);
-        Expect(w.Length == NpcStateCodec.HeaderSize + 3 * NpcState.WireSize && NpcState.WireSize == 24 && (byte)MsgType.NpcState == 25, "13 + 24 n bytes, type 25");
+        Expect(w.Length == NpcStateCodec.HeaderSize + 3 * NpcState.WireSize && NpcState.WireSize == 24 && (byte)MsgType.NpcState == 25, "15 + 24 n bytes (W10.1.2 part header), type 25");
         var r = new NetDataReader(w.CopyData()); r.GetByte();
         int region; ushort gen; byte sender; uint seq; var rx = new List<NpcState>();
         Expect(NpcStateCodec.TryRead(r, out region, out gen, out sender, out seq, rx) && region == 97 && gen == 5 && sender == 2 && seq == 9 && rx.Count == 3 && rx[2].X == 2f && rx[1].Peace == 77 && rx[0].Has(NpcState.Sitting), "round trip");
@@ -297,7 +297,7 @@ static partial class W10Tests
     {
         var s = Src("Plugin", "NpcSync.cs");
         Expect(s.Contains("if (_mode == Mode.Authority && now >= _nextSend)") && s.Contains("DeliveryMethod.Unreliable, SessionNode.ChannelState"), "only the authority streams, unreliable state channel");
-        Expect(s.Contains("if (_mode != Mode.Observer || auth == null || !auth.Accept(region, sender, gen)) { _notAuthority++; return; }") && s.Contains("if (!_filter.Accept(region, gen, sender, seq)) return;"), "outdated authority / generation / sequence refused");
+        Expect(s.Contains("return _mode == Mode.Observer && a != null && a.Accept(x.Region, x.Sender, x.Generation);") && s.Contains("SnapshotStream.ReceiveStates(r, _authFn, _model, _rx, _fresh, out h)") && s.Contains("if (rxr == SnapshotRx.NotAuthority) { _notAuthority++; return; }"), "outdated authority / generation refused; per-NPC snapshot model (W10.1.2) refuses older snapshots");
         Expect(s.Contains("n.Agent.enabled = false;") && s.Contains("\"Teleport\", new[] { typeof(Vector3), typeof(bool) }"), "observer disables the original RichAI; handover teleports it where the NPC stands");
         Expect(!s.Contains("FindObjectsOfType") && !s.Contains("GetComponentsInChildren"), "no scene search (census list)");
         Expect(s.Contains("_observed.Count != 0 && _observed.Contains(u.GetInstanceID())"), "one hash lookup per AI.Update; nothing when no NPC is observed");
@@ -497,7 +497,7 @@ static partial class W10Tests
 
     static void Versions()
     {
-        Expect(ProtocolInfo.ProtocolVersion == 52 && ProtocolInfo.ModVersion == "0.37.1", "protocol 52 / mod 0.37.1");
+        Expect(ProtocolInfo.ProtocolVersion == 53 && ProtocolInfo.ModVersion == "0.37.2", "protocol 53 / mod 0.37.2 (W10.1.2 snapshot parts)");
         var vals = Enum.GetValues(typeof(MsgType)).Cast<byte>().ToList();
         Expect(vals.Count == vals.Distinct().Count() && (byte)MsgType.PoliceIncident == 24 && (byte)MsgType.PoliceState == 28 && (byte)MsgType.NpcBehaviour == 29, "message types unique, W10 = 24..29");
         var b = File.ReadAllText(Path.Combine(Root(), "tools", "build.ps1"));

@@ -590,3 +590,10 @@ M0 used an ad-hoc reflection helper (C# compiled with PowerShell `Add-Type`, loa
 - **Diagnostics:** `NpcWorld.LogDiag` → `SYNC_DIAG` lines every 30 s; `NpcSync.Diag()`, `NpcDeviation`.
 - **Rejections:** `RejectInfo` (`src/Shared/Protocol.cs`), used in `SessionNode.OnConnectionRequest` / `OnPeerDisconnected`.
 - **Tests:** `tests/W10Tests.Repair.cs` (cases 30–40; 32 = reflection lookups resolved with Mono.Cecil).
+
+## 44. W10.1.2 NPC transport bugfix (mod 0.37.2, protocol 53)
+- **Size-bounded streams:** `src/Shared/SnapshotParts.cs` (`SnapshotHeader` 15 B, `SnapshotParts.Plan` / `Send` on real bytes, `SnapshotStream.Send` / `ReceiveStates` / `ReceiveBehaviour` = the production path shared by plugin and test, `SnapshotModel<T>` newest snapshot per entity, `NpcResyncCodec` MsgType 30, `ObserverRules`, `RecoveryGate`). Codecs `NpcStateCodec` / `NpcBehaviourCodec` (`src/Shared/NpcState.cs`) use the part header; `MaxEntries` removed.
+- **Transport limit:** `SessionNode.TrySend` / `MaxSinglePacket(method)` (= `NetPeer.GetMaxSinglePacketSize`, LiteNetLib 1.3.1: Unreliable 1023 B at mtu 1024, Sequenced / ReliableSequenced 1020 B; ReliableOrdered / Unordered fragment), `NET_OVERSIZE` log, `OversizeStats`. `Send` never throws `TooBigPacketException` into callers.
+- **Plugin:** `NpcSync.SendParts`, `OnResync`, `Starvation`, `AskResync`, `Recover`, `StreamStats` (in `SYNC_DIAG NPCSYNC … | stream …`); `NpcWorld.NpcUpdate` + `_npcGate`; `PoliceReplica.Stream` / `OnMessage` on the same part path + model.
+- **Original IL facts (Cecil, 1.27c):** marking gates `PlayerScript.Update` IL_3eff / IL_3f50 / IL_4047 (`markingSkill`), `Inventory.CheckSkills` IL_0220 ("marking_skill"); officer despawn `PolicemanAI.Update` IL_0cba / IL_0d60 (`spawned_policemen.Remove` + `Destroy` + `CopCar.DriveAway` / `DriveToNewPlace`).
+- **Tests:** `tests/NpcTransportTests.cs` (real LiteNetLib, lossy UDP relay), negative control `tests/npc-transport-negative.ps1` + `tests/NpcTransportLegacy0371.cs` (builds against git 8f3df8f src/Shared only).

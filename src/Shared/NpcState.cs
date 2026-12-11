@@ -18,37 +18,46 @@ namespace TS2MP.Shared
         public bool Has(byte f) { return (Flags & f) != 0; }
     }
 
+    // W10.1.2 (protocol 53): one stream tick = ONE snapshot number, split into self-contained parts whose real serialized size
+    // (header + entries, measured on the NetDataWriter) never exceeds NetPeer.GetMaxSinglePacketSize of the connection
+    // (SnapshotParts). 0.37.1 sent a fixed 48 entries = 1165 B and LiteNetLib refused everything above 1023 B.
+    // Layout: type u8 | region i32 | generation u16 | sender u8 | snapshot u32 | part u8 | parts u8 | count u8 | count x 24 B.
+    // The same layout carries the police entities of an incident (MsgType 28 PoliceState).
     public static class NpcStateCodec
     {
-        public const int MaxEntries = 48, HeaderSize = 1 + 4 + 2 + 1 + 4 + 1;   // 48 x 24 + 13 = 1165 B < one UDP MTU
+        public const int HeaderSize = SnapshotParts.HeaderSize;   // 15 B
+        public static readonly SnapshotParts.Put<NpcState> PutEntry = PutState;
+        static void PutState(NetDataWriter w, NpcState s) { w.Put(s.Hash); w.Put(s.X); w.Put(s.Y); w.Put(s.Z); w.Put(s.Yaw); w.Put(s.Clip); w.Put(s.Flags); w.Put(s.Peace); }
 
-        public static void Write(NetDataWriter w, int region, ushort generation, byte sender, uint seq, List<NpcState> list, int from, int count) { WriteAs(w, MsgType.NpcState, region, generation, sender, seq, list, from, count); }
-
-        // W10 phase 7: the same layout carries the police entities of an incident (MsgType 28 PoliceState).
-        public static void WriteAs(NetDataWriter w, MsgType type, int region, ushort generation, byte sender, uint seq, List<NpcState> list, int from, int count)
+        // One single-part snapshot (tests / small lists). Production splits through SnapshotParts.Send.
+        public static void Write(NetDataWriter w, int region, ushort generation, byte sender, uint seq, List<NpcState> list, int from, int count) { WriteAs(w, MsgType.NpcState, region, generation, sender, seq, 0, 1, list, from, count); }
+        public static void WriteAs(NetDataWriter w, MsgType type, int region, ushort generation, byte sender, uint snapshot, byte part, byte parts, List<NpcState> list, int from, int count)
         {
-            w.Put((byte)type); w.Put(region); w.Put(generation); w.Put(sender); w.Put(seq); w.Put((byte)count);
-            for (int i = from; i < from + count; i++)
-            {
-                var s = list[i];
-                w.Put(s.Hash); w.Put(s.X); w.Put(s.Y); w.Put(s.Z); w.Put(s.Yaw); w.Put(s.Clip); w.Put(s.Flags); w.Put(s.Peace);
-            }
+            SnapshotParts.WriteHeader(w, type, region, generation, sender, snapshot, part, parts, (byte)count);
+            for (int i = from; i < from + count; i++) PutState(w, list[i]);
         }
 
         // Reader positioned after the type byte.
         public static bool TryRead(NetDataReader r, out int region, out ushort generation, out byte sender, out uint seq, List<NpcState> into)
         {
-            region = 0; generation = 0; sender = 0; seq = 0; into.Clear();
-            if (r.AvailableBytes < HeaderSize - 1) return false;
-            region = r.GetInt(); generation = r.GetUShort(); sender = r.GetByte(); seq = r.GetUInt(); int n = r.GetByte();
-            if (n == 0 || n > MaxEntries || r.AvailableBytes != n * NpcState.WireSize || sender == 0 || sender > 7) return false;
-            for (int i = 0; i < n; i++)
+            SnapshotHeader h; bool ok = TryRead(r, out h, into);
+            region = h.Region; generation = h.Generation; sender = h.Sender; seq = h.Snapshot; return ok;
+        }
+        public static bool TryRead(NetDataReader r, out SnapshotHeader h, List<NpcState> into)
+        {
+            into.Clear();
+            try
             {
-                var s = new NpcState { Hash = r.GetUInt(), X = r.GetFloat(), Y = r.GetFloat(), Z = r.GetFloat(), Yaw = r.GetUShort(), Clip = r.GetUInt(), Flags = r.GetByte(), Peace = r.GetByte() };
-                if (s.Hash == 0 || float.IsNaN(s.X) || float.IsNaN(s.Y) || float.IsNaN(s.Z) || s.X > 1e5f || s.X < -1e5f || s.Y > 1e5f || s.Y < -1e5f || s.Z > 1e5f || s.Z < -1e5f) { into.Clear(); return false; }
-                into.Add(s);
+                if (!SnapshotParts.ReadHeader(r, out h) || r.AvailableBytes != h.Count * NpcState.WireSize) return false;
+                for (int i = 0; i < h.Count; i++)
+                {
+                    var s = new NpcState { Hash = r.GetUInt(), X = r.GetFloat(), Y = r.GetFloat(), Z = r.GetFloat(), Yaw = r.GetUShort(), Clip = r.GetUInt(), Flags = r.GetByte(), Peace = r.GetByte() };
+                    if (s.Hash == 0 || float.IsNaN(s.X) || float.IsNaN(s.Y) || float.IsNaN(s.Z) || s.X > 1e5f || s.X < -1e5f || s.Y > 1e5f || s.Y < -1e5f || s.Z > 1e5f || s.Z < -1e5f) { into.Clear(); return false; }
+                    into.Add(s);
+                }
+                return true;
             }
-            return true;
+            catch { h = default(SnapshotHeader); into.Clear(); return false; }
         }
     }
 
@@ -124,26 +133,32 @@ namespace TS2MP.Shared
         public bool Valid { get { return Hash != 0 && Hour >= -1 && Hour <= 48 && !float.IsNaN(SleepTimer) && !float.IsInfinity(SleepTimer) && !float.IsNaN(Peace) && !float.IsInfinity(Peace) && SleepTimer >= -1f && SleepTimer <= 100000f; } }
     }
 
+    // W10.1.2 (protocol 53): same part layout as MsgType 25 (0.37.1 put 64 x 16 + 13 = 1037 B in one datagram: refused).
     public static class NpcBehaviourCodec
     {
-        public const int MaxEntries = 64, HeaderSize = 1 + 4 + 2 + 1 + 4 + 1;   // 64 x 16 + 13 = 1037 B
+        public const int HeaderSize = SnapshotParts.HeaderSize;
+        public static readonly SnapshotParts.Put<NpcBehaviour> PutEntry = PutBeh;
+        static void PutBeh(NetDataWriter w, NpcBehaviour b) { b.Write(w); }
         public static void Write(NetDataWriter w, int region, ushort generation, byte sender, uint seq, List<NpcBehaviour> list, int from, int count)
         {
-            w.Put((byte)MsgType.NpcBehaviour); w.Put(region); w.Put(generation); w.Put(sender); w.Put(seq); w.Put((byte)count);
+            SnapshotParts.WriteHeader(w, MsgType.NpcBehaviour, region, generation, sender, seq, 0, 1, (byte)count);
             for (int i = from; i < from + count; i++) list[i].Write(w);
         }
         public static bool TryRead(NetDataReader r, out int region, out ushort generation, out byte sender, out uint seq, List<NpcBehaviour> into)
         {
-            region = 0; generation = 0; sender = 0; seq = 0; into.Clear();
+            SnapshotHeader h; bool ok = TryRead(r, out h, into);
+            region = h.Region; generation = h.Generation; sender = h.Sender; seq = h.Snapshot; return ok;
+        }
+        public static bool TryRead(NetDataReader r, out SnapshotHeader h, List<NpcBehaviour> into)
+        {
+            into.Clear();
             try
             {
-                if (r.AvailableBytes < HeaderSize - 1) return false;
-                region = r.GetInt(); generation = r.GetUShort(); sender = r.GetByte(); seq = r.GetUInt(); int n = r.GetByte();
-                if (n == 0 || n > MaxEntries || r.AvailableBytes != n * NpcBehaviour.WireSize || sender == 0 || sender > 7) return false;
-                for (int i = 0; i < n; i++) { var b = NpcBehaviour.Read(r); if (!b.Valid) { into.Clear(); return false; } into.Add(b); }
+                if (!SnapshotParts.ReadHeader(r, out h) || r.AvailableBytes != h.Count * NpcBehaviour.WireSize) return false;
+                for (int i = 0; i < h.Count; i++) { var b = NpcBehaviour.Read(r); if (!b.Valid) { into.Clear(); return false; } into.Add(b); }
                 return true;
             }
-            catch { into.Clear(); return false; }
+            catch { h = default(SnapshotHeader); into.Clear(); return false; }
         }
     }
 

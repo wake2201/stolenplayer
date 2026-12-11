@@ -490,6 +490,9 @@ static class W104Tests
         var ps = T("PlayerScript");
         Expect(M(ps, "CrowbarHit").Body.Instructions.Count(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "ActivateRagdoll") >= 2, "PlayerScript.CrowbarHit -> ActivateRagdoll (pedestrian + officer)");
         var pm = T("Police_Manager"); foreach (var m in new[] { "Activate_Chase", "End_Chase", "AddNewStar", "SpawnPoliceSimple" }) Expect(pm.Methods.Any(x => x.Name == m), "Police_Manager." + m);
+        // Documented INCOMPLETE (W10.4 plan, phase 3): the original pepper spray affects only the PC's own tagged player.
+        var spray = M(T("PepperSpray"), "Update").Body.Instructions.Where(i => i.Operand is MethodReference).Select(i => ((MethodReference)i.Operand).Name).ToList();
+        Expect(spray.Contains("FindGameObjectWithTag") && spray.Contains("GotSprayed"), "PepperSpray.Update -> FindGameObjectWithTag(Player).GotSprayed (local player only)");
     }
 
     // ------------------------------------------------------------------ 12

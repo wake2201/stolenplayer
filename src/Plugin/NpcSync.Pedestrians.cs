@@ -28,7 +28,7 @@ namespace TS2MP.Plugin
         Action<object, bool> _pSetEsc, _pSetSees, _pSetCall, _pSetSurprised; Action<object, float> _pSetPeace;
         bool _pedOk; static long _pedSkipped, _pedRefused; long _pedCars;
 
-        internal static readonly string[] PedestrianRefused = { "IsSeen", "IsNotSeen", "SpotMe", "Surprised", "ChasePlayer", "ChooseNewPoint", "BackToSidewalk", "SetTriggerRange", "PlayAngry", "ActivateRagdoll", "CheckRecognize" };
+        internal static readonly string[] PedestrianRefused = { "IsSeen", "IsNotSeen", "SpotMe", "Surprised", "ChasePlayer", "ChooseNewPoint", "BackToSidewalk", "SetTriggerRange", "PlayAngry", "CheckRecognize" };   // W10.4: ActivateRagdoll is no longer refused - it is routed (NpcSync.PedRagdollPrefix)
 
         int InstallPedestrians()
         {
@@ -49,8 +49,53 @@ namespace TS2MP.Plugin
             var skip = new HarmonyMethod(AccessTools.Method(typeof(NpcSync), "PedSkip"));
             foreach (var m in PedestrianRefused)
                 foreach (var mi in AccessTools.GetDeclaredMethods(sw)) if (mi.Name == m && mi.ReturnType == typeof(void)) { _h.Patch(mi, skip); n++; }
+            // W10.4: original ActivateRagdoll(Transform) (IL_0000..IL_0091: onceRagdoll guard, Destroy(gameObject), Instantiate(Ragdoll),
+            // AddForce(hitter.forward * 400) per ragdoll rigidbody, Update_Last_Location, StartPoliceChase(starsAmount, null)) runs on the PC
+            // where an original caller ran it (car / crowbar / HitPersonTrigger); the other PC replays the same method.
+            _pRagdoll = AccessTools.Method(sw, "ActivateRagdoll", new[] { typeof(Transform) }); _pOnce = Fast.Getter<bool>(sw, "onceRagdoll");
+            if (_pRagdoll != null && _pOnce != null) { _h.Patch(_pRagdoll, new HarmonyMethod(AccessTools.Method(typeof(NpcSync), "PedRagdollPrefix"))); n++; }
+            else _log.Warn("NPCSYNC SidewalkAI.ActivateRagdoll(Transform) / onceRagdoll not found: a pedestrian hit stays on the PC where it happened");
             _pedOk = true;
             return n;
+        }
+
+        System.Reflection.MethodInfo _pRagdoll; Func<object, bool> _pOnce; long _pedRagdollSent, _pedRagdollReplayed, _pedRagdollUnknown;
+
+        // A local original call (this PC's car, crowbar or HitPersonTrigger) runs here as the original (this PC's player gets the
+        // original police consequence) and the teammate's PC is told. A replay (HitRouter.Replaying) runs with player-side calls skipped.
+        static bool PedRagdollPrefix(object __instance, Transform __0)
+        {
+            var s = Instance; if (s == null || HitRouter.Replaying) return true;
+            try { s.OnLocalPedRagdoll(__instance, __0); } catch (Exception ex) { s._log.Warn("NPCSYNC pedestrian ragdoll routing failed: " + ex.Message); }
+            return true;
+        }
+
+        void OnLocalPedRagdoll(object ped, Transform hitter)
+        {
+            if (_pOnce(ped)) return;   // the original ignores a second call
+            var c = ped as Component; if (c == null) return;
+            int iid = c.GetInstanceID(); N found = null;
+            foreach (var n in _npcs) if (n.Ped && n.Ai != null && n.Ai.GetInstanceID() == iid) { found = n; break; }
+            var hr = HitRouter.Instance; if (found == null || hr == null) return;   // not a census pedestrian of this region: nothing to share
+            hr.SendRagdoll(EntityKind.Pedestrian, found.Hash, hitter != null ? hitter.forward : c.transform.forward, c.transform.position, 0);
+            _pedRagdollSent++;
+            _log.Info("NPCSYNC pedestrian " + found.Hash.ToString("X8") + " hit here (original ActivateRagdoll): ragdoll sent to the teammate");
+        }
+
+        // The teammate's PC ran the original ActivateRagdoll on this pedestrian: the same original method here, player-side calls skipped.
+        internal bool ReplayPedRagdoll(EntityHit h)
+        {
+            N n; if (_pRagdoll == null || !_byHash.TryGetValue(h.Id, out n) || n.Ai == null || !n.Ped) { _pedRagdollUnknown++; return false; }
+            if (_pOnce(n.Ai)) return true;
+            var proxy = HitRouter.Proxy(new Vector3(h.Px, h.Py, h.Pz), new Vector3(h.Ax, h.Ay, h.Az));
+            int iid = n.Ai.GetInstanceID();
+            HitRouter.Replaying = true;
+            try { _pRagdoll.Invoke(n.Ai, new object[] { proxy }); }
+            finally { HitRouter.Replaying = false; }
+            _observed.Remove(iid); _managed.Remove(iid); n.Observed = false;   // the original destroys it at the end of this frame
+            _pedRagdollReplayed++;
+            _log.Info("NPCSYNC pedestrian " + h.Id.ToString("X8") + " hit on P" + h.Sender + "'s PC: original ActivateRagdoll replayed here (the police consequence stays with the hitter)");
+            return true;
         }
 
         static bool PedUpdatePrefix(object __instance) { if (_observed.Count == 0 || !Observed(__instance)) return true; _pedSkipped++; return false; }
@@ -96,7 +141,7 @@ namespace TS2MP.Plugin
         }
 
         int PedCount { get { int k = 0; foreach (var n in _npcs) if (n.Ped) k++; return k; } }
-        internal string PedStats { get { return "pedestrians " + PedCount + " (cars skipped " + _pedCars + ") updateSkipped " + _pedSkipped + " refused " + _pedRefused; } }
+        internal string PedStats { get { return "pedestrians " + PedCount + " (cars skipped " + _pedCars + ") updateSkipped " + _pedSkipped + " refused " + _pedRefused + " ragdollsSent " + _pedRagdollSent + " replayed " + _pedRagdollReplayed + " unknown " + _pedRagdollUnknown; } }
 
         // ---- W10.3 registry digest + per-category diagnostics ----
         EntityKind KindOf(N n) { if (n.Ped) return EntityKind.Pedestrian; try { return n.Ai != null && _isDog(n.Ai) ? EntityKind.Dog : EntityKind.Resident; } catch { return EntityKind.Resident; } }

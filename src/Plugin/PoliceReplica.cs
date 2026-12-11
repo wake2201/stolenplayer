@@ -51,7 +51,7 @@ namespace TS2MP.Plugin
             _node = node; _log = log; _world = world; _inc = incidents;
             _copT = AccessTools.TypeByName("PolicemanAI"); _carT = AccessTools.TypeByName("CopCar"); var pm = AccessTools.TypeByName("Police_Manager");
             _copAnim = Fast.Getter<Animation>(_copT, "anim"); _carSiren = Fast.Getter<bool>(_carT, "sirensWorking"); _carLights = Fast.Getter<GameObject[]>(_carT, "sirenLights"); _carSound = Fast.Getter<AudioSource>(_carT, "sirenSound");
-            _pmCar = Fast.Getter<GameObject>(pm, "PoliceCar"); _pmHeli = Fast.Getter<GameObject>(pm, "helicopter"); _pmWoman = Fast.Getter<object>(pm, "policeWoman");
+            _pmCar = Fast.Getter<GameObject>(pm, "PoliceCar"); _pmHeli = Fast.Getter<GameObject>(pm, "helicopter"); _pmWoman = Fast.Getter<object>(pm, "policeWoman"); _copRagdoll = Fast.Getter<GameObject>(_copT, "ragdoll");
             if (_inc == null || _copAnim == null || _carSiren == null || _carLights == null || _carSound == null || _pmCar == null || _pmHeli == null || _pmWoman == null)
             { _log.Warn("POLICECOPY original police prefab fields not found: the teammate's pursuit stays invisible on this PC"); return; }
             _node.MessageReceived += OnMessage;
@@ -239,7 +239,56 @@ namespace TS2MP.Plugin
             rb.AddForceAtPosition(new Vector3(h.Ax, h.Ay, h.Az), new Vector3(h.Px, h.Py, h.Pz), ForceMode.Impulse); _impulses++;
             return true;
         }
-        long _impulses;
+        long _impulses, _ragOwner, _ragCopy, _ragUnknown;
+
+        // W10.4 owner: entity id of one of this PC's streamed incident officers (0 = not part of the streamed incident).
+        internal uint OfficerId(object policemanAI)
+        {
+            var c = policemanAI as Component; int idx;
+            if (c == null || _streamIncident == 0 || _streamIncident != _inc.LocalIncident || !_index.TryGetValue(c.gameObject.GetInstanceID(), out idx)) return 0;
+            return PoliceReplicaRules.EntityId(_streamIncident, idx);
+        }
+
+        // W10.4: a ragdoll of an incident officer decided on the other PC.
+        //   Owner (the original officer is here): the ORIGINAL PolicemanAI.ActivateRagdoll (Instantiate(ragdoll), AddForce(hitter.forward
+        //     * 400), spawned_policemen.Remove, Destroy, MyCar DriveAway, Police_Manager.PolicemanKilled) under the replay scope.
+        //   Viewer (a stripped copy is here): the copy is replaced by the original ragdoll prefab of PolicemanAI.ragdoll with the same
+        //     force the original applies (IL_002e..IL_0055: Instantiate at the officer pose, every rigidbody AddForce(forward * 400)).
+        internal bool ReplayOfficer(EntityHit h)
+        {
+            var fwd = new Vector3(h.Ax, h.Ay, h.Az);
+            GameObject go;
+            if (_byId.TryGetValue(h.Id, out go) && go != null)
+            {
+                var cop = go.GetComponent(_copT); var m = cop != null ? AccessTools.Method(_copT, "ActivateRagdoll", new[] { typeof(Transform) }) : null;
+                if (m == null) { _ragUnknown++; return false; }
+                var proxy = HitRouter.Proxy(new Vector3(h.Px, h.Py, h.Pz), fwd);
+                HitRouter.Replaying = true;
+                try { m.Invoke(cop, new object[] { proxy }); } finally { HitRouter.Replaying = false; }
+                _ragOwner++;
+                _log.Info("POLICECOPY officer " + h.Id.ToString("X8") + " hit on P" + h.Sender + "'s PC: original ActivateRagdoll replayed on this PC's officer");
+                return true;
+            }
+            if (CopyRagdoll(h.Id, fwd)) return true;
+            _ragUnknown++; return false;
+        }
+
+        internal bool CopyRagdoll(uint id, Vector3 forward)
+        {
+            Copy c; if (!_copies.TryGetValue(id, out c) || c.Go == null || c.Kind != PoliceReplicaRules.Officer) return false;
+            var pm = _inc.CurrentPm; var woman = pm != null ? _pmWoman(pm) as Component : null;
+            var prefab = woman != null && _copRagdoll != null ? _copRagdoll(woman) : null;
+            var t = c.Go.transform;
+            if (prefab != null)
+            {
+                var rag = UnityEngine.Object.Instantiate(prefab, t.position, t.rotation);
+                foreach (var rb in rag.GetComponentsInChildren<Rigidbody>()) rb.AddForce(forward * 400f);
+            }
+            ReplicaIndex.Remove(c.Go); UnityEngine.Object.Destroy(c.Go); _copies.Remove(id); _ragCopy++;
+            _log.Info("POLICECOPY officer copy " + id.ToString("X8") + " ragdolled (original ragdoll prefab " + (prefab != null) + ")");
+            return true;
+        }
+        Func<object, GameObject> _copRagdoll;
 
         void CheckDespawn(double now)
         {
@@ -272,7 +321,7 @@ namespace TS2MP.Plugin
             get
             {
                 return "POLICECOPY_STATS copies " + _copies.Count + " spawned " + _spawned + " removed term " + _despawnedTerm + " unseen " + _despawnedUnseen + " stripped " + _stripped + " stripFailed " + _stripFailed
-                    + " sent " + _sent + " (" + _sentBytes + " B) recv " + _recv + " accepted " + _accepted + " refused " + _refused + " stale " + _model.Stale + " malformed " + _malformed + " largest " + _largest + " B partRefused " + _partRefused + " impulsesApplied " + _impulses;
+                    + " sent " + _sent + " (" + _sentBytes + " B) recv " + _recv + " accepted " + _accepted + " refused " + _refused + " stale " + _model.Stale + " malformed " + _malformed + " largest " + _largest + " B partRefused " + _partRefused + " impulsesApplied " + _impulses + " ragdolls owner " + _ragOwner + " copy " + _ragCopy + " unknown " + _ragUnknown;
             }
         }
 

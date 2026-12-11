@@ -31,7 +31,13 @@ namespace TS2MP.Plugin
             try { _npc = new NpcSync(node, log, world, players); if (!_npc.Ready) { _npc.Dispose(); _npc = null; } } catch (Exception ex) { log.Error("NPCSYNC init failed", ex); _npc = null; }
             try { _police = new PoliceIncidents(node, log, world); if (!_police.Ready) { _police.Dispose(); _police = null; } } catch (Exception ex) { log.Error("POLICE incident init failed", ex); _police = null; }
             if (_police != null) { try { _copies = new PoliceReplica(node, log, world, _police); if (!_copies.Ready) { _copies.Dispose(); _copies = null; } } catch (Exception ex) { log.Error("POLICECOPY init failed", ex); _copies = null; } }
-            try { _hits = new HitRouter(node, log, world); if (_copies != null) _hits.PoliceImpulse = _copies.ApplyImpulse; } catch (Exception ex) { log.Error("HITS init failed (consequences stay local)", ex); _hits = null; }
+            try
+            {
+                _hits = new HitRouter(node, log, world);
+                if (_copies != null) { _hits.PoliceImpulse = _copies.ApplyImpulse; _hits.OfficerId = _copies.OfficerId; _hits.OfficerCopyHit = _copies.CopyRagdoll; }
+                var npc = _npc; var copies = _copies;
+                _hits.Ragdoll = h => h.Kind == EntityKind.Pedestrian ? (npc != null && npc.ReplayPedRagdoll(h)) : (copies != null && copies.ReplayOfficer(h));
+            } catch (Exception ex) { log.Error("HITS init failed (consequences stay local)", ex); _hits = null; }
             try { _traffic = new TrafficSync(node, log, world, players); if (!_traffic.Ready) { _traffic.Dispose(); _traffic = null; } } catch (Exception ex) { log.Error("TRAFFIC init failed", ex); _traffic = null; }
             try { _entities = new EntityDiag(node, log, world, () => _npc, () => _traffic); } catch (Exception ex) { log.Error("ENTITY digest init failed", ex); _entities = null; }
         }

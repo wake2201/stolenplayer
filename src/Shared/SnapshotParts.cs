@@ -1,4 +1,4 @@
-// W10.1.2 (0.37.2): size-bounded snapshot streaming for the unreliable entity streams (MsgType 25 NpcState, 28 PoliceState,
+﻿// W10.1.2 (0.37.2): size-bounded snapshot streaming for the unreliable entity streams (MsgType 25 NpcState, 28 PoliceState,
 // 29 NpcBehaviour) + the observer's per-entity state model + controlled recovery.
 //
 // Root cause (0.37.1 two-PC QA, both logs): NpcSync.Stream wrote a fixed 48 NPC entries per datagram (13 + 48 x 24 = 1165 B)
@@ -166,7 +166,7 @@ namespace TS2MP.Shared
     // accepts, requester slot, reason). The authority answers by forcing its next tick to a full state + behaviour snapshot.
     public static class NpcResyncCodec
     {
-        public const byte ReasonNoState = 1, ReasonStale = 2, ReasonRecovered = 3;
+        public const byte ReasonNoState = 1, ReasonStale = 2, ReasonRecovered = 3, ReasonDigest = 4, ReasonJoin = 5;   // 4 / 5: W10.3 digest mismatch / observer start
         public const int Size = 1 + 4 + 2 + 1 + 1;
         public static void Write(NetDataWriter w, int region, ushort generation, byte requester, byte reason) { w.Put((byte)MsgType.NpcResync); w.Put(region); w.Put(generation); w.Put(requester); w.Put(reason); }
         public static bool TryRead(NetDataReader r, out int region, out ushort generation, out byte requester, out byte reason)

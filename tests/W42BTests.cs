@@ -4,7 +4,7 @@
 // the codecs, WorldHost dispatch ("objScene" / "objInit" / "objTxn"), the client-side apply rules, and a small simulated
 // scene per instance (doors / locks / windows as plain values) that runs the plugin's reconcile rule (committed state,
 // absent = default) through real registry snapshots and deltas. Unity behaviour (hooks, swings, minigames) is manual QA
-// (docs/TESTING.md Â§29); the plugin's side-effect rules are source-scanned.
+// (docs/TESTING.md §29); the plugin's side-effect rules are source-scanned.
 using System;
 using System.Collections.Generic;
 using System.IO;

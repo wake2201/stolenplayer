@@ -4,7 +4,7 @@
 // from the host campaign checkpoint with the original load rule, a live position survives only while the host world runs.
 // The tests drive the SAME Unity-free pieces as the plugin (LootRules / LootBook / LootDecision, MenuRules / Lifecycle,
 // HostCheckpoint / SpawnRules / CampaignSnapshot) plus source scans of the Unity glue (WorldLootSync, JoinLoadingScreen,
-// MultiplayerMenu, CampaignBootstrap). In-game behaviour is manual QA (docs/TESTING.md Â§36).
+// MultiplayerMenu, CampaignBootstrap). In-game behaviour is manual QA (docs/TESTING.md §36).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -225,7 +225,7 @@ static class V161Tests
         Expect(!MenuRules.JoinLoadingScreen(lc.State, GameContext.MainMenu, lc.ContinueIssued), "single player / offline: untouched");
         Expect(lc.RequestJoin(GameContext.MainMenu, true, "203.0.113.5", "27960", JoinAuth.Format(JoinAuth.NewCode()), out req, t) == null, "join requested");
         Expect(MenuRules.JoinLoadingScreen(lc.State, GameContext.MainMenu, lc.ContinueIssued), "connecting: locked");
-        Expect(lc.ClientTick(GameContext.MainMenu, ConnState.Connecting, null, null, "Host lÃ¤dt", false, t += 1) == ClientAction.None && MenuRules.JoinLoadingScreen(lc.State, GameContext.MainMenu, lc.ContinueIssued), "host not ready (retrying): still locked");
+        Expect(lc.ClientTick(GameContext.MainMenu, ConnState.Connecting, null, null, "Host lädt", false, t += 1) == ClientAction.None && MenuRules.JoinLoadingScreen(lc.State, GameContext.MainMenu, lc.ContinueIssued), "host not ready (retrying): still locked");
         Expect(lc.ClientTick(GameContext.MainMenu, ConnState.Preparing, null, null, null, false, t += 1) == ClientAction.ArmIsolation && MenuRules.JoinLoadingScreen(lc.State, GameContext.MainMenu, lc.ContinueIssued), "authenticated: isolation armed while locked");
         lc.IsolationArmed(t); lc.SystemsConfirmed(t);
         Expect(lc.State == MpState.ClientSynchronizing && MenuRules.JoinLoadingScreen(lc.State, GameContext.MainMenu, lc.ContinueIssued), "waiting for the host campaign verification: locked");

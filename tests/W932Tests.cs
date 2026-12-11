@@ -1,7 +1,7 @@
 ﻿// W9.3.2 offline tests: one or more targeted cases per reported defect - real Shared code (rules, codecs), source glue of
 // the Unity side, and original-IL facts read from the installed Assembly-CSharp with Mono.Cecil (first argument = the game's
 // Managed folder). They prove rules / codecs / wiring / original facts only: gameplay is PENDING MANUAL TWO-PC QA
-// (TESTING.md Â§68).
+// (TESTING.md §68).
 using System;
 using System.Collections.Generic;
 using System.IO;

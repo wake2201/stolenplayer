@@ -1,7 +1,7 @@
 ﻿// W6A.5 offline tests: story-test join deadlock (real two-PC log 2026-11-17: index 18 seeded and published, HOST_READINESS
 // "ready: Player 2 may join", scenario check pending "Story-Objekt 'story object 103 notka' nicht aktiv", FAILED after 20 s,
 // client HostNotReady (13) forever). Uses the real DevScenario / ScenarioActions / JoinGate / ScenarioPrereqs rules, real
-// SessionNode UDP loopback joins, and source scans of the Unity glue. In-game: docs/TESTING.md Â§54.
+// SessionNode UDP loopback joins, and source scans of the Unity glue. In-game: docs/TESTING.md §54.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -76,8 +76,8 @@ static class W6A5Tests
         var cam = a[0]; var note = a[1];
         Expect(cam.Id == "camera_104_drone" && cam.Primary && cam.StaticUnavailable == null && cam.FindPath == "Junkyard/SECURITY CAM (1)/Security Camera", "primary = SecurityCamera onDisableAdvanceStory story14 (scene root, not distance-culled)");
         Expect(note.Id == "note_103" && !note.Primary && note.StaticUnavailable != null && note.FindPath == null, "note_103: unavailable in the original asset, never looked up");
-        Expect(ScenarioActions.Describe(note, true).Contains("nicht verfÃ¼gbar"), "note never described as testable, even with a bogus 'active' input");
-        Expect(ScenarioActions.Describe(cam, true).Contains("verfÃ¼gbar") && !ScenarioActions.Describe(cam, true).Contains("nicht") && ScenarioActions.Describe(cam, false).Contains("nicht aktiv"), "camera action status both ways");
+        Expect(ScenarioActions.Describe(note, true).Contains("nicht verfügbar"), "note never described as testable, even with a bogus 'active' input");
+        Expect(ScenarioActions.Describe(cam, true).Contains("verfügbar") && !ScenarioActions.Describe(cam, true).Contains("nicht") && ScenarioActions.Describe(cam, false).Contains("nicht aktiv"), "camera action status both ways");
         Expect(ScenarioActions.For(5).Length == 0 && ScenarioActions.For(-1).Length == 0, "no actions listed for other steps");
         var dev = Strip(Src("Plugin", "MultiplayerMenu.Dev.cs"));
         int ok = dev.IndexOf("_scenarioState = ScenarioState.Valid;", StringComparison.Ordinal), act = dev.IndexOf("_actionsLine = ActionsLine(_checkIndex);", StringComparison.Ordinal);
@@ -88,17 +88,17 @@ static class W6A5Tests
     // ---------------------------------------------------------------- 03
     static void Transitions()
     {
-        Expect(JoinGate.Reason("Welt lÃ¤dt", ScenarioState.None, null) == "Welt lÃ¤dt", "F8 loading: world reason");
+        Expect(JoinGate.Reason("Welt lädt", ScenarioState.None, null) == "Welt lädt", "F8 loading: world reason");
         Expect(JoinGate.Reason(null, ScenarioState.None, null) == null, "F8 ready");
-        Expect(JoinGate.Reason("Welt lÃ¤dt", ScenarioState.Waiting, null) == "Welt lÃ¤dt", "story test: world first");
+        Expect(JoinGate.Reason("Welt lädt", ScenarioState.Waiting, null) == "Welt lädt", "story test: world first");
         Expect(JoinGate.Reason(null, ScenarioState.Waiting, null) != null, "world ready but scenario not yet checked: closed (the real-log case logged 'may join' here)");
-        Expect(JoinGate.Reason(null, ScenarioState.Checking, "Drohne 89 nicht ausgerÃ¼stet").Contains("Drohne"), "checking: pending reason shown");
+        Expect(JoinGate.Reason(null, ScenarioState.Checking, "Drohne 89 nicht ausgerüstet").Contains("Drohne"), "checking: pending reason shown");
         Expect(JoinGate.Reason(null, ScenarioState.Valid, null) == null, "valid: open");
         string inv = JoinGate.Reason(null, ScenarioState.Invalid, "Index 0");
         Expect(inv != null && inv.Contains("Index 0") && JoinGate.Fatal(ScenarioState.Invalid), "invalid: closed permanently with the cause");
-        Expect(JoinGate.Reason("Welt lÃ¤dt", ScenarioState.Invalid, "x").StartsWith("Story-Test ungÃ¼ltig"), "invalid stays invalid while the world reloads");
+        Expect(JoinGate.Reason("Welt lädt", ScenarioState.Invalid, "x").StartsWith("Story-Test ungültig"), "invalid stays invalid while the world reloads");
         foreach (ScenarioState s in Enum.GetValues(typeof(ScenarioState)))
-            foreach (var w in new[] { null, "Welt lÃ¤dt" })
+            foreach (var w in new[] { null, "Welt lädt" })
             {
                 string r = JoinGate.Reason(w, s, "d"); string line = JoinGate.LogLine(r, JoinGate.Fatal(s));
                 Expect((r == null) == line.Contains("may join"), "HOST_READINESS says 'may join' exactly when joins are accepted (" + s + ", " + (w ?? "ready") + ")");
@@ -145,7 +145,7 @@ static class W6A5Tests
             Expect(h.Start() && c.Start(), "start");
             Pump(() => c.LastReject == RejectCode.HostNotReady, 6000, "host loading: HostNotReady", h, c);
             st.World = null;                                         // HOST_READINESS world ready, scenario not yet checked
-            st.Scenario = ScenarioState.Checking; st.Detail = "Drohne 89 nicht ausgerÃ¼stet";
+            st.Scenario = ScenarioState.Checking; st.Detail = "Drohne 89 nicht ausgerüstet";
             int before = c.ConnectAttempts; Hold(900, h, c);
             Expect(!h.IsConnected && c.State != ConnState.Failed && c.LastReject == RejectCode.HostNotReady && c.ConnectAttempts > before, "scenario pending: still retryable HostNotReady, client keeps retrying");
             st.Scenario = ScenarioState.Valid; st.Detail = null;      // critical check OK
@@ -183,7 +183,7 @@ static class W6A5Tests
             Expect(!c.LastReject.HasValue || c.LastReject == RejectCode.HostNotReady, "no rejection other than transient readiness");
         }
         // Normal F8 host: HostGateFatal never set -> a world gate can only defer (HostNotReady), never refuse permanently.
-        port = _port++; string world = "Welt lÃ¤dt";
+        port = _port++; string world = "Welt lädt";
         using (var h = new SessionNode(Role.Host, "hsf8", "host02", Game, port, Log("f8-host", "HOST", "host02")))
         using (var c = new SessionNode(Role.Client, "join", "c2", Game, port, Log("f8-c2", "CLIENT", "c2")))
         {

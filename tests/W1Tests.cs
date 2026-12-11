@@ -2,7 +2,7 @@
 // scans of the Unity glue (HideoutSync: original purchase hooks, host apply, client presentation, coordinated original
 // hideout rebuild, sandbox keys, snapshot overlay; wallet policy; plugin wiring).
 // In-game behaviour (original windows, garage animation / swap, rebuild loading screen, positions) is manual two-PC QA
-// (docs/TESTING.md Â§41).
+// (docs/TESTING.md §41).
 using System;
 using System.Collections.Generic;
 using System.IO;

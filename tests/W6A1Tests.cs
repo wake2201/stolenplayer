@@ -1,7 +1,7 @@
 ﻿// W6A.1 offline tests: public F8 multiplayer menu vs developer F10 menu. Drives the Unity-free rules the plugin uses
 // (MenuRouting / MenuRules in src/Shared/MultiplayerLifecycle.cs, SaveIsolation.ResetDestination, StoryCatalog) and
 // source-scans the Unity glue (src/Plugin/MultiplayerMenu*.cs, Plugin.cs) for the routing / gating / isolation order.
-// In-game look, focus and click behaviour are manual QA (docs/TESTING.md Â§50).
+// In-game look, focus and click behaviour are manual QA (docs/TESTING.md §50).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -91,7 +91,7 @@ static class W6A1Tests
         Expect(pkg.IndexOf("EnableDeveloperMenu = true", StringComparison.Ordinal) < 0, "never enabled by packaging");
         var code = Menu(); var ui = Strip(Src("Plugin", "MultiplayerMenu.Ui.cs")); var dev = Strip(Src("Plugin", "MultiplayerMenu.Dev.cs"));
         Expect(code.Contains("_devAllowed = MenuRouting.DevMenuAllowed(settings.DevMenuEnabled, legacy);") && code.Contains("else if (_devAllowed && Input.GetKeyDown(_settings.DevMenuKey)) Hotkey(MenuPanel.Developer);"), "F10 read only when allowed");
-        Expect(code.Contains("if (test && !_devAllowed) { _hint = \"EntwicklermenÃ¼ ist deaktiviert.\"; return; }"), "test host refused without the developer menu");
+        Expect(code.Contains("if (test && !_devAllowed) { _hint = \"Entwicklermenü ist deaktiviert.\"; return; }"), "test host refused without the developer menu");
         Expect(ui.Contains("if (_panel == MenuPanel.Developer) { DrawDeveloper(); DrawPointer(); return; }")   /* W6A.2: + own pointer */, "developer window drawn only for the developer panel");
         foreach (var bad in new[] { "StartHost(true)", "JoinKind.Developer", "StoryCatalog", "_devStory", "PrepareTestCampaign", "ResetScenario", "Testkampagne hosten", "DevInfo" })
             Expect(ui.IndexOf(bad, StringComparison.Ordinal) < 0, "F8 menu has no developer feature: " + bad);

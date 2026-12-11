@@ -3,7 +3,7 @@
 // SpawnHideoutCar, the other car at secondCarHideoutPos), the host's fleet records (PresentationRules.Decide) and the glue
 // rules of VehicleHideoutLayout.cs (roles Fixed / Arrange / Proxy), plus source scans of the Unity glue.
 // In-game behaviour (visible cars, renderers, travel interaction, no relocation while driving) is manual two-PC QA
-// (docs/TESTING.md Â§43).
+// (docs/TESTING.md §43).
 using System;
 using System.Collections.Generic;
 using System.IO;

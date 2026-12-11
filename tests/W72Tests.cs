@@ -326,7 +326,7 @@ static class W72Tests
         Expect(PauseRules.ForceNoSave(false, true) && !PauseRules.ForceNoSave(false, false), "single-player unchanged");
         Expect(PauseRules.QuicksaveAllowed(true, false) && !PauseRules.QuicksaveAllowed(true, true), "session: autosave kept, manual quicksave refused");
         Expect(PauseRules.QuicksaveAllowed(false, true) && PauseRules.SlotSaveAllowed(false) && !PauseRules.SlotSaveAllowed(true), "slots: refused only in a session");
-        Expect(PauseRules.QuitLabel == "ZurÃ¼ck zum HauptmenÃ¼" && PauseRules.QuitConfirm.StartsWith("Du verlÃ¤sst die Multiplayer-Sitzung."), "requested texts");
+        Expect(PauseRules.QuitLabel == "Zurück zum Hauptmenü" && PauseRules.QuitConfirm.StartsWith("Du verlässt die Multiplayer-Sitzung."), "requested texts");
     }
 
     // ---------------------------------------------------------------- 19

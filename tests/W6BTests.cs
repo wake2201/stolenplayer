@@ -2,7 +2,7 @@
 // Player-2 story14 completion through the host's ORIGINAL DisableCamera -> AdvanceStory, and the cooperative story call.
 // Real Shared code: PlayerStateCodec / SnapshotBuffer / DroneRules, WorldHost region-object book + WorldBreakRules, StoryCall
 // rules and host handling; the original game methods are modelled from the decompiled IL (SecurityCamera.DisableCamera /
-// Update, DroneManager.ActivateDrone / Update, StorySequence.Update). Unity glue is source-scanned. In-game: TESTING.md Â§55.
+// Update, DroneManager.ActivateDrone / Update, StorySequence.Update). Unity glue is source-scanned. In-game: TESTING.md §55.
 using System;
 using System.Collections.Generic;
 using System.IO;

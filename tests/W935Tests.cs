@@ -123,7 +123,7 @@ static class W935Tests
         string cf = Endpoints.NoResponseHint("104.28.249.174", 27960, false, false);
         Expect(cf.Contains("Cloudflare") && cf.Contains("nicht der PC des Hosts"), "WARP exit explained: " + cf);
         Expect(Endpoints.NoResponseHint("89.245.250.194", 27960, true, false).Contains("127.0.0.1"), "host on this PC: use 127.0.0.1");
-        Expect(Endpoints.NoResponseHint("127.0.0.1", 27960, false, true).Contains("hier lÃ¤uft keins"), "loopback without a host");
+        Expect(Endpoints.NoResponseHint("127.0.0.1", 27960, false, true).Contains("hier läuft keins"), "loopback without a host");
         Expect(Endpoints.NoResponseHint("192.168.178.25", 27960, false, false).Contains("Firewall"), "LAN: firewall / same network");
         Expect(Endpoints.NoResponseHint("192.168.178.25", 27960, true, true).Contains("Firewall"), "own LAN address with the host here: not told to switch");
         Expect(Endpoints.NoResponseHint("89.245.250.194", 27960, false, false).Contains("Portweiterleitung"), "internet: port forwarding + no VPN");
@@ -169,7 +169,7 @@ static class W935Tests
         Expect(HostReadiness.Check(f) == HostReadiness.PrologueText, "prologue = not ready");
         f.Prologue = false; Expect(HostReadiness.Check(f) == null, "after the intro = ready");
         f.Prologue = true; f.Context = GameContext.MainMenu; Expect(HostReadiness.Check(f) != HostReadiness.PrologueText, "main menu reason first");
-        Expect(JoinGate.Reject(HostReadiness.PrologueText, false) == RejectCode.HostInPrologue && JoinGate.Reject("Ladevorgang lÃ¤uft", false) == RejectCode.HostNotReady
+        Expect(JoinGate.Reject(HostReadiness.PrologueText, false) == RejectCode.HostInPrologue && JoinGate.Reject("Ladevorgang läuft", false) == RejectCode.HostNotReady
             && JoinGate.Reject(HostReadiness.PrologueText, true) == RejectCode.ScenarioInvalid && JoinGate.Reject(null, false) == null, "gate -> reject code");
         Expect(JoinGate.Reason(HostReadiness.PrologueText, ScenarioState.None, null) == HostReadiness.PrologueText, "JoinGate passes the prologue reason through");
         Expect((byte)RejectCode.HostInPrologue == 15 && (byte)RejectCode.HostNotReady == 13 && (byte)RejectCode.ScenarioInvalid == 14 && (byte)RejectCode.AuthFailed == 10, "wire values (old ones unchanged)");
@@ -249,7 +249,7 @@ static class W935Tests
             Expect(c.Start(), "start");
             Pump(() => c.NoResponseCount >= 1, 12000, "no reply classified", c);
             Expect(c.LastFailure == ConnectFailure.NoResponse && !c.LastReject.HasValue && c.TransportConnects == 0 && c.LastAttemptPacketsIn == 0, "NoResponse, no reject, 0 packets");
-            Expect(Lifecycle.TimeoutText(c.LastFailure).IndexOf("Code", StringComparison.Ordinal) < 0 && Endpoints.NoResponseHint("127.0.0.1", dead, Endpoints.PortInUseLocally(dead), true).Contains("hier lÃ¤uft keins"), "explained as 'no host', not as a code problem");
+            Expect(Lifecycle.TimeoutText(c.LastFailure).IndexOf("Code", StringComparison.Ordinal) < 0 && Endpoints.NoResponseHint("127.0.0.1", dead, Endpoints.PortInUseLocally(dead), true).Contains("hier läuft keins"), "explained as 'no host', not as a code problem");
         }
         int port = _port++; string code = JoinAuth.NewCode();
         using (var h = Host("wrong", port, JoinAuth.DeriveKey(code), () => null))
@@ -316,7 +316,7 @@ static class W935Tests
         var paste = Between(ui, "void PasteCode()", "void DisposeUi()");
         Expect(paste.IndexOf("Invitation.TryParse(clip") >= 0 && paste.IndexOf("Invitation.TryParse(clip") < paste.IndexOf("MenuRules.ExtractCode(clip)") && !paste.Contains("+ ic"), "Paste: invitation first, then code only; code not logged");
         var host = Between(ui, "void DrawHostingPublic(", "void DrawInviteAddress(");
-        Expect(host.Contains("DrawInviteAddress(st)") && host.Contains("CopyInvite()") && host.Contains("Lauscht auf UDP \" + _port") && !host.Contains("Ã¶ffentliche IPv4-Adresse"), "host panel: listening port, invitation address, no 'give your public IP' advice");
+        Expect(host.Contains("DrawInviteAddress(st)") && host.Contains("CopyInvite()") && host.Contains("Lauscht auf UDP \" + _port") && !host.Contains("öffentliche IPv4-Adresse"), "host panel: listening port, invitation address, no 'give your public IP' advice");
         var addr = Between(ui, "void DrawInviteAddress(", "void DrawClientPublic(");
         Expect(addr.Contains("_vpns.Count > 0") && addr.Contains("VPN aktiv") && !addr.Contains("Endpoints.Scan"), "VPN warning drawn from the cached scan");
         var facts = Between(menu, "HostFacts Facts(GameContext ctx)", "return f;");

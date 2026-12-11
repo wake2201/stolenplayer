@@ -2,7 +2,7 @@
 // story tests, and the scenario check that gates joins / HOST READY. Models the ORIGINAL load path on prefs dictionaries
 // (MainMenu.StartNewGame skip-intro, ItemID.Start Item_<id>, DroneManager.<FindDrone> + AssignDrone + ApplyUpgrades), uses the
 // real CampaignPolicy key classes for Player 2's sandbox, the real SpawnRules / DevScenario / ScenarioPrereqs, and source-scans
-// the Unity glue. In-game: docs/TESTING.md Â§53.
+// the Unity glue. In-game: docs/TESTING.md §53.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -173,7 +173,7 @@ static class W6A4Tests
         Expect(n == 2 && tick.Contains("if (_checkIndex < 0)"), "the other HOST READY is only for sessions without a scenario (copy mode)");
         Expect(tick.Contains("ScenarioInvalid(bad);"), "final failure closes joins permanently with the reason (W6A.5)");
         Expect(code.Contains("node.HostGate = () => _gateNow;") && code.Contains("node.HostGateFatal = () => JoinGate.Fatal(_scenarioState);"), "joins read the one readiness state (W6A.5)");
-        Expect(dev.Contains("if (bad != null) { _devError = \"Story-Testspielstand ungÃ¼ltig: \" + bad; ScenarioInvalid("), "an invalid seed closes the gate too");
+        Expect(dev.Contains("if (bad != null) { _devError = \"Story-Testspielstand ungültig: \" + bad; ScenarioInvalid("), "an invalid seed closes the gate too");
         Expect(dev.Contains("GatherFacts(_checkIndex)") && dev.Contains("f.EquippedDrone = EquippedDrone();") && dev.Contains("f.P2RecordKnown = rec != null;") && dev.Contains("f.SpawnOk = plan.Mode == SpawnMode.RestoreNear"), "facts: live story, drone, Player-2 record, spawn plan");
     }
 

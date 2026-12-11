@@ -3,7 +3,7 @@
 // (src/Plugin/CampaignBootstrap.cs, WorldDoorSync.cs, SaveGuard.cs): CampaignPolicy / CampaignSnapshot / SpawnRules /
 // P2SpawnRecord / P2PosReport, WorldHost dispatch (region objects: tests/W42BTests.cs),
 // SaveIsolation.IsSaveData, plus one real LiteNetLib UDP transfer of a large campaign snapshot. Unity scene behaviour (the
-// FBPP write + reload, Continue, placement, door swings) is manual QA (docs/TESTING.md Â§27).
+// FBPP write + reload, Continue, placement, door swings) is manual QA (docs/TESTING.md §27).
 using System;
 using System.Collections.Generic;
 using System.IO;

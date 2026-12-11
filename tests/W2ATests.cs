@@ -5,7 +5,7 @@
 // ObjectPageCache. Each PC is a simulated scene instance that runs the plugin's rule: the original Destroy_Thing (actor
 // effects: NPC alert, fragments, sound) only after the host committed it; every other PC applies the replica (fragments,
 // sound unless silent, never an NPC alert or mission completion). Unity behaviour (crowbar hit, fragments, colliders,
-// passage) is manual two-PC QA (docs/TESTING.md Â§47); the Unity glue is source-scanned (test 11).
+// passage) is manual two-PC QA (docs/TESTING.md §47); the Unity glue is source-scanned (test 11).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -18,7 +18,7 @@ static class W2ATests
     const int Madison = 99, Hillville = 97, Hideout = 0;
     const uint Digest = 0x0B0A2D1E;
     const byte B = (byte)ObjectKind.Breakable, D = (byte)ObjectKind.Door;
-    // House 102 (docs/research/DESTRUCTIBLES_SYSTEM.md Â§2): two independent DestroyObject components
+    // House 102 (docs/research/DESTRUCTIBLES_SYSTEM.md §2): two independent DestroyObject components
     const uint Plywood = 0x10200001, Planks = 0x10200002, Toilet = 0x0000700E, Chair = 0x0000C4A1, AcMission = 0x101AC000;
 
     static int Main()

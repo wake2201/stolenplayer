@@ -1,6 +1,6 @@
 ﻿// W6A.2 offline tests: developer test join without a join code (real LiteNetLib handshakes on 127.0.0.1), the menus' own
 // pointer and cursor restore (source scan of the IMGUI glue), and the cleaned-up story-step list. In-game pointer look and
-// hit accuracy are manual QA (docs/TESTING.md Â§51).
+// hit accuracy are manual QA (docs/TESTING.md §51).
 using System;
 using System.Collections.Generic;
 using System.IO;

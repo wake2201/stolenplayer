@@ -1,7 +1,7 @@
 ﻿// W6A.3 offline tests: reliable isolated story-test startup. Drives DevScenario (plan, aside target, seed + world checks),
 // a model of the ORIGINAL MainMenu.StartNewGame skip-intro branch (IL 1.27c) and StoryManager.Start / BeginStory on prefs
 // dictionaries (genuine save, isolated copy, story seed), real LiteNetLib handshakes for the developer host readiness gate,
-// and source scans of the Unity glue (src/Plugin/MultiplayerMenu*.cs, SaveGuard.cs). In-game load + note_103: docs/TESTING.md Â§52.
+// and source scans of the Unity glue (src/Plugin/MultiplayerMenu*.cs, SaveGuard.cs). In-game load + note_103: docs/TESTING.md §52.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -115,8 +115,8 @@ static class W6A3Tests
     // ---------------------------------------------------------------- 04
     static void Story14()
     {
-        Expect(DevScenario.Label(18) == "Index 18 Â· story14 Â· Disable the 104 entrance camera with your drone", "index 18 shown with its key and objective: " + DevScenario.Label(18));
-        Expect(DevScenario.Label(14).StartsWith("Index 14 Â· story10 Â· Buy a basic lockpicking tool", StringComparison.Ordinal), "index 14 is story10 (the lockpick step), not story14");
+        Expect(DevScenario.Label(18) == "Index 18 · story14 · Disable the 104 entrance camera with your drone", "index 18 shown with its key and objective: " + DevScenario.Label(18));
+        Expect(DevScenario.Label(14).StartsWith("Index 14 · story10 · Buy a basic lockpicking tool", StringComparison.Ordinal), "index 14 is story10 (the lockpick step), not story14");
         Expect(StoryCatalog.Get(18).Support == StepSupport.Supported, "index 18 supported");
         var seed = Seed(18); int idx; string key; bool free; Load(seed, out idx, out key, out free);
         Expect(idx == 18 && key == "story14", "seed loads story14");
@@ -141,7 +141,7 @@ static class W6A3Tests
         int errs = 0, at = 0; while ((at = prep.IndexOf("DevError(", at, StringComparison.Ordinal)) >= 0) { errs++; at++; }
         int rel = 0; at = 0; while ((at = prep.IndexOf("ReleaseTestIfDue(", at, StringComparison.Ordinal)) >= 0) { rel++; at++; }
         Expect(errs >= 8 && rel >= 3, "every preparation failure is a visible error; failures after arming release the sandbox (" + errs + " / " + rel + ")");
-        Expect(dev.Contains("_devError = \"TESTKAMPAGNE NICHT GESTARTET â€“ \" + why") && dev.Contains("if (_devError != null) { GUILayout.Label(\"!! \" + _devError);"), "persistent, unambiguous F10 error");
+        Expect(dev.Contains("_devError = \"TESTKAMPAGNE NICHT GESTARTET – \" + why") && dev.Contains("if (_devError != null) { GUILayout.Label(\"!! \" + _devError);"), "persistent, unambiguous F10 error");
         Expect(code.Contains("if (test) DevError(deny);") && code.Contains("if (test) DevError(\"UDP-Port \"") && code.Contains("if (test) DevError(\"Mehrspieler-Systeme"), "host start failures after the preparation are visible too");
         int al = dev.IndexOf("void DevAutoLoad(DevPlan plan)", StringComparison.Ordinal);
         string load = dev.Substring(al, dev.IndexOf("void DevHostTick(GameContext ctx)", al, StringComparison.Ordinal) - al);
@@ -162,7 +162,7 @@ static class W6A3Tests
     }
     static void Readiness()
     {
-        int port = _port++; var key = MenuRouting.SessionKey(true, null); string gate = "Welt lÃ¤dt";
+        int port = _port++; var key = MenuRouting.SessionKey(true, null); string gate = "Welt lädt";
         using (var h = new SessionNode(Role.Host, "hsdev", "host01", Game, port, Log("ready-host", "HOST", "host01")))
         using (var c = new SessionNode(Role.Client, "join", "c1", Game, port, Log("ready-c1", "CLIENT", "c1")))
         {

@@ -544,7 +544,7 @@ static class W9Tests
         s.Cat = false; w = new NetDataWriter(); PlayerStateCodec.Write(w, s); Expect(w.CopyData().Length == PlayerStateCodec.WireSize, "no block without the cat bit");
     }
 
-    // W9.3: the W9 EVP impact log (DamageLog, "w9dmg" / "w9dmgLog") is retired - EVP.VehicleDamage exists on no car (W9.3 plan Ã‚Â§0.2).
+    // W9.3: the W9 EVP impact log (DamageLog, "w9dmg" / "w9dmgLog") is retired - EVP.VehicleDamage exists on no car (W9.3 plan Â§0.2).
     // Its successor, the ImpactDeformable state book, is covered by W93Tests 13-20; this check pins the retirement.
     static void Damage()
     {

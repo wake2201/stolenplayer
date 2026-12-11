@@ -6,7 +6,7 @@
 // ReadNote.Start parcel hide); the host side implements IStoryHost exactly like src/Plugin/StorySync.cs, the client side runs
 // its AdvanceStory prefix, trigger context and follow rules. Stage keys / flags are the real 1.27c data (stages 0..40,
 // docs/game-atlas/data/mission_catalog.json). In-game behaviour (HUD, calls, StoryObject gates) is manual two-PC QA
-// (docs/TESTING.md Â§49); the Unity glue is source-scanned (test 11).
+// (docs/TESTING.md §49); the Unity glue is source-scanned (test 11).
 using System;
 using System.Collections.Generic;
 using System.IO;

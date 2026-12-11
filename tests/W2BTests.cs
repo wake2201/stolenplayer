@@ -5,7 +5,7 @@
 // ItemID.HackedElectronic, SaveGameNewSystem, GameManager.LoadParcels, ParcelMinigame.PressNumberButton, parcel pickup);
 // the host side implements IParcelHost exactly like src/Plugin/ParcelSync.cs, the client side runs its hook + apply rules.
 // The 14 codes and the code notes are the real 1.27c data (docs/research/PARCEL_SYSTEM.md). In-game behaviour (phone UI,
-// minigame, locker animation) is manual two-PC QA (docs/TESTING.md Â§48); the Unity glue is source-scanned (test 12).
+// minigame, locker animation) is manual two-PC QA (docs/TESTING.md §48); the Unity glue is source-scanned (test 12).
 using System;
 using System.Collections.Generic;
 using System.IO;

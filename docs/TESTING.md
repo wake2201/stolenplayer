@@ -151,6 +151,25 @@ Setup: both instances need plugin **0.3.1** (older builds are refused with `Prot
 
 Known/expected: shared calendar, rent and bank interest advance only from the host's clock (see PROGRESS "Known limitations"). Send back both `plugin.log` files and the times you noted in rows 6, 10, 12, 14.
 
+## 76. W10.3 checklist — regional world + NPC sync (release `TS2-Multiplayer-0.37.3.zip` on BOTH PCs, protocol 54)
+Same ZIP on both PCs, keep both `LogOutput.log`. Evidence = `SYNC_DIAG ENTITY …`, `ENTITY_DIGEST`, `NPCAUTH`, `TRAFFIC` lines (every 30 s). Status: every row NOT TESTED.
+
+| # | Steps | Expected (log evidence) | Result |
+|---|---|---|---|
+| 1 | Client enters Madison first, host follows 30 s later | `NPCAUTH` owner P2 stays (no change when P1 arrives); host log `NPCSYNC resync requested … reason 5` (Join), client log `NPCSYNC resync request of P1 (reason 5 …)` | NOT TESTED |
+| 2 | Host enters Hillville first, client follows | owner P1 stays; client observer | NOT TESTED |
+| 3 | Owner (P2) gets caught / pauses → back | P1 takes over after ~1 s (gen + 1); when P2 is back P1 STAYS (no reclaim) | NOT TESTED |
+| 4 | Both in Madison 3 min, look at pedestrians on the sidewalk | Same pedestrians at the same places on both PCs; `ENTITY Pedestrian … replicated 6 missing 0` on the observer | NOT TESTED |
+| 5 | Street traffic in Madison: compare cars on both PCs (colour / model / position) | Observer shows the authority's cars only (`SYNC_DIAG ENTITY TrafficCar mode Observer … copies N … suppressed > 0`), no own random cars, no car twice, cars vanish on both when culled | NOT TESTED |
+| 6 | Observer stands far from the authority player | Expected limitation: no traffic around the observer (INCOMPLETE) — note what you see | NOT TESTED |
+| 7 | Digest | `ENTITY_DIGEST … match` (or ≤ 1 mismatch followed by match); no repeated `2 mismatches in a row` | NOT TESTED |
+| 8 | Disconnect / reconnect the observer during a pursuit | After reconnect: full state at once (`reason 5`), traffic set restored, pursuit of the other player continues | NOT TESTED |
+| 9 | Police: P1 pursued, P2 walks into the officers | Expected limitation: officers react only to the player of the PC that simulates them (INCOMPLETE); arrests only hit the pursued player | NOT TESTED |
+| 10 | Minimap on both PCs | Residents / pedestrians markers only per the original skill rules; teammate arrow + vehicle icon fix as in 0.37.2; no marker for removed cars | NOT TESTED |
+| 11 | Different regions (P1 Madison, P2 Hillville) 2 min | Each PC authority of its own region, no `ENTITY_DIGEST` from the other region applied | NOT TESTED |
+| 12 | FPS in Madison 5 min with both players vs single player | note FPS on both PCs | NOT TESTED |
+
+Offline evidence (Claude): `tools\build.ps1 -Test` incl. `TS2MP.W103Tests` (real LiteNetLib); negative control `powershell -File tests\w103-negative.ps1` (must exit 1 on 0.37.2).
 ## 75. W10.1.2 checklist — NPC transport bugfix (release `TS2-Multiplayer-0.37.2.zip` on BOTH PCs, protocol 53)
 Same setup as section 74 (both PCs same ZIP, keep both `LogOutput.log`). Rows 2–4 and 9–17 of section 74 stay valid and are repeated after these.
 

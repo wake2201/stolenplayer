@@ -2,7 +2,7 @@
 // presentation in the hideout after the purchase, and the Auto Shop travel-only proxy (PresentationRules.AutoShopProxyCar),
 // plus source scans of the Unity glue (TravelHooks.BuyVan, VehicleShopSync, WalletSync policy, HeavyCargoSync proxy rule).
 // In-game behaviour (original purchase window, sign, car placement, proxy interaction, travel menu) is manual two-PC QA
-// (docs/TESTING.md Â§40).
+// (docs/TESTING.md §40).
 using System;
 using System.Collections.Generic;
 using System.IO;

@@ -3,7 +3,7 @@
 // incremental committed-page cache and loot safety. Drives the SAME Unity-free pieces as the plugin: DoorTypes (which leaves
 // are shared), RegionStateBook through WorldHost ("objScene" / "objInit" / "objTxn"), the registry snapshot + delta wire
 // format to a client registry, ObjectPageCache (the plugin's committed-state view) and WorldDoorRules (the plugin's apply
-// decision) on simulated replica leaves. Swings, sounds and hooks in Unity are manual QA (docs/TESTING.md Â§34).
+// decision) on simulated replica leaves. Swings, sounds and hooks in Unity are manual QA (docs/TESTING.md §34).
 using System;
 using System.Collections.Generic;
 using System.IO;

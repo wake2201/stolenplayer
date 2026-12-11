@@ -196,9 +196,9 @@ static class W721Tests
     static void TimeoutTexts()
     {
         Expect(Lifecycle.TimeoutText(ConnectFailure.NoResponse).StartsWith("Host antwortet nicht"), "NoResponse text");
-        Expect(Lifecycle.TimeoutText(ConnectFailure.DnsFailed).Contains("aufgelÃ¶st"), "DNS text");
+        Expect(Lifecycle.TimeoutText(ConnectFailure.DnsFailed).Contains("aufgelöst"), "DNS text");
         Expect(Lifecycle.TimeoutText(ConnectFailure.HandshakeTimeout).Contains("Anmeldung"), "handshake text");
-        Expect(Lifecycle.TimeoutText(ConnectFailure.None).StartsWith("ZeitÃ¼berschreitung"), "unknown cause keeps the neutral text");
+        Expect(Lifecycle.TimeoutText(ConnectFailure.None).StartsWith("Zeitüberschreitung"), "unknown cause keeps the neutral text");
         foreach (var f in new[] { ConnectFailure.NoResponse, ConnectFailure.None })
         {
             var lc = new Lifecycle();
@@ -239,7 +239,7 @@ static class W721Tests
     {
         int port = _port++;
         string code = JoinAuth.NewCode();
-        string gate = "Host lÃ¤dt";
+        string gate = "Host lädt";
         using (var h = Host("gate", port, Code(code))) using (var c = Client("gate", port, "cli01", Code(code)))
         {
             h.HostGate = () => gate;

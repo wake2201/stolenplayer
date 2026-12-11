@@ -1,4 +1,4 @@
-// W9.1 offline tests: the defects of the 0.34.0 two-PC report. Real Shared code + source-glue scans of the Unity side.
+﻿// W9.1 offline tests: the defects of the 0.34.0 two-PC report. Real Shared code + source-glue scans of the Unity side.
 // Pure checks prove rules / codecs / wiring only; audio, NPC behaviour, deformation, UI placement and door animation are
 // PENDING MANUAL QA (TESTING.md section 64).
 using System;
@@ -320,7 +320,7 @@ static class W91Tests
 
     static void Versions()
     {
-        Expect(ProtocolInfo.ModVersion == "0.37.2" && ProtocolInfo.ProtocolVersion == 53, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
+        Expect(ProtocolInfo.ModVersion == "0.37.3" && ProtocolInfo.ProtocolVersion == 54, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
         var p = File.ReadAllText(Path.Combine(Root(), "tools", "package.ps1"));
         Expect(p.Contains("VersionStamp"), "ZIP entry timestamps derived from the version (BepInEx chainloader cache keys on the DLL write time)");
     }

@@ -1,4 +1,4 @@
-// H3 offline tests: heavy loot sale integrity (HeavyBook.Sell / Unsell, WorldHost.HeavyTransaction ops 7 / 8) and the Ranger
+﻿// H3 offline tests: heavy loot sale integrity (HeavyBook.Sell / Unsell, WorldHost.HeavyTransaction ops 7 / 8) and the Ranger
 // rear hatch on the existing vdoor sync (VehicleDoors mask v2, door 2), plus source scans of the Unity glue (HeavySaleSync.cs,
 // HeavySync wiring, WalletSync.CountNow, VehicleSync.FindHatch). Reproduces the two-PC report (0.22.1: one cargo TV sold again
 // and again, +298 each time) at the host model level. In-game behaviour (original shop UI, original destroy, money display,
@@ -140,7 +140,7 @@ static class H3Tests
         Expect(VehicleDoors.TryParseProposal(VehicleDoors.Proposal(2, true, DoorMode.Slow), out d, out open, out mode) && d == 2 && open && mode == DoorMode.Slow, "door 2 proposal");
         Expect(!VehicleDoors.TryParseProposal(new byte[] { 3, 1, 0 }, out d, out open, out mode), "door 3 refused");
         Expect(VehicleDoors.Name(2) == "rear hatch" && VehicleDoors.Name(0) == "L" && VehicleDoors.Name(1) == "R", "log names");
-        Expect(ProtocolInfo.ProtocolVersion == 53 && ProtocolInfo.ModVersion == "0.37.2", "protocol 34 / mod 0.23.0 (wire change: both PCs need 0.23.0)");
+        Expect(ProtocolInfo.ProtocolVersion == 54 && ProtocolInfo.ModVersion == "0.37.3", "protocol 34 / mod 0.23.0 (wire change: both PCs need 0.23.0)");
         Expect(Validation.Check(new Hello { ModVersion = "0.22.1", ClientNonce = new byte[JoinAuth.NonceBytes], InstanceId = "x" }, null, null, "h", false) == RejectCode.ModVersionMismatch, "0.22.1 client refused");
     }
 

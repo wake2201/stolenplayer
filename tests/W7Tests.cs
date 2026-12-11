@@ -1,4 +1,4 @@
-// W7 offline tests: cooperative in-place respawn (RespawnRules / CheckpointRing), life state + lean on the player snapshot
+﻿// W7 offline tests: cooperative in-place respawn (RespawnRules / CheckpointRing), life state + lean on the player snapshot
 // (protocol 42, 36 B), respawn snap in SnapshotBuffer, jail-slot ownership (CampaignPolicy), Unity glue source scans.
 // Real Shared code (src/Shared/Respawn.cs, PlayerState.cs, SnapshotBuffer.cs, Campaign.cs). In-game: TESTING.md section 60.
 using System;
@@ -267,7 +267,7 @@ static class W7Tests
     {
         Expect(RespawnRules.MaxCandidates <= 400 && CheckpointRing.Capacity <= 8, "bounded respawn search, bounded memory");
         Expect(PlayerStateCodec.WireSize * 20 == 720, "player state 720 B/s at 20 Hz (+40 B/s for life + lean)");
-        Expect(ProtocolInfo.ProtocolVersion == 53 && ProtocolInfo.ModVersion == "0.37.2", "protocol 44 / mod 0.34.0 (W9: life / bank keys, life bits)");
+        Expect(ProtocolInfo.ProtocolVersion == 54 && ProtocolInfo.ModVersion == "0.37.3", "protocol 44 / mod 0.34.0 (W9: life / bank keys, life bits)");
     }
 
     // ---------------------------------------------------------------- 13

@@ -1,8 +1,8 @@
-// W6B offline tests: drone flight presentation (body stays, drone separate), shared permanent security-camera disables with
+﻿// W6B offline tests: drone flight presentation (body stays, drone separate), shared permanent security-camera disables with
 // Player-2 story14 completion through the host's ORIGINAL DisableCamera -> AdvanceStory, and the cooperative story call.
 // Real Shared code: PlayerStateCodec / SnapshotBuffer / DroneRules, WorldHost region-object book + WorldBreakRules, StoryCall
 // rules and host handling; the original game methods are modelled from the decompiled IL (SecurityCamera.DisableCamera /
-// Update, DroneManager.ActivateDrone / Update, StorySequence.Update). Unity glue is source-scanned. In-game: TESTING.md §55.
+// Update, DroneManager.ActivateDrone / Update, StorySequence.Update). Unity glue is source-scanned. In-game: TESTING.md Â§55.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -409,7 +409,7 @@ static class W6BTests
         Expect(PlayerStateCodec.WireSize == 36, "on-foot snapshot size (W7: 34 + life + lean = 36 B)");
         foreach (var k in new[] { ObjectKind.Door, ObjectKind.Lockpick, ObjectKind.LockedWindow, ObjectKind.Breakable, ObjectKind.ParcelLocker }) Expect(ObjectStateRules.SupportedKind(k), k + " still shared");
         Expect(!ObjectStateRules.SupportedKind(ObjectKind.SecurityPanel), "security panels not shared (not in scope)");
-        Expect(ProtocolInfo.ProtocolVersion == 53 && ProtocolInfo.ModVersion == "0.37.2", "protocol 38 / mod 0.27.0");
+        Expect(ProtocolInfo.ProtocolVersion == 54 && ProtocolInfo.ModVersion == "0.37.3", "protocol 38 / mod 0.27.0");
     }
 
     // ---------------------------------------------------------------- helpers

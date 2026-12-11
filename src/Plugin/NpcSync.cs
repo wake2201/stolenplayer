@@ -238,7 +238,7 @@ namespace TS2MP.Plugin
                 if (m == Mode.Authority) _log.Info("NPCSYNC takeover: " + took + " NPC(s) continue from the previous simulating PC's routine / sleep / escape state, " + stale + " without a fresh snapshot (own state + shared clock)");
             }
             ClearActors();   // engagements belong to one authority period
-            if (m == Mode.Observer) foreach (var n in _npcs) Observe(n);
+            if (m == Mode.Observer) { foreach (var n in _npcs) Observe(n); var ja = NpcAuthoritySync.Instance; if (ja != null && _node.IsConnected) AskResync(Now, ja, NpcResyncCodec.ReasonJoin); }   // W10.3: the existing world state at once (late join / new authority)
             if (m == Mode.Authority) { foreach (var n in _npcs) n.Sent = false; _nextBeat = 0; _nextBeh = 0; _streamLogged = false; }
             _model.Reset(); _behModel.Reset(); _observingSince = Now; _lastAsk = 0; _starved = false;
             _log.Info("NPCSYNC " + Regions.Name(_region) + ": " + was + " -> " + m + " (" + _npcs.Count + " NPCs; " + why + ")");

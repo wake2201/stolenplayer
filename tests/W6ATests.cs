@@ -1,4 +1,4 @@
-// W6A offline tests: shared story progression foundation. Drives the SAME Unity-free pieces as the plugin: StoryAdvanceRequest
+﻿// W6A offline tests: shared story progression foundation. Drives the SAME Unity-free pieces as the plugin: StoryAdvanceRequest
 // / StoryState (wire), StoryTriggers / StoryRules, WorldHost "storyAdvance" dispatch + PublishStory through the real proposal
 // path (ProposalGate) and the registry snapshot / delta wire format, plus the W2B parcel path in the same session. Each PC is a
 // simulated ORIGINAL StoryManager that follows the verified IL (AdvanceStory, InitiateStory incl. the in-place home / jail
@@ -6,7 +6,7 @@
 // ReadNote.Start parcel hide); the host side implements IStoryHost exactly like src/Plugin/StorySync.cs, the client side runs
 // its AdvanceStory prefix, trigger context and follow rules. Stage keys / flags are the real 1.27c data (stages 0..40,
 // docs/game-atlas/data/mission_catalog.json). In-game behaviour (HUD, calls, StoryObject gates) is manual two-PC QA
-// (docs/TESTING.md §49); the Unity glue is source-scanned (test 11).
+// (docs/TESTING.md Â§49); the Unity glue is source-scanned (test 11).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -220,7 +220,7 @@ static class W6ATests
             && StoryRules.Decide(true, false, S15, "story15", r, out why) == ProposalCode.Stale && StoryRules.Decide(true, false, S14, "story13", r, out why) == ProposalCode.Stale
             && StoryRules.Decide(true, false, S14, "story14", Req(S14, "story14", "pPlane3"), out why) == ProposalCode.Invalid, "decide: busy / free / stale index / stale key / unlisted");
         Expect(WorldKeys.StoryAdvance == "storyAdvance" && WorldKeys.Story == "story", "keys");
-        Expect(ProtocolInfo.ProtocolVersion == 53 && ProtocolInfo.ModVersion == "0.37.2", "protocol 37 / mod 0.26.0 (new proposal + state: both PCs need 0.26.0)");
+        Expect(ProtocolInfo.ProtocolVersion == 54 && ProtocolInfo.ModVersion == "0.37.3", "protocol 37 / mod 0.26.0 (new proposal + state: both PCs need 0.26.0)");
     }
 
     // ---------------------------------------------------------------- 02

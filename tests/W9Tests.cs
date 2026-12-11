@@ -1,4 +1,4 @@
-// W9 offline tests: hearts / death penalty / regeneration / hideout refill (Lives.cs), shared bank rules and codecs,
+﻿// W9 offline tests: hearts / death penalty / regeneration / hideout refill (Lives.cs), shared bank rules and codecs,
 // durable ledger file, exactly-once XP (P2Book.Older / SetXp), progression record, pursuit staleness rule, heart HUD rules,
 // and source-glue scans of the Unity side (LifeSync, DeathSync, PursuitGuard, HeartHud, Plugin). Real Shared code; in-game
 // behaviour is PENDING MANUAL QA (TESTING.md section 63).
@@ -512,7 +512,7 @@ static class W9Tests
 
     static void Versions()
     {
-        Expect(ProtocolInfo.ModVersion == "0.37.2" && ProtocolInfo.ProtocolVersion == 53, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
+        Expect(ProtocolInfo.ModVersion == "0.37.3" && ProtocolInfo.ProtocolVersion == 54, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
         Expect(WorldKeys.IsW9(WorldKeys.Death) && WorldKeys.IsW9(WorldKeys.Life) && WorldKeys.IsW9(WorldKeys.BankOp) && WorldKeys.IsW9(WorldKeys.Bank) && WorldKeys.IsW9(WorldKeys.Home) && !WorldKeys.IsW9("p2xp"), "W9 keys");
     }
 
@@ -544,7 +544,7 @@ static class W9Tests
         s.Cat = false; w = new NetDataWriter(); PlayerStateCodec.Write(w, s); Expect(w.CopyData().Length == PlayerStateCodec.WireSize, "no block without the cat bit");
     }
 
-    // W9.3: the W9 EVP impact log (DamageLog, "w9dmg" / "w9dmgLog") is retired - EVP.VehicleDamage exists on no car (W9.3 plan Â§0.2).
+    // W9.3: the W9 EVP impact log (DamageLog, "w9dmg" / "w9dmgLog") is retired - EVP.VehicleDamage exists on no car (W9.3 plan Ã‚Â§0.2).
     // Its successor, the ImpactDeformable state book, is covered by W93Tests 13-20; this check pins the retirement.
     static void Damage()
     {

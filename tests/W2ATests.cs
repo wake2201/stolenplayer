@@ -1,11 +1,11 @@
-// W2A offline tests: shared destructible world objects (original DestroyObject: the two House 102 barrier stages, breakable
+﻿// W2A offline tests: shared destructible world objects (original DestroyObject: the two House 102 barrier stages, breakable
 // furniture, toilets) on the host-owned region-object registry (kind Breakable = 26). Drives the SAME Unity-free pieces as
 // the plugin: ObjectStateRules / WorldBreakRules (state, transition, prefix gate and apply decisions), RegionStateBook through
 // WorldHost ("objScene" / "objInit" / "objTxn"), the registry snapshot + delta wire format to client registries and
 // ObjectPageCache. Each PC is a simulated scene instance that runs the plugin's rule: the original Destroy_Thing (actor
 // effects: NPC alert, fragments, sound) only after the host committed it; every other PC applies the replica (fragments,
 // sound unless silent, never an NPC alert or mission completion). Unity behaviour (crowbar hit, fragments, colliders,
-// passage) is manual two-PC QA (docs/TESTING.md §47); the Unity glue is source-scanned (test 11).
+// passage) is manual two-PC QA (docs/TESTING.md Â§47); the Unity glue is source-scanned (test 11).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -18,7 +18,7 @@ static class W2ATests
     const int Madison = 99, Hillville = 97, Hideout = 0;
     const uint Digest = 0x0B0A2D1E;
     const byte B = (byte)ObjectKind.Breakable, D = (byte)ObjectKind.Door;
-    // House 102 (docs/research/DESTRUCTIBLES_SYSTEM.md §2): two independent DestroyObject components
+    // House 102 (docs/research/DESTRUCTIBLES_SYSTEM.md Â§2): two independent DestroyObject components
     const uint Plywood = 0x10200001, Planks = 0x10200002, Toilet = 0x0000700E, Chair = 0x0000C4A1, AcMission = 0x101AC000;
 
     static int Main()
@@ -238,7 +238,7 @@ static class W2ATests
         // wire round trip
         var t = new ObjectTxnRequest { Txn = 9, Op = ObjectOp.Set, Kind = B, Ns = Madison, Hash = Planks, State = 1, BaseVer = 0, Epoch = 3 };
         ObjectTxnRequest back; Expect(ObjectTxnRequest.TryParse(t.ToBytes(), out back) && back.Kind == B && back.Hash == Planks && back.State == 1 && back.Epoch == 3, "objTxn carries the new kind unchanged");
-        Expect(ProtocolInfo.ProtocolVersion == 53 && ProtocolInfo.ModVersion == "0.37.2", "protocol 35 / mod 0.24.0 (new kind: both PCs need 0.24.0)");
+        Expect(ProtocolInfo.ProtocolVersion == 54 && ProtocolInfo.ModVersion == "0.37.3", "protocol 35 / mod 0.24.0 (new kind: both PCs need 0.24.0)");
     }
 
     // ---------------------------------------------------------------- 02

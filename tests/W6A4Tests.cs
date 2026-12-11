@@ -1,8 +1,8 @@
-// W6A.4 offline tests: story-test prerequisites (drone + camera module for index 18, both players), Player-2 first spawn in
+﻿// W6A.4 offline tests: story-test prerequisites (drone + camera module for index 18, both players), Player-2 first spawn in
 // story tests, and the scenario check that gates joins / HOST READY. Models the ORIGINAL load path on prefs dictionaries
 // (MainMenu.StartNewGame skip-intro, ItemID.Start Item_<id>, DroneManager.<FindDrone> + AssignDrone + ApplyUpgrades), uses the
 // real CampaignPolicy key classes for Player 2's sandbox, the real SpawnRules / DevScenario / ScenarioPrereqs, and source-scans
-// the Unity glue. In-game: docs/TESTING.md §53.
+// the Unity glue. In-game: docs/TESTING.md Â§53.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -173,7 +173,7 @@ static class W6A4Tests
         Expect(n == 2 && tick.Contains("if (_checkIndex < 0)"), "the other HOST READY is only for sessions without a scenario (copy mode)");
         Expect(tick.Contains("ScenarioInvalid(bad);"), "final failure closes joins permanently with the reason (W6A.5)");
         Expect(code.Contains("node.HostGate = () => _gateNow;") && code.Contains("node.HostGateFatal = () => JoinGate.Fatal(_scenarioState);"), "joins read the one readiness state (W6A.5)");
-        Expect(dev.Contains("if (bad != null) { _devError = \"Story-Testspielstand ungültig: \" + bad; ScenarioInvalid("), "an invalid seed closes the gate too");
+        Expect(dev.Contains("if (bad != null) { _devError = \"Story-Testspielstand ungÃ¼ltig: \" + bad; ScenarioInvalid("), "an invalid seed closes the gate too");
         Expect(dev.Contains("GatherFacts(_checkIndex)") && dev.Contains("f.EquippedDrone = EquippedDrone();") && dev.Contains("f.P2RecordKnown = rec != null;") && dev.Contains("f.SpawnOk = plan.Mode == SpawnMode.RestoreNear"), "facts: live story, drone, Player-2 record, spawn plan");
     }
 
@@ -188,7 +188,7 @@ static class W6A4Tests
         Expect(DevScenario.Plan(18, "C:\\x\\TS2MP", true, "C:\\y", "C:\\z", "1", out a) == null && a.MoveAsideTo != null && DevScenario.Plan(18, "C:\\x\\TS2MP", false, "C:\\y", "C:\\z", "2", out b) == null && b.MoveAsideTo == null, "reset: old seed moved aside, fresh seed + fresh records");
         Expect(ui.Contains("StartHost(false);") && ui.Contains("StartJoin(JoinKind.Public);") && code.Contains("else node.JoinKey = JoinAuth.DeriveKey(code);"), "F8 host / join unchanged");
         Expect(ui.Contains("var m = Event.current.mousePosition;") && ui.Contains("DrawPointer();"), "cursor implementation unchanged");
-        Expect(ProtocolInfo.ProtocolVersion == 53 && ProtocolInfo.ModVersion == "0.37.2", "protocol 37 / mod 0.26.4");
+        Expect(ProtocolInfo.ProtocolVersion == 54 && ProtocolInfo.ModVersion == "0.37.3", "protocol 37 / mod 0.26.4");
     }
 
     // ---------------------------------------------------------------- helpers

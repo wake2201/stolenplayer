@@ -1,4 +1,4 @@
-// W10.1.2 transport integration test (0.37.2): the NPC stream over REAL LiteNetLib between two local SessionNodes
+﻿// W10.1.2 transport integration test (0.37.2): the NPC stream over REAL LiteNetLib between two local SessionNodes
 // (host bound on 0.0.0.0, client joined over 127.0.0.1 with a join code), using the production serializer
 // (NpcStateCodec / NpcBehaviourCodec), the production send path (SnapshotStream.Send -> SessionNode.TrySend, limit =
 // NetPeer.GetMaxSinglePacketSize(Unreliable) of the live connection) and the production receive path
@@ -480,6 +480,6 @@ static class NpcTransportTests
         var r = new NetDataReader(w.CopyData()); Expect(r.GetByte() == 30, "MsgType 30");
         int region; ushort gen; byte who, why;
         Expect(NpcResyncCodec.TryRead(r, out region, out gen, out who, out why) && region == 99 && gen == 3 && who == 2 && why == NpcResyncCodec.ReasonStale, "round trip");
-        Expect(ProtocolInfo.ProtocolVersion == 53 && ProtocolInfo.ModVersion == "0.37.2", "protocol 53 / mod 0.37.2 (incompatible wire change of MsgType 25 / 28 / 29)");
+        Expect(ProtocolInfo.ProtocolVersion == 54 && ProtocolInfo.ModVersion == "0.37.3", "protocol 54 / mod 0.37.3 (W10.3; 53 = incompatible wire change of MsgType 25 / 28 / 29)");
     }
 }

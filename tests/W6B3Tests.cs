@@ -1,4 +1,4 @@
-// W6B.3 offline tests: shared mission-box contents + cooperative story tasks (two-PC report 0.28.0: P2 opened the box but saw no
+﻿// W6B.3 offline tests: shared mission-box contents + cooperative story tasks (two-PC report 0.28.0: P2 opened the box but saw no
 // contents, P1 still saw the box; P2's plant at 110 / kitchen photo at 105 completed only locally, payout reverted; story 22 -> 21
 // after the host's GameManager.LoadCheckpoint). Real Shared code: WorldHost.CompleteMission / AdvanceStory / ItemTransaction,
 // MissionRules, MissionState, WorldItemBook. The host plugin (IStoryHost + IMissionHost) is modelled from the IL of
@@ -120,7 +120,7 @@ static class W6B3Tests
             && StoryTriggers.Find("story16", StoryTriggerKind.BlackbaySale, ".../OTHERS/Viewport/Content/BRIEFCASE") == null && StoryTriggers.Find("story26", StoryTriggerKind.BlackbaySale, "OTHERS/Viewport/Content/BRIEFCASE") == null, "story16 PACKAGE listed, other listings not");
         var sr = new StoryAdvanceRequest { FromIndex = S16, StageKey = "story16", Kind = StoryTriggerKind.BlackbaySale, Path = "OTHERS/Viewport/Content/PACKAGE" }; StoryAdvanceRequest sb;
         Expect(StoryAdvanceRequest.TryParse(sr.ToBytes(), out sb) && sb.Kind == StoryTriggerKind.BlackbaySale, "storyAdvance kind 2 round trip");
-        Expect(WorldKeys.MissionAction == "missionAct" && WorldKeys.Missions == "missions" && ProtocolInfo.ProtocolVersion == 53 && ProtocolInfo.ModVersion == "0.37.2", "keys / protocol 40 / mod 0.29.0");
+        Expect(WorldKeys.MissionAction == "missionAct" && WorldKeys.Missions == "missions" && ProtocolInfo.ProtocolVersion == 54 && ProtocolInfo.ModVersion == "0.37.3", "keys / protocol 40 / mod 0.29.0");
     }
 
     // ---------------------------------------------------------------- 02

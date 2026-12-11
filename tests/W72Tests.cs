@@ -1,4 +1,4 @@
-// W7.2 / W8 offline tests: personal save rollback (PersonalSave.cs: XP / checkpoint codecs, rollback plan, request codec,
+﻿// W7.2 / W8 offline tests: personal save rollback (PersonalSave.cs: XP / checkpoint codecs, rollback plan, request codec,
 // nonce window), Player-2 book v6 (checkpoint / XP / nonces, v5 migration, exactly-once rollback, stale create), death-menu
 // and pause rules, heavy-cargo scale rule, duplicate caught-event logging, jail Continue, Unity glue source scans.
 // Real Shared code; in-game behaviour is PENDING MANUAL QA (TESTING.md section 61).
@@ -326,7 +326,7 @@ static class W72Tests
         Expect(PauseRules.ForceNoSave(false, true) && !PauseRules.ForceNoSave(false, false), "single-player unchanged");
         Expect(PauseRules.QuicksaveAllowed(true, false) && !PauseRules.QuicksaveAllowed(true, true), "session: autosave kept, manual quicksave refused");
         Expect(PauseRules.QuicksaveAllowed(false, true) && PauseRules.SlotSaveAllowed(false) && !PauseRules.SlotSaveAllowed(true), "slots: refused only in a session");
-        Expect(PauseRules.QuitLabel == "Zurück zum Hauptmenü" && PauseRules.QuitConfirm.StartsWith("Du verlässt die Multiplayer-Sitzung."), "requested texts");
+        Expect(PauseRules.QuitLabel == "ZurÃ¼ck zum HauptmenÃ¼" && PauseRules.QuitConfirm.StartsWith("Du verlÃ¤sst die Multiplayer-Sitzung."), "requested texts");
     }
 
     // ---------------------------------------------------------------- 19
@@ -398,7 +398,7 @@ static class W72Tests
     // ---------------------------------------------------------------- 24
     static void Versions()
     {
-        Expect(ProtocolInfo.ModVersion == "0.37.2" && ProtocolInfo.ProtocolVersion == 53, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
+        Expect(ProtocolInfo.ModVersion == "0.37.3" && ProtocolInfo.ProtocolVersion == 54, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
         Expect(WorldKeys.PersonalReq == "pcp" && WorldKeys.P2XpReport == "p2xpRep" && WorldKeys.P2Xp == "p2xp", "keys");
     }
 

@@ -1,11 +1,11 @@
-// W2B offline tests: shared parcel-locker codes, story clues and parcel-locker doors. Drives the SAME Unity-free pieces as the
+﻿// W2B offline tests: shared parcel-locker codes, story clues and parcel-locker doors. Drives the SAME Unity-free pieces as the
 // plugin: ParcelCodeRequest / ParcelState (wire), ParcelRules, WorldHost "parcelCode" dispatch + PublishParcels through the
 // real proposal path and registry snapshot / delta wire format, RegionStateBook for the ParcelLocker region kind, LootBook /
 // LootRules for the parcel loot. Each PC is a simulated ORIGINAL campaign that follows the verified IL (ReadNote.BeginRead,
 // ItemID.HackedElectronic, SaveGameNewSystem, GameManager.LoadParcels, ParcelMinigame.PressNumberButton, parcel pickup);
 // the host side implements IParcelHost exactly like src/Plugin/ParcelSync.cs, the client side runs its hook + apply rules.
 // The 14 codes and the code notes are the real 1.27c data (docs/research/PARCEL_SYSTEM.md). In-game behaviour (phone UI,
-// minigame, locker animation) is manual two-PC QA (docs/TESTING.md §48); the Unity glue is source-scanned (test 12).
+// minigame, locker animation) is manual two-PC QA (docs/TESTING.md Â§48); the Unity glue is source-scanned (test 12).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -215,7 +215,7 @@ static class W2BTests
         Expect(ParcelRules.NoteDiscovers(false, 0) && !ParcelRules.NoteDiscovers(true, 0) && !ParcelRules.NoteDiscovers(false, 1) && !ParcelRules.NoteDiscovers(false, 2), "ReadNote condition IL_0081..IL_00a3");
         Expect(ParcelRules.HackQueues(0) && !ParcelRules.HackQueues(1) && !ParcelRules.HackQueues(2), "HackedElectronic condition IL_0039..IL_003f");
         Expect(WorldKeys.ParcelCode == "parcelCode" && WorldKeys.Parcels == "parcels", "keys");
-        Expect(ProtocolInfo.ProtocolVersion == 53 && ProtocolInfo.ModVersion == "0.37.2", "protocol 37 / mod 0.26.0 (W6A on top of W2B: both PCs need 0.26.0)");
+        Expect(ProtocolInfo.ProtocolVersion == 54 && ProtocolInfo.ModVersion == "0.37.3", "protocol 37 / mod 0.26.0 (W6A on top of W2B: both PCs need 0.26.0)");
     }
 
     // ---------------------------------------------------------------- 02

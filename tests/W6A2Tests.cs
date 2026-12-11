@@ -1,6 +1,6 @@
-// W6A.2 offline tests: developer test join without a join code (real LiteNetLib handshakes on 127.0.0.1), the menus' own
+﻿// W6A.2 offline tests: developer test join without a join code (real LiteNetLib handshakes on 127.0.0.1), the menus' own
 // pointer and cursor restore (source scan of the IMGUI glue), and the cleaned-up story-step list. In-game pointer look and
-// hit accuracy are manual QA (docs/TESTING.md §51).
+// hit accuracy are manual QA (docs/TESTING.md Â§51).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -187,7 +187,7 @@ static class W6A2Tests
         int a = dev.IndexOf("void DevStorySelector()", StringComparison.Ordinal);
         string sel = dev.Substring(a, dev.IndexOf("void DevJoinSection(", a, StringComparison.Ordinal) - a);
         foreach (var bad in new[] { "_spSet(", "SaveGuard.", "Learn_Skill", "StartHost(", "moneyAm" }) Expect(sel.IndexOf(bad, StringComparison.Ordinal) < 0, "the selector itself writes nothing: " + bad);
-        Expect(StoryCatalog.Steps.Length == 81 && ProtocolInfo.ProtocolVersion == 53 && ProtocolInfo.ModVersion == "0.37.2", "81 steps; protocol 37 / mod 0.26.2");
+        Expect(StoryCatalog.Steps.Length == 81 && ProtocolInfo.ProtocolVersion == 54 && ProtocolInfo.ModVersion == "0.37.3", "81 steps; protocol 37 / mod 0.26.2");
     }
 
     // ---------------------------------------------------------------- helpers

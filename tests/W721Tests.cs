@@ -1,4 +1,4 @@
-// W7.2.1 hotfix tests: host listen lifecycle + client connection diagnostics over real LiteNetLib UDP on this PC
+﻿// W7.2.1 hotfix tests: host listen lifecycle + client connection diagnostics over real LiteNetLib UDP on this PC
 // (127.0.0.1 / 0.0.0.0, nothing leaves the machine). Exit code 0 = all passed.
 // Covers: host bind on the default port 27960 with the local receive probe (HOST_SOCKET_BOUND -> HOST_RECEIVE_LOOP_STARTED ->
 // HOST_LISTENING), bind failure (HOST_LISTEN_FAILED with the socket error), client NoResponse vs transport success vs
@@ -196,9 +196,9 @@ static class W721Tests
     static void TimeoutTexts()
     {
         Expect(Lifecycle.TimeoutText(ConnectFailure.NoResponse).StartsWith("Host antwortet nicht"), "NoResponse text");
-        Expect(Lifecycle.TimeoutText(ConnectFailure.DnsFailed).Contains("aufgelöst"), "DNS text");
+        Expect(Lifecycle.TimeoutText(ConnectFailure.DnsFailed).Contains("aufgelÃ¶st"), "DNS text");
         Expect(Lifecycle.TimeoutText(ConnectFailure.HandshakeTimeout).Contains("Anmeldung"), "handshake text");
-        Expect(Lifecycle.TimeoutText(ConnectFailure.None).StartsWith("Zeitüberschreitung"), "unknown cause keeps the neutral text");
+        Expect(Lifecycle.TimeoutText(ConnectFailure.None).StartsWith("ZeitÃ¼berschreitung"), "unknown cause keeps the neutral text");
         foreach (var f in new[] { ConnectFailure.NoResponse, ConnectFailure.None })
         {
             var lc = new Lifecycle();
@@ -239,7 +239,7 @@ static class W721Tests
     {
         int port = _port++;
         string code = JoinAuth.NewCode();
-        string gate = "Host lädt";
+        string gate = "Host lÃ¤dt";
         using (var h = Host("gate", port, Code(code))) using (var c = Client("gate", port, "cli01", Code(code)))
         {
             h.HostGate = () => gate;
@@ -276,7 +276,7 @@ static class W721Tests
         Mismatch("mod", hl => hl.ModVersion = "0.33.0", RejectCode.ModVersionMismatch);
         string t1 = Lifecycle.Explain(null, RejectCode.ProtocolMismatch), t2 = Lifecycle.Explain(null, RejectCode.ModVersionMismatch);
         Expect(t1.Contains("Mod-Version") && t1.Contains(ProtocolInfo.ModVersion) && t2.Contains("Mod-Version") && t2.Contains(ProtocolInfo.ModVersion), "texts name this PC's version");
-        Expect(ProtocolInfo.ModVersion == "0.37.2" && ProtocolInfo.ProtocolVersion == 53, "current mod 0.34.0 / protocol 44 (W7.2.1 itself: no wire change)");
+        Expect(ProtocolInfo.ModVersion == "0.37.3" && ProtocolInfo.ProtocolVersion == 54, "current mod 0.34.0 / protocol 44 (W7.2.1 itself: no wire change)");
     }
 
     static void Mismatch(string tag, Action<Hello> tamper, RejectCode expected)

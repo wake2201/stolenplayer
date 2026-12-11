@@ -1,8 +1,8 @@
-// W1 offline tests: shared hideout ownership (src/Shared/Hideout.cs + WorldHost.BuyHideout / PublishHideout) and source
+﻿// W1 offline tests: shared hideout ownership (src/Shared/Hideout.cs + WorldHost.BuyHideout / PublishHideout) and source
 // scans of the Unity glue (HideoutSync: original purchase hooks, host apply, client presentation, coordinated original
 // hideout rebuild, sandbox keys, snapshot overlay; wallet policy; plugin wiring).
 // In-game behaviour (original windows, garage animation / swap, rebuild loading screen, positions) is manual two-PC QA
-// (docs/TESTING.md §41).
+// (docs/TESTING.md Â§41).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -280,7 +280,7 @@ static class W1Tests
         int hi = p.IndexOf("_hideout = new HideoutSync(node, log, _world, _sync)", StringComparison.Ordinal), wi = p.IndexOf("_wallet = new WalletSync(node, log, _world)", StringComparison.Ordinal);
         Expect(hi > 0 && wi > hi, "HideoutSync built before WalletSync (claims exist when the wallet policy installs)");
         Expect(Src("Plugin", "WorldSync.cs").Contains("ProposalResultHook9 != null && ProposalResultHook9(id, code)"), "proposal results routed");
-        Expect(WorldKeys.HideoutBuy == "hbuy" && WorldKeys.Hideout == "hideout" && ProtocolInfo.ProtocolVersion == 53 && ProtocolInfo.ModVersion == "0.37.2", "keys / protocol 32 / mod 0.21.1");
+        Expect(WorldKeys.HideoutBuy == "hbuy" && WorldKeys.Hideout == "hideout" && ProtocolInfo.ProtocolVersion == 54 && ProtocolInfo.ModVersion == "0.37.3", "keys / protocol 32 / mod 0.21.1");
     }
 
     static void Regressions()

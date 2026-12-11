@@ -1,4 +1,4 @@
-// W6B.2 offline tests: mission-box unpacking exactly once (two-PC report 0.27.1: P2 placed the story box on the table, P1
+﻿// W6B.2 offline tests: mission-box unpacking exactly once (two-PC report 0.27.1: P2 placed the story box on the table, P1
 // opened it, the box stayed closed on P2, P2 opened it again -> duplicated contents). Real Shared code: WorldHost.HeavyTransaction
 // (HeavyOp.Unpack) on HeavyBook + H2 cargo, UnpackRules; the host plugin (IUnpackHost) and the ORIGINAL CardboardMinigame are
 // modelled from the IL (SkipMinigameWin: SpawnItem, fade, cut sound, Destroy(current_box); SpawnItemOnStart from ItemCardboard).
@@ -243,7 +243,7 @@ static class W6B2Tests
         ushort seen = Rec(wh, tv, Hideout).Lease;
         Expect(P2(wh, Req(HeavyOp.Sell, tv, seen, Hideout, true), 2) == ProposalCode.Accepted && wh.Heavy.PendingSales == 1, "H3 sale keeps its undo right");
         Expect(P2(wh, Req(HeavyOp.Unsell, tv, seen, Hideout, true), 2.1) == ProposalCode.Accepted, "H3 undo unchanged");
-        Expect(ProtocolInfo.ProtocolVersion == 53 && ProtocolInfo.ModVersion == "0.37.2", "protocol 39 / mod 0.28.0");
+        Expect(ProtocolInfo.ProtocolVersion == 54 && ProtocolInfo.ModVersion == "0.37.3", "protocol 39 / mod 0.28.0");
     }
 
     static string Root()

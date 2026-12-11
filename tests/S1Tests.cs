@@ -1,4 +1,4 @@
-// S1 offline tests: shared sleep control. Pure rules (SleepControl / SleepShowFollower in src/Shared/Player2Inventory.cs),
+﻿// S1 offline tests: shared sleep control. Pure rules (SleepControl / SleepShowFollower in src/Shared/Player2Inventory.cs),
 // the host's sleep coordination (WorldHost: sleepStart / sleep / UpdateSleepShows in src/Shared/WorldTime.cs) and source
 // scans of the Unity glue (SleepPresenter.cs, SleepControlIL.cs, WorldSync.cs). The real PassTime.Update IL rewrite is
 // checked by tests/RedirectTest.cs. In-game behaviour (original clock / fast-forward UI, Esc refused for the observer, both
@@ -318,7 +318,7 @@ static class S1Tests
         Expect(SleepTransaction.MinAdvance == 0.05f && TimeMath.SleepCycleMinutes == 0.2f, "clock constants unchanged");
         Expect(WorldKeys.SleepShow == "sleepShow" && WorldKeys.SleepStart == "sleepStart" && WorldKeys.Sleep == "sleep", "keys unchanged (no new networking)");
         Expect(new SleepShowState { EventId = 1, Initiator = 1, TargetHour = 1, Active = true }.ToBytes().Length == 7 && SleepStart.WireSize == 5, "wire sizes unchanged");
-        Expect(ProtocolInfo.ProtocolVersion == 53 && ProtocolInfo.ModVersion == "0.37.2", "protocol 34 / mod 0.23.0 (H3 wire change; S1 itself changed no wire values)");
+        Expect(ProtocolInfo.ProtocolVersion == 54 && ProtocolInfo.ModVersion == "0.37.3", "protocol 34 / mod 0.23.0 (H3 wire change; S1 itself changed no wire values)");
     }
 
     // ------------------------------------------------------------------------------------------------ source helpers

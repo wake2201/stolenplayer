@@ -1,9 +1,9 @@
-// W4.2 Phase A offline tests: host-owned campaign bootstrap, persistent Player-2 spawn + story-safe fallback, host-owned
+﻿// W4.2 Phase A offline tests: host-owned campaign bootstrap, persistent Player-2 spawn + story-safe fallback, host-owned
 // region-object registry and the ordinary-door vertical slice. The tests drive the SAME Unity-free pieces as the plugin
 // (src/Plugin/CampaignBootstrap.cs, WorldDoorSync.cs, SaveGuard.cs): CampaignPolicy / CampaignSnapshot / SpawnRules /
 // P2SpawnRecord / P2PosReport, WorldHost dispatch (region objects: tests/W42BTests.cs),
 // SaveIsolation.IsSaveData, plus one real LiteNetLib UDP transfer of a large campaign snapshot. Unity scene behaviour (the
-// FBPP write + reload, Continue, placement, door swings) is manual QA (docs/TESTING.md §27).
+// FBPP write + reload, Continue, placement, door swings) is manual QA (docs/TESTING.md Â§27).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -298,7 +298,7 @@ static class W42Tests
 
     static void Transport()
     {
-        Expect(ProtocolInfo.ProtocolVersion == 53 && ProtocolInfo.ModVersion == "0.37.2", "protocol 32 / mod 0.21.1");
+        Expect(ProtocolInfo.ProtocolVersion == 54 && ProtocolInfo.ModVersion == "0.37.3", "protocol 32 / mod 0.21.1");
         Expect((byte)MsgType.CampaignSnapshot == 16 && (byte)MsgType.CampaignRequest == 17, "message ids");
         int port = _port++;
         string code = JoinAuth.NewCode();

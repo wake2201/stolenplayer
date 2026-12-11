@@ -1,4 +1,4 @@
-// W6B.4 offline tests: shared original story phone calls (stable identity, one committed answer, finish, no replay).
+﻿// W6B.4 offline tests: shared original story phone calls (stable identity, one committed answer, finish, no replay).
 // Real Shared code: StoryCallState / StoryCallRules + WorldHost.AnswerStoryCall / HandleProposal. The two PCs' phones are
 // modelled after the decompiled 1.27c IL (StorySequence.Update ring / answer / decline branches, StoryManager.InitiateStory
 // call_sequence nulling). Unity glue is source-scanned. In-game: TESTING.md section 58.
@@ -332,7 +332,7 @@ static class W6B4Tests
 
     static void Versions()
     {
-        Expect(ProtocolInfo.ProtocolVersion == 53 && ProtocolInfo.ModVersion == "0.37.2", "protocol 41 / mod 0.30.0 (story call record v2: both PCs need 0.30.0)");
+        Expect(ProtocolInfo.ProtocolVersion == 54 && ProtocolInfo.ModVersion == "0.37.3", "protocol 41 / mod 0.30.0 (story call record v2: both PCs need 0.30.0)");
         Expect(WorldKeys.StoryCall == "storyCall" && WorldKeys.StoryCallAnswer == "storyCallAnswer" && WorldKeys.Heavy == "wheavy", "keys unchanged");
         Expect(HeavyRules.Present(true, Rec(HeavyState.Removed, 0), 1, false) == HeavyRules.Show.Hidden && HeavyRules.Present(true, Rec(HeavyState.Carried, 2), 1, false) == HeavyRules.Show.Hidden
             && HeavyRules.Present(true, Rec(HeavyState.Carried, 1), 1, false) == HeavyRules.Show.Own, "heavy presentation unchanged");

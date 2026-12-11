@@ -1,4 +1,4 @@
-// W10.3 phase 3: pedestrians (original SidewalkAI) in the regional NPC simulation.
+﻿// W10.3 phase 3: pedestrians (original SidewalkAI) in the regional NPC simulation.
 //   Original facts (Cecil, 1.27c): SidewalkSpawner.<Start>d__3 places the scene's npcObjects after 0.2 s on random
 //   spawnTransforms (Random.Range IL_004e, Transform.set_position IL_007b) and hands them the SidewalkPoint graph - no
 //   Instantiate, so every pedestrian is a scene object with a census identity (WorldCensus.PedestriansOf, region scene).
@@ -97,5 +97,52 @@ namespace TS2MP.Plugin
 
         int PedCount { get { int k = 0; foreach (var n in _npcs) if (n.Ped) k++; return k; } }
         internal string PedStats { get { return "pedestrians " + PedCount + " (cars skipped " + _pedCars + ") updateSkipped " + _pedSkipped + " refused " + _pedRefused; } }
+
+        // ---- W10.3 registry digest + per-category diagnostics ----
+        EntityKind KindOf(N n) { if (n.Ped) return EntityKind.Pedestrian; try { return n.Ai != null && _isDog(n.Ai) ? EntityKind.Dog : EntityKind.Resident; } catch { return EntityKind.Resident; } }
+
+        // Authority: the NPCs it simulates; observer: the NPCs it shows (both = census ids of the same scenes).
+        internal void Digest(List<KindDigest> into)
+        {
+            var r = new KindDigest { Kind = EntityKind.Resident }; var d = new KindDigest { Kind = EntityKind.Dog }; var p = new KindDigest { Kind = EntityKind.Pedestrian };
+            if (_mode != Mode.Off)
+                foreach (var n in _npcs) { if (n.Ai == null) continue; var k = KindOf(n); if (k == EntityKind.Pedestrian) p.Add(n.Hash); else if (k == EntityKind.Dog) d.Add(n.Hash); else r.Add(n.Hash); }
+            into.Add(r); into.Add(d); into.Add(p);
+        }
+
+        internal void AskResyncNow(byte reason) { var a = NpcAuthoritySync.Instance; if (_mode == Mode.Observer && a != null) AskResync(Now, a, reason); }
+        internal bool IsAuthorityMode { get { return _mode == Mode.Authority; } }
+        internal bool IsObserverMode { get { return _mode == Mode.Observer; } }
+        internal int Region { get { return _region; } }
+
+        // One ENTITY line per category: originals present in the loaded scenes (FindObjectsOfType, every 30 s only), registered,
+        // authoritative (simulated here), replicated (observed here), missing (observed without a valid state), duplicates
+        // (two registered NPCs on the same original object), states applied.
+        internal void CategoryDiag(List<string> lines)
+        {
+            double now = Now;
+            int origAi = 0, origPed = 0;
+            try
+            {
+                var ai = AccessTools.TypeByName("AI"); var sw = AccessTools.TypeByName("SidewalkAI");
+                if (ai != null) origAi = UnityEngine.Object.FindObjectsOfType(ai).Length;
+                if (sw != null) foreach (var o in UnityEngine.Object.FindObjectsOfType(sw)) { if (_pIsCar == null || !_pIsCar(o)) origPed++; }
+            }
+            catch { }
+            foreach (var kind in new[] { EntityKind.Resident, EntityKind.Dog, EntityKind.Pedestrian })
+            {
+                int reg = 0, sim = 0, rep = 0, missing = 0; var seen = new HashSet<int>(); int dup = 0;
+                foreach (var n in _npcs)
+                {
+                    if (n.Ai == null || KindOf(n) != kind) continue;
+                    reg++; if (!seen.Add(n.Ai.GetInstanceID())) dup++;
+                    if (_mode == Mode.Authority) sim++;
+                    if (n.Observed) { rep++; if (!n.HasTarget || now - n.RxAt > NpcStateRules.StaleSeconds) missing++; }
+                }
+                string orig = kind == EntityKind.Pedestrian ? origPed.ToString() : kind == EntityKind.Resident ? origAi + " AI (dogs incl.)" : "-";
+                lines.Add("ENTITY " + kind + " mode " + _mode + " region " + Regions.Name(_region) + " originals " + orig + " registered " + reg + " authoritative " + sim + " replicated " + rep
+                    + " missing " + missing + " duplicates " + dup + (kind == EntityKind.Pedestrian ? " updateSkipped " + _pedSkipped + " refused " + _pedRefused + " carsSkipped " + _pedCars : ""));
+            }
+        }
     }
 }

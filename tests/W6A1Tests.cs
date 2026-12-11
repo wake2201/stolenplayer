@@ -1,7 +1,7 @@
-// W6A.1 offline tests: public F8 multiplayer menu vs developer F10 menu. Drives the Unity-free rules the plugin uses
+﻿// W6A.1 offline tests: public F8 multiplayer menu vs developer F10 menu. Drives the Unity-free rules the plugin uses
 // (MenuRouting / MenuRules in src/Shared/MultiplayerLifecycle.cs, SaveIsolation.ResetDestination, StoryCatalog) and
 // source-scans the Unity glue (src/Plugin/MultiplayerMenu*.cs, Plugin.cs) for the routing / gating / isolation order.
-// In-game look, focus and click behaviour are manual QA (docs/TESTING.md §50).
+// In-game look, focus and click behaviour are manual QA (docs/TESTING.md Â§50).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -91,7 +91,7 @@ static class W6A1Tests
         Expect(pkg.IndexOf("EnableDeveloperMenu = true", StringComparison.Ordinal) < 0, "never enabled by packaging");
         var code = Menu(); var ui = Strip(Src("Plugin", "MultiplayerMenu.Ui.cs")); var dev = Strip(Src("Plugin", "MultiplayerMenu.Dev.cs"));
         Expect(code.Contains("_devAllowed = MenuRouting.DevMenuAllowed(settings.DevMenuEnabled, legacy);") && code.Contains("else if (_devAllowed && Input.GetKeyDown(_settings.DevMenuKey)) Hotkey(MenuPanel.Developer);"), "F10 read only when allowed");
-        Expect(code.Contains("if (test && !_devAllowed) { _hint = \"Entwicklermenü ist deaktiviert.\"; return; }"), "test host refused without the developer menu");
+        Expect(code.Contains("if (test && !_devAllowed) { _hint = \"EntwicklermenÃ¼ ist deaktiviert.\"; return; }"), "test host refused without the developer menu");
         Expect(ui.Contains("if (_panel == MenuPanel.Developer) { DrawDeveloper(); DrawPointer(); return; }")   /* W6A.2: + own pointer */, "developer window drawn only for the developer panel");
         foreach (var bad in new[] { "StartHost(true)", "JoinKind.Developer", "StoryCatalog", "_devStory", "PrepareTestCampaign", "ResetScenario", "Testkampagne hosten", "DevInfo" })
             Expect(ui.IndexOf(bad, StringComparison.Ordinal) < 0, "F8 menu has no developer feature: " + bad);
@@ -194,7 +194,7 @@ static class W6A1Tests
         foreach (var bad in new[] { "FindObjectsOfType", "GameObject.Find(", "Resources.FindObjectsOfTypeAll" }) Expect(ui.IndexOf(bad, StringComparison.Ordinal) < 0, "no scene-wide search in the menu UI: " + bad);
         var dev = Strip(Src("Plugin", "MultiplayerMenu.Dev.cs"));
         Expect(dev.Contains("if (_devInfo != null && now < _devInfoAt) return _devInfo;") && dev.Contains("if (_stepLabels == null)"), "developer status / list strings cached");
-        Expect(ProtocolInfo.ProtocolVersion == 53, "no wire change in W6A.1 (protocol 37 then; current 44)");
+        Expect(ProtocolInfo.ProtocolVersion == 54, "no wire change in W6A.1 (protocol 37 then; current 44)");
     }
 
     // ---------------------------------------------------------------- 08
@@ -205,7 +205,7 @@ static class W6A1Tests
         Expect(StoryRules.Decide(true, false, 18, "story14", r, out why) == ProposalCode.Accepted && StoryRules.Decide(true, false, 19, "story15", r, out why) == ProposalCode.Stale, "W6A decision unchanged");
         var ps = Strip(Src("Plugin", "ParcelSync.cs"));
         Expect(ps.Contains("if (!i._host && !StorySync.ClientHandlesStory && _noteAdvance(__instance)) { _setNoteAdvance(__instance, false);"), "W2B fallback unchanged");
-        Expect(ProtocolInfo.ProtocolVersion == 53 && ProtocolInfo.ModVersion == "0.37.2", "protocol 37 / mod 0.26.1");
+        Expect(ProtocolInfo.ProtocolVersion == 54 && ProtocolInfo.ModVersion == "0.37.3", "protocol 37 / mod 0.26.1");
     }
 
     // ---------------------------------------------------------------- helpers

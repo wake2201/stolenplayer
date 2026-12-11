@@ -1,10 +1,10 @@
-// v0.16.1 offline tests (two-PC QA fixes): (A) world loot can never produce a reward twice - Player 2 pickups that no host
+﻿// v0.16.1 offline tests (two-PC QA fixes): (A) world loot can never produce a reward twice - Player 2 pickups that no host
 // transaction covers are refused, shared-name families are shared by census id, the host lists save-removed objects as taken;
 // (B) Player 2's join shows the original main-menu loading state and locks the menu only while joining; (C) Player 2 spawns
 // from the host campaign checkpoint with the original load rule, a live position survives only while the host world runs.
 // The tests drive the SAME Unity-free pieces as the plugin (LootRules / LootBook / LootDecision, MenuRules / Lifecycle,
 // HostCheckpoint / SpawnRules / CampaignSnapshot) plus source scans of the Unity glue (WorldLootSync, JoinLoadingScreen,
-// MultiplayerMenu, CampaignBootstrap). In-game behaviour is manual QA (docs/TESTING.md §36).
+// MultiplayerMenu, CampaignBootstrap). In-game behaviour is manual QA (docs/TESTING.md Â§36).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -225,7 +225,7 @@ static class V161Tests
         Expect(!MenuRules.JoinLoadingScreen(lc.State, GameContext.MainMenu, lc.ContinueIssued), "single player / offline: untouched");
         Expect(lc.RequestJoin(GameContext.MainMenu, true, "203.0.113.5", "27960", JoinAuth.Format(JoinAuth.NewCode()), out req, t) == null, "join requested");
         Expect(MenuRules.JoinLoadingScreen(lc.State, GameContext.MainMenu, lc.ContinueIssued), "connecting: locked");
-        Expect(lc.ClientTick(GameContext.MainMenu, ConnState.Connecting, null, null, "Host lädt", false, t += 1) == ClientAction.None && MenuRules.JoinLoadingScreen(lc.State, GameContext.MainMenu, lc.ContinueIssued), "host not ready (retrying): still locked");
+        Expect(lc.ClientTick(GameContext.MainMenu, ConnState.Connecting, null, null, "Host lÃ¤dt", false, t += 1) == ClientAction.None && MenuRules.JoinLoadingScreen(lc.State, GameContext.MainMenu, lc.ContinueIssued), "host not ready (retrying): still locked");
         Expect(lc.ClientTick(GameContext.MainMenu, ConnState.Preparing, null, null, null, false, t += 1) == ClientAction.ArmIsolation && MenuRules.JoinLoadingScreen(lc.State, GameContext.MainMenu, lc.ContinueIssued), "authenticated: isolation armed while locked");
         lc.IsolationArmed(t); lc.SystemsConfirmed(t);
         Expect(lc.State == MpState.ClientSynchronizing && MenuRules.JoinLoadingScreen(lc.State, GameContext.MainMenu, lc.ContinueIssued), "waiting for the host campaign verification: locked");
@@ -381,6 +381,6 @@ static class V161Tests
         Expect(cb.Contains("if (region == _plan.Region) PlaceSpawn(gm);"), "placement only where the original loaded the planned region (travel / vehicle arrivals untouched)");
         var c = Shared("Campaign.cs");
         Expect(c.Contains("PlayerScript.Quicksave") && c.Contains("SaveGameNewSystem(savePos, time)") && c.Contains("Inventory.autoSaveToggle"), "verified save rules documented next to the code");
-        Expect(Shared("Protocol.cs").Contains("public const int ProtocolVersion = 53;"), "v0.16.1 = W9.3.2 item motion / throw / camera sweep, 49 = W9.3.3 shared missions / routines / RobTips / meat place, 50 = W9.3.4 discovery book, 53 = W10.1.2 snapshot parts)");
+        Expect(Shared("Protocol.cs").Contains("public const int ProtocolVersion = 54;"), "v0.16.1 = W9.3.2 item motion / throw / camera sweep, 49 = W9.3.3 shared missions / routines / RobTips / meat place, 50 = W9.3.4 discovery book, 53 = W10.1.2 snapshot parts, 54 = W10.3 entity registry)");
     }
 }

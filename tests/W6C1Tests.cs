@@ -1,4 +1,4 @@
-// W6C.1 offline tests: multiplayer-safe death / arrest without world rollback.
+﻿// W6C.1 offline tests: multiplayer-safe death / arrest without world rollback.
 // Real Shared code: DeathRules / DeathEpisode / StoryLoadRule (src/Shared/Death.cs) + WorldHost (story publish, P2 story
 // proposals, world items). The original save model is reproduced from the decompiled 1.27c IL (see Death.cs header):
 // LoadCheckpoint = reload the DISK save without saving; SelectHideout / SelectJail = SaveGameNewSystem of the live model first,
@@ -272,7 +272,7 @@ static class W6C1Tests
         Expect(d.Contains("_h.UnpatchSelf()") && d.Contains("if (ReferenceEquals(_inst, this)) _inst = null;"), "single-player after the session: patches removed");
         Expect(!th.Contains("\"GotCaught\"") && !th.Contains("\"LoadCheckpoint\"") && th.Contains("\"LoadMenu\""), "TravelHooks no longer patches GotCaught / LoadCheckpoint");
         Expect(!th.Contains("\"SelectJail\""), "SelectJail stays out of the travel menu hooks");
-        Expect(ProtocolInfo.ProtocolVersion == 53 && ProtocolInfo.ModVersion == "0.37.2", "current protocol / mod (W7: 42 / 0.32.0; both PCs: version check)");
+        Expect(ProtocolInfo.ProtocolVersion == 54 && ProtocolInfo.ModVersion == "0.37.3", "current protocol / mod (W7: 42 / 0.32.0; both PCs: version check)");
     }
 
     // ---------------------------------------------------------------- helpers

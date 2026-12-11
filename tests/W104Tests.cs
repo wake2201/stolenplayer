@@ -436,6 +436,42 @@ static class W104Tests
         var occ2 = new VehicleOccupancy { Shared = true, Holder = p2, Driver = p2, Passenger = p1 };
         Expect(VehiclePursuitRules.Decide(occ2, 0, 3, p2).Simulate && !VehiclePursuitRules.Decide(occ2, 3, 0, p1).Simulate, "exactly one simulating PC in every assignment");
         int sims = 0; foreach (byte me in new[] { p1, p2 }) foreach (var o in new[] { occ, occ2 }) { sims = 0; foreach (byte pc in new[] { p1, p2 }) if (VehiclePursuitRules.Decide(o, 3, 3, pc).Simulate) sims++; Expect(sims == 1, "one simulation"); }
+        // PursuitTracker (the state machine WantedShare runs on both PCs). Driver P1 innocent holder, passenger P2 wanted 3.
+        int lv; var drv = new PursuitTracker(); var pas = new PursuitTracker();
+        Expect(pas.Step(false, false, true, 3, 0, true, false, 5, out lv) == PursuitAction.None && pas.Personal == 3 && pas.Report == 3, "on foot: passenger personal 3 reported");
+        Expect(drv.Step(false, false, false, 0, 3, true, false, 5, out lv) == PursuitAction.None && drv.Personal == 0, "on foot: driver innocent");
+        // enter the same car (holder P1): driver raises the ONE vehicle pursuit, passenger ends its own without credit
+        Expect(drv.Step(true, true, false, 0, pas.Report, true, false, 5, out lv) == PursuitAction.Raise && lv == 3, "holder raises the vehicle pursuit to max(personal) = 3");
+        Expect(pas.Step(true, false, true, 3, drv.Report, true, false, 5, out lv) == PursuitAction.Suppress, "passenger PC suppresses its own pursuit (no second Police_Manager pursuit)");
+        Expect(pas.Personal == 3 && pas.Report == 3, "passenger keeps and reports its personal level");
+        Expect(drv.Step(true, true, true, 3, pas.Report, true, false, 5, out lv) == PursuitAction.None && drv.Report == 3 && drv.Personal == 0, "holder reports the vehicle level, innocent driver gets no personal level");
+        Expect(pas.Step(true, false, false, 0, drv.Report, true, false, 5, out lv) == PursuitAction.None, "passenger stays suppressed");
+        // a stale snapshot inside the car never separates
+        Expect(drv.Step(true, true, true, 3, 0, false, false, 5, out lv) == PursuitAction.None && drv.Merged, "stale teammate data: merge held");
+        // separation: innocent holder ends the borrowed pursuit, passenger resumes 3
+        Expect(drv.Step(false, false, true, 3, pas.Report, true, false, 5, out lv) == PursuitAction.EndBorrowed, "innocent holder: borrowed pursuit ended without credit");
+        Expect(pas.Step(false, false, false, 0, 0, true, false, 5, out lv) == PursuitAction.Resume && lv == 3, "passenger resumes its own pursuit at 3");
+        Expect(drv.Step(false, false, false, 0, 3, true, false, 5, out lv) == PursuitAction.None && drv.Personal == 0 && drv.Report == 0, "driver back to innocent");
+        // both wanted (1 and 3): holder restarts at its personal 1 after separation
+        var a1 = new PursuitTracker(); a1.Step(false, false, true, 1, 3, true, false, 5, out lv);
+        a1.Step(true, true, true, 1, 3, true, false, 5, out lv); Expect(lv == 3, "holder wanted 1 raised to vehicle 3");
+        a1.Step(true, true, true, 3, 3, true, false, 5, out lv);
+        Expect(a1.Step(false, false, true, 3, 3, true, false, 5, out lv) == PursuitAction.Restart && lv == 1, "holder back to personal 1 (restart without credit)");
+        // vehicle escape seen by the passenger clears its personal level; a caught holder does not
+        var b = new PursuitTracker(); b.Step(false, false, true, 2, 0, true, false, 5, out lv);
+        b.Step(true, false, true, 2, 0, true, false, 5, out lv); b.Step(true, false, false, 0, 2, true, false, 5, out lv);
+        b.Step(true, false, false, 0, 0, true, false, 5, out lv); Expect(b.Personal == 0, "vehicle escape (holder 2 -> 0) clears the passenger's personal level");
+        var c = new PursuitTracker(); c.Step(false, false, true, 2, 0, true, false, 5, out lv);
+        c.Step(true, false, true, 2, 0, true, false, 5, out lv); c.Step(true, false, false, 0, 2, true, false, 5, out lv);
+        c.Step(true, false, false, 0, 0, true, true, 5, out lv); Expect(c.Personal == 2, "holder caught: passenger keeps its personal level");
+        Expect(c.Step(false, false, false, 0, 0, true, false, 5, out lv) == PursuitAction.Resume && lv == 2, "and resumes it after leaving the car");
+        // role swap inside the car: the new holder raises, the old holder suppresses -> still exactly one pursuit
+        var x = new PursuitTracker(); var y = new PursuitTracker();
+        x.Step(false, false, true, 2, 0, true, false, 5, out lv); y.Step(false, false, false, 0, 2, true, false, 5, out lv);
+        x.Step(true, true, true, 2, 0, true, false, 5, out lv); y.Step(true, false, false, 0, 2, true, false, 5, out lv);
+        Expect(x.Step(true, false, true, 2, 0, true, false, 5, out lv) == PursuitAction.Suppress, "old holder suppresses after a holder swap");
+        Expect(y.Step(true, true, false, 0, x.Report, true, false, 5, out lv) == PursuitAction.Raise && lv == 2, "new holder runs the vehicle pursuit at the passenger's personal 2");
+        Expect(x.Personal == 2, "swap keeps the personal level");
     }
 
     // ------------------------------------------------------------------ 10
@@ -493,6 +529,9 @@ static class W104Tests
         // Documented INCOMPLETE (W10.4 plan, phase 3): the original pepper spray affects only the PC's own tagged player.
         var spray = M(T("PepperSpray"), "Update").Body.Instructions.Where(i => i.Operand is MethodReference).Select(i => ((MethodReference)i.Operand).Name).ToList();
         Expect(spray.Contains("FindGameObjectWithTag") && spray.Contains("GotSprayed"), "PepperSpray.Update -> FindGameObjectWithTag(Player).GotSprayed (local player only)");
+        var endc = M(pm, "End_Chase").Body.Instructions.Where(i => i.Operand is MethodReference).Select(i => ((MethodReference)i.Operand).Name).ToList();
+        Expect(endc.Contains("CheckPoliceEscaped") && endc.Contains("SetAchievement"), "End_Chase escape credit = StoryManager.CheckPoliceEscaped + AchievementManager.SetAchievement (skipped by EndWithoutCredit)");
+        Expect(T("AchievementManager").Methods.Count(m => m.Name == "SetAchievement") == 1 && T("StoryManager").Methods.Count(m => m.Name == "CheckPoliceEscaped") == 1, "credit methods not overloaded (AccessTools.Method by name is unambiguous)");
     }
 
     // ------------------------------------------------------------------ 12

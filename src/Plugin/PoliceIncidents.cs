@@ -83,6 +83,11 @@ namespace TS2MP.Plugin
                 else _log.Warn("POLICE CopCar.Awake not found: cars of later stars (SpawnNewPoliceCar, in no original list) are not recorded");
                 var heliStart = heliT != null ? AccessTools.Method(heliT, "Start", Type.EmptyTypes) : null;
                 if (heliStart != null) _h.Patch(heliStart, postfix: new HarmonyMethod(AccessTools.Method(typeof(PoliceIncidents), "HeliPostfix")));
+                // W10.4: End_Chase IL_006a StoryManager.CheckPoliceEscaped, IL_00ad / IL_00c7 AchievementManager.SetAchievement = escape credit;
+                // skipped while a merged / borrowed pursuit is ended without credit (EndWithoutCredit).
+                var esc = AccessTools.Method(AccessTools.TypeByName("StoryManager"), "CheckPoliceEscaped"); var ach = AccessTools.Method(AccessTools.TypeByName("AchievementManager"), "SetAchievement");
+                foreach (var m in new[] { esc, ach }) if (m != null) _h.Patch(m, new HarmonyMethod(AccessTools.Method(typeof(PoliceIncidents), "NoCreditPrefix")));
+                _endMethod = end; _creditHooks = (esc != null ? 1 : 0) + (ach != null ? 1 : 0);
                 Instance = this; _ok = true;
                 _node.MessageReceived += OnMessage;
                 _log.Info("POLICE incidents ready: per-player pursuit incidents (reliable), immediate arrest cleanup (" + steps + "/2 original coroutine gates, every car recorded at CopCar.Awake: " + (carAwake != null) + ", late officers / cars of a terminated pursuit removed on arrival, helicopter " + (heliStart != null ? "tracked" : "NOT tracked") + ")");
@@ -137,6 +142,25 @@ namespace TS2MP.Plugin
         {
             var p = Instance; if (p == null || !__state) return;
             try { var ps = p.PsOf(__instance); if (ps != null && !p._psChase(ps)) p.EndLocal(IncidentState.Escaped, false, "original End_Chase (escape)"); } catch { }
+        }
+
+        static bool _noCredit;
+        System.Reflection.MethodInfo _endMethod; int _creditHooks; long _endedNoCredit;
+        static bool NoCreditPrefix() { return !_noCredit; }
+
+        // W10.4 merged vehicle pursuit: ends THIS PC's original pursuit without escape credit (story / achievements skipped), its
+        // incident terminated with its officers / cars / helicopter removed at once (the holder PC simulates the vehicle pursuit).
+        internal bool EndWithoutCredit(string why)
+        {
+            if (!_ok || _arrestPending || _endMethod == null) return false;
+            var pm = LocalPm(); var ps = pm != null ? PsOf(pm) : null;
+            if (ps == null || !_psChase(ps)) return false;
+            if (_local == 0) OnChase(pm);
+            EndLocal(IncidentState.Ended, true, why);
+            _noCredit = true;
+            try { _endMethod.Invoke(pm, null); } finally { _noCredit = false; }   // original UI / music / isPoliceChase cleanup
+            _endedNoCredit++;
+            return !_psChase(ps);
         }
 
         static void CoroutinePostfix(IEnumerator __result) { var p = Instance; if (p != null && __result != null) { if (p._steps.Count > 32) p._steps.Clear(); p._steps[__result] = p._epoch; } }
@@ -352,7 +376,7 @@ namespace TS2MP.Plugin
         {
             get
             {
-                return "POLICE_STATS incidents opened " + _opened + " escaped " + _escaped + " terminated " + _terminated + " removed officers " + _removedOfficers + " cars " + _removedCars
+                return "POLICE_STATS incidents opened " + _opened + " escaped " + _escaped + " endedNoCredit " + _endedNoCredit + " (credit hooks " + _creditHooks + "/2)" + " terminated " + _terminated + " removed officers " + _removedOfficers + " cars " + _removedCars
                     + " helis " + _removedHelis + " stepsCancelled " + _stepsCancelled + " endChaseRefused " + _endChaseRefused + " lastTerm " + _lastTermMs.ToString("0.00") + " ms sent " + _sent
                     + " recv " + _recv + " rejected " + _book.Rejected + " ownRejected " + _ownRejected + " malformed " + _malformed + " book " + _book.Count
                     + " carsAtAwake " + _carsHooked + " lateCars " + _lateCars + " lateOfficers " + _lateOfficers + " copiesDroppedFromList " + _copiesInList + (_arrestPending ? " (arrest pending)" : "");

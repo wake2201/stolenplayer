@@ -95,6 +95,7 @@ $suites = @(
     @('TS2MP.W721Tests', 'W721Tests.cs', 'W7.2.1 connection hotfix: host bind 27960 + local receive probe + listen status, bind failure, client NoResponse / rejection classification, late host, HostNotReady, wrong code, version mismatch, F8 / F10, cancel, socket release + restart, reconnect, five-case diagnosis (one-way relay, host poll stall, verdicts)'),
     @('TS2MP.W93Tests', 'W93Tests.cs', 'W9.3 complete vehicle state: snapshot audio block + lights, revving sends, observer mirror on original EVP sources, one-shot events (codec, dedup, expiry, limiter, capture + replay glue), ImpactDeformable deformation book with genuine-reset generations'),
     @('TS2MP.NpcTransportTests', 'NpcTransportTests.cs', 'W10.1.2 NPC stream over REAL LiteNetLib (two local endpoints, production codec / send path / receive model): 1..500 NPCs, maximal states, loss + reorder, authority switches, recovery after a send exception, oversize guard'),
+    @('TS2MP.W103Tests', 'W103Tests.cs', 'W10.3 regional world + NPC sync over REAL LiteNetLib: entity lifecycle (spawn / despawn / pool reuse / full sets), first-active-player authority, mixed residents + pedestrians + traffic, loss, late join, authority leave, two regions, registry digest, limits + cost (original members via Mono.Cecil)'),
     @('TS2MP.W10Tests', 'W10Tests*.cs', 'W10 NPC, police and world AI: minimap arrow, mark diagnostics + personal planning, police incidents + immediate arrest cleanup, regional NPC authority, resident state + observer mode, actor perception, police replication, dogs / associate / cameras, respawn + pause (original IL via Mono.Cecil)'),
     @('TS2MP.W935Tests', 'W935Tests.cs', 'W9.3.5 F8 connection hotfix: address / adapter classification (Cloudflare WARP exit, VPN, LAN, same PC), invitation codec + manual override, no-reply diagnosis, prologue gate (HostInPrologue), real UDP joins over 127.0.0.1 and this PC''s LAN address, F10 regression, unreachable / wrong code / reconnect'),
     @('TS2MP.W934Tests', 'W934Tests.cs', 'W9.3.4 mission completion, shared notifications, knowledge and F8 connection hotfix: join-code UI (fit, copy read-back, paste, validation), nonce lifecycle, mission-object authorization, mission completion on both PCs, original notifications, shared hint markers / discoveries (original IL via Mono.Cecil)'),
@@ -106,7 +107,7 @@ $suites = @(
     @('TS2MP.W9Tests', 'W9Tests.cs', 'W9 hearts + shared bank: exactly-once death penalty (5 % / 10 %), sequential regeneration on eligible time, hideout refill, durable ledger + bank journal replay, bank host transactions, exactly-once XP, progression record, stale police rule, heart HUD, glue')
 )
 foreach ($s in $suites) {
-    $cecil = if ($s[0] -eq 'TS2MP.W932Tests' -or $s[0] -eq 'TS2MP.W933Tests' -or $s[0] -eq 'TS2MP.W934Tests' -or $s[0] -eq 'TS2MP.W10Tests') { @("/r:$core\Mono.Cecil.dll") } else { @() }   # W9.3.2: original IL facts
+    $cecil = if ($s[0] -eq 'TS2MP.W932Tests' -or $s[0] -eq 'TS2MP.W933Tests' -or $s[0] -eq 'TS2MP.W934Tests' -or $s[0] -eq 'TS2MP.W10Tests' -or $s[0] -eq 'TS2MP.W103Tests') { @("/r:$core\Mono.Cecil.dll") } else { @() }   # W9.3.2: original IL facts
     Invoke-Csc "$($s[0]).exe" (@('/target:exe', "/out:$outTests\$($s[0]).exe", "/r:$lnl") + $cecil + $shared + @("$RepoRoot\tests\$($s[1])"))
 }
 Copy-Item $lnl $outTests -Force

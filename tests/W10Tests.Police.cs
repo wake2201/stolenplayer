@@ -503,7 +503,7 @@ static partial class W10Tests
 
     static void Versions()
     {
-        Expect(ProtocolInfo.ProtocolVersion == 55 && ProtocolInfo.ModVersion == "0.37.4", "protocol 54 / mod 0.37.3 (W10.3 entity registry)");
+        Expect(ProtocolInfo.ProtocolVersion == 55 && ProtocolInfo.ModVersion == "0.37.4", "protocol 55 / mod 0.37.4 (W10.4)");
         var vals = Enum.GetValues(typeof(MsgType)).Cast<byte>().ToList();
         Expect(vals.Count == vals.Distinct().Count() && (byte)MsgType.PoliceIncident == 24 && (byte)MsgType.PoliceState == 28 && (byte)MsgType.NpcBehaviour == 29, "message types unique, W10 = 24..29");
         var b = File.ReadAllText(Path.Combine(Root(), "tools", "build.ps1"));

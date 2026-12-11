@@ -151,6 +151,29 @@ Setup: both instances need plugin **0.3.1** (older builds are refused with `Prot
 
 Known/expected: shared calendar, rent and bank interest advance only from the host's clock (see PROGRESS "Known limitations"). Send back both `plugin.log` files and the times you noted in rows 6, 10, 12, 14.
 
+## 77. W10.4 checklist — NPC, police & world sync (release `TS2-Multiplayer-0.37.4.zip` on BOTH PCs, protocol 55)
+Same ZIP on both PCs, keep both `LogOutput.log`. Evidence lines: `TRAFFIC`, `TRAFFIC_DIGEST`, `SYNC_DIAG ENTITY TrafficCar`, `HITS`, `PEDSTATS` / `ENTITY Pedestrian`, `POLICE_INCIDENT`, `POLICE_STATS`, `WANTED`. Status: every row NOT TESTED.
+
+| # | Steps | Expected (log evidence) | Result |
+|---|---|---|---|
+| 1 | Both in Madison 3 min, close together | Same traffic on both PCs; no `TRAFFIC_DIGEST … MISMATCH` repeating (0.37.3: `TrafficCar 4/0` all session); `ENTITY_DIGEST` match; no resync loop | NOT TESTED |
+| 2 | Players 300+ m apart in Madison, 2 min | Traffic around BOTH players (`TRAFFIC … own spawning ON` on the far PC), each PC sees the other's cars when it comes close | NOT TESTED |
+| 3 | Region authority changes (owner pauses / is caught) | Traffic cars keep driving on both PCs (no mass disappearance), `NPCAUTH` change only | NOT TESTED |
+| 4 | Drive into a traffic car on each PC (> 25 km/h) | Hit car reacts on both PCs (pushed, driver angry), `HITS … impulse sent` / `impulsesApplied`; no floating / jumping car afterwards | NOT TESTED |
+| 5 | Run over a pedestrian (P1 driving, then P2 driving) | Ragdoll on BOTH PCs once, pedestrian gone on both, wanted level only for the driver; `ragdollsSent` / `ragdollsReplayed`; no `Pedestrian 6/5` digest mismatch | NOT TESTED |
+| 6 | Knock down a resident (crowbar / car) | Resident asleep / down on both PCs, wakes on both | NOT TESTED |
+| 7 | Police pursuit: run over an officer of your own pursuit / of the teammate's pursuit | Officer ragdoll on both PCs, `POLICE … ragdolls owner / copy` | NOT TESTED |
+| 8 | Police cars ram the player car (wanted driver) | No floating car after impacts; teammate sees the ramming police car move solidly | NOT TESTED |
+| 9 | P2 wanted (3), P1 innocent drives, P2 enters as passenger | P1 log `WANTED … Raise: vehicle pursuit at 3`; P2 log `Suppress: own pursuit ended without credit`; ONE set of police (P2 sees them as copies), no doubled police cars | NOT TESTED |
+| 10 | Then P2 leaves the car | P1 `EndBorrowed` (P1 not wanted any more), P2 `Resume … personal 3` (own pursuit back) | NOT TESTED |
+| 11 | Both wanted (1 and 3), shared car, escape the police | Vehicle escape: both levels 0 afterwards, no story / achievement credit on the passenger PC | NOT TESTED |
+| 12 | Hillville + Verwood: repeat 1, 4, 5 | Same results; `NPCSYNC Hillville …` / `ENTITY TrafficCar … controller true/false` say what the region contains | NOT TESTED |
+| 13 | Late join during traffic + pursuit | Full traffic set at once (`TrafficResync`), pursuit police visible | NOT TESTED |
+| 14 | Known limitations (note what you see) | Pepper spray from an NPC of the teammate's simulation does not affect you; officers of the teammate's pursuit ignore you on foot; police copies have no minimap marker | NOT TESTED |
+| 15 | FPS in Madison 5 min, both players vs single player | note FPS on both PCs | NOT TESTED |
+
+Offline evidence (Claude): `tools\build.ps1 -Test` incl. `TS2MP.W104Tests` (real LiteNetLib + Cecil); negative control `powershell -File tests\w104-negative.ps1` (must exit 1 on 0.37.3).
+
 ## 76. W10.3 checklist — regional world + NPC sync (release `TS2-Multiplayer-0.37.3.zip` on BOTH PCs, protocol 54)
 Same ZIP on both PCs, keep both `LogOutput.log`. Evidence = `SYNC_DIAG ENTITY …`, `ENTITY_DIGEST`, `NPCAUTH`, `TRAFFIC` lines (every 30 s). Status: every row NOT TESTED.
 

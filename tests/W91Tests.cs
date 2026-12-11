@@ -294,7 +294,7 @@ static class W91Tests
         var rd = new LiteNetLib.Utils.NetDataReader(w.CopyData()); rd.GetByte(); PlayerSnapshot b;
         Expect(PlayerStateCodec.TryRead(rd, out b) && b.Stars == 3 && b.Life == LifeFlags.Down && !b.Cat && b.Lean == -5, "stars round trip");
         var g = Src("Plugin", "WantedShare.cs");
-        Expect(g.Contains("_activate.Invoke(pm, new object[] { (int)target, null, false })") && g.Contains("_addStar.Invoke(pm, null)"), "original Activate_Chase / AddNewStar (real police)");
+        Expect(g.Contains("_activate.Invoke(pm, new object[] { target, null, false })") && g.Contains("_addStar.Invoke(pm, null)"), "original Activate_Chase / AddNewStar (real police)");
         Expect(Src("Plugin", "PlayerSync.cs").Contains("s.Stars = WantedShare.LocalStars;"), "own level reported");
         Expect(Src("Plugin", "Plugin.cs").Contains("_wanted = new WantedShare(log, _world, _sync, _vehicles)"), "built with the session systems");
     }

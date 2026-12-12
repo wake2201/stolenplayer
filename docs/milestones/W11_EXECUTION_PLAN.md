@@ -135,3 +135,7 @@ One replication system for every NPC category, built on the ORIGINAL entities of
   porting the CallOffPolice fact: `CodenameAI.CallOffPolice` uses `FindGameObjectWithTag("Policeman" / "PoliceCar")` (IL_001c /
   IL_005d) - observed police copies are untagged so it always finds this PC's own officer; `PoliceCarRaycast` (catches the local
   player) is disabled on observed copies. W11Tests 14/14 (229 members + 17 IL facts); full `tools\build.ps1 -Test`: ALL 67 SUITES PASSED (904 cases).
+- Phase 7 (2026-12-12): runtime validation on two game instances NOT run by Claude (needs interactive F8 / F10 hosting, saves and
+  region travel in the real game; gameplay QA is manual by project rule) - TESTING §80 two-PC checklist written. Docs: PROGRESS,
+  CODEBASE_MAP §49, README 0.38.0. `tools\build.ps1 -Test -Release`: ALL 67 SUITES PASSED, `TS2-Multiplayer-0.38.0.zip` sha256
+  20637858d58277c1fc463ccc382abf77b9bcc3addf1ba998877019d3e6a8d309 (plugin 344fc488...); 0.37.6 release untouched.

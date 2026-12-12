@@ -151,6 +151,34 @@ Setup: both instances need plugin **0.3.1** (older builds are refused with `Prot
 
 Known/expected: shared calendar, rent and bank interest advance only from the host's clock (see PROGRESS "Known limitations"). Send back both `plugin.log` files and the times you noted in rows 6, 10, 12, 14.
 
+## 80. W11 checklist — native entity replication (release `TS2-Multiplayer-0.38.0.zip` on BOTH PCs, protocol 58)
+Same ZIP on both PCs (0.37.x cannot join: protocol 58). Keep both `LogOutput.log`. Developer route: two local instances via F10 (host prepares, client joins);
+press F10 → **Selbsttest** in each region you test, after every scenario. Evidence lines: `NER ready`, `NER <region>: this PC SIMULATES / OBSERVES the region`,
+`NER baseline … sent / requested`, `SELFTEST PASS|FAIL f10 | NER <region> role … natives … records … bound …` (FAIL lists missing / invisible / non-interactive /
+mis-initialised natives), `SYNC_DIAG NER …` every 30 s (`residents`, `pedestrians`, `traffic`, `police … replication own … remote shown … missing … gatedCalls …
+ragdolls … untagged … raycastOff`). No legacy `NPCSYNC` / `TRAFFIC` / `POLICE copies` lines may appear any more.
+
+| # | Steps | Expected (screen + log evidence) | Result |
+|---|---|---|---|
+| 1 | Late join: P1 plays Madison (99) for 2 min, then P2 joins and walks there | P2 `this PC OBSERVES the region (P1 simulates…)`, `NER baseline … recv`; same residents / pedestrians / traffic at the same places; P2 SELFTEST PASS (no `missing`, no `identity mismatch`) | NOT TESTED |
+| 2 | Same as 1 in Hillville (97) and one more region of your choice | Same; note the traffic mode of each region (`traffic … fleet` / `pooled`) | NOT TESTED |
+| 3 | Same NPC interactions: P2 (observer) mugs / bumps / is seen by a resident that P1's PC simulates | Resident reacts once (one alert, one call); action logged `actions sent` on P2, `recv` on P1; no duplicate reward / XP | NOT TESTED |
+| 4 | Shared discovery: P1 marks a resident and discovers a routine, then P2 does the same on another one | The mark / routine notice appears once on the other PC; no second reward | NOT TESTED |
+| 5 | Knockouts / ragdolls: P1 pepper-sprays a resident; P2 runs over a pedestrian with a car | Resident lies still on both PCs until he wakes; the pedestrian ragdoll plays on both, the pedestrian is gone on both afterwards (no walking copy); P2's stars come from P2's own hit | NOT TESTED |
+| 6 | Traffic: both watch the same traffic car with driver; P2 rams it at > 25 km/h | Car moves smoothly on both PCs (no rubber-banding > 1 m), driver visible in the seat; impact pushes the car on both, driver gets angry | NOT TESTED |
+| 7 | Police detect + pursue: P1 gets 2 stars on foot, P2 stands nearby | P2 sees P1's cars / officers / helicopter (sirens + alternating lights + minimap icons); P2 log `NER police: P1's … shown here on the original prefab`; P2 SELFTEST PASS (no enabled RichAI) | NOT TESTED |
+| 8 | Police ram + officer ragdoll: P2 runs over one of P1's officers | Ragdoll on both PCs; P2 escalates (its own `PolicemanKilled`); P1 log `original ActivateRagdoll replayed here`; the officer's car drives away on both | NOT TESTED |
+| 9 | Merge / split: P2 wanted (2) gets into P1's car (P1 innocent drives); then P2 gets out | Vehicle level = 2 while together (HUD on both); after the split P1 back to 0, P2's pursuit continues at 2; no permanent stars for P1 | NOT TESTED |
+| 10 | Arrest: let P1 be caught | Arrest + respawn as in 0.37.6; on P2 all of P1's police disappear (`Despawn`), nothing left standing | NOT TESTED |
+| 11 | Call off: P2 uses an associate's "call off police" during P2's own pursuit while P1's police are also near | P2's own officer is sent back (never one of P1's copies) | NOT TESTED |
+| 12 | Authority transfer: P1 (simulator) leaves Madison while P2 stays | P2 `this PC SIMULATES the region (epoch …): N native(s) continue…` within ~3 s; nobody pops / teleports; traffic keeps driving; P1 back → P1 observes (no reclaim) | NOT TESTED |
+| 13 | Packet loss: run with clumsy / NetLimiter 10 % loss for 2 min in a busy street | Positions stay smooth; `gaps` and `resync asked` small and recovering; SELFTEST PASS after loss stops | NOT TESTED |
+| 14 | Regression: doors, locks, windows, loot, furniture, vehicles, saving | Unchanged from 0.37.6 (open / lock a door, loot an item, drive, save + reload on the host) | NOT TESTED |
+| 15 | Performance: 5 min in a busy Madison street, both players vs single player | Note FPS on both PCs and the `SYNC_DIAG NER … states sent … KB` rate | NOT TESTED |
+| 16 | Known limitations (note what you see) | pedestrians perceive only the simulating PC's player; officers chase only their own PC's player; traffic driver concern "!" per PC | NOT TESTED |
+
+Offline evidence (Claude): `tools\build.ps1 -Test` ALL 67 SUITES PASSED incl. `TS2MP.W11Tests` 14/14 over real LiteNetLib (0.37.6 lease flapping reproduced as negative control; 229 original members + 17 IL facts verified with Mono.Cecil). Not IN-GAME TESTED.
+
 ## 79. W10.6 checklist — architecture repair (release `TS2-Multiplayer-0.37.6.zip` on BOTH PCs, protocol 57)
 Same ZIP on both PCs, keep both `LogOutput.log`. Evidence lines: `SELFTEST … police policeCopies N active N visible N placed N verified N`, `SYNC_DIAG NPCSYNC … observer pulses ray … hear … indicatorWrites … knockdownFrozen …`, `actors engaged … delayedRouted …`, `PURSUIT_STATS calls … repeatedSkipped …`, `PURSUIT repeated police call`, `NPCACTOR delayed PoliceCall`, `TRAFFIC … concernMarks`, `KNOW … original discovery notice played`, `KNOW_STATS … presented=`.
 

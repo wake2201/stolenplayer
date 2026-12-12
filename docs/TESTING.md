@@ -151,6 +151,26 @@ Setup: both instances need plugin **0.3.1** (older builds are refused with `Prot
 
 Known/expected: shared calendar, rent and bank interest advance only from the host's clock (see PROGRESS "Known limitations"). Send back both `plugin.log` files and the times you noted in rows 6, 10, 12, 14.
 
+## 79. W10.6 checklist — architecture repair (release `TS2-Multiplayer-0.37.6.zip` on BOTH PCs, protocol 57)
+Same ZIP on both PCs, keep both `LogOutput.log`. Evidence lines: `SELFTEST … police policeCopies N active N visible N placed N verified N`, `SYNC_DIAG NPCSYNC … observer pulses ray … hear … indicatorWrites … knockdownFrozen …`, `actors engaged … delayedRouted …`, `PURSUIT_STATS calls … repeatedSkipped …`, `PURSUIT repeated police call`, `NPCACTOR delayed PoliceCall`, `TRAFFIC … concernMarks`, `KNOW … original discovery notice played`, `KNOW_STATS … presented=`.
+
+| # | Steps | Expected (screen + log evidence) | Result |
+|---|---|---|---|
+| 1 | P1 gets a pursuit (2 stars) on foot, P2 stands nearby | P2 sees P1's police cars / officers / helicopter (visible, moving, sirens); P2 SELFTEST `verified` = `policeCopies` (never `visible 0`) | NOT TESTED |
+| 2 | Both innocent in one car (P1 drives), P1 runs over a pedestrian → stars; P1 or P2 changes seat / leaves and re-enters within seconds | Stars stay (no `EndBorrowed` with stars → 0 for the driver who earned them); log `WANTED … personal 1` kept | NOT TESTED |
+| 3 | P2 wanted (2) as passenger, P1 innocent drives, P2 leaves | P1's pursuit ends (borrowed), P2's resumes at 2 (W10.4 rule preserved) | NOT TESTED |
+| 4 | Provoke a dog / resident in P1's region (P1 = region authority) while P2 is the one seen | At most one call per NPC per 2 s unless the stars rise; `PURSUIT repeated police call … skipped`; the call lands on P2's PC (`NPCACTOR … routed to P2` / `delayed PoliceCall … routed`), P1 gets no pursuit | NOT TESTED |
+| 5 | P2 (observer, region simulated by P1) sneaks into a resident's view / makes noise | Resident reacts to P2 (turns, "!" / "?" icon, flees / calls); P2 log `observer pulses ray > 0`, P1 log `NPCACTOR … engaged with P2`, `ctxRuns > 0` | NOT TESTED |
+| 6 | Same resident: compare the exclamation icon / colour and minimap dot on both PCs | Same icon ("!" vs "?") and orange→yellow colour on both PCs; P2 log `indicatorWrites` rises | NOT TESTED |
+| 7 | Knock out a resident (pepper gas / car) | Lies still on both PCs until he recovers (no stand / fall loop); `knockdownFrozen` > 0 on the observer | NOT TESTED |
+| 8 | Honk / drive aggressively near a traffic car on the simulating PC | The driver's "!" (green / yellow / red) shows on both PCs; copies without concern show nothing; `concernMarks` > 0 on the viewer | NOT TESTED |
+| 9 | P1 discovers a resident routine; then P2 discovers one | The other PC plays the original routine notice once per new routine (`original discovery notice played`); none on join / load | NOT TESTED |
+| 10 | Arrest of the pursued player | Arrest cleanup on both PCs as in 0.37.5 (no officer / car of the ended pursuit at the respawn) | NOT TESTED |
+| 11 | Known limitations (note what you see) | officers of the teammate's pursuit ignore you on foot; pedestrians perceive only the simulating PC's player; pepper spray on the teammate; AI car dents; no police copy minimap marker | NOT TESTED |
+| 12 | FPS 5 min in a resident area, both players vs single player | note FPS on both PCs | NOT TESTED |
+
+Offline evidence (Claude): `tools\build.ps1 -Test` ALL 68 SUITES PASSED incl. `TS2MP.W106Tests` 12/12 (0.37.5 rules reproduced in-suite as negative controls; Cecil IL facts). Not IN-GAME TESTED.
+
 ## 78. W10.5 checklist — critical sync repair (release `TS2-Multiplayer-0.37.5.zip` on BOTH PCs, protocol 56)
 Same ZIP on both PCs, keep both `LogOutput.log` (and `%LOCALAPPDATA%\TS2MP\logs`). Evidence lines: `TRAFFIC … catalog`, `SYNC_DIAG … traffic live … fleet|pooled … visibleCopies`, `TRAFFIC_AUDIT`, `TRAFFIC_DIGEST … PHYSICAL MISMATCH`, `SELFTEST PASS|FAIL`, `WANTED P2 HUD …`, `WANTED HUD check FAILED`, `WANTED_STATS`. Look at the screen, not only the log: every row needs "what I saw on BOTH PCs". Status: every row NOT TESTED.
 

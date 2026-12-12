@@ -93,5 +93,21 @@ namespace TS2MP.Shared
 
         // On the simulating PC a local sensor callback is ignored while the NPC is engaged with the remote player.
         public static bool LocalSensorIgnored(byte engaged, byte localSlot) { return engaged != 0 && engaged != localSlot; }
+
+        // W10.6 (R4): the perceiving PC's own gate inputs of the original Player_Is_Seen (AI IL_003a..IL_006d): AI.isOnPossesion /
+        // isOnPossesionRange (written only by OnPossesion triggers for THAT PC's player, OnPossesion IL_007e / IL_012a / IL_008f /
+        // IL_012b) and PlayerScript.isInvisible. Carried in ActorEvent.F of a perception event (unused there before; wire size
+        // unchanged); the authority's remote context uses them instead of its own player's values.
+        public const byte OnPossession = 1, InPossessionRange = 2, Invisible = 4;
+        public static float PackPerception(bool onPossession, bool inRange, bool invisible) { return (onPossession ? OnPossession : 0) | (inRange ? InPossessionRange : 0) | (invisible ? Invisible : 0); }
+        public static byte PerceptionFlags(float f) { return f >= 0f && f <= 7f && f == (float)(int)f ? (byte)(int)f : (byte)0; }
+        public static bool Has(byte flags, byte f) { return (flags & f) != 0; }
+
+        // W10.6 (R4): the original sensor pulses of AI.Update that the observer PC must run itself (they sit in the decision block
+        // the observer skips): hearing RangeSensor every 0.25 s while isOnPossesionRange (IL_0091..IL_00c8), sight RaySensor every
+        // 0.05 s while distance(AI, player) < PlayerScript.detectDistance (IL_01a3..IL_0201).
+        public const float HearPulse = 0.25f, RayPulse = 0.05f;
+        public static bool PulseHearing(bool inRange, ref float timer, float dt) { if (!inRange) return false; timer += dt; if (timer <= HearPulse) return false; timer = 0f; return true; }
+        public static bool PulseRay(float distance, float detectDistance, ref float timer, float dt) { if (!(distance < detectDistance)) return false; timer += dt; if (timer <= RayPulse) return false; timer = 0f; return true; }
     }
 }

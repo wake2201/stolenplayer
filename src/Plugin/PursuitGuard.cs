@@ -23,6 +23,7 @@ namespace TS2MP.Plugin
         readonly Dictionary<int, UnityEngine.Object> _marked = new Dictionary<int, UnityEngine.Object>(16);
         readonly List<int> _drop = new List<int>(8);
         double _armedAt = -1, _nextPoll; long _refused, _armed, _calmed;
+        readonly PoliceCallGate _calls = new PoliceCallGate();   // W10.6 (R3)
         static double Now { get { return Time.realtimeSinceStartup; } }
         public bool Ready { get { return _h != null; } }
 
@@ -174,6 +175,14 @@ namespace TS2MP.Plugin
             // here on the replaying PC (client log 20:19:21), which read as a second pursuit.
             if (HitRouter.Replaying) return true;
             var u = __1 as UnityEngine.Object;
+            // W10.6 (R3): the same NPC calls at most once per 2 s (original surprise cool-down; 0.37.5: 85 calls of 'NPC_Dog 2').
+            // A call this PC routes to the teammate (NpcSync: NPC engaged with the teammate) is not a local call: not gated here.
+            if (u != null && !NpcSync.RoutesCall(__1) && !g._calls.Accept(u.GetInstanceID(), __0, Now))
+            {
+                long d = g._calls.Duplicates;
+                if (d <= 3 || d % 25 == 0) g._log.Info("PURSUIT repeated police call by '" + u.name + "' (" + __0 + " star(s)) within " + PoliceCallGate.MinSeconds + " s skipped (one call per NPC per 2 s like the original surprise cool-down; " + d + " skipped so far)");
+                return false;
+            }
             bool marked = u != null && g._marked.ContainsKey(u.GetInstanceID());
             double age = Now - g._armedAt;
             if (!marked || !PursuitRules.Refuse(true, age))
@@ -203,7 +212,7 @@ namespace TS2MP.Plugin
             foreach (var k in _drop) { _marked.Remove(k); _calmed++; }
         }
 
-        public string Stats { get { return "PURSUIT_STATS armed " + _armed + " marked " + _marked.Count + " refused " + _refused + " calmed " + _calmed + " staleCops " + _stale.Count + " marked " + _staleMarked + " blocked " + _staleBlocked + " taseRefused " + _staleTaseRefused + " gone " + _staleGone + " resent " + _staleResent + " chaseCleared " + _chaseCleared; } }
+        public string Stats { get { return "PURSUIT_STATS calls " + _calls.Accepted + " repeatedSkipped " + _calls.Duplicates + " armed " + _armed + " marked " + _marked.Count + " refused " + _refused + " calmed " + _calmed + " staleCops " + _stale.Count + " marked " + _staleMarked + " blocked " + _staleBlocked + " taseRefused " + _staleTaseRefused + " gone " + _staleGone + " resent " + _staleResent + " chaseCleared " + _chaseCleared; } }
 
         public void Dispose()
         {

@@ -251,6 +251,9 @@ namespace TS2MP.Shared
         }
         public static uint Merge(uint a, uint b) { return (a | b) & (HourMask | SpotBit); }
         public static bool Adds(uint known, uint report) { return (Merge(known, report) & ~known) != 0; }
+        // W10.6: a decoded bucket adds routine hours neither known here nor discovered by this PC's own player (reported) - only
+        // then the receiving PC plays the original discovery notice (the discovering PC already played it in AI.DiscoverHabit)
+        public static bool PresentShared(uint known, uint reported, uint mask) { return (mask & HourMask & ~known & ~reported) != 0; }
         public override string ToString() { int h = 0; for (int i = 0; i < 24; i++) if ((Mask & (1u << i)) != 0) h++; return Name + " (" + h + "/24 h" + (Spot ? ", spotted" : "") + ")"; }
     }
 

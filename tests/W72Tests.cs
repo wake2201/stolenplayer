@@ -398,7 +398,7 @@ static class W72Tests
     // ---------------------------------------------------------------- 24
     static void Versions()
     {
-        Expect(ProtocolInfo.ModVersion == "0.37.5" && ProtocolInfo.ProtocolVersion == 56, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
+        Expect(ProtocolInfo.ModVersion == "0.37.6" && ProtocolInfo.ProtocolVersion == 57, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
         Expect(WorldKeys.PersonalReq == "pcp" && WorldKeys.P2XpReport == "p2xpRep" && WorldKeys.P2Xp == "p2xp", "keys");
     }
 

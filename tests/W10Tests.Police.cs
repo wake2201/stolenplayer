@@ -1,4 +1,4 @@
-﻿// W10 tests, phases 3+ (partial of W10Tests.cs).
+// W10 tests, phases 3+ (partial of W10Tests.cs).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -372,7 +372,7 @@ static partial class W10Tests
         Expect(enter.Contains("_aiSetPlayer(n.Ai, avatar.gameObject)") && exit.Contains("_aiSetPlayer(n.Ai, _savPlayer)") && exit.Contains("_gmSetStealth(gm, _savStealth)"), "AI.player / stealth restored");
         Expect(exit.IndexOf("Queue(ConsequenceKind.SeenByNpc", StringComparison.Ordinal) < exit.IndexOf("_psSetSeen(ps, _savSeen)", StringComparison.Ordinal), "remote sighting captured before restoring");
         Expect(a.Contains("static void UpdateFinalizer(object __instance, bool __state)") && a.Contains("finalizer: new HarmonyMethod"), "restored even if the original update throws (finalizer)");
-        Expect(a.Contains("static bool ConsPolice(int __0) { if (_ctxDepth == 0) return true;") && a.Contains("static bool CtxSkip() { return _ctxDepth == 0; }"), "player-side calls skipped only inside the remote context");
+        Expect(a.Contains("if (_ctxDepth > 0) { Queue(ConsequenceKind.PoliceCall, __0); return false; }") && a.Contains("if (s == null || !s.EngagedRemote(__1, out e)) return true;") && a.Contains("static bool CtxSkip() { return _ctxDepth == 0; }"), "player-side calls skipped inside the remote context; outside it only a delayed call of an NPC engaged with the teammate (W10.6, routed)");
         Expect(a.Contains("if (c.Target != _world.LocalSlot || c.Region != _region)") && a.Contains("_routing = true;") && a.Contains("_psStart.Invoke(ps, new object[] { c.Arg, n.Ai })"), "consequence runs the original on the engaged player's own PlayerScript");
         Expect(a.Contains("e.Generation != auth.Generation || e.Actor == _world.LocalSlot"), "events from an outdated authority period refused");
         Expect(a.Contains("_node.Send(_wa, DeliveryMethod.ReliableOrdered, SessionNode.ChannelReliable)"), "events / consequences reliable");
@@ -503,7 +503,7 @@ static partial class W10Tests
 
     static void Versions()
     {
-        Expect(ProtocolInfo.ProtocolVersion == 56 && ProtocolInfo.ModVersion == "0.37.5", "protocol 56 / mod 0.37.5 (W10.5)");
+        Expect(ProtocolInfo.ProtocolVersion == 57 && ProtocolInfo.ModVersion == "0.37.6", "protocol 57 / mod 0.37.6 (W10.5)");
         var vals = Enum.GetValues(typeof(MsgType)).Cast<byte>().ToList();
         Expect(vals.Count == vals.Distinct().Count() && (byte)MsgType.PoliceIncident == 24 && (byte)MsgType.PoliceState == 28 && (byte)MsgType.NpcBehaviour == 29, "message types unique, W10 = 24..29");
         var b = File.ReadAllText(Path.Combine(Root(), "tools", "build.ps1"));

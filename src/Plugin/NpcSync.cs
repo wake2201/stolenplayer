@@ -41,6 +41,7 @@ namespace TS2MP.Plugin
             public uint Hash; public int Ns; public Component Ai; public Transform T; public GameObject Go; public Animation Anim; public Behaviour Agent; public bool AgentWas;
             public AnimationState[] St; public string[] Names; public uint[] Hashes;
             public bool Observed, Sent, HasTarget; public NpcState Last, Rx; public Vector3 Target; public float Yaw; public uint Clip; public double SentAt, RxAt;
+            public float RayT, HearT; public string Collapse; public int IndicatorKey;   // W10.6 observer: original sensor pulse timers, knockdown clip, alert indicator inputs
             public NpcBehaviour Beh; public bool HasBeh; public double BehAt; public bool Ped;   // W10.3: Ped = original SidewalkAI   // W10.1: last decision state of the simulating PC (applied at a takeover)
         }
         static readonly HashSet<int> _managed = new HashSet<int>();   // W10.1: census AIs whose simulation this sync decides (NpcHearSync stays off for them)
@@ -111,6 +112,7 @@ namespace TS2MP.Plugin
                 var call = AccessTools.Method(ps, "StartPoliceChase", new[] { typeof(int), ai });
                 if (call != null) { _h.Patch(call, new HarmonyMethod(AccessTools.Method(typeof(NpcSync), "CallPrefix"))); n++; }
                 n += InstallActors(ai, ps, upd);
+                n += InstallObserver(ai, ps);   // W10.6
                 int pn = InstallPedestrians(); n += pn;   // W10.3
                 _node.MessageReceived += OnMessage;
                 Instance = this; _ok = true;
@@ -179,7 +181,7 @@ namespace TS2MP.Plugin
             SetMode(!live ? Mode.Off : auth.IsAuthority ? Mode.Authority : Mode.Observer, live ? "committed regional authority" : "no session / authority record");
             if (_mode == Mode.Authority) ActorPoll(now);
             if (_mode == Mode.Authority && now >= _nextSend) { _nextSend = now + NpcStateRules.SendSeconds; Stream(now, auth); }
-            else if (_mode == Mode.Observer) { Starvation(now, auth); Present(Time.deltaTime); }
+            else if (_mode == Mode.Observer) { Starvation(now, auth); Present(Time.deltaTime); ObserverFrame(Time.deltaTime); }
             if (_mode == Mode.Authority && _behOk && now >= _nextBeh) { _nextBeh = now + NpcBehaviourRules.SendSeconds; StreamBehaviour(auth); }
         }
 
@@ -479,7 +481,7 @@ namespace TS2MP.Plugin
             var s = "NPCSYNC mode " + _mode + " region " + Regions.Name(_region) + " npcs " + _npcs.Count + " (MainScene " + _mainSceneNpcs + ", region scene " + _regionNpcs + ") observed " + _observed.Count
                 + " sent " + _sent + " recv " + _recv + " applied " + _applied + " unmapped " + _unknown + " notAuthority " + _notAuthority + " stale " + _model.Stale + " malformed " + _malformed
                 + " lostNow " + lost + " " + _dev + " | behaviour sent " + _behSent + " recv " + _behRecv + " takeovers " + _behApplied + " takeoverWithoutState " + _behStaleAtTakeover
-                + " handovers " + _handovers + " refused " + _refused + " | " + PedStats + " | stream " + StreamStats + " | " + ActorStats;
+                + " handovers " + _handovers + " refused " + _refused + " | " + PedStats + " | stream " + StreamStats + " | " + ActorStats + " | " + ObserverStats;
             _dev.Reset();
             return s;
         }
@@ -523,7 +525,7 @@ namespace TS2MP.Plugin
             {
                 return "NPCSYNC_STATS mode " + _mode + " npcs " + _npcs.Count + " observed " + _observed.Count + " sent " + _sent + " (" + _sentBytes + " B) recv " + _recv + " applied " + _applied
                     + " unknown " + _unknown + " notAuthority " + _notAuthority + " stale " + _model.Stale + " malformed " + _malformed + " updateSkipped " + _skipped + " refused " + _refused
-                    + " crossfades " + _crossfades + " handovers " + _handovers + " | " + ActorStats + (_mode == Mode.Observer ? " lastRx " + (Now - _lastRx).ToString("0.0") + " s" : "");
+                    + " crossfades " + _crossfades + " handovers " + _handovers + " | " + ActorStats + " | " + ObserverStats + (_mode == Mode.Observer ? " lastRx " + (Now - _lastRx).ToString("0.0") + " s" : "");
             }
         }
 

@@ -173,6 +173,10 @@ namespace TS2MP.Plugin
             }
             go.name = CopyPrefix + " (P" + IncidentIds.Slot(incident) + " incident #" + IncidentIds.Seq(incident) + ")";
             go.transform.SetParent(null, true);
+            // W10.6: the police prefabs are stored inactive - the originals activate every instance right after Instantiate
+            // (Police_Manager.SpawnNewPoliceCar IL_00bb / helicopter IL_010f, SpawnDelayPolice IL_008d / IL_0138, CopCar.Update
+            // officer IL_08c0). 0.37.5 never did: every copy stayed invisible (SELFTEST "policeCopies 2 visible 0 placed 0").
+            if (!go.activeSelf) go.SetActive(true);
             if (kind == PoliceReplicaRules.Car) c.Rb = CopyMotion.Prepare(go);   // W10.4: solid moving car (MovePosition), never a transform teleport into the player's car
             ReplicaIndex.Add(go, kind == PoliceReplicaRules.Officer ? EntityKind.PoliceOfficer : kind == PoliceReplicaRules.Car ? EntityKind.PoliceCar : EntityKind.Helicopter, s.Hash, IncidentIds.Slot(incident));
             if (c.Lights != null) foreach (var l in c.Lights) if (l != null) l.SetActive(false);
@@ -316,18 +320,24 @@ namespace TS2MP.Plugin
             _copies.Clear();
         }
 
-        // W10.5 F10 / SELFTEST: every police copy of the teammate's pursuit is a live, visible object (renderer enabled)
+        // W10.5 F10 / SELFTEST, W10.6: a copy counts as VERIFIED only when it is active in the scene, has an enabled renderer
+        // of a visible mesh, was placed and stands within PoliceReplicaRules.VerifyDistance of the authority's streamed pose -
+        // an instantiated but inactive / unplaced / stale copy is reported separately, never as visible
         internal string SelfTest(out bool ok)
         {
-            int visible = 0, placed = 0;
+            int active = 0, visible = 0, placed = 0, verified = 0;
             foreach (var c in _copies.Values)
             {
                 if (c.Go == null || !c.Go.activeInHierarchy) continue;
+                active++;
+                bool vis = false;
+                foreach (var r in c.Go.GetComponentsInChildren<Renderer>()) if (r.enabled && r.gameObject.activeInHierarchy) { vis = true; break; }
+                if (vis) visible++;
                 if (c.Placed) placed++;
-                foreach (var r in c.Go.GetComponentsInChildren<Renderer>()) if (r.enabled) { visible++; break; }
+                if (PoliceReplicaRules.Verified(true, vis, c.Placed, Vector3.Distance(c.Go.transform.position, c.Target))) verified++;
             }
-            ok = visible == _copies.Count;
-            return "policeCopies " + _copies.Count + " visible " + visible + " placed " + placed + " localIncident " + (_inc != null ? _inc.LocalIncident : 0u);
+            ok = verified == _copies.Count;
+            return "policeCopies " + _copies.Count + " active " + active + " visible " + visible + " placed " + placed + " verified " + verified + " localIncident " + (_inc != null ? _inc.LocalIncident : 0u);
         }
 
         public string Stats

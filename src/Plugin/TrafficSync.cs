@@ -47,10 +47,11 @@ namespace TS2MP.Plugin
     internal sealed class TrafficSync : IDisposable
     {
         internal static TrafficSync Instance { get; private set; }
-        sealed class Copy { public uint Id; public ushort Variant; public GameObject Go; public Rigidbody Rb; public Renderer[] Rends; public Vector3 Target; public float Yaw; public bool HasTarget; public double RxAt; }
+        sealed class Copy { public uint Id; public ushort Variant; public GameObject Go; public Rigidbody Rb; public Renderer[] Rends; public Vector3 Target; public float Yaw; public bool HasTarget; public double RxAt; public TextMesh Concern; public byte ConcernCode; }
         struct Wp { public Vector3 Pos, Dir; public object Settings; public object Route; }
 
         readonly SessionNode _node; readonly InstanceLog _log; readonly WorldSync _world; readonly PlayerSync _players;
+        Type _detT; Func<object, float> _detConcern; Func<object, TextMesh> _detTxt; readonly Dictionary<int, Component> _detOf = new Dictionary<int, Component>(); long _concernSet;
         Harmony _h; bool _ok; Type _ctrlT, _swT, _routeT, _rcrT, _wpT; System.Reflection.FieldInfo _instF;
         Func<object, object> _carList, _prefabs, _gmPs, _carRoutes, _routeVehicles, _routeWps, _rcrPrefab; Func<object, float> _spawnZone; Func<object, bool> _usePooling;
         Action<object> _moveAll, _playAngry; Action<object, int> _moveToPool; MethodInfo _enableM;
@@ -108,6 +109,9 @@ namespace TS2MP.Plugin
             if (_rcrT != null) _rcrPrefab = Fast.Getter<object>(_rcrT, "aITrafficCarPrefab");
             BindResume();
             _swT = AccessTools.TypeByName("SidewalkAI"); _playAngry = _swT != null ? Fast.Call0(_swT, "PlayAngry") : null;
+            _detT = AccessTools.TypeByName("SidewalkNPCDetect");   // W10.6: driver concern "!" (TrafficConcern)
+            if (_detT != null) { _detConcern = Fast.Getter<float>(_detT, "concern"); _detTxt = Fast.Getter<TextMesh>(_detT, "ConcernTxt"); }
+            if (_detConcern == null || _detTxt == null) _log.Warn("TRAFFIC SidewalkNPCDetect.concern / ConcernTxt not found: copies show no driver concern marker");
             var gm = AccessTools.TypeByName("GameManager"); _gmPs = gm != null ? Fast.Getter<object>(gm, "PS") : null;
             var enable = AccessTools.Method(_ctrlT, "EnableCar"); var pool = AccessTools.Method(_ctrlT, "MoveCarToPool", new[] { typeof(int) });
             _enableM = enable;
@@ -395,7 +399,7 @@ namespace TS2MP.Plugin
             {
                 var car = kv.Value; if (car == null) continue;
                 var t = car.transform; var p = t.position;
-                var s = new NpcState { Hash = kv.Key, X = p.x, Y = p.y, Z = p.z, Yaw = NpcStateRules.Yaw(t.eulerAngles.y), Flags = NpcState.Active };
+                var s = new NpcState { Hash = kv.Key, X = p.x, Y = p.y, Z = p.z, Yaw = NpcStateRules.Yaw(t.eulerAngles.y), Flags = NpcState.Active, Peace = ConcernOf(car) };
                 NpcState last; if (!beat && _last.TryGetValue(kv.Key, out last) && !NpcStateRules.Changed(last, s)) continue;
                 _last[kv.Key] = s; _out.Add(s);
             }
@@ -404,6 +408,16 @@ namespace TS2MP.Plugin
             var res = SnapshotStream.Send(_node, _w, _scratch, _ends, MsgType.TrafficState, _region, _epoch, _world.LocalSlot, ++_snap, _out, NpcStateCodec.PutEntry, _sendFn, null);
             _statesSent += res.Sent;
             if (!res.Planned || res.Refused > 0) _nextBeat = 0;
+        }
+
+        // W10.6: the original driver's concern code (component looked up once per car instance; pooled cars keep theirs)
+        byte ConcernOf(Component car)
+        {
+            if (_detConcern == null) return TrafficConcern.None;
+            Component d; int key = car.GetInstanceID();
+            if (!_detOf.TryGetValue(key, out d)) { if (_detOf.Count > 512) _detOf.Clear(); d = car.GetComponentInChildren(_detT, true); _detOf[key] = d; }
+            if (d == null) return TrafficConcern.None;
+            try { return TrafficConcern.Code(_detConcern(d)); } catch { return TrafficConcern.None; }
         }
 
         // Active original cars without an id get one; ids whose car is gone / inactive are despawned. A parked fleet (gate
@@ -563,6 +577,8 @@ namespace TS2MP.Plugin
             {
                 Copy c; if (!_copies.TryGetValue(s.Hash, out c) || c.Go == null) { if (!_claimed.Contains(s.Hash)) _unmapped++; continue; }   // pose before its spawn (other channel) / copy not possible
                 c.Target = new Vector3(s.X, s.Y, s.Z); c.Yaw = NpcStateRules.Degrees(s.Yaw); c.RxAt = now;
+                byte code = TrafficConcern.Clamp(s.Peace);
+                if (c.Concern != null && code != c.ConcernCode) { c.ConcernCode = code; ShowConcern(c.Concern, code); _concernSet++; }
                 float d = Vector3.Distance(c.Go.transform.position, c.Target);
                 if (!c.HasTarget || d > NpcStateRules.SnapDistance) { CopyMotion.Place(c.Go, c.Rb, c.Target, c.Yaw); c.HasTarget = true; } else _dev.Add(d, false);
                 _statesApplied++;
@@ -627,19 +643,28 @@ namespace TS2MP.Plugin
             if (_holder == null) { _holder = new GameObject("TS2MP traffic copies (inactive holder)"); _holder.SetActive(false); }
             var pos = new Vector3(e.X, e.Y, e.Z); var rot = Quaternion.Euler(0f, NpcStateRules.Degrees(e.Yaw), 0f);
             var go = UnityEngine.Object.Instantiate(src, pos, rot, _holder.transform);   // inactive parent: no Awake / OnEnable / RegisterCar
+            TextMesh concern = null;   // W10.6: the copy's ConcernTxt, taken before SidewalkNPCDetect is stripped
+            if (_detTxt != null) { var det = go.GetComponentInChildren(_detT, true); if (det != null) { try { concern = _detTxt(det); } catch { } } }
             int left = ReplicaCopy.Strip(go, ref _stripped);
             if (left > 0) { UnityEngine.Object.Destroy(go); _copyFailedStrip++; CopyFail(left + " game component(s) could not be removed", e); return; }
+            if (concern != null) ShowConcern(concern, TrafficConcern.None);   // original Update with concern <= 1 (IL_015e): no marker
             go.name = CopyPrefix + " #" + e.Id;
             if (!go.activeSelf) go.SetActive(true);   // template of a parked / pooled original
             var rb = CopyMotion.Prepare(go);
             go.transform.SetParent(null, true);
             var rends = go.GetComponentsInChildren<Renderer>(true);
-            var c = new Copy { Id = e.Id, Variant = e.Variant, Go = go, Rb = rb, Rends = rends, Target = pos, Yaw = NpcStateRules.Degrees(e.Yaw), HasTarget = true, RxAt = Now };
+            var c = new Copy { Id = e.Id, Variant = e.Variant, Go = go, Rb = rb, Rends = rends, Target = pos, Yaw = NpcStateRules.Degrees(e.Yaw), HasTarget = true, RxAt = Now, Concern = concern };
             _copies[e.Id] = c;
             ReplicaIndex.Add(go, EntityKind.TrafficCar, e.Id, _theirSlot);
             if (!Healthy(e.Id)) { _copyInvisible++; CopyFail("copy created but not visible (active " + go.activeInHierarchy + ", renderers " + rends.Length + ")", e); }
             // no minimap marker on a copy: the original traffic marker (SidewalkNPCDetect.minimapItem, Size 30 only while that car is
             // alerted by THIS PC's player, SidewalkNPCDetect.Update IL_029f..IL_02bc) needs a per-PC discovery a copy cannot have
+        }
+
+        static void ShowConcern(TextMesh tm, byte code)
+        {
+            tm.text = TrafficConcern.Text(code);
+            if (code == TrafficConcern.Green) tm.color = Color.green; else if (code == TrafficConcern.Yellow) tm.color = Color.yellow; else if (code == TrafficConcern.Red) tm.color = Color.red;
         }
 
         void RemoveCopy(uint id) { Copy c; if (!_copies.TryGetValue(id, out c)) return; _copies.Remove(id); if (c.Go != null) { ReplicaIndex.Remove(c.Go); UnityEngine.Object.Destroy(c.Go); } }
@@ -678,7 +703,7 @@ namespace TS2MP.Plugin
                 + " | viewer P" + (_hasEpoch ? _theirSlot.ToString() + " epoch " + _theirEpoch : "- epoch -") + " book " + _book.Count + " replicated " + _copies.Count + " visible " + HealthyCount() + " takenOver " + _claimed.Count + " missing " + missing + " spawns " + _book.Spawns + " despawns " + _book.Despawns + " fullSets " + _book.FullSets
                 + " dupSpawns " + _book.DuplicateSpawns + " unknownDespawns " + _book.UnknownDespawns + " lifeRecv " + _lifeRecv + " statesRecv " + _statesRecv + " applied " + _statesApplied + " unmapped " + _unmapped + " notOwner " + _notOwner + " epochRefused " + _gate.EpochRefused
                 + " stale " + _model.Stale + " malformed " + _malformed + " digestRecv " + _digestRecv + " digestMismatch " + _digestMismatch + " physicalMismatch " + _physMismatch + " resyncAsked " + _resyncAsked
-                + " copyFailed " + (_copyFailedVariant + _copyFailedStrip) + " (variant " + _copyFailedVariant + " strip " + _copyFailedStrip + ") invisible " + _copyInvisible + " templates " + _templateCopies
+                + " copyFailed " + (_copyFailedVariant + _copyFailedStrip) + " (variant " + _copyFailedVariant + " strip " + _copyFailedStrip + ") invisible " + _copyInvisible + " templates " + _templateCopies + " concernMarks " + _concernSet
                 + " audit repairs " + _audit.Repairs + " gaveUp " + _audit.GaveUp + " " + _dev;
             _dev.Reset();
             return s;

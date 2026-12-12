@@ -50,9 +50,18 @@ namespace TS2MP.Shared
     // and the teammate's reported level. Reported level (player snapshot, 2 bits): the PERSONAL level, except on the holder of a
     // merged pursuit, which reports the vehicle level (so the passenger sees the vehicle escape: reported > 0 -> 0 while still
     // shared and not caught = the vehicle pursuit was escaped -> the passenger's personal level is cleared too).
-    // Stars added during a merged pursuit belong to the vehicle pursuit, not to a personal level (documented design choice).
+    // W10.6 attribution (0.37.5 two-PC log: P1 rammed a pedestrian inside the shared car, a seat re-lease ended the merge and
+    // EndBorrowed wiped the pursuit P1 had earned: "stars 1 -> 0", later "2 -> 0"): the ORIGINAL detection on a PC only ever
+    // concerns that PC's own player or the car it simulates (CarController.OnCollisionEnter runs on the driver's PC, NPC sensors
+    // report the local player). Therefore:
+    //   holder: every star the original adds above the level this tracker itself requested (Raise) is this player's own;
+    //   other occupant: an own original pursuit that starts while merged is this player's own personal level (kept, reported to
+    //     the holder, then suppressed - one simulation per car);
+    //   holder pursuit ends while merged (escape / arrest): personal 0 and no re-raise for HoldSteps ticks (the teammate's
+    //     report needs a round trip to drop to 0 as well).
     public sealed class PursuitTracker
     {
+        public const int HoldSteps = 12;   // 12 ticks x 0.25 s = 3 s
         public int Personal { get; private set; }
         public bool Merged { get; private set; }
         public bool Holder { get; private set; }
@@ -61,9 +70,10 @@ namespace TS2MP.Shared
         // occupant: the holder's reported vehicle level (presented on the original star UI by WantedShare, no pursuit runs
         // here - 0.37.4 showed nothing on the passenger). Not merged: the personal level (own original UI).
         public int Display { get; private set; }
-        int _team;
+        public long Attributed { get; private set; }   // stars made personal from an original raise while merged (diagnostics)
+        int _team, _seen, _hold; bool _hChasing, _hInit;
 
-        public void Reset() { Personal = 0; Merged = false; Holder = false; Report = 0; Display = 0; _team = 0; }
+        public void Reset() { Personal = 0; Merged = false; Holder = false; Report = 0; Display = 0; _team = 0; _seen = 0; _hold = 0; _hChasing = false; _hInit = false; }
 
         // shared: both players occupy the same car (committed seats); holder: this PC simulates that car.
         // Returns the action and the level for Raise / Restart / Resume (Level).
@@ -77,16 +87,27 @@ namespace TS2MP.Shared
             if (shared && teammateFresh)
             {
                 Merged = true;   // Personal stays what this player earned before (tracked below while not merged)
+                int c = chasing ? Clamp(cur, cap) : 0;
                 if (holder)
                 {
+                    if (!_hInit || !Holder) { _hInit = true; _seen = c; _hChasing = chasing; }   // merge start: nothing new yet
+                    if (chasing && c > _seen) { int gain = c - _seen; Personal = Clamp(Personal + gain, cap); Attributed += gain; }   // original raise on this PC
+                    if (_hChasing && !chasing) { Personal = 0; _hold = HoldSteps; }   // the vehicle pursuit ended here (escape / arrest)
+                    _hChasing = chasing; _seen = c;
                     int eff = VehiclePursuitRules.Max(Personal, team);   // the passenger reports its personal level
-                    if (eff > 0 && (!chasing || cur < eff)) { a = PursuitAction.Raise; level = eff; }
+                    if (_hold > 0) _hold--;
+                    else if (eff > 0 && (!chasing || cur < eff)) { a = PursuitAction.Raise; level = eff; _seen = Clamp(eff, cap); }   // the level we request is not a gain
                 }
                 else
                 {
+                    _hInit = false;
                     // vehicle escape seen on the holder's report: > 0 -> 0, teammate not caught, still shared
                     if (_team > 0 && team == 0 && teammateFresh && !teammateDown) Personal = 0;
-                    if (chasing) a = PursuitAction.Suppress;
+                    if (chasing)
+                    {
+                        if (c > Personal) { Attributed += c - Personal; Personal = c; }   // own original call while merged: earned, reported, then suppressed
+                        a = PursuitAction.Suppress;
+                    }
                 }
                 Holder = holder;
                 _team = team;
@@ -94,6 +115,7 @@ namespace TS2MP.Shared
                 Display = holder ? Report : team;
                 return a;
             }
+            _hInit = false; _hold = 0;
             if (Merged)
             {
                 Merged = false;

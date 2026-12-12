@@ -201,6 +201,10 @@ namespace TS2MP.Shared
     {
         public const byte Officer = 1, Car = 2, Heli = 4, Siren = 8;
         public const double UnseenSeconds = 2.5;
+        // W10.6 SELFTEST: a copy is verified gameplay-visible only when active, rendered, placed and within the snap distance of
+        // the streamed pose (a farther copy is re-placed on the next batch, so a larger gap means the stream is not reaching it)
+        public const float VerifyDistance = NpcStateRules.SnapDistance;
+        public static bool Verified(bool active, bool rendered, bool placed, float distance) { return active && rendered && placed && distance <= VerifyDistance; }
 
         public static uint EntityId(uint incidentId, int index) { return ((IncidentIds.Seq(incidentId) & 0xFFFFu) << 16) | (uint)((index + 1) & 0xFFFF); }
         public static ushort Generation(uint incidentId) { return (ushort)(IncidentIds.Seq(incidentId) & 0xFFFF); }
@@ -295,5 +299,41 @@ namespace TS2MP.Shared
         public void ArrestBegin() { ArrestPending = true; }
         public void Respawned() { ArrestPending = false; }
         public void SceneChanged() { _pre.Clear(); _cars.Clear(); _dead.Clear(); _deadOrder.Clear(); Active = false; ArrestPending = false; }
+    }
+}
+
+namespace TS2MP.Shared
+{
+    // W10.6 (R3): one police call per calling NPC per MinSeconds. Original fact (Cecil 1.27c): an NPC escalates its own calls only
+    // through AI.<Delayed_Police_Call>d__277 (IL_0093..IL_00a5 policeStarsAmount++), started by SurpriseMotherfucka (IL_00e7),
+    // which is gated by surprise_moment until 2 s / 3 s have passed (AI.Update IL_2da7 / IL_2a13). In single player one NPC
+    // therefore never calls more than once per 2 s; the 0.37.5 host log shows 85 calls of 'NPC_Dog 2' (1, 2, 3, 3, ... stars) in
+    // one burst. A call with MORE stars than the caller's last accepted one always passes (the original escalation 1 -> 2 -> 3
+    // is never delayed); an equal / lower repeat inside MinSeconds is the duplicate. Calls without a calling NPC (car crash,
+    // alarm, camera: caller null) are not gated here.
+    public sealed class PoliceCallGate
+    {
+        public const double MinSeconds = 2.0;
+        readonly Dictionary<int, double> _last = new Dictionary<int, double>();
+        readonly Dictionary<int, int> _stars = new Dictionary<int, int>();
+        readonly List<int> _old = new List<int>(8);
+        public long Accepted { get; private set; }
+        public long Duplicates { get; private set; }
+
+        public bool Accept(int caller, int stars, double now)
+        {
+            double at; int had;
+            if (_last.TryGetValue(caller, out at) && now - at < MinSeconds && now >= at && _stars.TryGetValue(caller, out had) && stars <= had) { Duplicates++; return false; }
+            if (_last.Count >= 64)
+            {
+                _old.Clear(); foreach (var kv in _last) if (now - kv.Value >= MinSeconds) _old.Add(kv.Key);
+                foreach (var k in _old) { _last.Remove(k); _stars.Remove(k); }
+                if (_last.Count >= 64) { _last.Clear(); _stars.Clear(); }
+            }
+            _last[caller] = now; _stars[caller] = stars; Accepted++;
+            return true;
+        }
+
+        public void Clear() { _last.Clear(); _stars.Clear(); }
     }
 }

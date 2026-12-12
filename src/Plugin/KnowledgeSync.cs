@@ -40,6 +40,7 @@ namespace TS2MP.Plugin
         readonly Dictionary<uint, TipPending> _tipPending = new Dictionary<uint, TipPending>();
         readonly Dictionary<uint, uint> _habitPending = new Dictionary<uint, uint>();
         uint _nonce, _head = uint.MaxValue, _epoch; double _nextPoll, _nextFlush;
+        Func<object, object> _psHabit; Func<object, Animation> _habAnim; long _presented;   // W10.6: original discovery presentation
         long _habitReports, _habitMerged, _habitApplied, _spots, _tipBuys, _tipCharged, _tipRefused, _tipFollowed;
 
         public bool Ready { get { return _ok; } }
@@ -56,6 +57,7 @@ namespace TS2MP.Plugin
                 _tipPref = Fast.Getter<string>(_tipT, "TipPref"); _tipPrice = Fast.Getter<int>(_tipT, "price"); _tipCams = Fast.Getter<string[]>(_tipT, "unlock_cameras"); _checkTip = Fast.Call0(_tipT, "CheckTip");
                 _tipTxt = Fast.Getter<object>(_tipT, "tipTxt"); _tipSprite = Fast.Getter<object>(_tipT, "side_info_image"); OriginalNotify.Log = log;
                 _gmPs = Fast.Getter<object>(gm, "PS"); _psInv = Fast.Getter<object>(ps, "invScript");
+                var nh = AccessTools.TypeByName("NPCHabits"); _psHabit = Fast.Getter<object>(ps, "habitScript"); _habAnim = nh != null ? Fast.Getter<Animation>(nh, "DiscoverAnim") : null;
                 _money = Fast.Getter<int>(ps, "moneyAm"); _setMoney = Fast.Setter<int>(ps, "moneyAm");
                 _spotted = Fast.Getter<int>(inv, "spottedPeople"); _setSpotted = Fast.Setter<int>(inv, "spottedPeople");
                 var gi = sp != null ? AccessTools.Method(sp, "GetInt", new[] { typeof(string) }) : null;
@@ -147,6 +149,7 @@ namespace TS2MP.Plugin
             bool spotNew = e.Spot && _getInt(e.Name + "_spot") == 0;
             _habits[e.Name] = merged; _bucketDirty[HabitBook.Bucket(e.Name)] = true; _habitMerged++;
             Apply(e.Name, merged);
+            Present(e.Name);   // the teammate discovered it: same notification as the original discovery here
             if (spotNew)
             {   // the original spot reward (Inventory.spottedPeople++) exactly once for the campaign
                 var ps = Ps(); var inv = ps != null ? _psInv(ps) : null;
@@ -174,6 +177,22 @@ namespace TS2MP.Plugin
             }
             finally { _applying = false; }
             _habitApplied++;
+        }
+
+        // W10.6: the original AI.DiscoverHabit notification (IL_009b..IL_00af: PS.habitScript.DiscoverAnim.Play("SideAnim")) for a
+        // routine the teammate discovered - 0.37.5 updated the SPrefs / AI arrays silently, so the routines tab changed without
+        // the game's own discovery notice on one PC. No reward, no story step (those run once on the discovering PC).
+        void Present(string name)
+        {
+            if (_psHabit == null || _habAnim == null) return;
+            try
+            {
+                var ps = Ps(); var hs = ps != null ? _psHabit(ps) : null; var an = hs != null ? _habAnim(hs) : null;
+                if (an == null) return;
+                an.Play("SideAnim"); _presented++;
+                _log.Info("KNOW routine of '" + name + "' discovered by the teammate: original discovery notice played");
+            }
+            catch (Exception ex) { _log.Warn("KNOW discovery notice failed (" + ex.Message + ")"); }
         }
 
         void FlushHabits()
@@ -350,12 +369,15 @@ namespace TS2MP.Plugin
             {
                 var e = reg.Get(StateScope.Session, 0, HabitBook.Key(b)); List<HabitEntry> list;
                 if (e == null || e.Rev == _bucketRev[b] || !HabitBook.TryDecode(e.Value, out list)) continue;
+                bool live = _bucketRev[b] != 0;   // W10.6: the first decode after join / load is silent (no replay)
                 _bucketRev[b] = e.Rev;
                 foreach (var h in list)
                 {
                     uint known; _habits.TryGetValue(h.Name, out known);
                     if (known == h.Mask) continue;
+                    uint mine; _reported.TryGetValue(h.Name, out mine);
                     _habits[h.Name] = h.Mask; Apply(h.Name, h.Mask);
+                    if (live && HabitEntry.PresentShared(known, mine, h.Mask)) Present(h.Name);   // a routine only the host's player found
                 }
             }
             var te = reg.Get(StateScope.Session, 0, WorldKeys.TipPrefix); HashSet<uint> tips;
@@ -388,7 +410,7 @@ namespace TS2MP.Plugin
         {
             get
             {
-                return "KNOW_STATS residents=" + _habits.Count + " reports=" + _habitReports + " merged=" + _habitMerged + " applied=" + _habitApplied + " spots=" + _spots
+                return "KNOW_STATS residents=" + _habits.Count + " reports=" + _habitReports + " merged=" + _habitMerged + " applied=" + _habitApplied + " presented=" + _presented + " spots=" + _spots
                     + " tips=" + _tips.Count + " tipBuys=" + _tipBuys + " charged=" + _tipCharged + " refused=" + _tipRefused + " followed=" + _tipFollowed + DiscoveryStats;
             }
         }

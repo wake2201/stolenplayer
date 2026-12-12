@@ -180,3 +180,33 @@ namespace TS2MP.Shared
         public override string ToString() { var c = System.Globalization.CultureInfo.InvariantCulture; return "dev avg " + Avg.ToString("0.00", c) + " m max " + Max.ToString("0.00", c) + " m (" + Samples + " samples, " + Snaps + " snaps)"; }
     }
 }
+
+namespace TS2MP.Shared
+{
+    // W10.6: original presentation formulas of AI.Update the observer applies to an observed resident (Cecil 1.27c).
+    public struct NpcIndicator { public bool Alert, SpriteOn, Colored; public byte Green; }
+
+    public static class NpcPresentationRules
+    {
+        // IL_2f40..IL_2f8f: gasCollapseAnim plays at speed 1 until normalizedTime 0.8, then it is frozen (speed 0).
+        public const float CollapseFreeze = 0.8f;
+        public static float CollapseSpeed(float normalizedTime) { return normalizedTime < CollapseFreeze ? 1f : 0f; }
+
+        // IL_000b..IL_008b: icon "!" (exclamationIcon) while Escape_Home || peace < 100 || HeardSomething || sees_player, else "?".
+        // IL_205a..IL_2188: peace < 240 -> sprite on while spotted && !outOfHouseAndDisabled, colour Color32(204, peace + 15, 0, a)
+        // (conv.u1 of the float sum); peace >= 240 -> sprite off, minimap white.
+        public static NpcIndicator Indicator(byte peace, bool escape, bool sees, bool heard, bool spotted, bool outDisabled)
+        {
+            var r = new NpcIndicator { Alert = escape || peace < 100 || heard || sees };
+            if (peace < 240) { r.Colored = true; r.SpriteOn = spotted && !outDisabled; r.Green = unchecked((byte)(peace + 15)); }
+            return r;
+        }
+
+        // Change detection of the indicator inputs (peace, the three streamed flags, spotted, outDisabled).
+        public static int IndicatorKey(byte peace, byte flags, bool spotted, bool outDisabled)
+        {
+            int f = flags & (NpcState.EscapeHome | NpcState.SeesPlayer | NpcState.CheckItOut);
+            return 1 | (peace << 1) | (f << 9) | ((spotted ? 1 : 0) << 17) | ((outDisabled ? 1 : 0) << 18);
+        }
+    }
+}

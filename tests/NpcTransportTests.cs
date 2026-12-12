@@ -480,6 +480,6 @@ static class NpcTransportTests
         var r = new NetDataReader(w.CopyData()); Expect(r.GetByte() == 30, "MsgType 30");
         int region; ushort gen; byte who, why;
         Expect(NpcResyncCodec.TryRead(r, out region, out gen, out who, out why) && region == 99 && gen == 3 && who == 2 && why == NpcResyncCodec.ReasonStale, "round trip");
-        Expect(ProtocolInfo.ProtocolVersion == 56 && ProtocolInfo.ModVersion == "0.37.5", "protocol 56 / mod 0.37.5 (W10.5; 55 = 0.37.4, 53 = incompatible wire change of MsgType 25 / 28 / 29)");
+        Expect(ProtocolInfo.ProtocolVersion == 57 && ProtocolInfo.ModVersion == "0.37.6", "protocol 57 / mod 0.37.6 (W10.5; 55 = 0.37.4, 53 = incompatible wire change of MsgType 25 / 28 / 29)");
     }
 }

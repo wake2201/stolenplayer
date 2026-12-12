@@ -1,4 +1,4 @@
-﻿// W10 phase 6: two-player NPC perception + routed consequences (rules / wire: src/Shared/ActorEvents.cs).
+// W10 phase 6: two-player NPC perception + routed consequences (rules / wire: src/Shared/ActorEvents.cs).
 //   Observer PC: an original decision entry point refused for an observed AI (sensor callbacks, HeardSoundAction, FallAsleep)
 //     is sent to the authority (MsgType 26) with this PC's slot as the actor - nothing is decided here.
 //   Authority PC: the same original method runs on its NPC (perception events only while that actor is the engaged one;
@@ -26,7 +26,7 @@ namespace TS2MP.Plugin
 {
     internal sealed partial class NpcSync
     {
-        sealed class Eng { public byte Actor; public double CalmSince = -1; public N N; }
+        sealed class Eng { public byte Actor; public double CalmSince = -1; public N N; public byte Perception; }   // W10.6: the engaged player's gate inputs (ActorRules.PackPerception)
         readonly Dictionary<int, Eng> _eng = new Dictionary<int, Eng>();
         readonly Dictionary<long, double> _evAt = new Dictionary<long, double>();
         readonly List<int> _engDrop = new List<int>(4);
@@ -40,8 +40,8 @@ namespace TS2MP.Plugin
         MethodInfo _heardM, _asleepM, _psStart, _psTaze, _psSpotted, _psDetection;
         bool _actorsOk; TeammateView _rv; double _nextActorPoll;
         // saved local state of the remote context
-        GameObject _savPlayer; object _ctxPs, _ctxGm; bool _savVeh, _savHide, _savMove, _savSeen, _savIllegal, _savStealth;
-        long _evSent, _evRecv, _evApplied, _evIgnored, _evStale, _ctxRuns, _consSent, _consRecv, _consApplied, _localIgnored, _engaged, _released;
+        GameObject _savPlayer; object _ctxPs, _ctxGm; bool _savVeh, _savHide, _savMove, _savSeen, _savIllegal, _savStealth, _savPoss, _savPossRange, _savInvis, _ctxPerc;
+        long _evSent, _evRecv, _evApplied, _evIgnored, _evStale, _ctxRuns, _consSent, _consRecv, _consApplied, _localIgnored, _engaged, _released, _delayedRouted;
 
         int InstallActors(Type ai, Type ps, MethodInfo upd)
         {
@@ -88,7 +88,7 @@ namespace TS2MP.Plugin
             var e = new ActorEvent { Region = _region, Generation = auth.Generation, Npc = id.Hash, Kind = kind.Value, Actor = _world.LocalSlot };
             if (kind == ActorEventKind.Heard && args != null && args.Length == 3) { var p = (Vector3)args[0]; e.X = p.x; e.Y = p.y; e.Z = p.z; e.B = (bool)args[1]; e.F = (float)args[2]; }
             else if (kind == ActorEventKind.Asleep && args != null && args.Length == 2) { e.F = (float)args[0]; e.B = (bool)args[1]; }
-            else { var gm = _world.GameManagerObject; var ps = gm != null ? _gmPS(gm) as Component : null; if (ps != null) { var p = ps.transform.position; e.X = p.x; e.Y = p.y; e.Z = p.z; } }
+            else { var gm = _world.GameManagerObject; var ps = gm != null ? _gmPS(gm) as Component : null; if (ps != null) { var p = ps.transform.position; e.X = p.x; e.Y = p.y; e.Z = p.z; } if (ActorRules.Perception(kind.Value)) e.F = LocalPerception(ai); }   // W10.6: this PC's possession-trigger gates of the NPC (only written for the local player)
             _wa.Reset(); e.Write(_wa); _node.Send(_wa, DeliveryMethod.ReliableOrdered, SessionNode.ChannelReliable); _evSent++;
         }
 
@@ -136,6 +136,7 @@ namespace TS2MP.Plugin
                     g = new Eng { Actor = ActorRules.Engage(0, e.Actor), N = n }; _eng[id] = g; _engaged++;
                     _log.Info("NPCACTOR '" + n.Ai.name + "' engaged with P" + e.Actor + " (" + e.Kind + " on that player's PC)");
                 }
+                g.Perception = ActorRules.PerceptionFlags(e.F);   // W10.6: Player_Is_Seen / Update gates read the engaged player's triggers
                 if (!EnterContext(n, g)) { _evIgnored++; return; }
                 _applying = true;
                 try
@@ -183,6 +184,13 @@ namespace TS2MP.Plugin
             _savPlayer = _aiPlayer(n.Ai); _aiSetPlayer(n.Ai, avatar.gameObject);
             _savVeh = _psVeh(ps); _savHide = _psHide(ps); _savMove = _psMove(ps); _savSeen = _psSeen(ps); _savIllegal = _psIllegal(ps); _savStealth = _gmStealth(gm);
             _psSetVeh(ps, _rv.InVehicle); _psSetHide(ps, _rv.Hiding); _psSetMove(ps, _rv.Speed > 0.2f); _psSetSeen(ps, false); _psSetIllegal(ps, false); _gmSetStealth(gm, false);
+            _ctxPerc = _obsOk;
+            if (_ctxPerc)
+            {   // W10.6: isOnPossesion / isOnPossesionRange are set only by OnPossesion triggers for the local player (AI.OnTriggerEnter);
+                // the engaged player's own PC reports them with every perception event, PlayerScript.isInvisible likewise
+                _savPoss = _aiPoss(n.Ai); _savPossRange = _aiPossRange(n.Ai); _savInvis = _psInvis(ps);
+                _aiSetPoss(n.Ai, ActorRules.Has(e.Perception, ActorRules.OnPossession)); _aiSetPossRange(n.Ai, ActorRules.Has(e.Perception, ActorRules.InPossessionRange)); _psSetInvis(ps, ActorRules.Has(e.Perception, ActorRules.Invisible));
+            }
             _ctxDepth++; _ctxActor = e.Actor; _ctxNpc = n.Hash; _ctxRuns++;
             return true;
         }
@@ -200,12 +208,39 @@ namespace TS2MP.Plugin
                 _psSetVeh(ps, _savVeh); _psSetHide(ps, _savHide); _psSetMove(ps, _savMove); _psSetSeen(ps, _savSeen); _psSetIllegal(ps, _savIllegal);
                 if (gm != null) _gmSetStealth(gm, _savStealth);
             }
-            if (n != null && n.Ai != null) _aiSetPlayer(n.Ai, _savPlayer);
+            if (n != null && n.Ai != null)
+            {
+                _aiSetPlayer(n.Ai, _savPlayer);
+                if (_ctxPerc) { _aiSetPoss(n.Ai, _savPoss); _aiSetPossRange(n.Ai, _savPossRange); }
+            }
+            if (_ctxPerc && ps != null) _psSetInvis(ps, _savInvis);
+            _ctxPerc = false;
             _ctxPs = null; _ctxGm = null; _savPlayer = null;
             FlushConsequences();
         }
 
-        static bool ConsPolice(int __0) { if (_ctxDepth == 0) return true; Queue(ConsequenceKind.PoliceCall, __0); return false; }
+        static bool ConsPolice(int __0, object __1)
+        {
+            if (_ctxDepth > 0) { Queue(ConsequenceKind.PoliceCall, __0); return false; }
+            // W10.6: AI.<Delayed_Police_Call>d__277 resumes outside AI.Update (coroutine) - an NPC engaged with the teammate must not
+            // put this PC's player into a chase; the call goes to the engaged player's PC like the in-update calls
+            var s = Instance; Eng e;
+            if (s == null || !s.EngagedRemote(__1, out e)) return true;
+            var c = new ActorConsequence { Region = s._region, Npc = e.N.Hash, Kind = ConsequenceKind.PoliceCall, Target = e.Actor, Arg = __0 };
+            if (s._node.IsConnected) { s._wa.Reset(); c.Write(s._wa); s._node.Send(s._wa, DeliveryMethod.ReliableOrdered, SessionNode.ChannelReliable); s._consSent++; }
+            s._delayedRouted++;
+            s._log.Info("NPCACTOR delayed PoliceCall(" + __0 + ") of '" + e.N.Ai.name + "' routed to P" + e.Actor + " (engaged player; coroutine outside the remote context)");
+            return false;
+        }
+
+        bool EngagedRemote(object ai, out Eng e)
+        {
+            e = null; var u = ai as UnityEngine.Object;
+            return !_routing && u != null && _eng.TryGetValue(u.GetInstanceID(), out e) && e.N != null && e.N.Ai != null && e.Actor != _world.LocalSlot;
+        }
+
+        // PursuitGuard: a call of an NPC engaged with the teammate is routed (not counted against the local repeat gate)
+        internal static bool RoutesCall(object ai) { var s = Instance; Eng e; return s != null && _ctxDepth == 0 && s.EngagedRemote(ai, out e); }
         static bool ConsTaze(int __1) { if (_ctxDepth == 0) return true; Queue(ConsequenceKind.Tazed, __1); return false; }
         static bool ConsSpotted() { if (_ctxDepth == 0) return true; Queue(ConsequenceKind.Spotted, 0); return false; }
         static bool ConsDetection() { if (_ctxDepth == 0) return true; Queue(ConsequenceKind.Detection, 0); return false; }
@@ -281,7 +316,7 @@ namespace TS2MP.Plugin
             get
             {
                 return "actors engaged " + _eng.Count + " (" + _engaged + " / released " + _released + ") events sent " + _evSent + " recv " + _evRecv + " applied " + _evApplied + " ignored " + _evIgnored + " stale " + _evStale
-                    + " ctxRuns " + _ctxRuns + " consequences sent " + _consSent + " recv " + _consRecv + " applied " + _consApplied + " localSensorIgnored " + _localIgnored;
+                    + " ctxRuns " + _ctxRuns + " consequences sent " + _consSent + " recv " + _consRecv + " applied " + _consApplied + " localSensorIgnored " + _localIgnored + " delayedRouted " + _delayedRouted;
             }
         }
     }

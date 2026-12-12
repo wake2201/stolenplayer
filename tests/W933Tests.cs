@@ -236,7 +236,7 @@ static class W933Tests
         Expect(k.Contains("AccessTools.Method(_aiT, \"DiscoverHabit\", new[] { typeof(int) })") && k.Contains("\"DiscoverAllHabits\"") && k.Contains("\"DiscoverWhenNotHome\"") && k.Contains("\"HabitPostfix\""), "routine hooks on the original discoveries");
         var hh = Between(k, "ProposalCode HostHabit(", "void Apply(");
         Expect(hh.Contains("_getInt(e.Name + \"_spot\") == 0") && hh.Contains("_setSpotted(inv, _spotted(inv) + 1)") && hh.Contains("HabitEntry.Merge"), "host: merge, spot reward only when the host key was 0");
-        var ap = Between(k, "void Apply(", "void FlushHabits(");
+        var ap = Between(k, "void Apply(", "_habitApplied++;");   // W10.6: Present (original notice for a teammate-found routine) follows Apply; Apply itself never runs the discovery
         Expect(ap.Contains("_setInt(name + \"_\" + h, 1)") && ap.Contains("a[h] = 1") && !ap.Contains("DiscoverHabit") && ap.Contains("_applying = true"), "apply: keys + loaded arrays, no original discovery (no anim / reward / story)");
         var ht = Between(k, "ProposalCode HostTip(", "ProposalCode Remember(");
         Expect(ht.Contains("TipBook.Decide(_getInt(pref) == 1 || _tips.Contains(r.Tip)") && ht.Contains("_setMoney(ps, before - _tipPrice(tip))") && ht.Contains("_answered.TryGetValue(r.Nonce"), "host charges once (replay answered from memory)");

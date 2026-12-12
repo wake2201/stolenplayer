@@ -40,7 +40,7 @@ static class W104Tests
         Run("09 vehicle pursuit merge: one simulation per pursued car (holder PC), effective = max personal, personal levels kept, separation, 0.37.3 duplicate pursuit reproduced", PursuitMerge);
         Run("10 network limits + cost: EntityHit 41 B, digest, lifecycle <= 894 B, 2 owners x 60 cars per tick", Limits);
         Run("11 original members / IL facts used by the Unity side (Mono.Cecil, Assembly-CSharp 1.27c)", OriginalIl);
-        Run("12 versions: protocol 56 / mod 0.37.5, message types 34..36 unique", Versions);
+        Run("12 versions: protocol 57 / mod 0.37.6, message types 34..36 unique", Versions);
         Console.WriteLine(_failed == 0 ? "W10.4 TESTS PASSED (" + _passed + ")" : "W10.4 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         Console.WriteLine("      logs: " + _logDir);
         return _failed == 0 ? 0 : 1;
@@ -537,7 +537,7 @@ static class W104Tests
     // ------------------------------------------------------------------ 12
     static void Versions()
     {
-        Expect(ProtocolInfo.ProtocolVersion == 56 && ProtocolInfo.ModVersion == "0.37.5", "protocol 56 / mod 0.37.5");
+        Expect(ProtocolInfo.ProtocolVersion == 57 && ProtocolInfo.ModVersion == "0.37.6", "protocol 57 / mod 0.37.6");
         var values = Enum.GetValues(typeof(MsgType)).Cast<byte>().ToList();
         Expect(values.Count == values.Distinct().Count(), "message types unique");
         Expect((byte)MsgType.EntityHit == 34 && (byte)MsgType.TrafficDigest == 35 && (byte)MsgType.TrafficResync == 36, "34..36");

@@ -204,7 +204,9 @@ static partial class W10Tests
         {
             var s = File.ReadAllText(f);
             Expect(!s.Contains("\"ActivatePlanning\"") && !s.Contains("\"DisablePlanningMode\"") && !s.Contains("\"planningActive\""), Path.GetFileName(f) + " never drives PlanningMode");
-            if (Path.GetFileName(f) != "NpcSync.cs") Expect(!s.Contains("\"spotted\"") && !s.Contains("\"SpotNPC\""), Path.GetFileName(f) + " never writes a resident's spotted state");
+            if (Path.GetFileName(f) == "NpcSync.Observer.cs")   // W10.6: reads this PC's own spotted flag for the original indicator, never writes it
+                Expect(s.Contains("Fast.Getter<bool>(ai, \"spotted\")") && !s.Contains("Setter<bool>(ai, \"spotted\")") && !s.Contains("\"SpotNPC\""), "NpcSync.Observer.cs only reads a resident's spotted state");
+            else if (Path.GetFileName(f) != "NpcSync.cs") Expect(!s.Contains("\"spotted\"") && !s.Contains("\"SpotNPC\""), Path.GetFileName(f) + " never writes a resident's spotted state");
         }
     }
 }

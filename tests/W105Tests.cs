@@ -43,7 +43,7 @@ static class W105Tests
         Run("06 passenger wanted HUD: 0.37.4 passenger displays nothing (reproduced); Display = holder's vehicle level, HUD plan show / update / hide / release, separation", WantedHud);
         Run("07 original members / IL facts used by the Unity side (Mono.Cecil, Assembly-CSharp 1.27c)", OriginalIl);
         Run("08 cost: hash + catalog of 500 names, audit of 200 copies, takeover pairing of 64 cars", Cost);
-        Run("09 versions: protocol 56 / mod 0.37.5", Versions);
+        Run("09 versions: protocol 57 / mod 0.37.6", Versions);
         Console.WriteLine(_failed == 0 ? "W10.5 TESTS PASSED (" + _passed + ")" : "W10.5 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         Console.WriteLine("      logs: " + _logDir);
         return _failed == 0 ? 0 : 1;
@@ -406,7 +406,7 @@ static class W105Tests
     // ------------------------------------------------------------------ 09
     static void Versions()
     {
-        Expect(ProtocolInfo.ProtocolVersion == 56 && ProtocolInfo.ModVersion == "0.37.5", "protocol 56 / mod 0.37.5");
+        Expect(ProtocolInfo.ProtocolVersion == 57 && ProtocolInfo.ModVersion == "0.37.6", "protocol 57 / mod 0.37.6");
         var values = Enum.GetValues(typeof(MsgType)).Cast<byte>().ToList();
         Expect(values.Count == values.Distinct().Count(), "message types unique");
     }

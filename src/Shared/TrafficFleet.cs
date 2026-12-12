@@ -23,6 +23,17 @@ namespace TS2MP.Shared
     // Variant on the wire (EntityLife.Variant) = 16-bit hash of the car's prefab name (GameObject name without "(Clone)").
     // Both PCs load the same scene and prefab assets, so the name identifies the prefab independently of where the original
     // took it from (controller trafficPrefabs, a route's spawnTrafficVehicles, RegisterCarRuntime).
+    // W10.6: the "!" above a traffic driver = original SidewalkNPCDetect.Update (IL_0150..IL_027f): concern <= 1 text "",
+    // < 10 "!" green, < 30 yellow, else red (same colour on the minimap item). The owner streams the code (NpcState.Peace);
+    // a copy keeps the prefab's TextMesh, which 0.37.5 left at its asset text (the "wrong exclamation marks").
+    public static class TrafficConcern
+    {
+        public const byte None = 0, Green = 1, Yellow = 2, Red = 3;
+        public static byte Code(float concern) { return concern <= 1f ? None : concern < 10f ? Green : concern < 30f ? Yellow : Red; }
+        public static string Text(byte code) { return code == None ? "" : "!"; }
+        public static byte Clamp(byte code) { return code > Red ? Red : code; }
+    }
+
     public static class TrafficVariants
     {
         public const ushort Unknown = 0xFFFF;

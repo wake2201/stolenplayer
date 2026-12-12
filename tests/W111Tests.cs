@@ -24,6 +24,7 @@ static class W111Tests
         Run("02 observed resident visibility: original LOD IL_0e81..IL_0fda + at-work IL_3641 / IL_23db rules; 0.38.0 kept the renderer state of the moment it was observed (negative control)", Visibility);
         Run("03 simulator LOD covers the teammate (IL_0e9c is the only disableDist read; an NPC next to the teammate no longer freezes on the simulator)", SimulatorLod);
         Run("04 traffic fleet identity: ids unique per controller even when two routes share the masked route key; order-independent (B4)", FleetIds);
+        Run("05 vehicle precision: 25 m/s car on a 40 m curve 80 m from the observer (4 Hz tier), 20 ms +- 15 ms transit - presented vs real pose at the SAME owner time (0.38.0 fixed delay + distance tier = negative control)", VehiclePrecision);
         Console.WriteLine(_failed == 0 ? "W11.1 TESTS PASSED (" + _passed + ")" : "W11.1 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         return _failed == 0 ? 0 : 1;
     }
@@ -167,5 +168,60 @@ static class W111Tests
         var big = Enumerable.Repeat(h3, 300).ToList(); var bigA = Enumerable.Range(0, 300).ToList(); var bigIds = new uint[300];
         NerTrafficRules.Assign(big, bigA, bigIds);
         Expect(bigIds.Where(x => x != 0).Distinct().Count() == 256 && bigIds.Count(x => x == 0) == 44, "overflow: 256 ids, the rest unregistered (no duplicate)");
+    }
+
+    // ---- 05 ----
+    struct SimResult { public double Mean, Max, Late, Rate, SelfTestGap; }
+    // Owner ticks every 0.1 s (NerWorld.TickSeconds) and sends when the interval is due; the observer presents at 60 fps.
+    static SimResult Simulate(bool w111, double seconds)
+    {
+        const double R = 40.0, V = 25.0, Tick = 0.1, Frame = 1.0 / 60.0; const float Dist = 80f;
+        Func<double, double[]> pose = t => new[] { R * Math.Cos(V / R * t), 0.0, R * Math.Sin(V / R * t) };
+        var rnd = new Random(7); var ip = new NerInterp(); var clock = new NerClock();
+        var inflight = new List<KeyValuePair<double, double>>();   // arrival local time, owner time
+        double sentAt = -10, lastTick = -10; int sent = 0; double sum = 0, max = 0, gapMax = 0; int n = 0;
+        double[] prev = null; double prevT = 0;
+        for (double now = 0; now < seconds; now += Frame)
+        {
+            if (now - lastTick >= Tick)
+            {
+                lastTick = now; var p = pose(now);
+                float speed = prev == null ? 0f : (float)(Math.Sqrt(Math.Pow(p[0] - prev[0], 2) + Math.Pow(p[2] - prev[2], 2)) / (now - prevT));
+                prev = p; prevT = now;
+                double interval = w111 ? NerRate.Interval(Dist, false, speed, 0f) : NerRate.Interval(Dist, false);
+                if (now - sentAt >= interval) { sentAt = now; sent++; inflight.Add(new KeyValuePair<double, double>(now + 0.020 + (rnd.NextDouble() * 2 - 1) * 0.015, now)); }
+            }
+            for (int i = inflight.Count - 1; i >= 0; i--)
+                if (inflight[i].Key <= now) { double ot = inflight[i].Value; var q = pose(ot); clock.Observe(ot, now); ip.Add(ot, (float)q[0], (float)q[1], (float)q[2], 0f); inflight.RemoveAt(i); }
+            if (!clock.Valid || ip.Count == 0) continue;
+            double rt;
+            if (w111) { ip.Adapt(Frame); rt = clock.RenderTime(now, ip.Delay); } else rt = clock.RenderTime(now);
+            float x, y, z, yaw; if (!ip.Sample(rt, out x, out y, out z, out yaw)) continue;
+            if (now < 2.0) continue;   // warm-up
+            var truth = pose(rt); double e = Math.Sqrt(Math.Pow(x - truth[0], 2) + Math.Pow(z - truth[2], 2));
+            sum += e; n++; if (e > max) max = e;
+            if (!w111) { var newest = pose(ip.Newest); double g = Math.Sqrt(Math.Pow(x - newest[0], 2) + Math.Pow(z - newest[2], 2)); if (g > gapMax) gapMax = g; }
+        }
+        return new SimResult { Mean = sum / Math.Max(1, n), Max = max, Late = ip.Late / (double)Math.Max(1, ip.Late + ip.OnTime), Rate = sent / seconds, SelfTestGap = gapMax };
+    }
+
+    static void VehiclePrecision()
+    {
+        var old = Simulate(false, 60); var neu = Simulate(true, 60);
+        Info("0.38.0: mean " + old.Mean.ToString("0.00") + " m max " + old.Max.ToString("0.00") + " m, " + old.Rate.ToString("0.0") + " states/s, newest-state gap up to " + old.SelfTestGap.ToString("0.0") + " m");
+        Info("W11.1 : mean " + neu.Mean.ToString("0.00") + " m max " + neu.Max.ToString("0.00") + " m, late " + (neu.Late * 100).ToString("0") + " %, " + neu.Rate.ToString("0.0") + " states/s = " + (neu.Rate * NerState.Size).ToString("0") + " B/s payload");
+        Expect(old.SelfTestGap > 3.0, "negative control: 0.38.0 self-test metric (newest state) reports > 3 m for a correctly presented car");
+        Expect(old.Mean > 0.3, "negative control: 0.38.0 mean error > 0.3 m (extrapolated 4 Hz samples on a curve)");
+        Expect(neu.Mean < 0.3 && neu.Max < 1.0, "W11.1: mean error < 0.3 m, max < 1 m");
+        Expect(neu.Rate <= 10.5, "W11.1: at most the near rate (10 states/s)");
+        // adaptive delay alone (rate unchanged at 4 Hz): delay converges to the measured interval, no late samples
+        var ip = new NerInterp(); double t = 0; for (int i = 0; i < 40; i++) { ip.Add(t, 0, 0, 0, 0); t += 0.3; ip.Adapt(0.3); }
+        Expect(Math.Abs(ip.Delay - NerInterp.MaxDelay) < 1e-6 && ip.TargetDelay >= 0.3 + 0.03, "3.3 Hz stream: delay 0.35 s (covers the 0.30 s interval)");
+        var ip2 = new NerInterp(); t = 0; for (int i = 0; i < 40; i++) { ip2.Add(t, 0, 0, 0, 0); t += 0.1; ip2.Adapt(0.1); }
+        Expect(Math.Abs(ip2.Delay - 0.155) < 0.01, "10 Hz stream: delay 0.155 s");
+        var ip3 = new NerInterp(); t = 0; for (int i = 0; i < 10; i++) { ip3.Add(t, 0, 0, 0, 0); t += 2.0; ip3.Adapt(2.0); }
+        Expect(double.IsNaN(ip3.IntervalEma) && Math.Abs(ip3.Delay - NerClock.Delay) < 1e-9, "resting entity (2 s heartbeats): interval not counted, default delay");
+        // approach promotion: 200 m away closing at 40 m/s reaches the near zone in < 3 s -> near rate
+        Expect(NerRate.Interval(130f, false, 40f, 40f) == NerRate.Near && NerRate.Interval(130f, false, 0f, 0f) == NerRate.Far, "closing car promoted to the near rate");
     }
 }

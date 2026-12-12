@@ -22,6 +22,7 @@ namespace TS2MP.Plugin
         public bool Remote;                  // created on this PC for another PC's dynamic entity (police): destroyed with its record
         // owner side
         public NerState Last; public bool Sent; public double SentAt; public ushort Life = 1;
+        public Vector3 ReadPos; public double ReadAt; public float ReadDist;   // previous tick's read (W11.1 rate: speed / closing speed)
         // observer side
         public byte Owner; public bool HasState; public double RxAt; public NerState Rx; public bool Snapped;
         public readonly NerInterp Ip = new NerInterp();

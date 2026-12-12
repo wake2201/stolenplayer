@@ -66,7 +66,7 @@ namespace TS2MP.Plugin
         Func<NetDataWriter, bool> _sendState;
         // counters
         long _leaseChanges, _leaseMsgs, _baselinesSent, _baselinesRecv, _recordsDropped, _eventsSent, _eventsApplied, _statesSent, _statePartsSent, _stateBytes, _statesApplied,
-            _stateRefused, _actionsSent, _actionsRecv, _consSent, _consRecv, _resyncAsked, _resyncServed, _malformed, _missingNative, _unmatched, _takeovers, _releases, _collisions, _refusedParts, _scansBeforeBind;
+            _stateRefused, _actionsSent, _actionsRecv, _consSent, _consRecv, _resyncAsked, _resyncServed, _malformed, _missingNative, _unmatched, _takeovers, _releases, _collisions, _refusedParts, _scansBeforeBind, _ratePromoted;
         readonly int[] _missingByKind = new int[16];
         string MissingKinds() { var sb = new System.Text.StringBuilder(); for (int i = 0; i < _missingByKind.Length; i++) if (_missingByKind[i] > 0) sb.Append(sb.Length > 0 ? ", " : "").Append((NerKind)i).Append(' ').Append(_missingByKind[i]); return sb.ToString(); }
         int _largest; double _lastTickMs;
@@ -163,7 +163,8 @@ namespace TS2MP.Plugin
                 var c = _clock[e.Owner & 7];
                 float x, y, z, yaw;
                 if (!c.Valid || e.Ip.Count == 0) { e.A.Present(e, new Vector3(e.Rx.X, e.Rx.Y, e.Rx.Z), NerInterp.UnpackYaw(e.Rx.Yaw), dt); continue; }
-                if (!e.Ip.Sample(c.RenderTime(now), out x, out y, out z, out yaw)) continue;
+                e.Ip.Adapt(dt);   // W11.1 (B6): per-entity delay from the measured sample interval
+                if (!e.Ip.Sample(c.RenderTime(now, e.Ip.Delay), out x, out y, out z, out yaw)) continue;
                 e.A.Present(e, new Vector3(x, y, z), yaw, dt);
             }
         }
@@ -404,8 +405,14 @@ namespace TS2MP.Plugin
                 try { if (!e.A.Read(e, out s)) continue; } catch (Exception ex) { _log.Warn("NER read " + e + " failed: " + ex.Message); continue; }
                 s.Life = e.Life;
                 if (e.Sent) DeriveEvents(e, e.Last, s, snap);
-                float d = hasMate ? Vector3.Distance(mate, new Vector3(s.X, s.Y, s.Z)) : 1000f;
-                double interval = NerRate.Interval(d, NerRate.Important(s));
+                var pos = new Vector3(s.X, s.Y, s.Z);
+                float d = hasMate ? Vector3.Distance(mate, pos) : 1000f;
+                // W11.1 (R4): speed and closing speed from the previous tick's read
+                float speed = 0f, closing = 0f; double rdt = now - e.ReadAt;
+                if (e.ReadAt > 0 && rdt > 1e-3 && rdt < 1.0) { speed = (float)(Vector3.Distance(pos, e.ReadPos) / rdt); closing = (float)((e.ReadDist - d) / rdt); }
+                e.ReadPos = pos; e.ReadAt = now; e.ReadDist = d;
+                double interval = NerRate.Interval(d, NerRate.Important(s), speed, closing);
+                if (interval < NerRate.Interval(d, NerRate.Important(s))) _ratePromoted++;
                 bool due = !e.Sent || (now - e.SentAt >= interval && NerRate.Changed(e.Last, s)) || now - e.SentAt >= NerRate.Heartbeat;
                 if (!due) continue;
                 e.Last = s; e.Sent = true; e.SentAt = now; _states.Add(s);
@@ -722,9 +729,35 @@ namespace TS2MP.Plugin
                 foreach (var a in _adapters) _log.Info("SYNC_DIAG NER " + a.Name + " " + a.Stats);
                 if (_mark != null) _log.Info("SYNC_DIAG " + _mark.Stats);
                 SelfTest("periodic");
+                _log.Info("SYNC_DIAG NER precision " + Precision(true));
             }
             catch (Exception ex) { _log.Warn("SYNC_DIAG failed (" + ex.Message + ")"); }
         }
+
+        // W11.1 (R4): measured presentation precision of the observed entities since the last call (vehicles = traffic / police cars /
+        // helicopter, walkers = the rest): samples presented in time, samples that arrived after their time was shown (extrapolated)
+        // with the mean / max distance between the shown and the owner's real pose, and the mean interpolation delay. The delay plus
+        // the one-way transit is the presentation delay behind the owner (transit is not measurable here: the clocks are independent).
+        internal string Precision(bool reset)
+        {
+            var sb = new System.Text.StringBuilder(160);
+            for (int g = 0; g < 2; g++)
+            {
+                int n = 0, on = 0, late = 0; double err = 0, max = 0, delay = 0;
+                foreach (var e in _list)
+                {
+                    if (!e.Observed || !e.HasState || !e.Alive || IsVehicle(e.Kind) != (g == 0)) continue;
+                    n++; on += e.Ip.OnTime; late += e.Ip.Late; err += e.Ip.ErrSum; if (e.Ip.ErrMax > max) max = e.Ip.ErrMax; delay += e.Ip.Delay;
+                    if (reset) e.Ip.ResetStats();
+                }
+                sb.Append(g == 0 ? "vehicles " : " | walkers ").Append(n).Append(" samples onTime ").Append(on).Append(" late ").Append(late)
+                  .Append(" err mean ").Append((late > 0 ? err / late : 0).ToString("0.00")).Append(" max ").Append(max.ToString("0.00")).Append(" m")
+                  .Append(" delay ").Append(n > 0 ? (delay / n * 1000).ToString("0") : "-").Append(" ms");
+            }
+            sb.Append(" | rate promoted ").Append(_ratePromoted);
+            return sb.ToString();
+        }
+        static bool IsVehicle(NerKind k) { return k == NerKind.TrafficCar || k == NerKind.PoliceCar || k == NerKind.Helicopter; }
 
         public string Stats
         {
@@ -767,8 +800,17 @@ namespace TS2MP.Plugin
                     {
                         if (!AnyRenderer(e.Go) && e.A.ExpectVisible(e)) problems.Add(e + " has no enabled renderer (invisible)");
                         if (e.Go.GetComponentInChildren<Collider>() == null) problems.Add(e + " has no collider (not interactive)");
-                        float d = Vector3.Distance(e.T.position, new Vector3(e.Rx.X, e.Rx.Y, e.Rx.Z));
-                        if (d > 3f && now - e.RxAt < 1.0) problems.Add(e + " " + d.ToString("0.0") + " m from the owner's pose");
+                        // W11.1 (B6): compared at the SAME owner time. 0.38.0 measured against the newest state while the native is
+                        // presented one interpolation delay + transit behind it (a 25 m/s car: about 3.5 m by design). Now: the native vs
+                        // the stream at the time it presents (a gap = something else moves it: navigation, physics), and the measured
+                        // error of the last extrapolated sample (the pose shown vs the owner's real pose at that time).
+                        float x, y, z, yaw;
+                        if (now - e.RxAt < 1.0 && e.Ip.Count > 0 && !double.IsInfinity(e.Ip.LastRender) && e.Ip.Peek(e.Ip.LastRender, out x, out y, out z, out yaw))
+                        {
+                            float d = Vector3.Distance(e.T.position, new Vector3(x, y, z));
+                            if (d > 2f) problems.Add(e + " " + d.ToString("0.0") + " m from the owner's pose at the presented time");
+                        }
+                        if (e.Ip.Late > 0 && e.Ip.LastErr > 3.0) problems.Add(e + " extrapolation error " + e.Ip.LastErr.ToString("0.0") + " m (late sample)");
                     }
                 }
                 try { e.A.Check(e, problems); } catch (Exception ex) { problems.Add(e + " check failed: " + ex.Message); }

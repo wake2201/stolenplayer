@@ -319,6 +319,7 @@ namespace TS2MP.Shared
             }
         }
         public double RenderTime(double localNow) { return localNow - _offset - Delay; }
+        public double RenderTime(double localNow, double delay) { return localNow - _offset - delay; }
         public void Reset() { _offset = double.NaN; _windowMin = double.MaxValue; _windowStart = 0; }
     }
 
@@ -331,15 +332,46 @@ namespace TS2MP.Shared
         public int Count { get { return _n; } }
         public double Newest { get { return _n > 0 ? _t[_n - 1] : 0; } }
 
+        // W11.1 (B6): per-entity interpolation delay adapted to the measured sample interval (0.38.0: fixed NerClock.Delay 0.12 s, so
+        // a 4 Hz vehicle was extrapolated about half the time). Target = 1.25 x interval EMA + 0.03 s, clamped 0.10..0.35 s, moved
+        // at most SlewPerSecond so the presented time never jumps. Gaps over MaxGap (heartbeats of a resting entity) are not counted.
+        public const double MinDelay = 0.10, MaxDelay = 0.35, SlewPerSecond = 0.25, MaxGap = 0.6;
+        public double Delay = NerClock.Delay, IntervalEma = double.NaN, LastRender = double.NegativeInfinity;
+        // Measured presentation error: a sample for owner time t that arrives after this PC already presented t (the pose shown for t
+        // was extrapolated) gives the distance between that pose and the owner's real pose at t. A sample that arrives in time is
+        // presented exactly (OnTime).
+        public int OnTime, Late; public double ErrSum, ErrMax, LastErr;
+        public double TargetDelay { get { return double.IsNaN(IntervalEma) ? NerClock.Delay : Math.Max(MinDelay, Math.Min(MaxDelay, IntervalEma * 1.25 + 0.03)); } }
+        public void Adapt(double dt)
+        {
+            double target = TargetDelay, step = SlewPerSecond * Math.Max(0.0, dt);
+            Delay = Delay < target ? Math.Min(target, Delay + step) : Math.Max(target, Delay - step);
+        }
+        public void ResetStats() { OnTime = Late = 0; ErrSum = ErrMax = 0; }
+
         public void Add(double t, float x, float y, float z, float yawDeg)
         {
+            if (_n > 0 && t > _t[_n - 1])
+            {
+                double gap = t - _t[_n - 1];
+                if (gap <= MaxGap) IntervalEma = double.IsNaN(IntervalEma) ? gap : IntervalEma + (gap - IntervalEma) * 0.2;
+                if (t <= LastRender && _n >= 2)
+                {
+                    float px, py, pz, pyaw; Peek(t, out px, out py, out pz, out pyaw);
+                    double e = Math.Sqrt((px - x) * (px - x) + (py - y) * (py - y) + (pz - z) * (pz - z));
+                    Late++; ErrSum += e; LastErr = e; if (e > ErrMax) ErrMax = e;
+                }
+                else OnTime++;
+            }
             if (_n > 0 && t <= _t[_n - 1]) { if (t == _t[_n - 1]) { _x[_n - 1] = x; _y[_n - 1] = y; _z[_n - 1] = z; _yaw[_n - 1] = yawDeg; } return; }
             if (_n == Capacity) { for (int i = 1; i < Capacity; i++) { _t[i - 1] = _t[i]; _x[i - 1] = _x[i]; _y[i - 1] = _y[i]; _z[i - 1] = _z[i]; _yaw[i - 1] = _yaw[i]; } _n--; }
             _t[_n] = t; _x[_n] = x; _y[_n] = y; _z[_n] = z; _yaw[_n] = yawDeg; _n++;
         }
 
         // Pose at owner time t: interpolated between the bracketing samples, extrapolated at most MaxExtrapolate past the newest.
-        public bool Sample(double t, out float x, out float y, out float z, out float yawDeg)
+        public bool Sample(double t, out float x, out float y, out float z, out float yawDeg) { if (t > LastRender) LastRender = t; return Peek(t, out x, out y, out z, out yawDeg); }
+        // Pose at owner time t without marking t as presented (self-test, error measurement).
+        public bool Peek(double t, out float x, out float y, out float z, out float yawDeg)
         {
             x = y = z = yawDeg = 0f;
             if (_n == 0) return false;
@@ -354,7 +386,7 @@ namespace TS2MP.Shared
             return true;
         }
 
-        public void Clear() { _n = 0; }
+        public void Clear() { _n = 0; IntervalEma = double.NaN; LastRender = double.NegativeInfinity; Delay = NerClock.Delay; }
         public static float DeltaAngle(float a, float b) { float d = (b - a) % 360f; if (d > 180f) d -= 360f; if (d < -180f) d += 360f; return d; }
         public static ushort PackYaw(float deg) { float d = deg % 360f; if (d < 0) d += 360f; return (ushort)(d / 360f * 65535f + 0.5f); }
         public static float UnpackYaw(ushort y) { return y / 65535f * 360f; }
@@ -371,6 +403,20 @@ namespace TS2MP.Shared
         {
             if (important || distanceToOtherPlayer < NearDistance) return Near;
             return distanceToOtherPlayer < MidDistance ? Mid : Far;
+        }
+
+        // W11.1 (R4): the distance tier alone sent a 25 m/s car 90 m away at 4 Hz (6 m between samples). The interval is also bounded
+        // by MaxSpacing / speed (never below Near), and an entity closing on the other player that would reach the near zone within
+        // ApproachSeconds is sent at the near rate (imminent encounters / collisions). Speed and closing speed come from the owner's
+        // last two reads, so no adapter change is needed.
+        public const float MaxSpacing = 2.5f, ApproachSeconds = 3f;
+        public static double Interval(float distanceToOtherPlayer, bool important, float speed, float closingSpeed)
+        {
+            double i = Interval(distanceToOtherPlayer, important);
+            if (i <= Near) return Near;
+            if (closingSpeed > 0.5f && (distanceToOtherPlayer - NearDistance) / closingSpeed < ApproachSeconds) return Near;
+            if (speed > 0.01f) i = Math.Min(i, Math.Max(Near, MaxSpacing / speed));
+            return i;
         }
 
         public static bool Changed(NerState a, NerState b)

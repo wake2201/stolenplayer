@@ -192,18 +192,19 @@ namespace TS2MP.Shared
     }
 
     // ---- consequences (owner -> the engaged player's PC): original PlayerScript methods run there ----
-    public enum NerConsequenceKind : byte { PoliceCall = 1, Tazed = 2, Spotted = 3, Detection = 4, SeenByNpc = 5, SeenIllegal = 6, StealthSeen = 7 }
+    public enum NerConsequenceKind : byte { PoliceCall = 1, Tazed = 2, Spotted = 3, Detection = 4, SeenByNpc = 5, SeenIllegal = 6, StealthSeen = 7, Marked = 8 }   // W11.2: Marked = the teammate spotted (highlighted) this NPC
 
     public struct NerConsequence
     {
         public int Region; public ulong Key; public NerConsequenceKind Kind; public byte Target; public int Arg;
         public const int Size = 4 + 1 + 4 + 1 + 1 + 4;
+        public const byte NerConsequenceMax = 8;
         public void Write(NetDataWriter w) { w.Put((byte)MsgType.NerConsequence); w.Put(Region); w.Put((byte)NerKinds.KindOf(Key)); w.Put(NerKinds.IdOf(Key)); w.Put((byte)Kind); w.Put(Target); w.Put(Arg); }
         public static bool TryRead(NetDataReader r, out NerConsequence c)
         {
             c = default(NerConsequence); if (r.AvailableBytes < Size) return false;
             c.Region = r.GetInt(); byte kind = r.GetByte(); uint id = r.GetUInt(); c.Key = NerKinds.Key((NerKind)kind, id); byte k = r.GetByte(); c.Kind = (NerConsequenceKind)k; c.Target = r.GetByte(); c.Arg = r.GetInt();
-            return NerKinds.Valid(kind) && k >= 1 && k <= 7 && c.Target >= 1 && c.Target <= 7;
+            return NerKinds.Valid(kind) && k >= 1 && k <= NerConsequenceMax && c.Target >= 1 && c.Target <= 7;
         }
     }
 

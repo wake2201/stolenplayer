@@ -480,6 +480,8 @@ namespace TS2MP.Shared
         }
 
         public bool IsConnected { get { return State == ConnState.Connected && _peer != null; } }
+        // W11.2: the transport latency LiteNetLib measured (its ping = half the round trip), 0 before the first measurement
+        public int LatencyMs { get { return _lastLatency < 0 ? 0 : _lastLatency; } }
 
         // Sends to the connected remote (client: the host; host: the authenticated client).
         public void Send(NetDataWriter w, DeliveryMethod method, byte channel) { TrySend(w, method, channel); }

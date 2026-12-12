@@ -254,7 +254,33 @@ namespace TS2MP.Shared
         // W10.6: a decoded bucket adds routine hours neither known here nor discovered by this PC's own player (reported) - only
         // then the receiving PC plays the original discovery notice (the discovering PC already played it in AI.DiscoverHabit)
         public static bool PresentShared(uint known, uint reported, uint mask) { return (mask & HourMask & ~known & ~reported) != 0; }
+        // W11.2 (D1): a decoded bucket is the join replay only during the FIRST registry pass of the session (0.38.1 decided it per
+        // bucket: `bucketRev != 0`, so the first shared routine in each of the 8 buckets after join was applied silently).
+        public static bool LivePass(bool firstPassDone, uint bucketRevBefore) { return firstPassDone || bucketRevBefore != 0; }
+        public static bool LivePass0381(uint bucketRevBefore) { return bucketRevBefore != 0; }   // negative control (0.38.1)
         public override string ToString() { int h = 0; for (int i = 0; i < 24; i++) if ((Mask & (1u << i)) != 0) h++; return Name + " (" + h + "/24 h" + (Spot ? ", spotted" : "") + ")"; }
+    }
+
+    // W11.2 (D1) latency of one shared discovery, measured separately per stage on the PC that measures it (ms; -1 = not measured
+    // on this PC). Discovering client: hook -> proposal sent, sent -> merged entry back in its registry (round trip through the
+    // host). Receiving PC: registry change seen -> original SPrefs / arrays applied -> original UI refreshed (Habit_Displayer_Box).
+    public struct DiscoveryLatency
+    {
+        public double HookToSend, RoundTrip, ReceiveToApply, ApplyToUi;
+        public static readonly DiscoveryLatency None = new DiscoveryLatency { HookToSend = -1, RoundTrip = -1, ReceiveToApply = -1, ApplyToUi = -1 };
+        // one-way end-to-end estimate for the other PC: own stages + half the round trip (or half the transport RTT when the round trip
+        // was not measured here) + the receiver's apply / UI stages
+        public static double EndToEnd(double hookToSend, double roundTripOrRtt, double receiveToApply, double applyToUi)
+        {
+            double t = 0; if (hookToSend > 0) t += hookToSend; if (roundTripOrRtt > 0) t += roundTripOrRtt / 2.0; if (receiveToApply > 0) t += receiveToApply; if (applyToUi > 0) t += applyToUi;
+            return t;
+        }
+        public const double TargetMs = 100.0;
+        public override string ToString()
+        {
+            return "hook->send " + F(HookToSend) + ", round trip " + F(RoundTrip) + ", receive->apply " + F(ReceiveToApply) + ", apply->UI " + F(ApplyToUi);
+        }
+        static string F(double ms) { return ms < 0 ? "-" : ms.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " ms"; }
     }
 
     // Records "w93h0".."w93h7" (Session, arg 0, host-committed; bucket = name hash & 7): version, count u8, per entry mask u32 +

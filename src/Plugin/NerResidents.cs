@@ -126,6 +126,7 @@ namespace TS2MP.Plugin
                 foreach (var m in Refused) foreach (var mi in AccessTools.GetDeclaredMethods(ai)) if (mi.Name == m && mi.ReturnType == typeof(void)) { _h.Patch(mi, skip); n++; }
                 InstallActors(ai, ps, gm, upd); InstallObserver(ai, ps, gm);
                 InstallVisibility(ai, ps, upd);
+                InstallMarking(ai);
                 _inst = this;
             }
             catch { _h.UnpatchSelf(); _h = null; TranspileOk = false; throw; }
@@ -199,6 +200,37 @@ namespace TS2MP.Plugin
             }
             _lodOk = false;
             _h.Patch(upd, transpiler: new HarmonyMethod(AccessTools.Method(typeof(NerResidents), "LodTranspiler")));
+        }
+
+        // W11.2 (D2) shared NPC marking: AI.SpotNPC(bool) (IL_0000..IL_0048: !spotted && !isHardMode && !current_vehicle_running ->
+        // spotted = true, PlaySpotted if asked, highlight.highlighted = true) runs for the player who looked at the NPC
+        // (PlayerScript.Update IL_3f30). A new spot goes to the teammate as a Marked consequence; its PC runs the same original
+        // SpotNPC(false) on its copy (its own hard-mode / vehicle gates, no sound). Session-only like the original (OnEnable IL_0002).
+        MethodInfo _spotM; static bool _markApplying; long _marksSent, _marksApplied;
+        void InstallMarking(Type ai)
+        {
+            _spotM = AccessTools.Method(ai, "SpotNPC", new[] { typeof(bool) });
+            if (_spotM == null || _aiSpotted == null) return;
+            _h.Patch(_spotM, new HarmonyMethod(AccessTools.Method(typeof(NerResidents), "SpotPrefix")), new HarmonyMethod(AccessTools.Method(typeof(NerResidents), "SpotPostfix")));
+        }
+        static void SpotPrefix(object __instance, out bool __state) { __state = true; var s = _inst; if (s == null) return; try { __state = s._aiSpotted(__instance); } catch { } }
+        static void SpotPostfix(object __instance, bool __state)
+        {
+            var s = _inst; if (s == null || __state || _markApplying) return;
+            try
+            {
+                if (!s._aiSpotted(__instance) || !s.W.Live || !s.W.TeammateHere) return;
+                var c = __instance as Component; NerEntity e; if (c == null || !s._byIid.TryGetValue(c.GetInstanceID(), out e)) return;
+                s.W.SendConsequence(e.Key, NerConsequenceKind.Marked, s.W.Other, 0); s._marksSent++;
+            }
+            catch { }
+        }
+        void ApplyMark(NerEntity e)
+        {
+            if (_spotM == null || _aiSpotted(e.Native)) return;
+            _markApplying = true;
+            try { _spotM.Invoke(e.Native, new object[] { false }); if (_aiSpotted(e.Native)) _marksApplied++; }
+            finally { _markApplying = false; }
         }
 
         static void CoroutineGate(object __instance)
@@ -726,6 +758,7 @@ namespace TS2MP.Plugin
                     case NerConsequenceKind.SeenByNpc: _psSetSeen(ps, true); break;
                     case NerConsequenceKind.SeenIllegal: _psSetIllegal(ps, true); break;
                     case NerConsequenceKind.StealthSeen: _gmSetStealth(gm, true); break;
+                    case NerConsequenceKind.Marked: ApplyMark(e); break;
                 }
                 _consApplied++;
                 if (c.Kind == NerConsequenceKind.PoliceCall || c.Kind == NerConsequenceKind.Tazed) W.Log.Info("NPCACTOR " + c.Kind + "(" + c.Arg + ") by '" + e.Native.name + "' on this PC's player (decided by the region's simulator)");
@@ -780,7 +813,7 @@ namespace TS2MP.Plugin
                 return "registered " + _registered + " updateSkipped " + _skipped + " refused " + _refused + " (" + Features + ") actions sent " + _actionsSent + " applied " + _actionsApplied + " ignored " + _actionsIgnored
                     + " engaged " + _eng.Count + " (" + _engaged + " / released " + _released + ") ctxRuns " + _ctxRuns + " consequences queued " + _consQueued + " applied " + _consApplied + " delayedRouted " + _delayedRouted + " localSensorIgnored " + _localIgnored
                     + " takeovers " + _takeovers + " failed " + _takeoverFailed + " snaps " + _snaps + " crossfades " + _crossfades + " pulses ray " + _pulsesRay + " hear " + _pulsesHear + " failed " + _pulseFailed + " indicatorWrites " + _exclWrites + " knockdownFrozen " + _knockFrozen
-                    + " | agentGate coroutine " + _coroutineGates + " frame " + _regates + " visibility evals " + _lodEvals + " writes " + _visWrites + " simulatorLodForTeammate " + _lodForMate;
+                    + " marks sent " + _marksSent + " applied " + _marksApplied + " | agentGate coroutine " + _coroutineGates + " frame " + _regates + " visibility evals " + _lodEvals + " writes " + _visWrites + " simulatorLodForTeammate " + _lodForMate;
             }
         }
 

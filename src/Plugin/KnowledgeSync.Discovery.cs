@@ -77,6 +77,7 @@ namespace TS2MP.Plugin
             if (_host)
             {
                 _disc[id] = e; _discDirty[DiscoveryBook.Bucket(e.Key)] = true; _discMerged++;
+                FlushDiscoveries(); _world.FlushOutbox();   // W11.2 (D1): committed and sent at once (0.38.1: next 0.5 s flush tick)
                 _log.Info("KNOW host P1 discovered " + e + " (original): shared");
                 return;
             }

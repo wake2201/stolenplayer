@@ -41,6 +41,13 @@ namespace TS2MP.Plugin
         readonly Dictionary<uint, uint> _habitPending = new Dictionary<uint, uint>();
         uint _nonce, _head = uint.MaxValue, _epoch; double _nextPoll, _nextFlush;
         Func<object, object> _psHabit; Func<object, Animation> _habAnim; long _presented;   // W10.6: original discovery presentation
+        // W11.2 (D1): original routines UI refresh (NPCHabits.<UpdateBehaviour>d__13 IL_004f..IL_009b body: Habit_Displayer_Box.Display on
+        // every active display object with an assigned AI) + measured latency per stage
+        Type _boxT; Func<object, GameObject[]> _nhDisplay; Func<object, object> _boxAI; Action<object> _boxDisplay;
+        bool _passDone; long _uiRefreshes, _uiBoxes, _latSamples; double _latMaxApply, _latMaxUi, _latMaxRound, _latSumEnd;
+        readonly Dictionary<string, long> _reportAt = new Dictionary<string, long>(StringComparer.Ordinal);
+        static double Ms(long from, long to) { return (to - from) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; }
+        static long Ts { get { return System.Diagnostics.Stopwatch.GetTimestamp(); } }
         long _habitReports, _habitMerged, _habitApplied, _spots, _tipBuys, _tipCharged, _tipRefused, _tipFollowed;
 
         public bool Ready { get { return _ok; } }
@@ -58,6 +65,10 @@ namespace TS2MP.Plugin
                 _tipTxt = Fast.Getter<object>(_tipT, "tipTxt"); _tipSprite = Fast.Getter<object>(_tipT, "side_info_image"); OriginalNotify.Log = log;
                 _gmPs = Fast.Getter<object>(gm, "PS"); _psInv = Fast.Getter<object>(ps, "invScript");
                 var nh = AccessTools.TypeByName("NPCHabits"); _psHabit = Fast.Getter<object>(ps, "habitScript"); _habAnim = nh != null ? Fast.Getter<Animation>(nh, "DiscoverAnim") : null;
+                _boxT = AccessTools.TypeByName("Habit_Displayer_Box");
+                _nhDisplay = nh != null ? Fast.Getter<GameObject[]>(nh, "NPC_Display_Objects") : null;
+                _boxAI = _boxT != null ? Fast.Getter<object>(_boxT, "assignedAI") : null; _boxDisplay = _boxT != null ? Fast.Call0(_boxT, "Display") : null;
+                if (_nhDisplay == null || _boxAI == null || _boxDisplay == null) log.Warn("KNOW original routines UI (NPCHabits.NPC_Display_Objects / Habit_Displayer_Box.Display) not found: a shared routine shows at the next game hour");
                 _money = Fast.Getter<int>(ps, "moneyAm"); _setMoney = Fast.Setter<int>(ps, "moneyAm");
                 _spotted = Fast.Getter<int>(inv, "spottedPeople"); _setSpotted = Fast.Setter<int>(inv, "spottedPeople");
                 var gi = sp != null ? AccessTools.Method(sp, "GetInt", new[] { typeof(string) }) : null;
@@ -126,17 +137,20 @@ namespace TS2MP.Plugin
             if (!HabitEntry.Adds(known, mask)) return;
             if (_host)
             {
+                long h0 = Ts;
                 _habits[name] = HabitEntry.Merge(known, mask); _bucketDirty[HabitBook.Bucket(name)] = true; _habitMerged++;
-                _log.Info("KNOW host P1 routine " + new HabitEntry { Name = name, Mask = _habits[name] } + " (original discovery): shared");
+                FlushHabits(); _world.FlushOutbox();   // W11.2 (D1): committed and sent at once (0.38.1: next 0.5 s flush tick)
+                _log.Info("KNOW host P1 routine " + new HabitEntry { Name = name, Mask = _habits[name] } + " (original discovery): shared, committed + sent in " + Ms(h0, Ts).ToString("0.00") + " ms");
                 return;
             }
             uint sent; _reported.TryGetValue(name, out sent);
             if (!HabitEntry.Adds(HabitEntry.Merge(known, sent), mask) || !_node.IsConnected || !_world.Synced) return;
             _reported[name] = HabitEntry.Merge(sent, mask);
             var e = new HabitEntry { Name = name, Mask = HabitEntry.Merge(known, mask) };
-            uint id = _world.SendProposal(new StateEntry { Scope = StateScope.Session, ScopeArg = 2, Key = WorldKeys.HabitReport, Value = HabitBook.EncodeReport(e, ++_nonce) });
-            _habitPending[id] = _nonce; _habitReports++;
-            _log.Info("KNOW Player-2 routine " + e + " (original discovery) reported #" + id);
+            long c0 = Ts;
+            uint id = _world.SendProposal(new StateEntry { Scope = StateScope.Session, ScopeArg = 2, Key = WorldKeys.HabitReport, Value = HabitBook.EncodeReport(e, ++_nonce) });   // sent at once
+            _habitPending[id] = _nonce; _habitReports++; _reportAt[name] = Ts;
+            _log.Info("KNOW Player-2 routine " + e + " (original discovery) reported #" + id + " (hook -> sent " + Ms(c0, Ts).ToString("0.00") + " ms)");
         }
 
         ProposalCode HostHabit(byte slot, StateEntry p)
@@ -148,8 +162,11 @@ namespace TS2MP.Plugin
             uint merged = HabitEntry.Merge(known, e.Mask);
             bool spotNew = e.Spot && _getInt(e.Name + "_spot") == 0;
             _habits[e.Name] = merged; _bucketDirty[HabitBook.Bucket(e.Name)] = true; _habitMerged++;
+            long r0 = Ts;
             Apply(e.Name, merged);
+            long r1 = Ts; int boxes = RefreshHabitUi(); long r2 = Ts;
             Present(e.Name);   // the teammate discovered it: same notification as the original discovery here
+            Latency(e.Name, new DiscoveryLatency { HookToSend = -1, RoundTrip = -1, ReceiveToApply = Ms(r0, r1), ApplyToUi = boxes > 0 ? Ms(r1, r2) : -1 }, boxes);
             if (spotNew)
             {   // the original spot reward (Inventory.spottedPeople++) exactly once for the campaign
                 var ps = Ps(); var inv = ps != null ? _psInv(ps) : null;
@@ -193,6 +210,44 @@ namespace TS2MP.Plugin
                 _log.Info("KNOW routine of '" + name + "' discovered by the teammate: original discovery notice played");
             }
             catch (Exception ex) { _log.Warn("KNOW discovery notice failed (" + ex.Message + ")"); }
+        }
+
+        // W11.2 (D1): the original routines panel refresh. NPCHabits.SHOW_HABITS -> <UpdateBehaviour>d__13 waits 0.1 s and then runs
+        // IL_004f..IL_009b: for every NPC_Display_Objects[i] activeInHierarchy whose Habit_Displayer_Box.assignedAI != null -> Display().
+        // The original starts it only on a game-hour change (NPCHabits.Update IL_0000..IL_0014) or Begin (possession / mark), which is
+        // why a shared routine appeared 30..60 s late. The same loop runs here at once (without the 0.1 s wait). Returns the boxes
+        // refreshed (0 = panel closed: Begin shows the arrays when it opens), -1 = UI members missing.
+        int RefreshHabitUi()
+        {
+            if (_nhDisplay == null || _boxAI == null || _boxDisplay == null) return -1;
+            try
+            {
+                var ps = Ps(); var hs = ps != null ? _psHabit(ps) as Component : null;
+                if (hs == null || !hs.gameObject.activeInHierarchy) return 0;
+                var arr = _nhDisplay(hs); if (arr == null) return 0;
+                int n = 0;
+                foreach (var go in arr)
+                {
+                    if (go == null || !go.activeInHierarchy) continue;
+                    var box = go.GetComponent(_boxT); if (box == null || (_boxAI(box) as UnityEngine.Object) == null) continue;
+                    _boxDisplay(box); n++;
+                }
+                if (n > 0) { _uiRefreshes++; _uiBoxes += n; }
+                return n;
+            }
+            catch (Exception ex) { _log.Warn("KNOW routines UI refresh failed (" + ex.Message + ")"); return -1; }
+        }
+
+        void Latency(string name, DiscoveryLatency l, int boxes)
+        {
+            _latSamples++;
+            if (l.ReceiveToApply > _latMaxApply) _latMaxApply = l.ReceiveToApply;
+            if (l.ApplyToUi > _latMaxUi) _latMaxUi = l.ApplyToUi;
+            if (l.RoundTrip > _latMaxRound) _latMaxRound = l.RoundTrip;
+            double end = DiscoveryLatency.EndToEnd(l.HookToSend, l.RoundTrip > 0 ? l.RoundTrip : _node.LatencyMs * 2.0, l.ReceiveToApply, l.ApplyToUi);
+            _latSumEnd += end;
+            _log.Info("KNOW latency routine '" + name + "': " + l + " | routines panel " + (boxes > 0 ? boxes + " box(es) refreshed" : boxes == 0 ? "closed (shown when opened)" : "n/a")
+                + " | one-way estimate " + end.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " ms (transport RTT " + _node.LatencyMs + " ms, target < " + DiscoveryLatency.TargetMs + " ms)");
         }
 
         void FlushHabits()
@@ -363,23 +418,32 @@ namespace TS2MP.Plugin
             var reg = _world.Registry;
             if (reg.HeadRev == _head && reg.Epoch == _epoch) return;
             if (_world.GameManagerObject == null) return;
+            if (reg.Epoch != _epoch) _passDone = false;   // new session / campaign: the next pass is the join replay again
             _head = reg.HeadRev; _epoch = reg.Epoch;
             FollowDiscoveries(reg);
+            long p0 = Ts; int habChanged = 0; string lastName = null; bool lastLive = false;
             for (int b = 0; b < HabitBook.Buckets; b++)
             {
                 var e = reg.Get(StateScope.Session, 0, HabitBook.Key(b)); List<HabitEntry> list;
                 if (e == null || e.Rev == _bucketRev[b] || !HabitBook.TryDecode(e.Value, out list)) continue;
-                bool live = _bucketRev[b] != 0;   // W10.6: the first decode after join / load is silent (no replay)
+                bool live = HabitEntry.LivePass(_passDone, _bucketRev[b]);   // W11.2 (D1): only the session's first pass is the silent join replay
                 _bucketRev[b] = e.Rev;
                 foreach (var h in list)
                 {
                     uint known; _habits.TryGetValue(h.Name, out known);
                     if (known == h.Mask) continue;
                     uint mine; _reported.TryGetValue(h.Name, out mine);
-                    _habits[h.Name] = h.Mask; Apply(h.Name, h.Mask);
+                    _habits[h.Name] = h.Mask; Apply(h.Name, h.Mask); habChanged++; lastName = h.Name; lastLive = live;
                     if (live && HabitEntry.PresentShared(known, mine, h.Mask)) Present(h.Name);   // a routine only the host's player found
+                    long at; if (_reportAt.TryGetValue(h.Name, out at) && (h.Mask & mine) == mine) { _reportAt.Remove(h.Name); _latMaxRound = Math.Max(_latMaxRound, Ms(at, p0)); _log.Info("KNOW routine '" + h.Name + "' merged by the host: report round trip " + Ms(at, p0).ToString("0.0") + " ms"); }
                 }
             }
+            if (habChanged > 0)
+            {
+                long p1 = Ts; int boxes = RefreshHabitUi(); long p2 = Ts;
+                if (lastLive) Latency(habChanged == 1 ? lastName : habChanged + " routines", new DiscoveryLatency { HookToSend = -1, RoundTrip = -1, ReceiveToApply = Ms(p0, p1), ApplyToUi = boxes > 0 ? Ms(p1, p2) : -1 }, boxes);
+            }
+            if (_world.Synced) _passDone = true;
             var te = reg.Get(StateScope.Session, 0, WorldKeys.TipPrefix); HashSet<uint> tips;
             if (te != null && te.Rev != _tipsRev && TipBook.TryDecode(te.Value, out tips))
             {
@@ -410,7 +474,7 @@ namespace TS2MP.Plugin
         {
             get
             {
-                return "KNOW_STATS residents=" + _habits.Count + " reports=" + _habitReports + " merged=" + _habitMerged + " applied=" + _habitApplied + " presented=" + _presented + " spots=" + _spots
+                return "KNOW_STATS residents=" + _habits.Count + " reports=" + _habitReports + " merged=" + _habitMerged + " applied=" + _habitApplied + " presented=" + _presented + " spots=" + _spots + " uiRefreshes=" + _uiRefreshes + " (" + _uiBoxes + " boxes) latency samples=" + _latSamples + " maxApply=" + _latMaxApply.ToString("0.00") + "ms maxUi=" + _latMaxUi.ToString("0.00") + "ms maxRoundTrip=" + _latMaxRound.ToString("0.0") + "ms meanOneWay=" + (_latSamples > 0 ? (_latSumEnd / _latSamples).ToString("0.0") : "-") + "ms"
                     + " tips=" + _tips.Count + " tipBuys=" + _tipBuys + " charged=" + _tipCharged + " refused=" + _tipRefused + " followed=" + _tipFollowed + DiscoveryStats;
             }
         }

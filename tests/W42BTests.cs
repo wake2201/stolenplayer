@@ -469,7 +469,7 @@ static class W42BTests
         Txn(wh, 2, ObjectOp.Set, L, 0x5000, 1, 3);
         Expect(Txn(wh, 2, ObjectOp.NpcSet, L, 0x5000, 0, 3.1) == ProposalCode.Accepted, "P2 now publishes NPC relocks");
         var sync = Src("WorldObjectSync.cs");
-        Expect(sync.Contains("if (na != null && na.Known ? na.IsAuthority : _rec.Owner == _world.LocalSlot) return true;") && sync.Contains("_npcSuppressed++;"), "(W10: owner = regional NPC authority, WOBJ owner without a W10 record) non-owner instance suppresses its own NPC relock (owner's is replicated)");
+        Expect(sync.Contains("if (nw != null && nw.LeaseKnown ? nw.SimulatesLocalRegion : _rec.Owner == _world.LocalSlot) return true;") && sync.Contains("_npcSuppressed++;"), "(W11: owner = NER region lease holder, WOBJ owner without a lease) non-owner instance suppresses its own NPC relock (owner's is replicated)");
         Expect(sync.Contains("NpcPre") && sync.Contains("AI.OnTriggerEnter"), "NPC context from the only NPC caller of Door.ResetLock (AI.OnTriggerEnter)");
     }
 
@@ -572,7 +572,7 @@ static class W42BTests
     // ---------------------------------------------------------------- 17
     static void CodecsAndScans()
     {
-        Expect(ProtocolInfo.ProtocolVersion == 57 && ProtocolInfo.ModVersion == "0.37.6", "protocol 32 / mod 0.21.1");
+        Expect(ProtocolInfo.ProtocolVersion == 58 && ProtocolInfo.ModVersion == "0.38.0", "protocol 32 / mod 0.21.1");
         var t = new ObjectTxnRequest { Txn = 5, Op = ObjectOp.Reserve, Kind = L, Ns = Madison, Hash = 7, State = 1, BaseVer = 3, Epoch = 9 }; ObjectTxnRequest t2;
         Expect(t.ToBytes().Length == ObjectTxnRequest.Bytes && ObjectTxnRequest.TryParse(t.ToBytes(), out t2) && t2.Op == ObjectOp.Reserve && t2.Epoch == 9 && t2.BaseVer == 3, "txn 19 B");
         var bad = t.ToBytes(); bad[4] = 9; Expect(!ObjectTxnRequest.TryParse(bad, out t2), "unknown op refused");

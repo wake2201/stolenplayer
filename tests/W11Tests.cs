@@ -622,7 +622,9 @@ static class W11Tests
         Expect(Touches(carUpd, "sirenLights") && Touches(carUpd, "siren1") && carUpd.Any(x => x.OpCode == OpCodes.Ldc_R4 && Math.Abs((float)x.Operand - 0.35f) < 1e-6f), "CopCar.Update: siren lights alternate every 0.35 s");
         var copUpd = Body("PolicemanAI", "Update").Take(60).ToList();
         Expect(Touches(copUpd, "isHardMode") && Calls(copUpd, "get_highlighted") && copUpd.Any(x => x.OpCode == OpCodes.Ldc_R4 && (float)x.Operand == 8f), "PolicemanAI.Update: minimap Size 8 while highlighted outside hard mode");
-        Info(checkedMembers + " members + 16 IL facts verified in " + Path.GetFileName(path));
+        var off = Body("CodenameAI", "CallOffPolice");
+        Expect(Calls(off, "FindGameObjectWithTag") && off.Any(x => x.OpCode == OpCodes.Ldstr && (string)x.Operand == "Policeman") && off.Any(x => x.OpCode == OpCodes.Ldstr && (string)x.Operand == "PoliceCar"), "CodenameAI.CallOffPolice: FindGameObjectWithTag Policeman / PoliceCar (observed copies untagged)");
+        Info(checkedMembers + " members + 17 IL facts verified in " + Path.GetFileName(path));
     }
 
     // ------------------------------------------------------------------ 11

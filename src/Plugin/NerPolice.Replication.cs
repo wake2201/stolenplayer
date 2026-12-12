@@ -51,13 +51,14 @@ namespace TS2MP.Plugin
         readonly Dictionary<int, NerEntity> _police = new Dictionary<int, NerEntity>();
         readonly List<NerEntity> _remote = new List<NerEntity>(16);
         readonly Dictionary<ushort, GameObject> _catalog = new Dictionary<ushort, GameObject>();
+        Type _raycastT; long _raycastOff, _untagged;
         object _catalogPm; GameObject _holder; uint _serial; bool _repOk, _hard; float _now;
         long _ownRegistered, _remoteSpawned, _remoteMissing, _remoteDespawned, _ragLocal, _ragSent, _ragReplayed, _ragBridged, _leftCleared;
         static long _gated;
 
         void InstallReplication(Type pmT, Type copT, Type carT, Type heliT)
         {
-            _copT = copT; _carT = carT; _heliT = heliT; _richT = AccessTools.TypeByName("Pathfinding.RichAI");
+            _copT = copT; _carT = carT; _heliT = heliT; _richT = AccessTools.TypeByName("Pathfinding.RichAI"); _raycastT = AccessTools.TypeByName("PoliceCarRaycast");
             var miniT = AccessTools.TypeByName("bl_MiniMapItem"); var invT = AccessTools.TypeByName("Inventory"); var psT = AccessTools.TypeByName("PlayerScript"); var hlT = AccessTools.TypeByName("HighlightPlus.HighlightEffect");
             if (carT == null || heliT == null || _richT == null || miniT == null) throw new Exception("police replication types not found");
             _copAnim = Fast.Getter<Animation>(copT, "anim"); _copChase = Fast.Getter<bool>(copT, "chase"); _copSees = Fast.Getter<bool>(copT, "sees_player"); _copCaught = Fast.Getter<bool>(copT, "caught");
@@ -163,6 +164,8 @@ namespace TS2MP.Plugin
             var go = UnityEngine.Object.Instantiate(prefab, pos, rot, _holder.transform);   // inactive: Awake / OnEnable not yet run
             var c = go.GetComponent(kind == NerKind.Officer ? _copT : kind == NerKind.PoliceCar ? _carT : _heliT);
             if (c == null) { UnityEngine.Object.Destroy(go); _remoteMissing++; return null; }
+            foreach (var tr in go.GetComponentsInChildren<Transform>(true)) if (tr.CompareTag("Policeman") || tr.CompareTag("PoliceCar")) { tr.tag = "Untagged"; _untagged++; }   // CodenameAI.CallOffPolice IL_001c / IL_005d: FindGameObjectWithTag must find THIS PC's own officer / car
+            if (_raycastT != null) foreach (var rc in go.GetComponentsInChildren(_raycastT, true)) { var b = rc as Behaviour; if (b != null) { b.enabled = false; _raycastOff++; } }   // PoliceCarRaycast catches THIS PC's player (GetTazed): never from the other PC's police
             var p = MakeP(kind, c);
             var e = W.RegisterRemote(this, kind, s.Id, c, owner);   // observed before activation: its original Awake / OnEnable / Start are skipped
             e.Ext = p; SetObserved(e, true);
@@ -351,7 +354,7 @@ namespace TS2MP.Plugin
             get
             {
                 return LifeStats + " | replication own " + _ownRegistered + " remote shown " + _remoteSpawned + " (now " + _remote.Count + ") missing " + _remoteMissing + " despawned " + _remoteDespawned + " leftCleared " + _leftCleared
-                    + " gatedCalls " + _gated + " ragdolls own " + _ragLocal + " sent " + _ragSent + " replayed " + _ragReplayed + " bridged " + _ragBridged + (_repOk ? "" : " (replication OFF)");
+                    + " gatedCalls " + _gated + " ragdolls own " + _ragLocal + " sent " + _ragSent + " replayed " + _ragReplayed + " bridged " + _ragBridged + " raycastOff " + _raycastOff + " untagged " + _untagged + (_repOk ? "" : " (replication OFF)");
             }
         }
     }

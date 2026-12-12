@@ -34,15 +34,7 @@ static class W106Tests
         Run("01 R2 merged-pursuit attribution: 0.37.5 tracker wipes the stars the holder earned while merged (EndBorrowed 1 -> 0, reproduced); 0.37.6 keeps them (Restart at the earned level), innocent holder still ends a borrowed pursuit", Attribution);
         Run("02 R2 edge cases: raise is not a gain, escape / arrest while merged clears and holds 3 s, passenger's own call while merged is kept and suppressed, role swap keeps one pursuit", AttributionEdges);
         Run("03 R3 repeated police calls: 0.37.5 accepts the 85-call 'NPC_Dog 2' burst (reproduced); gate accepts the escalation 1 -> 2 -> 3 immediately, equal repeats once per 2 s, other callers independent, bounded memory", CallGate);
-        Run("04 R4 observer perception: 0.37.5 observer never pulses (0 sensor runs, reproduced); original rates ray 0.05 s within detectDistance, hearing 0.25 s in possession range; perception flags round-trip in ActorEvent.F over the LiteNetLib codec", Perception);
-        Run("05 R5a alert indicator from the streamed state (original IL_000b..IL_008b / IL_205a..IL_2188): icon, sprite, colour, minimap white, write only on change", Indicator);
-        Run("06 R6 knockdown: 0.37.5 replay at default speed wraps the collapse clip (stand / fall loop, reproduced); original freeze at normalizedTime 0.8 holds", Knockdown);
-        Run("07 R1 police copies: an instantiated but inactive / unplaced / far copy is never 'verified'; 0.37.5 SELFTEST counted 'placed 0 visible 0' without a reason", PoliceVerify);
-        Run("08 R5b traffic concern marker (SidewalkNPCDetect.Update thresholds 1 / 10 / 30) and R7 routine notice only for hours the teammate found", ConcernAndRoutines);
-        Run("09 original members / IL facts used by the Unity side (Mono.Cecil, Assembly-CSharp 1.27c)", OriginalIl);
-        Run("10 production wiring (source facts): copies activated after stripping, delayed calls routed, gate keyed by stars, context restores possession / invisibility", SourceWiring);
-        Run("11 cost: 10 000 tracker steps, 100 000 gate checks, 200 observed NPCs x 600 frames of pulse + indicator rules", Cost);
-        Run("12 versions: protocol 57 / mod 0.37.6, message types unique", Versions);
+        Run("12 versions: protocol 58 / mod 0.38.0, message types unique", Versions);
         Console.WriteLine(_failed == 0 ? "W10.6 TESTS PASSED (" + _passed + ")" : "W10.6 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         return _failed == 0 ? 0 : 1;
     }
@@ -181,148 +173,12 @@ static class W106Tests
         Expect(g.Accepted > 0, "1000 callers: bounded (no exception)");
     }
 
-    static void Perception()
-    {
-        // 0.37.5: the observer ran only the presentation block - no pulse at all
-        int oldPulses = 0;
-        Expect(oldPulses == 0, "negative control: 0.37.5 observer pulses nothing (log 'events sent 2', 'actors engaged 0')");
-        float ray = 0f, hear = 0f; int rays = 0, hears = 0; const float dt = 1f / 60f;
-        for (int f = 0; f < 60; f++) { if (ActorRules.PulseRay(10f, 30f, ref ray, dt)) rays++; if (ActorRules.PulseHearing(true, ref hear, dt)) hears++; }
-        Info("1 s at 60 fps, in range: ray pulses " + rays + " (original 0.05 s), hearing " + hears + " (original 0.25 s)");
-        Expect(rays >= 15 && rays <= 20 && hears >= 3 && hears <= 4, "original pulse rates");
-        float r2 = 0f, h2 = 0f; int out1 = 0;
-        for (int f = 0; f < 60; f++) { if (ActorRules.PulseRay(40f, 30f, ref r2, dt)) out1++; if (ActorRules.PulseHearing(false, ref h2, dt)) out1++; }
-        Expect(out1 == 0, "out of detectDistance / possession range: no pulse");
-        Expect(!ActorRules.PulseRay(float.NaN, 30f, ref r2, dt), "NaN distance never pulses");
-        // flags in ActorEvent.F over the real LiteNetLib codec
-        foreach (var combo in new[] { new[] { true, true, false }, new[] { false, true, true }, new[] { false, false, false }, new[] { true, true, true } })
-        {
-            var e = new ActorEvent { Region = 99, Generation = 7, Npc = 0xABCDEF01, Kind = ActorEventKind.Seen, Actor = 2, X = 1, Y = 2, Z = 3, F = ActorRules.PackPerception(combo[0], combo[1], combo[2]) };
-            var w = new NetDataWriter(); e.Write(w);
-            var r = new NetDataReader(w.CopyData()); r.GetByte(); ActorEvent back;
-            Expect(ActorEvent.TryRead(r, out back), "codec");
-            byte fl = ActorRules.PerceptionFlags(back.F);
-            Expect(ActorRules.Has(fl, ActorRules.OnPossession) == combo[0] && ActorRules.Has(fl, ActorRules.InPossessionRange) == combo[1] && ActorRules.Has(fl, ActorRules.Invisible) == combo[2], "flags round trip " + string.Join("/", combo.Select(b => b.ToString()).ToArray()));
-            Expect(w.Length == 1 + ActorEvent.WireSize, "size unchanged (" + w.Length + " B)");
-        }
-        // a 0.37.5 Seen event carried F = 0: the teammate is never "in possession" on the authority (gate of Player_Is_Seen fails)
-        Expect(ActorRules.PerceptionFlags(0f) == 0 && !ActorRules.Has(ActorRules.PerceptionFlags(0f), ActorRules.OnPossession), "0.37.5 event: no possession flags (negative control)");
-        foreach (var bad in new[] { -1f, 8f, 2.5f, float.PositiveInfinity, 1e9f }) Expect(ActorRules.PerceptionFlags(bad) == 0, "malformed F " + bad + " -> no flags");
-    }
 
-    static void Indicator()
-    {
-        var calm = NpcPresentationRules.Indicator(255, false, false, false, true, false);
-        Expect(!calm.Alert && !calm.Colored && !calm.SpriteOn, "peace 255: '?' icon, sprite off, minimap white");
-        var sus = NpcPresentationRules.Indicator(200, false, false, true, true, false);
-        Expect(sus.Alert && sus.Colored && sus.SpriteOn && sus.Green == 215, "heard something, peace 200: '!' on, colour (204, 215, 0)");
-        var q = NpcPresentationRules.Indicator(150, false, false, false, true, false);
-        Expect(!q.Alert && q.SpriteOn && q.Green == 165, "peace 150 without trigger: '?' icon coloured");
-        var hidden = NpcPresentationRules.Indicator(50, true, true, false, false, false);
-        Expect(hidden.Alert && hidden.Colored && !hidden.SpriteOn, "not spotted: sprite stays off (minimap coloured)");
-        Expect(!NpcPresentationRules.Indicator(50, false, true, false, true, true).SpriteOn, "outOfHouseAndDisabled: no sprite");
-        Expect(NpcPresentationRules.Indicator(245, false, false, false, true, false).Green == 0 && NpcPresentationRules.Indicator(239, false, false, false, true, false).Green == 254, "conv.u1 of peace + 15 below 240");
-        int k1 = NpcPresentationRules.IndicatorKey(200, NpcState.CheckItOut | NpcState.Active, true, false);
-        int k2 = NpcPresentationRules.IndicatorKey(200, NpcState.CheckItOut | NpcState.Active | NpcState.Sitting, true, false);
-        int k3 = NpcPresentationRules.IndicatorKey(201, NpcState.CheckItOut | NpcState.Active, true, false);
-        Expect(k1 == k2 && k1 != k3 && k1 != 0, "key ignores unrelated flags, changes with peace, never 0 (first write)");
-    }
 
     // Simulation of an Animation state: wrapped clip (0.37.5 cross-fade at the default speed) vs the original freeze.
-    static void Knockdown()
-    {
-        const float len = 1.2f, dt = 1f / 60f;
-        // 0.37.5: the clip plays on (loop wrap mode of the stand / collapse layer) -> normalizedTime wraps -> the pose restarts
-        float t = 0f; int restarts = 0; float prev = 0f;
-        for (int f = 0; f < 600; f++) { t += dt / len; float nt = t % 1f; if (nt < prev) restarts++; prev = nt; }
-        Info("0.37.5 10 s knocked out: pose restarted " + restarts + " times (log: standing / incapacitated alternation)");
-        Expect(restarts >= 5, "negative control: the unfrozen collapse restarts");
-        float n2 = 0f, speed = 1f; int r2 = 0; float p2 = 0f; float maxNt = 0f;
-        for (int f = 0; f < 600; f++) { speed = NpcPresentationRules.CollapseSpeed(n2); n2 += speed * dt / len; float nt = n2 % 1f; if (nt < p2) r2++; p2 = nt; if (n2 > maxNt) maxNt = n2; }
-        Info("0.37.6: frozen at normalizedTime " + maxNt.ToString("0.000") + ", restarts " + r2);
-        Expect(r2 == 0 && maxNt >= NpcPresentationRules.CollapseFreeze && maxNt < NpcPresentationRules.CollapseFreeze + 0.02f, "held at 0.8 (original IL_2f55)");
-    }
 
-    static void PoliceVerify()
-    {
-        Expect(!PoliceReplicaRules.Verified(false, false, true, 0f), "inactive copy (0.37.5 state: prefab stored inactive, never activated) is not verified");
-        Expect(!PoliceReplicaRules.Verified(true, false, true, 0f), "no enabled renderer: not verified");
-        Expect(!PoliceReplicaRules.Verified(true, true, false, 0f), "never placed: not verified");
-        Expect(!PoliceReplicaRules.Verified(true, true, true, PoliceReplicaRules.VerifyDistance + 0.5f), "far from the streamed pose: not verified");
-        Expect(PoliceReplicaRules.Verified(true, true, true, 1.0f), "active, rendered, placed, at the pose: verified");
-        Expect(PoliceReplicaRules.VerifyDistance == NpcStateRules.SnapDistance, "verify distance = snap distance (a farther copy is re-placed by the next batch)");
-    }
 
-    static void ConcernAndRoutines()
-    {
-        Expect(TrafficConcern.Code(0f) == TrafficConcern.None && TrafficConcern.Code(1f) == TrafficConcern.None, "concern <= 1: no marker (IL_0156 ble)");
-        Expect(TrafficConcern.Code(1.01f) == TrafficConcern.Green && TrafficConcern.Code(9.99f) == TrafficConcern.Green, "1 < concern < 10: green");
-        Expect(TrafficConcern.Code(10f) == TrafficConcern.Yellow && TrafficConcern.Code(29.9f) == TrafficConcern.Yellow, "10 <= concern < 30: yellow");
-        Expect(TrafficConcern.Code(30f) == TrafficConcern.Red && TrafficConcern.Code(500f) == TrafficConcern.Red, ">= 30: red");
-        Expect(TrafficConcern.Text(0) == "" && TrafficConcern.Text(1) == "!" && TrafficConcern.Text(3) == "!" && TrafficConcern.Clamp(200) == TrafficConcern.Red, "texts / malformed code clamped");
-        // the code rides in NpcState.Peace: a change is a state change (sent), the wire size is unchanged
-        var a = new NpcState { Hash = 1, Flags = NpcState.Active, Peace = 0 }; var b = a; b.Peace = TrafficConcern.Red;
-        Expect(NpcStateRules.Changed(a, b), "concern change is sent");
-        // routines: notice only for hours neither known nor found by this PC's own player
-        uint h3 = 1u << 3, h4 = 1u << 4;
-        Expect(HabitEntry.PresentShared(0, 0, h3), "teammate found hour 3: notice");
-        Expect(!HabitEntry.PresentShared(0, h3, h3), "own discovery coming back from the host: no second notice");
-        Expect(!HabitEntry.PresentShared(h3, 0, h3), "already known: none");
-        Expect(HabitEntry.PresentShared(h3, h3, h3 | h4), "new hour 4 on top: notice");
-        Expect(!HabitEntry.PresentShared(0, 0, HabitEntry.SpotBit), "spot bit alone is no routine notice");
-    }
 
-    static void OriginalIl()
-    {
-        string path = _managed != null ? Path.Combine(_managed, "Assembly-CSharp.dll") : null;
-        if (path == null || !File.Exists(path)) { Info("Assembly-CSharp.dll not found: original IL checks skipped (pass the Managed folder)"); throw new Exception("Managed folder required"); }
-        var asm = AssemblyDefinition.ReadAssembly(path);
-        var types = asm.MainModule.GetTypes().ToList();
-        Func<string, TypeDefinition> T = n => types.First(t => t.FullName == n);
-        Func<TypeDefinition, string, MethodDefinition> M = (t, n) => t.Methods.First(m => m.Name == n && m.HasBody);
-        Func<TypeDefinition, string, string, bool> F = (t, n, ty) => t.Fields.Any(f => f.Name == n && f.FieldType.FullName == ty);
-        var ai = T("AI"); var ps = T("PlayerScript"); var gm = T("GameManager");
-        // R1: every police instance is activated right after Instantiate
-        var snp = M(T("Police_Manager"), "SpawnNewPoliceCar").Body.Instructions.ToList();
-        var inst = snp.Select((i, k) => new { i, k }).Where(x => x.i.Operand is MethodReference && ((MethodReference)x.i.Operand).Name == "Instantiate").Select(x => x.k).ToList();
-        Expect(inst.Count == 2, "SpawnNewPoliceCar instantiates car + helicopter (" + inst.Count + ")");
-        foreach (var k in inst)
-        {
-            int act = snp.FindIndex(k, x => x.Operand is MethodReference && ((MethodReference)x.Operand).Name == "SetActive");
-            Expect(act > k && act - k <= 20 && snp[act - 1].OpCode == OpCodes.Ldc_I4_1, "SetActive(true) follows Instantiate at " + snp[k].Offset.ToString("x4"));
-        }
-        // R2 / R3: delayed call escalates policeStarsAmount (cap 3) and calls StartPoliceChase(int, AI)
-        var dpc = types.First(t => t.Name.StartsWith("<Delayed_Police_Call>")); var mn = M(dpc, "MoveNext").Body.Instructions.ToList();
-        Expect(mn.Any(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "StartPoliceChase") && mn.Any(i => i.OpCode == OpCodes.Ldc_I4_3) && mn.Count(i => i.Operand is FieldReference && ((FieldReference)i.Operand).Name == "policeStarsAmount") >= 3, "Delayed_Police_Call: StartPoliceChase + policeStarsAmount++ up to 3");
-        Expect(mn.Any(i => i.Operand is MethodReference && ((MethodReference)i.Operand).DeclaringType.Name == "WaitForSeconds"), "the call resumes after WaitForSeconds (outside AI.Update: routed by ConsPolice)");
-        var spc = ps.Methods.First(m => m.Name == "StartPoliceChase"); Expect(spc.Parameters.Count == 2 && spc.Parameters[0].ParameterType.Name == "Int32" && spc.Parameters[1].ParameterType.Name == "AI", "StartPoliceChase(int, AI)");
-        // R4: AI.Update pulses the sensors itself; possession flags written only by OnPossesion triggers
-        var upd = M(ai, "Update").Body.Instructions;
-        Expect(upd.Count(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "Pulse" && ((MethodReference)i.Operand).DeclaringType.FullName == "SensorToolkit.Sensor") >= 2, "AI.Update -> Sensor.Pulse");
-        Expect(upd.Any(i => i.OpCode == OpCodes.Ldc_R4 && (float)i.Operand == 0.25f) && upd.Any(i => i.OpCode == OpCodes.Ldc_R4 && (float)i.Operand == 0.05f), "pulse intervals 0.25 / 0.05");
-        var writers = types.SelectMany(t => t.Methods).Where(m => m.HasBody && m.Body.Instructions.Any(i => i.OpCode == OpCodes.Stfld && ((FieldReference)i.Operand).Name == "isOnPossesion" && ((FieldReference)i.Operand).DeclaringType.Name == "AI")).Select(m => m.DeclaringType.Name + "::" + m.Name).Distinct().ToList();
-        Expect(writers.All(w => w.StartsWith("OnPossesion::OnTrigger")) && writers.Count == 2, "isOnPossesion written only by OnPossesion triggers (local player): " + string.Join(",", writers.ToArray()));
-        Expect(M(ai, "Player_Is_Seen").Body.Instructions.Any(i => i.Operand is FieldReference && ((FieldReference)i.Operand).Name == "isOnPossesion"), "Player_Is_Seen reads isOnPossesion");
-        foreach (var t in new[] { "SensorToolkit.RaySensor", "SensorToolkit.RangeSensor" }) Expect(T(t).Methods.Any(m => m.Name == "Pulse" && m.IsVirtual), t + ".Pulse override");
-        Expect(F(ai, "hearingSensor", "SensorToolkit.RangeSensor") && F(ai, "ray_sensor", "SensorToolkit.RaySensor") && F(ai, "isOnPossesion", "System.Boolean") && F(ai, "isOnPossesionRange", "System.Boolean"), "AI sensors / possession fields");
-        Expect(F(ps, "detectDistance", "System.Single") && F(ps, "isInvisible", "System.Boolean") && F(ps, "habitScript", "NPCHabits") && F(ps, "GM", "GameManager"), "PlayerScript fields");
-        // R5a / R6
-        Expect(F(ai, "exclamation_sprite", "UnityEngine.SpriteRenderer") && F(ai, "minimapItem", "bl_MiniMapItem") && F(ai, "spotted", "System.Boolean") && F(ai, "rgbA_color", "System.Single") && F(ai, "gasCollapseAnim", "System.String"), "AI indicator / collapse fields");
-        Expect(F(gm, "exclamationIcon", "UnityEngine.Sprite") && F(gm, "exclamationQuestion", "UnityEngine.Sprite") && F(T("bl_MiniMapItem"), "IconColor", "UnityEngine.Color"), "icons / minimap colour");
-        Expect(upd.Any(i => i.OpCode == OpCodes.Ldc_R4 && (float)i.Operand == 0.8f) && upd.Any(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "set_speed"), "collapse frozen at 0.8 via AnimationState.speed");
-        Expect(upd.Any(i => i.OpCode == OpCodes.Ldc_I4 && (int)i.Operand == 204 || i.OpCode == OpCodes.Ldc_I4_S && (sbyte)i.Operand == unchecked((sbyte)204)) || upd.Any(i => i.Operand is MethodReference && ((MethodReference)i.Operand).DeclaringType.Name == "Color32"), "indicator colour built with Color32");
-        // R5b
-        var det = T("SidewalkNPCDetect"); var du = M(det, "Update").Body.Instructions;
-        Expect(F(det, "concern", "System.Single") && F(det, "ConcernTxt", "UnityEngine.TextMesh"), "SidewalkNPCDetect.concern / ConcernTxt");
-        foreach (var v in new[] { 1f, 10f, 30f }) Expect(du.Any(i => i.OpCode == OpCodes.Ldc_R4 && (float)i.Operand == v), "concern threshold " + v);
-        var strs = du.Where(i => i.OpCode == OpCodes.Ldstr).Select(i => (string)i.Operand).ToList();
-        Expect(strs.Contains("") && strs.Count(s => s == "!") == 3, "ConcernTxt texts '' / '!' x3");
-        foreach (var c in new[] { "get_green", "get_yellow", "get_red" }) Expect(du.Any(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == c), "colour " + c);
-        // R7
-        var dh = M(ai, "DiscoverHabit").Body.Instructions;
-        Expect(dh.Any(i => i.Operand is FieldReference && ((FieldReference)i.Operand).Name == "DiscoverAnim") && dh.Any(i => i.OpCode == OpCodes.Ldstr && (string)i.Operand == "SideAnim") && dh.Any(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "Play" && ((MethodReference)i.Operand).DeclaringType.Name == "Animation"), "DiscoverHabit plays DiscoverAnim 'SideAnim'");
-        Expect(F(T("NPCHabits"), "DiscoverAnim", "UnityEngine.Animation"), "NPCHabits.DiscoverAnim");
-    }
 
     static string Src(string rel)
     {
@@ -331,49 +187,11 @@ static class W106Tests
         throw new Exception(rel + " not found");
     }
 
-    static void SourceWiring()
-    {
-        var pr = Src(@"src\Plugin\PoliceReplica.cs");
-        int strip = pr.IndexOf("Strip(go);"), unparent = pr.IndexOf("go.transform.SetParent(null, true);"), act = pr.IndexOf("go.SetActive(true);");
-        Expect(strip > 0 && unparent > strip && act > unparent, "copy activated after stripping + unparenting (no game script ever wakes)");
-        Expect(pr.Contains("PoliceReplicaRules.Verified("), "SELFTEST uses the verified rule");
-        var ac = Src(@"src\Plugin\NpcSync.Actors.cs");
-        Expect(ac.Contains("static bool ConsPolice(int __0, object __1)") && ac.Contains("EngagedRemote(__1, out e)") && ac.Contains("_delayedRouted++"), "delayed calls of an NPC engaged with the teammate are routed");
-        Expect(ac.Contains("_aiSetPoss(n.Ai, _savPoss)") && ac.Contains("_psSetInvis(ps, _savInvis)"), "remote context restores possession / invisibility");
-        Expect(ac.Contains("e.F = LocalPerception(ai)"), "perception events carry this PC's gates");
-        var pg = Src(@"src\Plugin\PursuitGuard.cs");
-        Expect(pg.Contains("g._calls.Accept(u.GetInstanceID(), __0, Now)") && pg.Contains("!NpcSync.RoutesCall(__1)"), "gate keyed by caller + stars, routed calls exempt");
-        var ts = Src(@"src\Plugin\TrafficSync.cs");
-        Expect(ts.Contains("Peace = ConcernOf(car)") && ts.IndexOf("_detTxt(det)") < ts.IndexOf("ReplicaCopy.Strip(go, ref _stripped)"), "concern streamed; copy's ConcernTxt taken before stripping");
-        var ks = Src(@"src\Plugin\KnowledgeSync.cs");
-        Expect(ks.Contains("bool live = _bucketRev[b] != 0;") && ks.Contains("HabitEntry.PresentShared(known, mine, h.Mask)"), "first decode after join stays silent");
-    }
 
-    static void Cost()
-    {
-        int lv; var sw = Stopwatch.StartNew();
-        var t = new PursuitTracker();
-        for (int i = 0; i < 10000; i++) t.Step((i / 50) % 2 == 0, true, i % 7 != 0, i % 4, i % 3, true, false, 5, out lv);
-        double ms1 = sw.Elapsed.TotalMilliseconds; sw.Restart();
-        var g = new PoliceCallGate();
-        for (int i = 0; i < 100000; i++) g.Accept(i % 40, 1 + i % 3, i * 0.01);
-        double ms2 = sw.Elapsed.TotalMilliseconds; sw.Restart();
-        float[] r = new float[200], h = new float[200]; int pulses = 0, keys = 0; int[] last = new int[200];
-        for (int f = 0; f < 600; f++) for (int n = 0; n < 200; n++)
-        {
-            if (ActorRules.PulseRay(n * 0.2f, 30f, ref r[n], 1f / 60f)) pulses++;
-            if (ActorRules.PulseHearing(n % 3 == 0, ref h[n], 1f / 60f)) pulses++;
-            int k = NpcPresentationRules.IndicatorKey((byte)((f + n) % 256), NpcState.Active, true, false);
-            if (k != last[n]) { last[n] = k; keys++; NpcPresentationRules.Indicator((byte)((f + n) % 256), false, false, false, true, false); }
-        }
-        double ms3 = sw.Elapsed.TotalMilliseconds;
-        Info("tracker 10k steps " + ms1.ToString("0.00") + " ms, gate 100k " + ms2.ToString("0.00") + " ms, observer rules 120k NPC-frames " + ms3.ToString("0.00") + " ms (" + (ms3 * 1000 / 600).ToString("0.0") + " us per frame for 200 NPCs; pulses " + pulses + ", indicator writes " + keys + ")");
-        Expect(ms1 < 200 && ms2 < 300 && ms3 < 1000, "pure rules are cheap");
-    }
 
     static void Versions()
     {
-        Expect(ProtocolInfo.ProtocolVersion == 57 && ProtocolInfo.ModVersion == "0.37.6", "protocol 57 / mod 0.37.6");
+        Expect(ProtocolInfo.ProtocolVersion == 58 && ProtocolInfo.ModVersion == "0.38.0", "protocol 58 / mod 0.38.0");
         var values = Enum.GetValues(typeof(MsgType)).Cast<byte>().ToList();
         Expect(values.Count == values.Distinct().Count(), "message types unique");
     }

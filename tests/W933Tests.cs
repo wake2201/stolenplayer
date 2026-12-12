@@ -277,10 +277,10 @@ static class W933Tests
     static void PoliceRetire()
     {
         // W10 (intentional change): the W9.3.3 timed retirement (6 s out of sight / 30 s) is replaced by the immediate removal
-        // of the caught player's incident at the arrest (src/Plugin/PoliceIncidents.cs, W10Tests police cases).
+        // of the caught player's incident at the arrest (src/Plugin/NerPolice.cs (W11; was PoliceIncidents.cs), W10Tests police cases).
         var g = Src("Plugin", "PursuitGuard.cs");
         Expect(!g.Contains("RetireStale") && !g.Contains("Destroy("), "no timed retirement left in the guard, nothing destroyed there");
-        var p = Src("Plugin", "PoliceIncidents.cs");
+        var p = Src("Plugin", "NerPolice.cs");
         Expect(p.Contains("cops.RemoveAt(k); UnityEngine.Object.Destroy(cop.gameObject);") && p.Contains("if (!Owned(cop)) continue;"), "incident officers unregistered and despawned at the arrest, others kept");
         var u = Between(g, "static void StaleUpdatePrefix(", "static bool TazePrefix(");
         Expect(u.Contains("_stale.ContainsKey") && u.Contains("_copSetSeesChase(__instance, false)") && u.Contains("_copSetTry(__instance, false)"), "stale officers never enter the taser branch");

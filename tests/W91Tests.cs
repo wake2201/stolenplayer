@@ -30,7 +30,6 @@ static class W91Tests
         Run("17 jail: player cell door + lock shared (census path ids), associate local, arrest re-imprisons, P2 beside the spawn", JailCell);
         Run("18 heart HUD above the minimap (not inside / below), above the wanted stars when they overlap, left at the top edge", HeartLayout);
         Run("19 shared vehicle wanted level: highest of the occupants, never added / lowered, same car + region only, 2 wire bits", Wanted);
-        Run("20 resident reaction bridge: 26 B report, bounded host log, watermark replay, no loop, census identity", NpcHear);
         Run("13 versions: current mod 0.36.1, protocol 47 (W9.1 shipped 0.34.1 / 45), release timestamps per version (BepInEx cache)", Versions);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9.1 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
@@ -299,28 +298,10 @@ static class W91Tests
         Expect(Src("Plugin", "Plugin.cs").Contains("_wanted = new WantedShare(log, _world, _sync, _vehicles)"), "built with the session systems");
     }
 
-    static void NpcHear()
-    {
-        var h = new NpcHeard { Ns = 7, Hash = 0xABCD1234, Pos = new Vec3(10, 1, -5), Flag = true, Time = 12f, Origin = 2 };
-        NpcHeard b; Expect(h.ToBytes().Length == NpcHeard.WireSize && NpcHeard.TryParse(h.ToBytes(), out b) && b.Hash == h.Hash && b.Origin == 2 && b.Flag, "26 B report round trip");
-        Expect(!NpcHeard.Valid(new NpcHeard { Hash = 1, Origin = 3 }) && !NpcHeard.Valid(new NpcHeard { Hash = 0, Origin = 1 }) && !NpcHeard.Valid(new NpcHeard { Hash = 1, Origin = 1, Pos = new Vec3(float.NaN, 0, 0) }), "invalid refused");
-        var log = new NpcHearLog();
-        for (int i = 0; i < 20; i++) log.Append(new NpcHeard { Ns = 1, Hash = (uint)(i + 1), Origin = (byte)(1 + i % 2), Time = 1 });
-        Expect(log.Seq == 20 && log.Items.Count == NpcHearLog.MaxItems, "bounded window");
-        Expect(log.From(18) == 14 && log.From(0) == 0 && log.From(20) == 16, "replay from the watermark (gap: what is left)");
-        NpcHearLog d; Expect(NpcHearLog.TryDecode(log.Encode(), out d) && d.Seq == 20 && d.Items[15].Hash == 20, "log round trip");
-        var bad = log.Encode(); bad[0] ^= 1; Expect(!NpcHearLog.TryDecode(bad, out d), "foreign bytes refused");
-        var s = Src("Plugin", "NpcHearSync.cs");
-        Expect(s.Contains("\"HeardSoundAction\", new[] { typeof(Vector3), typeof(bool), typeof(float) }"), "original reaction hooked");
-        Expect(s.Contains("if ((_heardPos(ai) - pos).sqrMagnitude > 0.01f) return;"), "early returns of the original are not reported");
-        Expect(s.Contains("if (h.Origin == _world.LocalSlot || census == null) continue;") && s.Contains("_replaying = true;"), "own reactions not replayed, replay not re-reported (no loop)");
-        Expect(Src("Plugin", "WorldCensus.cs").Contains("info.Kind == ObjectKind.Resident && res == AddResult.Added && comp.GetType().Name == \"AI\""), "census path identity (never instance ids)");
-        Expect(Src("Plugin", "LifeSync.cs").Contains("if (p.Key == WorldKeys.NpcHear) return NpcHook"), "host routes the proposal");
-    }
 
     static void Versions()
     {
-        Expect(ProtocolInfo.ModVersion == "0.37.6" && ProtocolInfo.ProtocolVersion == 57, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
+        Expect(ProtocolInfo.ModVersion == "0.38.0" && ProtocolInfo.ProtocolVersion == 58, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
         var p = File.ReadAllText(Path.Combine(Root(), "tools", "package.ps1"));
         Expect(p.Contains("VersionStamp"), "ZIP entry timestamps derived from the version (BepInEx chainloader cache keys on the DLL write time)");
     }

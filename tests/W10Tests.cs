@@ -188,8 +188,8 @@ static partial class W10Tests
         Expect(m.Contains("_nextLog = now + 2.0;") && m.Contains("KnowledgeSync.DiscoverCalls > _discBefore"), "one line per 2 s; discovery seen through the original postfix");
         var k = Src("Plugin", "KnowledgeSync.cs");
         Expect(Between(k, "static void HabitPostfix(object __instance)", "static bool _applying;").Contains("DiscoverCalls++;"), "postfix counts every original discovery");
-        var w = Src("Plugin", "NpcWorld.cs"); var p = Src("Plugin", "Plugin.cs");
-        Expect(w.Contains("_mark = new MarkDiag(log, world)") && p.Contains("_npcWorld.Update();") && p.Contains("_npcWorld.LateUpdate();") && p.Contains("Release(ref _npcWorld, \"NPCWORLD\")"), "hub wired (init, update, late update, dispose)");
+        var w = Src("Plugin", "NerWorld.cs"); var p = Src("Plugin", "Plugin.cs");
+        Expect(w.Contains("_mark = new MarkDiag(log, world)") && p.Contains("_ner.Update();") && p.Contains("_ner.LateUpdate();") && p.Contains("Release(ref _ner, \"NER\")"), "hub wired (W11 NER: init, update, late update, dispose)");
     }
 
     static void PlanningPersonal()
@@ -204,9 +204,9 @@ static partial class W10Tests
         {
             var s = File.ReadAllText(f);
             Expect(!s.Contains("\"ActivatePlanning\"") && !s.Contains("\"DisablePlanningMode\"") && !s.Contains("\"planningActive\""), Path.GetFileName(f) + " never drives PlanningMode");
-            if (Path.GetFileName(f) == "NpcSync.Observer.cs")   // W10.6: reads this PC's own spotted flag for the original indicator, never writes it
-                Expect(s.Contains("Fast.Getter<bool>(ai, \"spotted\")") && !s.Contains("Setter<bool>(ai, \"spotted\")") && !s.Contains("\"SpotNPC\""), "NpcSync.Observer.cs only reads a resident's spotted state");
-            else if (Path.GetFileName(f) != "NpcSync.cs") Expect(!s.Contains("\"spotted\"") && !s.Contains("\"SpotNPC\""), Path.GetFileName(f) + " never writes a resident's spotted state");
+            if (Path.GetFileName(f) == "NerResidents.cs")   // W11: reads this PC's own spotted flag for the original indicator, never writes it
+                Expect(s.Contains("Fast.Getter<bool>(ai, \"spotted\")") && !s.Contains("Setter<bool>(ai, \"spotted\")") && !s.Contains("\"SpotNPC\""), "NerResidents.cs only reads a resident's spotted state");
+            else Expect(!s.Contains("\"spotted\"") && !s.Contains("\"SpotNPC\""), Path.GetFileName(f) + " never writes a resident's spotted state");
         }
     }
 }

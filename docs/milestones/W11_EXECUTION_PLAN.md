@@ -127,3 +127,11 @@ One replication system for every NPC category, built on the ORIGINAL entities of
   dereferences the gated PS and MyCar without null checks) + this PC's PolicemanKilled for its own hit + Ragdoll action; owner replays
   the original in the NerHits scope (PolicemanKilled added to it). Fix: a pooled car taken over from the other PC is included in the
   new simulator's baselines. W11Tests 14/14 (229 members + 16 IL facts).
+- Phase 6 (2026-12-12): legacy suites of the replaced 0.37.x writers removed (NpcTransportTests + Legacy0371, W103Tests + Legacy0372,
+  W104Legacy0373, npc-transport / w103 / w104 negative scripts); W10 / W104 / W105 / W106 / W91 keep only the cases of systems that
+  still exist (pursuit merge + attribution, call gate, wanted HUD, minimap, marking, dogs, cameras, associates, police IL) and their
+  source facts now point at the NER files; the W10 reflection audit (every Fast.Getter / AccessTools.Method against the real
+  assembly) runs over NerResidents / NerPedestrians / NerTraffic / NerPolice*. Version pins 58 / 0.38.0 everywhere. Found while
+  porting the CallOffPolice fact: `CodenameAI.CallOffPolice` uses `FindGameObjectWithTag("Policeman" / "PoliceCar")` (IL_001c /
+  IL_005d) - observed police copies are untagged so it always finds this PC's own officer; `PoliceCarRaycast` (catches the local
+  player) is disabled on observed copies. W11Tests 14/14 (229 members + 17 IL facts); full `tools\build.ps1 -Test`: ALL 67 SUITES PASSED (904 cases).

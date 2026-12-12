@@ -236,14 +236,14 @@ namespace TS2MP.Plugin
         PersonalSaveSync _personal;   // W7.2 personal checkpoints / rollback, session pause menu (no save, quit to menu)
         DamageSync _damage;      // W9 (WP13.2) vehicle damage by original impact replay
         WantedShare _wanted;     // W9.1 (WP13) shared vehicle wanted level
-        NpcHearSync _npcHear;    // W9.1 (WP11) resident reaction bridge
         SharedXpSync _xpShare;   // W9.1 (WP3) shared cooperative XP rewards
         ProgressionSync _progress;   // W9.2 (WP1) shared skill purchases
         CatSync _cat;            // W9 (WP12) one hideout cat (owner simulates, observer presents)
         LootMarkers _lootMarkers; // W9.3.2 original loot diamonds: DestroyMarker on mod removals + orphan audit
         ThrowSync _throw;         // W9.3.2 thrown Dog Meat (thrower owns the original projectile, observer kinematic copy)
         CameraSweepSync _camSweep; // W9.3.2 security-camera sweep (region simulation owner supplies the original state)
-        NpcWorld _npcWorld;       // W10 NPC / police / world AI (regional authority, incidents, perception, replication)
+        NerWorld _ner;            // W11 native entity replication (region lease, baselines, ordered events, residents / pedestrians / traffic / police on the original entities)
+        readonly RecoveryGate _nerGate = new RecoveryGate();
         LifeSync _life;          // W9 hearts, exactly-once death penalty on the shared cash (% of cash + bank), regeneration, shared bank authority
         bool _deathErr;
         HideoutSync _hideout;    // W1 shared hideout purchases / renovations (before WalletSync: it claims its money writers)
@@ -390,7 +390,6 @@ namespace TS2MP.Plugin
             try { _lootMarkers = new LootMarkers(log); if (!_lootMarkers.Ready) { _lootMarkers.Dispose(); _lootMarkers = null; } } catch (Exception ex) { log.Error("MARKER init failed (loot diamonds unmanaged)", ex); _lootMarkers = null; }
             try { if (_vehicles != null) { _damage = new DamageSync(node, log, _world, _vehicles); if (!_damage.Ready) { _damage.Dispose(); _damage = null; } } } catch (Exception ex) { log.Error("VDAMAGE init failed (damage stays local)", ex); _damage = null; }
             try { if (_vehicles != null && _sync != null) { _wanted = new WantedShare(log, _world, _sync, _vehicles); if (!_wanted.Ready) { _wanted.Dispose(); _wanted = null; } } } catch (Exception ex) { log.Error("WANTED init failed (wanted levels stay individual)", ex); _wanted = null; }
-            try { _npcHear = new NpcHearSync(node, log, _world); if (!_npcHear.Ready) { _npcHear.Dispose(); _npcHear = null; } } catch (Exception ex) { log.Error("NPCHEAR init failed (residents stay per PC)", ex); _npcHear = null; }
             try { _xpShare = new SharedXpSync(node, log, _world); if (!_xpShare.Ready) { _xpShare.Dispose(); _xpShare = null; } } catch (Exception ex) { log.Error("XP init failed (XP stays personal)", ex); _xpShare = null; }
             try { _progress = new ProgressionSync(node, log, _world); if (!_progress.Ready) { _progress.Dispose(); _progress = null; } } catch (Exception ex) { log.Error("PROGRESS init failed (shared skill purchases disabled)", ex); _progress = null; }
             try { _wallet = new WalletSync(node, log, _world); }
@@ -405,7 +404,7 @@ namespace TS2MP.Plugin
             catch (Exception ex) { log.Error("WITEM init failed (shared dropped items disabled)", ex); _items = null; }
             try { _throw = new ThrowSync(node, log, _world); if (!_throw.Ready) { _throw.Dispose(); _throw = null; } } catch (Exception ex) { log.Error("THROW init failed (thrown meat stays local)", ex); _throw = null; }
             try { _camSweep = new CameraSweepSync(node, log, _world); if (!_camSweep.Ready) { _camSweep.Dispose(); _camSweep = null; } } catch (Exception ex) { log.Error("CAMSWEEP init failed (camera sweeps stay per PC)", ex); _camSweep = null; }
-            try { _npcWorld = new NpcWorld(node, log, _world, _sync); } catch (Exception ex) { log.Error("NPCWORLD init failed (W10 NPC / police systems off)", ex); _npcWorld = null; }
+            try { _ner = new NerWorld(node, log, _world, _sync); } catch (Exception ex) { log.Error("NER init failed (NPCs, traffic and police stay per PC)", ex); _ner = null; }
             if (world.KeyMirror)
             {
                 try { _mirror = new WorldKeyMirror(node, log, _world); if (!_mirror.Ready) { _mirror.Dispose(); _mirror = null; } }
@@ -462,8 +461,26 @@ namespace TS2MP.Plugin
         void DisposeSystems()
         {
             Release(ref _doors, "WOBJ"); Release(ref _campaign, "CAMPAIGN"); Release(ref _cargo, "CARGO"); Release(ref _heavy, "HEAVY"); Release(ref _loot, "WLOOT"); Release(ref _mirror, "MIRROR");
-            Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _lootMarkers, "MARKER"); Release(ref _throw, "THROW"); Release(ref _npcWorld, "NPCWORLD"); Release(ref _camSweep, "CAMSWEEP"); Release(ref _damage, "VDAMAGE"); Release(ref _wanted, "WANTED"); Release(ref _npcHear, "NPCHEAR"); Release(ref _progress, "PROGRESS"); Release(ref _xpShare, "XP"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _story, "STORY"); Release(ref _missions, "MISSION"); Release(ref _knowledge, "KNOW"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
+            Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _lootMarkers, "MARKER"); Release(ref _throw, "THROW"); Release(ref _ner, "NER"); Release(ref _camSweep, "CAMSWEEP"); Release(ref _damage, "VDAMAGE"); Release(ref _wanted, "WANTED"); Release(ref _progress, "PROGRESS"); Release(ref _xpShare, "XP"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _story, "STORY"); Release(ref _missions, "MISSION"); Release(ref _knowledge, "KNOW"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
             Release(ref _vehicles, "VEHICLE"); Release(ref _world, "WORLD"); Release(ref _sync, "SYNC");
+        }
+
+        // W11: an exception in the replication hub recovers (logged, retried after RecoveryGate.BackoffSeconds; the hub keeps its
+        // lease view and asks for a fresh baseline); disabled only after RecoveryGate.MaxFailures exceptions within WindowSeconds.
+        void NerUpdate()
+        {
+            double now = UnityEngine.Time.realtimeSinceStartup;
+            try
+            {
+                _ner.Update();
+                if (_nerGate.OnSuccess()) _log.Info("NER recovered after " + _nerGate.Failures + " exception(s) this session (recovery #" + _nerGate.Recoveries + ")");
+            }
+            catch (Exception ex)
+            {
+                bool retry = _nerGate.OnFailure(now);
+                _log.Error("NER update exception #" + _nerGate.Failures + (retry ? " - retry in " + RecoveryGate.BackoffSeconds + " s" : " - " + RecoveryGate.MaxFailures + " failures within " + RecoveryGate.WindowSeconds + " s: replication OFF for this session (NPCs, traffic and police per PC)"), ex);
+                if (!retry) { _ner.Dispose(); _ner = null; }
+            }
         }
 
         void Release<T>(ref T system, string name) where T : class, IDisposable
@@ -518,7 +535,7 @@ namespace TS2MP.Plugin
             if (_lootMarkers != null) _log.Info("PERF " + _lootMarkers.Stats);
             if (_throw != null) _log.Info("PERF " + _throw.Stats);
             if (_camSweep != null) _log.Info("PERF " + _camSweep.Stats);
-            if (_npcWorld != null) _log.Info("PERF " + _npcWorld.Stats);
+            if (_ner != null) _log.Info("PERF " + _ner.Stats);
             if (_damage != null) _log.Info("PERF " + _damage.Stats);
             if (_wanted != null) _log.Info("PERF " + _wanted.Stats);
             if (_xpShare != null) _log.Info("PERF " + _xpShare.Stats);
@@ -594,11 +611,6 @@ namespace TS2MP.Plugin
                 try { _xpShare.Update(); }
                 catch (Exception ex) { _log.Error("XP update exception (XP back to personal)", ex); _xpShare.Dispose(); _xpShare = null; }
             }
-            if (_npcHear != null && _world != null)
-            {
-                try { _npcHear.Update(); }
-                catch (Exception ex) { _log.Error("NPCHEAR update exception (residents back to per PC)", ex); _npcHear.Dispose(); _npcHear = null; }
-            }
             if (_damage != null && _world != null)
             {
                 try { _damage.Update(); }
@@ -629,11 +641,7 @@ namespace TS2MP.Plugin
                 try { _camSweep.Update(); }
                 catch (Exception ex) { _log.Error("CAMSWEEP update exception (camera sweeps back to per PC)", ex); _camSweep.Dispose(); _camSweep = null; }
             }
-            if (_npcWorld != null && _world != null)
-            {
-                try { _npcWorld.Update(); }
-                catch (Exception ex) { _log.Error("NPCWORLD update exception (W10 NPC / police systems off)", ex); _npcWorld.Dispose(); _npcWorld = null; }
-            }
+            if (_ner != null && _world != null && _nerGate.CanRun(UnityEngine.Time.realtimeSinceStartup)) NerUpdate();
             if (_life != null && _world != null)
             {
                 try { _life.Update(); }
@@ -733,14 +741,14 @@ namespace TS2MP.Plugin
         // M5.0: observed cars are kinematic bodies moved in the physics step.
         void FixedUpdate()
         {
-            if (LoadGate.Suspended || (_vehicles == null && _npcWorld == null)) return;
+            if (LoadGate.Suspended || (_vehicles == null && _ner == null)) return;
             long t0 = _frameStats != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             if (_vehicles != null)
             {
                 try { _vehicles.FixedStep(); }
                 catch (Exception ex) { _log.Error("VEHICLE fixed step exception (vehicle sync disabled)", ex); _vehicles.Dispose(); _vehicles = null; }
             }
-            if (_npcWorld != null) _npcWorld.FixedUpdate();   // W10.4: traffic / police copies move in the physics step (exceptions handled per system)
+            if (_ner != null) { try { _ner.FixedUpdate(); } catch (Exception ex) { _log.Error("NER fixed step exception", ex); } }
             if (_frameStats != null) _frameTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
         }
 
@@ -767,11 +775,7 @@ namespace TS2MP.Plugin
                 try { _sync.LateUpdate(); }                         // W3.1: remote arm pose (after the legacy Animation posed the avatar)
                 catch (Exception ex) { _log.Error("SYNC late update exception", ex); }
             }
-            if (_npcWorld != null)
-            {
-                try { _npcWorld.LateUpdate(); }                     // W10: observer NPC poses after every original Update
-                catch (Exception ex) { _log.Error("NPCWORLD late update exception (W10 NPC / police systems off)", ex); _npcWorld.Dispose(); _npcWorld = null; }
-            }
+            if (_ner != null) { try { _ner.LateUpdate(); } catch (Exception ex) { _log.Error("NER late update exception (observed poses paused this frame)", ex); } }
         }
 
         public bool ShowDebugOverlay;

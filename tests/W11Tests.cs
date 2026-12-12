@@ -24,7 +24,7 @@ static class W11Tests
     static int _passed, _failed, _port = 39120;
     static string _logDir, _managed;
     const string Game = "1.27c";
-    const int Madison = 99, Hill = 1;
+    const int Madison = 99, Hill = 97;
 
     static int Main(string[] args)
     {
@@ -43,6 +43,7 @@ static class W11Tests
         Run("10 original members / IL facts the NER adapters bind (Mono.Cecil, Assembly-CSharp 1.27c)", OriginalIl);
         Run("11 cost: 500-entity baseline assembly, 10k state applies, 100k interpolation samples, lease ticks", Cost);
         Run("12 versions: protocol 58 / mod 0.38.0, entity channel 3, MsgType 37..44", Versions);
+        Run("13 original-entity rules: engagement (first actor kept, consequence target), perception packing + pulses, indicator, collapse freeze, own pursuit entities (late arrivals removed)", Rules);
         Console.WriteLine(_failed == 0 ? "W11 TESTS PASSED (" + _passed + ")" : "W11 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         Console.WriteLine("      logs: " + _logDir);
         return _failed == 0 ? 0 : 1;
@@ -513,16 +514,25 @@ static class W11Tests
     // fails here first).
     static readonly string[][] Members =
     {
-        // residents / dogs (NerResidents): decision methods gated on observed NPCs, sensors pulsed, original state fields
-        new[] { "AI", "m:Update", "m:Player_Is_Seen", "m:Player_Lost", "m:Player_In_Hear_Range", "m:Player_Out_Hear_Range", "m:Delayed_Police_Call", "m:FallAsleep", "f:policeStarsAmount", "f:agent" },
-        new[] { "DogAI", "m:Update" },
+        // residents / dogs (NerResidents): state + decision fields, refused decision entry points, remote context, observer presentation
+        new[] { "AI", "m:Update", "m:Player_Is_Seen", "m:Player_Lost", "m:Player_In_Hear_Range", "m:Player_Out_Hear_Range", "m:HeardSoundAction", "m:HeardSound", "m:Discover_Breakin",
+            "m:BrokenWindowCallCops", "m:EscapeHomeAndCallCops", "m:GuardAlert", "m:SurpriseMotherfucka", "m:Spawn_Warning", "m:FallAsleep", "m:DogsRange", "m:DogSmellMeat", "m:Delayed_Police_Call",
+            "f:Escape_Home", "f:sees_player", "f:calling_cops", "f:feel_asleep", "f:sitting", "f:checkItOut", "f:isDog", "f:peace_amount", "f:agent", "f:NPCAnim",
+            "f:hourBhv", "f:isSleeping", "f:isSitting", "f:OutOfHouse", "f:outOfHouseAndDisabled", "f:explore_home", "f:player_was_located", "f:sleeping_timer", "f:player",
+            "f:hearingSensor", "f:ray_sensor", "f:isOnPossesion", "f:isOnPossesionRange", "f:exclamation_sprite", "f:minimapItem", "f:spotted", "f:rgbA_color", "f:gasCollapseAnim", "f:policeStarsAmount" },
+        new[] { "PlayerScript", "m:StartPoliceChase", "m:GetTazed", "m:PlaySpotted", "m:Detection", "f:is_in_vehicle", "f:isHiding", "f:isMoving", "f:isSeenByNPC", "f:wasSeenIllegal", "f:detectDistance", "f:isInvisible", "f:GM", "f:PoliceManager", "f:isPoliceChase" },
+        new[] { "GameManager", "f:PS", "f:was_seen_stealth", "f:exclamationIcon", "f:exclamationQuestion" },
+        new[] { "bl_MiniMapItem", "f:IconColor", "f:Size" },
+        new[] { "SensorToolkit.Sensor", "m:Pulse" },
         // pedestrians (NerPedestrians)
         new[] { "SidewalkAI", "m:Update", "m:ActivateRagdoll", "f:escape", "f:sees_player", "f:callCops", "f:sitting", "f:surprised", "f:isCar", "f:peace_amount", "f:agent", "f:anim", "f:onceRagdoll" },
         // traffic (NerTraffic): observer drives its own original car kinematically
         new[] { "TurnTheGameOn.SimpleTrafficSystem.AITrafficCar", "m:StartDriving", "m:StopDriving", "m:EnableAIProcessing", "m:DisableAIProcessing", "m:ChangeToRouteWaypoint", "m:RegisterCar", "m:MoveCarToPool" },
         // police (NerPolice)
-        new[] { "Police_Manager", "f:policeWoman", "f:PoliceCar", "f:helicopter", "f:spawned_policemen", "f:spawned_cars", "f:current_stars", "m:SpawnNewPoliceCar", "m:Activate_Chase", "m:End_Chase", "m:Update" },
-        new[] { "PolicemanAI", "m:OnEnable", "m:Update", "m:HighlightMe", "m:ShowIconColor" },
+        new[] { "Police_Manager", "f:policeWoman", "f:PoliceCar", "f:helicopter", "f:spawned_policemen", "f:spawned_cars", "f:current_stars", "m:SpawnNewPoliceCar", "m:Activate_Chase", "m:End_Chase", "m:Update", "m:NewHouseCalled", "m:Update_Last_Location", "m:SpawnDelayPolice", "m:PolicemanKilledResponse", "f:spawnedCopsAmount", "f:spawnedHeli" },
+        new[] { "StoryManager", "m:CheckPoliceEscaped" },
+        new[] { "AchievementManager", "m:SetAchievement" },
+        new[] { "PolicemanAI", "m:OnEnable", "m:Update", "m:HighlightMe", "m:ShowIconColor", "f:MyCar" },
         new[] { "CopCar", "m:Awake", "m:OnEnable" },
         new[] { "HelicopterAI", "m:Start" },
     };
@@ -560,7 +570,18 @@ static class W11Tests
         // residents: the original police call path the consequence reproduces on the engaged player's PC
         var spc = types["PlayerScript"].Methods.First(m => m.Name == "StartPoliceChase");
         Expect(spc.Parameters.Count == 2 && spc.Parameters[0].ParameterType.Name == "Int32" && spc.Parameters[1].ParameterType.Name == "AI", "PlayerScript.StartPoliceChase(int, AI)");
-        Info(checkedMembers + " members + 7 IL facts verified in " + Path.GetFileName(path));
+        // residents: AI.Update transpiler anchors (NerResidents.UpdateTranspiler): the per-player presentation block
+        // IL_257c..IL_278c starts 13 instructions before ldfld detectNPCDistance (ldarg.0 .. ldfld player) and ends 5 after the
+        // last stfld bl_MiniMapItem.Size (ldarg.0; ldfld catchedPlayer), exclamation_sprite 3 before that end.
+        var upd = Body("AI", "Update");
+        int det = upd.FindIndex(x => x.OpCode == OpCodes.Ldfld && x.Operand is FieldReference && ((FieldReference)x.Operand).Name == "detectNPCDistance");
+        int size = upd.FindLastIndex(x => x.OpCode == OpCodes.Stfld && x.Operand is FieldReference && ((FieldReference)x.Operand).Name == "Size" && ((FieldReference)x.Operand).DeclaringType.Name == "bl_MiniMapItem");
+        Func<int, string, bool> fld = (k, n) => upd[k].Operand is FieldReference && ((FieldReference)upd[k].Operand).Name == n;
+        int start = det - 13, end = size + 5;
+        Expect(det >= 13 && size > det && end + 1 < upd.Count && upd[start].OpCode == OpCodes.Ldarg_0 && fld(start + 4, "player") && upd[end].OpCode == OpCodes.Ldarg_0 && fld(end + 1, "catchedPlayer") && fld(end - 3, "exclamation_sprite"),
+            "AI.Update presentation block anchors (detectNPCDistance at " + det + ", last minimap Size at " + size + ")");
+        Info("AI.Update presentation block IL_" + upd[start].Offset.ToString("x4") + "..IL_" + upd[end].Offset.ToString("x4") + " (transpiler anchors as verified)");
+        Info(checkedMembers + " members + 8 IL facts verified in " + Path.GetFileName(path));
     }
 
     // ------------------------------------------------------------------ 11
@@ -608,5 +629,29 @@ static class W11Tests
         Expect((byte)MsgType.NerLease == 37 && (byte)MsgType.NerRelease == 44, "MsgType 37..44");
         foreach (var n in new[] { "NpcState", "NpcAuthority", "NpcBehaviour", "PoliceState", "EntityLife", "EntityHit", "NpcResync" })
             Expect(!Enum.IsDefined(typeof(MsgType), n), "retired MsgType " + n + " is gone");
+    }
+
+    // ------------------------------------------------------------------ 13
+    static void Rules()
+    {
+        Expect(NerEngagement.Engage(0, 2) == 2 && NerEngagement.Engage(1, 2) == 1, "first actor stays engaged");
+        Expect(NerEngagement.Target(0, 1) == 1 && NerEngagement.Target(2, 1) == 2, "consequence target = engaged player, else the simulator's");
+        Expect(NerEngagement.LocalSensorIgnored(2, 1) && !NerEngagement.LocalSensorIgnored(1, 1) && !NerEngagement.LocalSensorIgnored(0, 1), "local sensor ignored only while engaged with the other player");
+        Expect(NerEngagement.Release(true, 5.0, false) && !NerEngagement.Release(true, 4.9, false) && NerEngagement.Release(false, 0, true), "calm 5 s or actor gone");
+        byte p = NerPerception.Pack(true, false, true); Expect(NerPerception.Has(p, NerPerception.OnPossession) && !NerPerception.Has(p, NerPerception.InPossessionRange) && NerPerception.Has(p, NerPerception.Invisible), "perception gates");
+        float t = 0; int pulses = 0; for (int i = 0; i < 60; i++) if (NerPerception.PulseRay(5f, 10f, ref t, 1f / 60)) pulses++;
+        Expect(pulses >= 15 && pulses <= 20, "ray pulse ~every 0.05 s (" + pulses + "/s)");
+        t = 0; Expect(!NerPerception.PulseRay(12f, 10f, ref t, 1f), "no pulse beyond detectDistance");
+        Expect(NerPerception.ActionOf("Player_Is_Seen") == NerActionKind.Seen && NerPerception.ActionOf("FallAsleep") == NerActionKind.Knockout && NerPerception.ActionOf("GuardAlert") == null, "forwarded entry points");
+        var ind = NerPresentation.Indicator(80, false, false, false, true, false); Expect(ind.Alert && ind.Colored && ind.SpriteOn && ind.Green == 95, "peace 80: alert, coloured, green 95");
+        ind = NerPresentation.Indicator(250, false, false, false, true, false); Expect(!ind.Alert && !ind.Colored && !ind.SpriteOn, "calm: no sprite");
+        Expect(NerPresentation.IndicatorKey(80, NerResidentBits.SeesPlayer, true, false) != NerPresentation.IndicatorKey(80, 0, true, false), "indicator key follows flags");
+        Expect(NerPresentation.CollapseSpeed(0.5f) == 1f && NerPresentation.CollapseSpeed(0.8f) == 0f, "collapse frozen at 0.8");
+        var pe = new PursuitEntities(); pe.Open(new[] { 100 });
+        Expect(pe.CarCreated(7) == EntityDecision.Record && pe.Owned(5, 7) && !pe.Owned(100, 0) && pe.Owned(6, 0), "pursuit owns its cars + officers that joined, not the scene's");
+        pe.Terminate(true); pe.ArrestBegin();
+        Expect(pe.CarCreated(8) == EntityDecision.RemoveLate && pe.Officer(9, 7) == EntityDecision.RemoveLate && pe.Officer(100, 0) == EntityDecision.Ignore, "late arrivals of a terminated pursuit removed, scene police kept");
+        pe.Respawned(); Expect(pe.CarCreated(11) == EntityDecision.Ignore, "after the respawn new cars are not this pursuit's");
+        Expect(NerConvert.Peace(254.6f) == 255 && NerConvert.Peace(float.NaN) == 0 && NerConvert.ClipTime(NerConvert.ClipTime(0.75f)) == 0.75f, "conversions");
     }
 }

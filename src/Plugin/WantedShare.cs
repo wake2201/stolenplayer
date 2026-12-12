@@ -5,7 +5,7 @@
 //     holder PC (simulates the car; the original CarController.OnCollisionEnter ramming / tasing runs only there) runs ONE
 //       original pursuit at max(personal levels): not chasing -> Police_Manager.Activate_Chase(stars, null, false), chasing ->
 //       AddNewStar (below 2) / Activate_Chase(force) above;
-//     other PC never raises; its own running pursuit is ended without escape credit (PoliceIncidents.EndWithoutCredit:
+//     other PC never raises; its own running pursuit is ended without escape credit (NerPolice.EndWithoutCredit:
 //       officers / cars / helicopter removed at once, original End_Chase with StoryManager.CheckPoliceEscaped and achievements
 //       skipped); its personal level is kept and reported.
 //   0.37.3 raised the passenger too (two Police_Managers chasing one car: duplicate police, duplicate collisions).
@@ -78,7 +78,7 @@ namespace TS2MP.Plugin
             if (_track.Merged != wasMerged) _log.Info("WANTED P" + _world.LocalSlot + (_track.Merged ? " merged vehicle pursuit in car " + car + " (holder P" + holder + (holder == _world.LocalSlot ? " = this PC simulates it" : ", this PC suppresses its own") + "), personal " + _track.Personal + ", teammate " + theirs : " left the merged vehicle pursuit, personal " + _track.Personal));
             if (a == PursuitAction.None) return;
             _cooldown = now + 2.0;
-            var police = PoliceIncidents.Instance;
+            var police = NerPolice.Instance;
             string how = null;
             switch (a)
             {

@@ -1,0 +1,664 @@
+// W11 NER adapter: residents, dogs and jail guards (original AI, census-identified: WorldCensus.NpcsOf of MainScene + the
+// region's additive scene). Mechanics verified in 0.37.6 (IL 1.27c) and kept; transport, ownership and engagement are NER:
+//   Simulating PC: the ORIGINAL AI runs unchanged. Read() = pose, dominant clip of the original legacy Animation NPCAnim +
+//     normalized time, flags (active, feel_asleep = Knocked, Escape_Home, sees_player, calling_cops, sitting, checkItOut, isDog),
+//     peace_amount, Engaged = the player this NPC reacts to (local OR remote - persisted, so a takeover keeps it: 0.37.6 A2).
+//     Decision() = hourBhv, isSleeping, isSitting, sitting, OutOfHouse, outOfHouseAndDisabled, explore_home, feel_asleep,
+//     Escape_Home, checkItOut, sees_player, player_was_located, calling_cops, sleeping_timer, peace_amount.
+//   Observing PC: AI.Update is transpiled: an observed AI jumps to the ORIGINAL per-player presentation block (IL_257c..IL_278c:
+//     distance to the LOCAL player, spotted / highlight / PlaySpotted, minimap size, exclamation sprite) and returns after it.
+//     RichAI agent disabled; pose from the interpolated stream; the owner's clip cross-faded on the same original Animation;
+//     flags written into the original fields; knockdown clip frozen at 0.8 (IL_2f40..IL_2f8f); alert icon / colour from the
+//     state (IL_000b..IL_008b, IL_205a..IL_2188); the original sensors pulsed for THIS PC's player (IL_0091..IL_00c8,
+//     IL_01a3..IL_0201) - their callbacks and the other decision entry points are refused here and sent to the simulating
+//     PC as NerActions (with this PC's possession / invisibility gate inputs).
+//   Simulating PC, action of the other player: the same original method runs on its native; while an NPC is engaged with the
+//     remote player its AI.Update runs in the remote context (AI.player = remote avatar, PlayerScript perception inputs from
+//     the remote snapshot / the action's gate flags); player-side calls (StartPoliceChase, GetTazed, PlaySpotted, Detection,
+//     isSeenByNPC / wasSeenIllegal / was_seen_stealth) are not run here but sent as NerConsequences to the engaged player's
+//     PC, which runs the original method on its own PlayerScript. The delayed police call coroutine (AI.<Delayed_Police_Call>)
+//     follows the engagement too.
+//   Takeover: the new simulator writes the previous simulator's decision record + flags + engagement into its own AI and
+//     restarts the A* path where the NPC stands (original RichAI.Teleport).
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
+using HarmonyLib;
+using TS2MP.Shared;
+using UnityEngine;
+
+namespace TS2MP.Plugin
+{
+    internal sealed class NerResidents : NerAdapter
+    {
+        static NerResidents _inst;
+        internal static bool TranspileOk;
+        static long _skipped, _refused;
+
+        sealed class X
+        {
+            public Animation Anim; public Behaviour Agent; public bool AgentWas, Dog;
+            public AnimationState[] St; public string[] Names; public uint[] Hashes; public uint Clip;
+            public float RayT, HearT; public string Collapse; public int IndicatorKey; public ushort DecBits;
+        }
+        sealed class Eng { public byte Actor; public double CalmSince = -1; public NerEntity E; public byte Perception; }
+
+        Harmony _h;
+        readonly List<KeyValuePair<uint, Component>> _census = new List<KeyValuePair<uint, Component>>();
+        readonly Dictionary<int, NerEntity> _byIid = new Dictionary<int, NerEntity>();
+        readonly Dictionary<int, Eng> _eng = new Dictionary<int, Eng>();
+        readonly Dictionary<long, double> _evAt = new Dictionary<long, double>();
+        readonly List<int> _engDrop = new List<int>(4);
+        struct Cons { public ulong Key; public NerConsequenceKind Kind; public byte Target; public int Arg; }
+        readonly List<Cons> _cons = new List<Cons>(4);
+        // original members
+        Func<object, bool> _esc, _sees, _calling, _asleep, _sitting, _check, _isDog; Func<object, float> _peace; Func<object, object> _agent; Func<object, Animation> _anim;
+        Action<object, bool> _setEsc, _setSees, _setCalling, _setAsleep, _setCheck; Action<object, float> _setPeace;
+        Func<object, int> _hourBhv; Func<object, bool> _sleeping, _isSitting, _outHouse, _outDisabled, _explore, _located; Func<object, float> _sleepTimer;
+        Action<object, int> _setHour; Action<object, bool> _setSleeping, _setIsSitting, _setSitting, _setOutHouse, _setOutDisabled, _setExplore, _setLocated; Action<object, float> _setSleepTimer;
+        bool _decOk;
+        // actors (remote context)
+        static int _ctxDepth; static byte _ctxActor; static ulong _ctxKey; static bool _applying, _routing;
+        Func<object, object> _gmPS; Func<object, GameObject> _aiPlayer; Action<object, GameObject> _aiSetPlayer;
+        Func<object, bool> _psVeh, _psHide, _psMove, _psSeen, _psIllegal, _gmStealth;
+        Action<object, bool> _psSetVeh, _psSetHide, _psSetMove, _psSetSeen, _psSetIllegal, _gmSetStealth;
+        Action<object> _seenCall, _lostCall, _inHearCall, _outHearCall;
+        MethodInfo _heardM, _asleepM, _psStart, _psTaze, _psSpotted, _psDetection;
+        bool _actorsOk; TeammateView _rv; double _nextActorPoll;
+        GameObject _savPlayer; object _ctxPs, _ctxGm; bool _savVeh, _savHide, _savMove, _savSeen, _savIllegal, _savStealth, _savPoss, _savPossRange, _savInvis, _ctxPerc;
+        // observer presentation / perception
+        Func<object, object> _aiHearSensor, _aiRaySensor, _aiExcl, _aiMini, _psGm, _gmExIcon, _gmExQuestion; Func<object, string> _aiCollapse;
+        Func<object, bool> _aiPoss, _aiPossRange, _aiSpotted, _psInvis; Func<object, float> _psDetect, _aiRgbA;
+        Action<object, bool> _aiSetPoss, _aiSetPossRange, _psSetInvis; FieldInfo _miniColor; Action<object> _pulse; MethodInfo _teleport;
+        bool _obsOk, _exclOk;
+        Vector3 _me; float _detect; bool _pulseOn; object _gmObj;
+        long _registered, _actionsSent, _actionsApplied, _actionsIgnored, _ctxRuns, _consQueued, _consApplied, _localIgnored, _engaged, _released, _delayedRouted, _takeovers, _takeoverFailed,
+            _pulsesHear, _pulsesRay, _pulseFailed, _exclWrites, _knockFrozen, _crossfades, _snaps;
+
+        internal static readonly string[] Refused =
+        {
+            "Player_Is_Seen", "Player_Lost", "Player_In_Hear_Range", "Player_Out_Hear_Range", "HeardSoundAction", "HeardSound", "Discover_Breakin",
+            "BrokenWindowCallCops", "EscapeHomeAndCallCops", "GuardAlert", "SurpriseMotherfucka", "Spawn_Warning", "FallAsleep", "DogsRange", "DogSmellMeat"
+        };
+
+        public override string Name { get { return "residents"; } }
+        public override NerKind[] Kinds { get { return new[] { NerKind.Resident, NerKind.Dog }; } }
+        static double Now { get { return Time.realtimeSinceStartup; } }
+
+        public NerResidents()
+        {
+            var ai = AccessTools.TypeByName("AI"); var ps = AccessTools.TypeByName("PlayerScript"); var gm = AccessTools.TypeByName("GameManager");
+            if (ai == null || ps == null || gm == null) throw new Exception("AI / PlayerScript / GameManager not found");
+            _esc = Fast.Getter<bool>(ai, "Escape_Home"); _sees = Fast.Getter<bool>(ai, "sees_player"); _calling = Fast.Getter<bool>(ai, "calling_cops");
+            _asleep = Fast.Getter<bool>(ai, "feel_asleep"); _sitting = Fast.Getter<bool>(ai, "sitting"); _check = Fast.Getter<bool>(ai, "checkItOut"); _isDog = Fast.Getter<bool>(ai, "isDog");
+            _peace = Fast.Getter<float>(ai, "peace_amount"); _agent = Fast.Getter<object>(ai, "agent"); _anim = Fast.Getter<Animation>(ai, "NPCAnim");
+            _setEsc = Fast.Setter<bool>(ai, "Escape_Home"); _setSees = Fast.Setter<bool>(ai, "sees_player"); _setCalling = Fast.Setter<bool>(ai, "calling_cops");
+            _setAsleep = Fast.Setter<bool>(ai, "feel_asleep"); _setCheck = Fast.Setter<bool>(ai, "checkItOut"); _setPeace = Fast.Setter<float>(ai, "peace_amount");
+            if (_esc == null || _sees == null || _calling == null || _asleep == null || _sitting == null || _check == null || _isDog == null || _peace == null || _agent == null || _anim == null
+                || _setEsc == null || _setSees == null || _setCalling == null || _setAsleep == null || _setCheck == null || _setPeace == null)
+                throw new Exception("original AI state fields incomplete");
+            _hourBhv = Fast.Getter<int>(ai, "hourBhv"); _sleeping = Fast.Getter<bool>(ai, "isSleeping"); _isSitting = Fast.Getter<bool>(ai, "isSitting");
+            _outHouse = Fast.Getter<bool>(ai, "OutOfHouse"); _outDisabled = Fast.Getter<bool>(ai, "outOfHouseAndDisabled"); _explore = Fast.Getter<bool>(ai, "explore_home");
+            _located = Fast.Getter<bool>(ai, "player_was_located"); _sleepTimer = Fast.Getter<float>(ai, "sleeping_timer");
+            _setHour = Fast.Setter<int>(ai, "hourBhv"); _setSleeping = Fast.Setter<bool>(ai, "isSleeping"); _setIsSitting = Fast.Setter<bool>(ai, "isSitting"); _setSitting = Fast.Setter<bool>(ai, "sitting");
+            _setOutHouse = Fast.Setter<bool>(ai, "OutOfHouse"); _setOutDisabled = Fast.Setter<bool>(ai, "outOfHouseAndDisabled"); _setExplore = Fast.Setter<bool>(ai, "explore_home");
+            _setLocated = Fast.Setter<bool>(ai, "player_was_located"); _setSleepTimer = Fast.Setter<float>(ai, "sleeping_timer");
+            _decOk = _hourBhv != null && _sleeping != null && _isSitting != null && _outHouse != null && _outDisabled != null && _explore != null && _located != null && _sleepTimer != null
+                && _setHour != null && _setSleeping != null && _setIsSitting != null && _setSitting != null && _setOutHouse != null && _setOutDisabled != null && _setExplore != null && _setLocated != null && _setSleepTimer != null;
+            _h = new Harmony("com.ts2mp.multiplayer.w11residents");
+            try
+            {
+                var upd = AccessTools.Method(ai, "Update", Type.EmptyTypes);
+                _h.Patch(upd, transpiler: new HarmonyMethod(AccessTools.Method(typeof(NerResidents), "UpdateTranspiler")));
+                if (!TranspileOk) throw new Exception("AI.Update layout not as verified (1.27c IL_257c / IL_278c)");
+                var skip = new HarmonyMethod(AccessTools.Method(typeof(NerResidents), "DecisionPrefix"));
+                int n = 0;
+                foreach (var m in Refused) foreach (var mi in AccessTools.GetDeclaredMethods(ai)) if (mi.Name == m && mi.ReturnType == typeof(void)) { _h.Patch(mi, skip); n++; }
+                InstallActors(ai, ps, gm, upd); InstallObserver(ai, ps, gm);
+                _inst = this;
+            }
+            catch { _h.UnpatchSelf(); _h = null; TranspileOk = false; throw; }
+        }
+
+        void InstallActors(Type ai, Type ps, Type gm, MethodInfo upd)
+        {
+            var pm = AccessTools.TypeByName("Police_Manager");
+            _gmPS = Fast.Getter<object>(gm, "PS"); _aiPlayer = Fast.Getter<GameObject>(ai, "player"); _aiSetPlayer = Fast.Setter<GameObject>(ai, "player");
+            _psVeh = Fast.Getter<bool>(ps, "is_in_vehicle"); _psHide = Fast.Getter<bool>(ps, "isHiding"); _psMove = Fast.Getter<bool>(ps, "isMoving");
+            _psSeen = Fast.Getter<bool>(ps, "isSeenByNPC"); _psIllegal = Fast.Getter<bool>(ps, "wasSeenIllegal"); _gmStealth = Fast.Getter<bool>(gm, "was_seen_stealth");
+            _psSetVeh = Fast.Setter<bool>(ps, "is_in_vehicle"); _psSetHide = Fast.Setter<bool>(ps, "isHiding"); _psSetMove = Fast.Setter<bool>(ps, "isMoving");
+            _psSetSeen = Fast.Setter<bool>(ps, "isSeenByNPC"); _psSetIllegal = Fast.Setter<bool>(ps, "wasSeenIllegal"); _gmSetStealth = Fast.Setter<bool>(gm, "was_seen_stealth");
+            _seenCall = Fast.Call0(ai, "Player_Is_Seen"); _lostCall = Fast.Call0(ai, "Player_Lost"); _inHearCall = Fast.Call0(ai, "Player_In_Hear_Range"); _outHearCall = Fast.Call0(ai, "Player_Out_Hear_Range");
+            _heardM = AccessTools.Method(ai, "HeardSoundAction", new[] { typeof(Vector3), typeof(bool), typeof(float) }); _asleepM = AccessTools.Method(ai, "FallAsleep", new[] { typeof(float), typeof(bool) });
+            _psStart = AccessTools.Method(ps, "StartPoliceChase", new[] { typeof(int), ai }); _psTaze = AccessTools.Method(ps, "GetTazed", new[] { typeof(Transform), typeof(int) });
+            _psSpotted = AccessTools.Method(ps, "PlaySpotted", Type.EmptyTypes); _psDetection = AccessTools.Method(ps, "Detection", Type.EmptyTypes);
+            if (_gmPS == null || _aiPlayer == null || _aiSetPlayer == null || _psVeh == null || _psHide == null || _psMove == null || _psSeen == null || _psIllegal == null || _gmStealth == null
+                || _psSetVeh == null || _psSetHide == null || _psSetMove == null || _psSetSeen == null || _psSetIllegal == null || _gmSetStealth == null
+                || _seenCall == null || _lostCall == null || _inHearCall == null || _outHearCall == null || _heardM == null || _asleepM == null
+                || _psStart == null || _psTaze == null || _psSpotted == null || _psDetection == null)
+                return;   // logged in Stats: actors off -> NPCs perceive only the simulating PC's player
+            _h.Patch(upd, new HarmonyMethod(AccessTools.Method(typeof(NerResidents), "UpdatePrefix")), finalizer: new HarmonyMethod(AccessTools.Method(typeof(NerResidents), "UpdateFinalizer")));
+            _h.Patch(_psStart, new HarmonyMethod(AccessTools.Method(typeof(NerResidents), "ConsPolice")));
+            _h.Patch(_psTaze, new HarmonyMethod(AccessTools.Method(typeof(NerResidents), "ConsTaze")));
+            _h.Patch(_psSpotted, new HarmonyMethod(AccessTools.Method(typeof(NerResidents), "ConsSpotted")));
+            _h.Patch(_psDetection, new HarmonyMethod(AccessTools.Method(typeof(NerResidents), "ConsDetection")));
+            foreach (var m in new[] { "NewHouseCalled", "Update_Last_Location" })
+            {
+                var mi = pm != null ? AccessTools.Method(pm, m) : null;
+                if (mi != null) _h.Patch(mi, new HarmonyMethod(AccessTools.Method(typeof(NerResidents), "CtxSkip")));
+            }
+            _actorsOk = true;
+        }
+
+        void InstallObserver(Type ai, Type ps, Type gm)
+        {
+            var mini = AccessTools.TypeByName("bl_MiniMapItem"); var sensor = AccessTools.TypeByName("SensorToolkit.Sensor");
+            _aiHearSensor = Fast.Getter<object>(ai, "hearingSensor"); _aiRaySensor = Fast.Getter<object>(ai, "ray_sensor");
+            _aiPoss = Fast.Getter<bool>(ai, "isOnPossesion"); _aiPossRange = Fast.Getter<bool>(ai, "isOnPossesionRange");
+            _aiSetPoss = Fast.Setter<bool>(ai, "isOnPossesion"); _aiSetPossRange = Fast.Setter<bool>(ai, "isOnPossesionRange");
+            _psDetect = Fast.Getter<float>(ps, "detectDistance"); _psInvis = Fast.Getter<bool>(ps, "isInvisible"); _psSetInvis = Fast.Setter<bool>(ps, "isInvisible");
+            _pulse = sensor != null ? Fast.Call0(sensor, "Pulse") : null;
+            _obsOk = _aiHearSensor != null && _aiRaySensor != null && _aiPoss != null && _aiPossRange != null && _aiSetPoss != null && _aiSetPossRange != null
+                && _psDetect != null && _psInvis != null && _psSetInvis != null && _pulse != null;
+            _aiExcl = Fast.Getter<object>(ai, "exclamation_sprite"); _aiMini = Fast.Getter<object>(ai, "minimapItem"); _aiSpotted = Fast.Getter<bool>(ai, "spotted");
+            _aiRgbA = Fast.Getter<float>(ai, "rgbA_color"); _aiCollapse = Fast.Getter<string>(ai, "gasCollapseAnim");
+            _psGm = Fast.Getter<object>(ps, "GM"); _gmExIcon = Fast.Getter<object>(gm, "exclamationIcon"); _gmExQuestion = Fast.Getter<object>(gm, "exclamationQuestion");
+            _miniColor = mini != null ? AccessTools.Field(mini, "IconColor") : null;
+            _exclOk = _aiExcl != null && _aiMini != null && _aiSpotted != null && _aiRgbA != null && _psGm != null && _gmExIcon != null && _gmExQuestion != null && _miniColor != null;
+        }
+
+        string Features { get { return "decision " + _decOk + " actors " + _actorsOk + " observerSensors " + _obsOk + " indicator " + _exclOk + " collapse " + (_aiCollapse != null); } }
+
+        // ---- transpiler: observed AI -> original presentation block only ----
+        static bool SkipToPresentation(object ai) { if (!NerWorld.IsObserved(ai)) return false; _skipped++; return true; }
+        static bool AfterPresentation(object ai) { return NerWorld.IsObserved(ai); }
+
+        static IEnumerable<CodeInstruction> UpdateTranspiler(IEnumerable<CodeInstruction> instructions, ILGenerator il)
+        {
+            var list = new List<CodeInstruction>(instructions);
+            TranspileOk = false;
+            int det = list.FindIndex(i => i.opcode == OpCodes.Ldfld && i.operand is FieldInfo && ((FieldInfo)i.operand).Name == "detectNPCDistance");
+            int size = list.FindLastIndex(i => i.opcode == OpCodes.Stfld && i.operand is FieldInfo && ((FieldInfo)i.operand).Name == "Size" && ((FieldInfo)i.operand).DeclaringType.Name == "bl_MiniMapItem");
+            int start = det - 13, end = size + 5;
+            if (det < 13 || size < 0 || end + 1 >= list.Count) return list;
+            Func<int, string, bool> fld = (k, name) => list[k].operand is FieldInfo && ((FieldInfo)list[k].operand).Name == name;
+            if (list[start].opcode != OpCodes.Ldarg_0 || !fld(start + 4, "player") || list[end].opcode != OpCodes.Ldarg_0 || !fld(end + 1, "catchedPlayer") || !fld(end - 3, "exclamation_sprite")) return list;
+            var present = il.DefineLabel(); list[start].labels.Add(present);
+            var cont = il.DefineLabel();
+            var check = new CodeInstruction(OpCodes.Ldarg_0); check.labels.AddRange(list[end].labels); list[end].labels.Clear(); list[end].labels.Add(cont);
+            list.InsertRange(end, new[] { check, new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(NerResidents), "AfterPresentation")), new CodeInstruction(OpCodes.Brfalse, cont), new CodeInstruction(OpCodes.Ret) });
+            list.InsertRange(0, new[] { new CodeInstruction(OpCodes.Ldarg_0), new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(NerResidents), "SkipToPresentation")), new CodeInstruction(OpCodes.Brtrue, present) });
+            TranspileOk = true;
+            return list;
+        }
+
+        // Decision entry points: refused on an observed AI (perception / hearing / knockout forwarded to the simulator);
+        // on the simulator a local sensor callback is ignored while the NPC is engaged with the remote player.
+        static bool DecisionPrefix(object __instance, MethodBase __originalMethod, object[] __args)
+        {
+            var s = _inst; if (s == null) return true;
+            if (NerWorld.IsObserved(__instance)) { _refused++; try { s.Forward(__instance, __originalMethod.Name, __args); } catch { } return false; }
+            return s.SimulatorAllows(__instance, __originalMethod.Name);
+        }
+
+        // ---- scan / registry ----
+        public override void Scan(int region, double now)
+        {
+            var census = WorldCensus.Instance; if (census == null) return;
+            foreach (var ns in new[] { IdentityNamespace.MainScene, region })
+            {
+                census.NpcsOf(ns, _census);
+                foreach (var kv in _census)
+                {
+                    var c = kv.Value; if (c == null) continue;
+                    NerEntity e; int iid = c.GetInstanceID();
+                    if (_byIid.TryGetValue(iid, out e) && e.Alive) continue;
+                    bool dog; try { dog = _isDog(c); } catch { dog = false; }
+                    e = W.Register(this, dog ? NerKind.Dog : NerKind.Resident, kv.Key, c);
+                    if (e == null) continue;
+                    if (e.Ext == null) e.Ext = MakeX(c, dog);
+                    _byIid[iid] = e; _registered++;
+                }
+            }
+        }
+
+        X MakeX(Component c, bool dog)
+        {
+            var x = new X { Anim = _anim(c), Agent = _agent(c) as Behaviour, Dog = dog };
+            var st = new List<AnimationState>(); if (x.Anim != null) foreach (AnimationState s in x.Anim) st.Add(s);
+            x.St = st.ToArray(); x.Names = new string[x.St.Length]; x.Hashes = new uint[x.St.Length];
+            for (int i = 0; i < x.St.Length; i++) { x.Names[i] = x.St[i] != null ? x.St[i].name : null; x.Hashes[i] = NerHash.Of(x.Names[i]); }
+            return x;
+        }
+
+        static X Xof(NerEntity e) { return e.Ext as X; }
+
+        // ---- simulator ----
+        public override bool Read(NerEntity e, out NerState s)
+        {
+            s = default(NerState);
+            var o = e.Native; var x = Xof(e); if (x == null) return false;
+            var p = e.T.position;
+            ushort f = 0;
+            if (e.Go.activeInHierarchy) f |= NerFlags.Active;
+            if (_asleep(o)) f |= NerFlags.Knocked;
+            bool esc = _esc(o), sees = _sees(o), call = _calling(o), chk = _check(o);
+            if (esc) f |= NerResidentBits.EscapeHome; if (sees) f |= NerResidentBits.SeesPlayer; if (call) f |= NerResidentBits.CallingCops;
+            if (_sitting(o)) f |= NerResidentBits.Sitting; if (chk) f |= NerResidentBits.CheckItOut; if (x.Dog) f |= NerResidentBits.Dog;
+            if (esc || sees || call) f |= NerFlags.Alert;
+            uint clip = 0; float best = 0f, nt = 0f;
+            for (int i = 0; i < x.St.Length; i++) { var st = x.St[i]; if (st == null || !st.enabled) continue; if (st.weight > best) { best = st.weight; clip = x.Hashes[i]; nt = st.normalizedTime; } }
+            Eng g; byte engaged = _eng.TryGetValue(e.Iid, out g) ? g.Actor : (byte)0;
+            s = new NerState { Kind = e.Kind, Id = NerKinds.IdOf(e.Key), Flags = f, X = p.x, Y = p.y, Z = p.z, Yaw = NerInterp.PackYaw(e.T.eulerAngles.y), Clip = clip, ClipTime = NerConvert.ClipTime(nt), Peace = NerConvert.Peace(_peace(o)), Engaged = engaged };
+            return true;
+        }
+
+        public override NerDecision Decision(NerEntity e)
+        {
+            if (!_decOk) return default(NerDecision);
+            var o = e.Native; ushort b = 0;
+            if (_sleeping(o)) b |= NerDecisionBits.Sleeping; if (_isSitting(o)) b |= NerDecisionBits.IsSitting; if (_sitting(o)) b |= NerDecisionBits.Sitting;
+            if (_outHouse(o)) b |= NerDecisionBits.OutOfHouse; if (_outDisabled(o)) b |= NerDecisionBits.OutDisabled; if (_explore(o)) b |= NerDecisionBits.ExploreHome;
+            if (_asleep(o)) b |= NerDecisionBits.FeelAsleep; if (_esc(o)) b |= NerDecisionBits.EscapeHome; if (_check(o)) b |= NerDecisionBits.CheckItOut;
+            if (_sees(o)) b |= NerDecisionBits.SeesPlayer; if (_located(o)) b |= NerDecisionBits.PlayerLocated; if (_calling(o)) b |= NerDecisionBits.CallingCops;
+            return new NerDecision { Hour = (short)Mathf.Clamp(_hourBhv(o), -1, 48), Bits = b, Timer = NerConvert.Finite(_sleepTimer(o), -1f, 100000f), Value = NerConvert.Finite(_peace(o), 0f, 1000f) };
+        }
+
+        public override void SetObserved(NerEntity e, bool observed)
+        {
+            var x = Xof(e); if (x == null) { e.Ext = x = MakeX(e.Native, e.Kind == NerKind.Dog); }
+            if (observed)
+            {
+                if (x.Agent != null) { x.AgentWas = x.Agent.enabled; x.Agent.enabled = false; }
+                x.Clip = 0; x.IndicatorKey = 0;
+                return;
+            }
+            if (x.Agent == null) return;
+            x.Agent.enabled = x.AgentWas || x.Agent.enabled;
+            try
+            {
+                if (_teleport == null) _teleport = AccessTools.Method(x.Agent.GetType(), "Teleport", new[] { typeof(Vector3), typeof(bool) });
+                if (_teleport != null && x.Agent.enabled) _teleport.Invoke(x.Agent, new object[] { e.T.position, true });   // original A* RichAI.Teleport: path restarts where the NPC stands
+            }
+            catch { }
+            var st = x.Collapse != null && x.Anim != null && x.Collapse.Length > 0 ? x.Anim[x.Collapse] : null; if (st != null) st.speed = 1f;
+        }
+
+        public override void TakeOver(NerEntity e, NerRecord rec)
+        {
+            var o = e.Native; var s = rec.State; var d = rec.Decision;
+            try
+            {
+                e.T.position = new Vector3(s.X, s.Y, s.Z); e.T.rotation = Quaternion.Euler(0f, NerInterp.UnpackYaw(s.Yaw), 0f);
+                if (_decOk && (d.Bits != 0 || d.Hour != 0 || d.Timer != 0f))
+                {
+                    _setHour(o, d.Hour); _setSleeping(o, NerDecisionBits.Has(d.Bits, NerDecisionBits.Sleeping)); _setIsSitting(o, NerDecisionBits.Has(d.Bits, NerDecisionBits.IsSitting)); _setSitting(o, NerDecisionBits.Has(d.Bits, NerDecisionBits.Sitting));
+                    _setOutHouse(o, NerDecisionBits.Has(d.Bits, NerDecisionBits.OutOfHouse)); _setOutDisabled(o, NerDecisionBits.Has(d.Bits, NerDecisionBits.OutDisabled)); _setExplore(o, NerDecisionBits.Has(d.Bits, NerDecisionBits.ExploreHome));
+                    _setLocated(o, NerDecisionBits.Has(d.Bits, NerDecisionBits.PlayerLocated)); _setSleepTimer(o, d.Timer);
+                }
+                // current flags from the newest state (newer than the decision record of the last baseline)
+                _setEsc(o, s.Has(NerResidentBits.EscapeHome)); _setSees(o, s.Has(NerResidentBits.SeesPlayer)); _setCalling(o, s.Has(NerResidentBits.CallingCops));
+                _setAsleep(o, s.Has(NerFlags.Knocked)); _setCheck(o, s.Has(NerResidentBits.CheckItOut)); _setPeace(o, s.Peace);
+                bool active = s.Has(NerFlags.Active); if (e.Go.activeSelf != active && (active || e.Go.activeInHierarchy)) e.Go.SetActive(active);
+                // the engagement continues on this PC (0.37.6 A2: it was cleared here and the call went to the wrong player)
+                _eng.Remove(e.Iid);
+                if (s.Engaged != 0) { _eng[e.Iid] = new Eng { Actor = s.Engaged, E = e }; _engaged++; }
+                _takeovers++;
+            }
+            catch (Exception ex) { _takeoverFailed++; W.Log.Warn("NER resident takeover of " + e + " incomplete (" + ex.Message + ")"); }
+        }
+
+        // ---- observer ----
+        public override void Apply(NerEntity e, NerState s, NerDecision d, bool first)
+        {
+            var o = e.Native; var x = Xof(e); if (x == null) return;
+            _setEsc(o, s.Has(NerResidentBits.EscapeHome)); _setSees(o, s.Has(NerResidentBits.SeesPlayer)); _setCalling(o, s.Has(NerResidentBits.CallingCops));
+            _setAsleep(o, s.Has(NerFlags.Knocked)); _setCheck(o, s.Has(NerResidentBits.CheckItOut)); _setPeace(o, s.Peace);
+            if (first) x.DecBits = d.Bits;
+            bool active = s.Has(NerFlags.Active);
+            if (e.Go.activeSelf != active && (active || e.Go.activeInHierarchy)) e.Go.SetActive(active);
+            if (first) { e.T.position = new Vector3(s.X, s.Y, s.Z); e.T.rotation = Quaternion.Euler(0f, NerInterp.UnpackYaw(s.Yaw), 0f); _snaps++; Crossfade(x, s.Clip, s.ClipTime, true); }
+        }
+
+        void Crossfade(X x, uint clip, ushort time, bool snap)
+        {
+            if (clip == x.Clip || x.Anim == null || clip == 0) return;
+            for (int i = 0; i < x.Hashes.Length; i++)
+                if (x.Hashes[i] == clip)
+                {
+                    if (snap) { x.Anim.Play(x.Names[i]); var st = x.St[i]; if (st != null) st.normalizedTime = NerConvert.ClipTime(time) % 1f; }
+                    else x.Anim.CrossFade(x.Names[i], 0.2f);
+                    _crossfades++; break;
+                }
+            x.Clip = clip;
+        }
+
+        public override void Frame(double now, float dt)
+        {
+            _pulseOn = false; _gmObj = null;
+            var gm = W.World.GameManagerObject; var ps = gm != null && _gmPS != null ? _gmPS(gm) as Component : null;
+            if (ps != null && _obsOk) { _me = ps.transform.position; _detect = _psDetect(ps); _pulseOn = !DeathSync.LocalDown; }
+            if (ps != null && _exclOk) _gmObj = _psGm(ps);
+            if (W.Role == NerRole.Owner && _eng.Count > 0) ActorPoll(now);
+        }
+
+        public override void Present(NerEntity e, Vector3 pos, float yawDeg, float dt)
+        {
+            var x = Xof(e); if (x == null) return;
+            var t = e.T; var o = e.Native;
+            if (e.Go.activeInHierarchy)
+            {
+                t.position = pos;
+                t.rotation = Quaternion.Euler(0f, yawDeg, 0f);
+            }
+            Crossfade(x, e.Rx.Clip, e.Rx.ClipTime, false);
+            Knockdown(e, x);
+            if (_exclOk && _gmObj != null) Indicator(e, x);
+            if (_pulseOn && e.Kind == NerKind.Resident && e.Go.activeInHierarchy)
+            {
+                try
+                {
+                    if (NerPerception.PulseRay(Vector3.Distance(t.position, _me), _detect, ref x.RayT, dt)) { var s = _aiRaySensor(o); if (s != null) { _pulse(s); _pulsesRay++; } }
+                    if (NerPerception.PulseHearing(_aiPossRange(o), ref x.HearT, dt)) { var s = _aiHearSensor(o); if (s != null) { _pulse(s); _pulsesHear++; } }
+                }
+                catch (Exception ex) { if (_pulseFailed++ < 3) W.Log.Warn("NER observer sensor pulse failed on '" + o.name + "': " + ex.Message); }
+            }
+        }
+
+        // R6: original IL_2f40..IL_2f8f on this PC's own clip state.
+        void Knockdown(NerEntity e, X x)
+        {
+            if (_aiCollapse == null || x.Anim == null || !e.Rx.Has(NerFlags.Knocked)) return;
+            if (x.Collapse == null) { try { x.Collapse = _aiCollapse(e.Native) ?? ""; } catch { x.Collapse = ""; } }
+            if (x.Collapse.Length == 0) return;
+            var st = x.Anim[x.Collapse]; if (st == null || !st.enabled) return;
+            float sp = NerPresentation.CollapseSpeed(st.normalizedTime);
+            if (st.speed != sp) { st.speed = sp; if (sp == 0f) _knockFrozen++; }
+        }
+
+        // R5a: original icon + colour from the state (written only on change).
+        void Indicator(NerEntity e, X x)
+        {
+            var o = e.Native; bool spotted;
+            try { spotted = _aiSpotted(o); } catch { return; }
+            bool outDis = NerDecisionBits.Has(x.DecBits, NerDecisionBits.OutDisabled);
+            int key = NerPresentation.IndicatorKey(e.Rx.Peace, e.Rx.Flags, spotted, outDis);
+            if (key == x.IndicatorKey) return;
+            x.IndicatorKey = key;
+            var sr = _aiExcl(o) as SpriteRenderer; var mini = _aiMini(o);
+            byte a = (byte)_aiRgbA(o);
+            var ind = NerPresentation.Indicator(e.Rx.Peace, e.Rx.Has(NerResidentBits.EscapeHome), e.Rx.Has(NerResidentBits.SeesPlayer), e.Rx.Has(NerResidentBits.CheckItOut), spotted, outDis);
+            if (sr != null)
+            {
+                var icon = (ind.Alert ? _gmExIcon(_gmObj) : _gmExQuestion(_gmObj)) as Sprite; if (icon != null && sr.sprite != icon) sr.sprite = icon;
+                sr.enabled = ind.SpriteOn;
+                if (ind.Colored) sr.color = new Color32(204, ind.Green, 0, a);
+            }
+            if (mini != null) _miniColor.SetValue(mini, (Color)(ind.Colored ? new Color32(204, ind.Green, 0, a) : new Color32(255, 255, 255, a)));
+            _exclWrites++;
+        }
+
+        // An original decision entry point of an observed AI ran here: the simulator runs it (perception with this PC's gates).
+        void Forward(object ai, string method, object[] args)
+        {
+            var kind = NerPerception.ActionOf(method);
+            var c = ai as Component; if (kind == null || c == null || !_actorsOk) return;
+            NerEntity e; if (!_byIid.TryGetValue(c.GetInstanceID(), out e) || !e.HasState) return;
+            double now = Now; long key = ((long)e.Iid << 8) | (byte)kind.Value; double at;
+            if (NerAction.Perception(kind.Value) && _evAt.TryGetValue(key, out at) && now - at < 0.25) return;   // sensor repeats
+            if (_evAt.Count > 256) _evAt.Clear(); _evAt[key] = now;
+            Vector3 p = Vector3.zero; float f = 0f; byte flags = 0;
+            if (kind == NerActionKind.Heard && args != null && args.Length == 3) { p = (Vector3)args[0]; flags = (byte)((bool)args[1] ? 1 : 0); f = (float)args[2]; }
+            else if (kind == NerActionKind.Knockout && args != null && args.Length == 2) { f = (float)args[0]; flags = (byte)((bool)args[1] ? 1 : 0); }
+            else
+            {
+                var gm = W.World.GameManagerObject; var ps = gm != null ? _gmPS(gm) as Component : null;
+                if (ps != null) p = ps.transform.position;
+                if (_obsOk) { try { flags = NerPerception.Pack(_aiPoss(ai), _aiPossRange(ai), ps != null && _psInvis(ps)); } catch { flags = 0; } }
+            }
+            W.SendAction(e, kind.Value, 0, f, p, flags); _actionsSent++;
+        }
+
+        // Simulator: a local sensor callback of THIS PC's player. Ignored while the NPC reacts to the remote player; else it
+        // engages this PC's player (the engagement is part of the state - a takeover keeps it).
+        bool SimulatorAllows(object ai, string method)
+        {
+            if (_applying || !W.Live || W.Role != NerRole.Owner) return true;
+            var k = NerPerception.ActionOf(method); if (k == null || !NerAction.Perception(k.Value)) return true;
+            var u = ai as Component; if (u == null) return true;
+            Eng g; int iid = u.GetInstanceID();
+            if (_eng.TryGetValue(iid, out g))
+            {
+                if (NerEngagement.LocalSensorIgnored(g.Actor, W.Me)) { _localIgnored++; return false; }
+                return true;
+            }
+            if (k.Value == NerActionKind.Seen || k.Value == NerActionKind.InHear)
+            {
+                NerEntity e; if (_byIid.TryGetValue(iid, out e)) { _eng[iid] = new Eng { Actor = W.Me, E = e }; _engaged++; }
+            }
+            return true;
+        }
+
+        // ---- simulator: actions of the other player ----
+        public override void OnAction(NerEntity e, NerAction a)
+        {
+            if (!_actorsOk) return;
+            var o = e.Native;
+            if (NerAction.Perception(a.Kind))
+            {
+                Eng g; bool had = _eng.TryGetValue(e.Iid, out g);
+                if (had && !NerEngagement.Applies(g.Actor, a.Sender)) { _actionsIgnored++; return; }   // engaged with the other player: no switching
+                if (!had)
+                {
+                    if ((a.Kind != NerActionKind.Seen && a.Kind != NerActionKind.InHear) || Busy(o)) { _actionsIgnored++; return; }
+                    g = new Eng { Actor = a.Sender, E = e }; _eng[e.Iid] = g; _engaged++;
+                    W.Log.Info("NPCACTOR '" + o.name + "' engaged with P" + a.Sender + " (" + a.Kind + " on that player's PC)");
+                }
+                g.Perception = a.Flags;
+                if (!EnterContext(e, g)) { _actionsIgnored++; return; }
+                _applying = true;
+                try
+                {
+                    if (a.Kind == NerActionKind.Seen) _seenCall(o); else if (a.Kind == NerActionKind.Lost) _lostCall(o);
+                    else if (a.Kind == NerActionKind.InHear) _inHearCall(o); else _outHearCall(o);
+                }
+                finally { _applying = false; ExitContext(e); }
+            }
+            else
+            {
+                _applying = true;
+                try
+                {
+                    if (a.Kind == NerActionKind.Heard) _heardM.Invoke(o, new object[] { new Vector3(a.X, a.Y, a.Z), (a.Flags & 1) != 0, a.F });   // position-based: one shared reaction
+                    else if (a.Kind == NerActionKind.Knockout) _asleepM.Invoke(o, new object[] { a.F, (a.Flags & 1) != 0 });                       // original FallAsleep(timerr, callCops)
+                    else return;
+                }
+                finally { _applying = false; }
+            }
+            _actionsApplied++;
+        }
+
+        bool Busy(object o) { return _sees(o) || _esc(o) || _calling(o) || _check(o); }
+
+        // ---- remote context around the original AI.Update ----
+        static void UpdatePrefix(object __instance, ref bool __state)
+        {
+            __state = false;
+            var s = _inst; if (s == null || s._eng.Count == 0 || _ctxDepth > 0) return;
+            var u = __instance as UnityEngine.Object; Eng e;
+            if (u == null || !s._eng.TryGetValue(u.GetInstanceID(), out e) || e.Actor == s.W.Me || e.E == null || !e.E.Local) return;
+            __state = s.EnterContext(e.E, e);
+        }
+
+        static void UpdateFinalizer(object __instance, bool __state)
+        {
+            if (!__state) return; var s = _inst; if (s == null) return;
+            var u = __instance as UnityEngine.Object; Eng e;
+            s.ExitContext(u != null && s._eng.TryGetValue(u.GetInstanceID(), out e) ? e.E : null);
+        }
+
+        bool EnterContext(NerEntity n, Eng e)
+        {
+            if (e.Actor == W.Me) return true;   // this PC's player: the original context
+            var avatar = W.Players.AvatarTransform; var gm = W.World.GameManagerObject; var ps = gm != null ? _gmPS(gm) : null;
+            if (avatar == null || ps == null || n == null || n.Native == null) return false;
+            _rv = W.Players.Teammate();
+            _ctxPs = ps; _ctxGm = gm;
+            _savPlayer = _aiPlayer(n.Native); _aiSetPlayer(n.Native, avatar.gameObject);
+            _savVeh = _psVeh(ps); _savHide = _psHide(ps); _savMove = _psMove(ps); _savSeen = _psSeen(ps); _savIllegal = _psIllegal(ps); _savStealth = _gmStealth(gm);
+            _psSetVeh(ps, _rv.InVehicle); _psSetHide(ps, _rv.Hiding); _psSetMove(ps, _rv.Speed > 0.2f); _psSetSeen(ps, false); _psSetIllegal(ps, false); _gmSetStealth(gm, false);
+            _ctxPerc = _obsOk;
+            if (_ctxPerc)
+            {   // isOnPossesion / isOnPossesionRange are written only by OnPossesion triggers for the local player; the engaged
+                // player's own PC reports them with every perception action, PlayerScript.isInvisible likewise
+                _savPoss = _aiPoss(n.Native); _savPossRange = _aiPossRange(n.Native); _savInvis = _psInvis(ps);
+                _aiSetPoss(n.Native, NerPerception.Has(e.Perception, NerPerception.OnPossession)); _aiSetPossRange(n.Native, NerPerception.Has(e.Perception, NerPerception.InPossessionRange)); _psSetInvis(ps, NerPerception.Has(e.Perception, NerPerception.Invisible));
+            }
+            _ctxDepth++; _ctxActor = e.Actor; _ctxKey = n.Key; _ctxRuns++;
+            return true;
+        }
+
+        void ExitContext(NerEntity n)
+        {
+            if (_ctxDepth == 0) return;
+            _ctxDepth--;
+            var ps = _ctxPs; var gm = _ctxGm;
+            if (ps != null)
+            {
+                if (_psSeen(ps)) Queue(NerConsequenceKind.SeenByNpc, 0);
+                if (_psIllegal(ps)) Queue(NerConsequenceKind.SeenIllegal, 0);
+                if (gm != null && _gmStealth(gm)) Queue(NerConsequenceKind.StealthSeen, 0);
+                _psSetVeh(ps, _savVeh); _psSetHide(ps, _savHide); _psSetMove(ps, _savMove); _psSetSeen(ps, _savSeen); _psSetIllegal(ps, _savIllegal);
+                if (gm != null) _gmSetStealth(gm, _savStealth);
+            }
+            if (n != null && n.Native != null)
+            {
+                _aiSetPlayer(n.Native, _savPlayer);
+                if (_ctxPerc) { _aiSetPoss(n.Native, _savPoss); _aiSetPossRange(n.Native, _savPossRange); }
+            }
+            if (_ctxPerc && ps != null) _psSetInvis(ps, _savInvis);
+            _ctxPerc = false; _ctxPs = null; _ctxGm = null; _savPlayer = null;
+            Flush();
+        }
+
+        static bool ConsPolice(int __0, object __1)
+        {
+            if (_ctxDepth > 0) { Queue(NerConsequenceKind.PoliceCall, __0); return false; }
+            if (_routing) return true;
+            // an observed NPC never calls the police on this PC (its simulator decides; the call arrives as a consequence)
+            if (NerWorld.IsObserved(__1)) { _refused++; return false; }
+            // AI.<Delayed_Police_Call> resumes outside AI.Update: an NPC engaged with the teammate calls on the teammate's PC
+            var s = _inst; Eng e;
+            if (s == null || !s.EngagedRemote(__1, out e)) return true;
+            s.W.SendConsequence(e.E.Key, NerConsequenceKind.PoliceCall, e.Actor, __0);
+            s._delayedRouted++;
+            s.W.Log.Info("NPCACTOR delayed PoliceCall(" + __0 + ") of '" + e.E.Native.name + "' routed to P" + e.Actor + " (engaged player; coroutine outside the remote context)");
+            return false;
+        }
+
+        bool EngagedRemote(object ai, out Eng e)
+        {
+            e = null; var u = ai as UnityEngine.Object;
+            return u != null && _eng.TryGetValue(u.GetInstanceID(), out e) && e.E != null && e.E.Alive && e.Actor != W.Me;
+        }
+
+        // PursuitGuard: a call this PC routes to the teammate is not a local call (not counted against the local repeat gate).
+        internal static bool RoutesCall(object ai) { var s = _inst; Eng e; return s != null && _ctxDepth == 0 && !_routing && s.EngagedRemote(ai, out e); }
+        static bool ConsTaze(int __1) { if (_ctxDepth == 0) return true; Queue(NerConsequenceKind.Tazed, __1); return false; }
+        static bool ConsSpotted() { if (_ctxDepth == 0) return true; Queue(NerConsequenceKind.Spotted, 0); return false; }
+        static bool ConsDetection() { if (_ctxDepth == 0) return true; Queue(NerConsequenceKind.Detection, 0); return false; }
+        static bool CtxSkip() { return _ctxDepth == 0; }   // the engaged player's own Police_Manager handles location / house calls
+
+        static void Queue(NerConsequenceKind k, int arg)
+        {
+            var s = _inst; if (s == null) return;
+            foreach (var c in s._cons) if (c.Kind == k && c.Key == _ctxKey) return;   // once per update
+            s._cons.Add(new Cons { Key = _ctxKey, Kind = k, Target = _ctxActor, Arg = arg }); s._consQueued++;
+        }
+
+        void Flush()
+        {
+            foreach (var c in _cons)
+            {
+                W.SendConsequence(c.Key, c.Kind, c.Target, c.Arg);
+                if (c.Kind == NerConsequenceKind.PoliceCall || c.Kind == NerConsequenceKind.Tazed) W.Log.Info("NPCACTOR " + c.Kind + "(" + c.Arg + ") of " + NerKinds.Name(c.Key) + " routed to P" + c.Target + " (engaged player; the original call runs on that PC)");
+            }
+            _cons.Clear();
+        }
+
+        // ---- engaged player's PC: the original player-side call with this PC's copy of the NPC ----
+        public override void OnConsequence(NerConsequence c)
+        {
+            var gm = W.World.GameManagerObject; var ps = gm != null ? _gmPS(gm) : null; if (ps == null) return;
+            NerEntity e; if (!W.TryEntity(c.Key, out e) || !e.Alive) return;
+            _routing = true;
+            try
+            {
+                switch (c.Kind)
+                {
+                    case NerConsequenceKind.PoliceCall: _psStart.Invoke(ps, new object[] { c.Arg, e.Native }); break;
+                    case NerConsequenceKind.Tazed: _psTaze.Invoke(ps, new object[] { e.T, c.Arg }); break;
+                    case NerConsequenceKind.Spotted: _psSpotted.Invoke(ps, null); break;
+                    case NerConsequenceKind.Detection: _psDetection.Invoke(ps, null); break;
+                    case NerConsequenceKind.SeenByNpc: _psSetSeen(ps, true); break;
+                    case NerConsequenceKind.SeenIllegal: _psSetIllegal(ps, true); break;
+                    case NerConsequenceKind.StealthSeen: _gmSetStealth(gm, true); break;
+                }
+                _consApplied++;
+                if (c.Kind == NerConsequenceKind.PoliceCall || c.Kind == NerConsequenceKind.Tazed) W.Log.Info("NPCACTOR " + c.Kind + "(" + c.Arg + ") by '" + e.Native.name + "' on this PC's player (decided by the region's simulator)");
+            }
+            finally { _routing = false; }
+        }
+
+        // ---- simulator: engagement upkeep (2 Hz) ----
+        void ActorPoll(double now)
+        {
+            if (now < _nextActorPoll) return;
+            _nextActorPoll = now + NerEngagement.PollSeconds;
+            var tv = W.Players.Teammate();
+            bool gone = !tv.Connected || !tv.HasData || tv.Down || W.Players.AvatarTransform == null || !W.TeammateHere;
+            _engDrop.Clear();
+            foreach (var kv in _eng)
+            {
+                var e = kv.Value;
+                if (e.E == null || !e.E.Alive || !e.E.Local) { _engDrop.Add(kv.Key); continue; }
+                bool calm = !Busy(e.E.Native);
+                if (!calm) e.CalmSince = -1; else if (e.CalmSince < 0) e.CalmSince = now;
+                bool actorGone = e.Actor != W.Me && gone;
+                if (NerEngagement.Release(calm, calm ? now - e.CalmSince : 0, actorGone))
+                {
+                    _engDrop.Add(kv.Key); _released++;
+                    if (e.Actor != W.Me) W.Log.Info("NPCACTOR '" + e.E.Native.name + "' released from P" + e.Actor + (actorGone ? " (player gone / down / left the region)" : " (calm " + NerEngagement.CalmRelease + " s)"));
+                }
+            }
+            foreach (var k in _engDrop) _eng.Remove(k);
+        }
+
+        public override int Check(NerEntity e, List<string> problems)
+        {
+            var x = Xof(e); if (x == null) { problems.Add(e + " has no adapter data"); return 1; }
+            if (e.Observed && x.Agent != null && x.Agent.enabled) problems.Add(e + " observed but its RichAI agent is enabled (two simulations)");
+            if (e.Local && !e.Observed && x.Agent != null && !x.Agent.enabled && x.AgentWas) problems.Add(e + " simulated here but its agent is disabled");
+            return 1;
+        }
+
+        public override string Stats
+        {
+            get
+            {
+                return "registered " + _registered + " updateSkipped " + _skipped + " refused " + _refused + " (" + Features + ") actions sent " + _actionsSent + " applied " + _actionsApplied + " ignored " + _actionsIgnored
+                    + " engaged " + _eng.Count + " (" + _engaged + " / released " + _released + ") ctxRuns " + _ctxRuns + " consequences queued " + _consQueued + " applied " + _consApplied + " delayedRouted " + _delayedRouted + " localSensorIgnored " + _localIgnored
+                    + " takeovers " + _takeovers + " failed " + _takeoverFailed + " snaps " + _snaps + " crossfades " + _crossfades + " pulses ray " + _pulsesRay + " hear " + _pulsesHear + " failed " + _pulseFailed + " indicatorWrites " + _exclWrites + " knockdownFrozen " + _knockFrozen;
+            }
+        }
+
+        public override void Dispose()
+        {
+            if (ReferenceEquals(_inst, this)) _inst = null;
+            _eng.Clear(); _byIid.Clear();
+            if (_h != null) { _h.UnpatchSelf(); _h = null; }
+            TranspileOk = false;
+        }
+    }
+}

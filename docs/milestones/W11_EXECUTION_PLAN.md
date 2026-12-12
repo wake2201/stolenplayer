@@ -90,3 +90,19 @@ One replication system for every NPC category, built on the ORIGINAL entities of
 ## 6. Phase log
 - Phase 1 (2026-12-12): baseline audit A1-A7 from the 0.37.6 client log + code; IL facts §2 (police spawn / marker, traffic drive /
   stop, sensor pulses) re-verified on a fresh Cecil dump.
+- Phase 2 (2026-12-12): `src/Shared/Ner.cs` + `NerModel.cs`, protocol 58 / 0.38.0, `SessionNode.ChannelEntity` 3; legacy shared models
+  removed (`NpcState`, `NpcAuthority`, `NpcHearing`, `ActorEvents`, `Police`, `Entities`, `TrafficFleet`, `WorldConsequences`;
+  `WantedHudRules` + `PoliceCallGate` moved to `Wanted.cs`). `tests/W11Tests.cs` 12/12 over real LiteNetLib incl. 0.37.6 negative
+  controls (lease flapping 6 transfers -> 0, engagement lost on takeover, starvation fallback). Commit bff4de2.
+- Phase 3 (2026-12-12): plugin hub `NerWorld` (lease host + view, revoke / release / grant, baselines, ordered events derived from
+  state transitions, adaptive stream, interpolation in LateUpdate, actions / consequences, recovery gate in `Plugin`, in-game
+  SELFTEST on the real natives), `NerCore` (entity / adapter contract), `NerResidents` (0.37.6 mechanics on NER: transpiler,
+  refused decision points -> actions, remote context -> consequences, engagement persisted in the state and restored at a
+  takeover, observer sensor pulses / indicator / knockdown), `NerPolice` local pursuit lifecycle (ported from PoliceIncidents,
+  wire part retired), `src/Shared/NerRules.cs`. Order change (stated): ALL legacy plugin entity writers were removed in this
+  phase (NpcWorld, NpcSync*, NpcAuthoritySync, NpcHearSync, PoliceIncidents, PoliceReplica, TrafficSync, HitRouter, EntityDiag)
+  so that every later phase compiles and no legacy writer runs next to NER; pedestrians / traffic / police entities stay per PC
+  until phases 4-5. Integration: DeathSync / WantedShare -> NerPolice, PursuitGuard -> NerWorld.Replaying +
+  NerResidents.RoutesCall, WorldItemSync dog meat -> NerWorld.IsObserved, WorldObjectSync relock -> lease holder, LifeSync
+  "w9hear" refused (bridge retired), F10 self-test -> NerWorld. W11Tests 13/13 (112 original members + 8 IL facts incl. the
+  AI.Update anchors IL_257c..IL_278c). Old suites that test removed code are removed in phase 6.

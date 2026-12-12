@@ -32,7 +32,6 @@ namespace TS2MP.Plugin
     internal sealed class LifeSync : IDisposable
     {
         internal static LifeSync Instance;
-        internal static Func<byte, byte[], ProposalCode> NpcHook;     // W9.1 WP11: NpcHearSync host handler (same w9 dispatch)
         static byte _bits = (byte)LifeBits.Busy;
         internal static byte LocalBits { get { return _bits; } }
 
@@ -285,7 +284,7 @@ namespace TS2MP.Plugin
                 }
                 if (p.Key == WorldKeys.BankOp) return HostBankOp(slot, p.Value);
                 if (p.Key == WorldKeys.Home) return HostHome(slot, p.Value);
-                if (p.Key == WorldKeys.NpcHear) return NpcHook != null ? NpcHook(slot, p.Value) : ProposalCode.NotAuthorized;   // W9.1 WP11 (NpcHearSync)
+                if (p.Key == WorldKeys.NpcHear) return ProposalCode.NotAuthorized;   // W11: the W9.1 resident reaction bridge is retired (perception of the other player is a NerAction to the region simulator)
                 return ProposalCode.NotAuthorized;   // w9life / w9bank are host-committed only
             }
             catch (Exception ex) { _log.Error("LIFE proposal " + p.Key + " failed", ex); return ProposalCode.Busy; }

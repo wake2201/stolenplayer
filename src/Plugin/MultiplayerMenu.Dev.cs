@@ -406,7 +406,7 @@ namespace TS2MP.Plugin
             if (_lc.State != MpState.Connected) return;
             if (GUILayout.Button("Sync-Selbsttest (Ergebnis im Log)"))
             {
-                var w = NpcWorld.Instance;
+                var w = NerWorld.Instance;
                 _selfTestNote = w == null ? "Selbsttest nicht verfügbar (NPC-System aus)" : (w.SelfTest("f10") ? "Selbsttest: PASS (Details im Log)" : "Selbsttest: FAIL (Details im Log)");
             }
             if (_selfTestNote != null) GUILayout.Label(_selfTestNote);

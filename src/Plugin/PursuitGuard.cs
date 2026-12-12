@@ -171,13 +171,13 @@ namespace TS2MP.Plugin
         static bool StartPrefix(int __0, object __1)
         {
             var g = _inst; if (g == null) return true;
-            // W10.5: inside a ragdoll replay (HitRouter) the call is skipped there; 0.37.4 still logged "original StartPoliceChase"
+            // W10.5: inside a replay of the other PC's action (NerWorld.Replaying) the call is skipped there; 0.37.4 still logged "original StartPoliceChase"
             // here on the replaying PC (client log 20:19:21), which read as a second pursuit.
-            if (HitRouter.Replaying) return true;
+            if (NerWorld.Replaying) return true;
             var u = __1 as UnityEngine.Object;
             // W10.6 (R3): the same NPC calls at most once per 2 s (original surprise cool-down; 0.37.5: 85 calls of 'NPC_Dog 2').
-            // A call this PC routes to the teammate (NpcSync: NPC engaged with the teammate) is not a local call: not gated here.
-            if (u != null && !NpcSync.RoutesCall(__1) && !g._calls.Accept(u.GetInstanceID(), __0, Now))
+            // A call this PC routes to the teammate (NerResidents: NPC engaged with the teammate) is not a local call: not gated here.
+            if (u != null && !NerResidents.RoutesCall(__1) && !g._calls.Accept(u.GetInstanceID(), __0, Now))
             {
                 long d = g._calls.Duplicates;
                 if (d <= 3 || d % 25 == 0) g._log.Info("PURSUIT repeated police call by '" + u.name + "' (" + __0 + " star(s)) within " + PoliceCallGate.MinSeconds + " s skipped (one call per NPC per 2 s like the original surprise cool-down; " + d + " skipped so far)");

@@ -13,6 +13,32 @@ namespace TS2MP.Shared
     {
         // original AI fields: Escape_Home, sees_player, calling_cops, sitting, checkItOut (= HeardSomething), isDog; feel_asleep -> NerFlags.Knocked
         public const ushort EscapeHome = 0x0100, SeesPlayer = 0x0200, CallingCops = 0x0400, Sitting = 0x0800, CheckItOut = 0x1000, Dog = 0x2000;
+        // W11.1 (protocol 59): AI.outOfHouseAndDisabled of the simulator (at work: hidden, collider off, tag Untagged - IL_3641..IL_37ca)
+        public const ushort OutDisabled = 0x4000;
+    }
+
+    // W11.1 R1 / R2: the original visibility of a resident (AI.Update, 1.27c), kept on the observer and extended to both players
+    // on the simulator.
+    //   LOD IL_0e81..IL_0fda (every 1 s): dist(AI, AI.player) > disableDist and none of PS.closeUp / surprise_moment / Escape_Home /
+    //     feel_asleep / waking_after_knockdown / checkItOut -> disabledOnDistance (renderers off, agent off); otherwise the LOD ends
+    //     (agent on, renderers on unless outOfHouseAndDisabled - IL_0f7d).
+    //   At work IL_3641..IL_37ca: outOfHouseAndDisabled = true, CapsuleCollider off, tag "Untagged", renderers off;
+    //   back IL_23db..IL_24ba: renderers on, CapsuleCollider on, tag "NPC".
+    public static class NerVisibility
+    {
+        public const double LodSeconds = 1.0;   // IL_0e82..IL_0e8c: disableOnDistanceUpdate > 1
+
+        public static bool LodDisabled(float distance, float disableDist, bool closeUp, bool surprise, bool escape, bool asleep, bool waking, bool checkItOut)
+        {
+            return distance > disableDist && !closeUp && !surprise && !escape && !asleep && !waking && !checkItOut;
+        }
+
+        public static bool RenderersOn(bool lodDisabled, bool outDisabled) { return !lodDisabled && !outDisabled; }
+        public static bool ColliderOn(bool outDisabled) { return !outDisabled; }
+
+        // R2: the distance the simulator's LOD compares - its own player's, or the teammate's when the teammate is closer and this
+        // PC simulates the region for both (an NPC next to the teammate must not freeze on the simulator).
+        public static float LodDistance(float own, float teammate, bool forTeammate) { return forTeammate && teammate >= 0f && teammate < own ? teammate : own; }
     }
 
     public static class NerPedestrianBits

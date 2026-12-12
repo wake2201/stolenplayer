@@ -750,7 +750,7 @@ namespace TS2MP.Plugin
                     if (e.Go.activeInHierarchy != active && e.Go.activeSelf != active) problems.Add(e + " active " + e.Go.activeInHierarchy + " but record " + active);
                     if (active && e.Go.activeInHierarchy)
                     {
-                        if (!AnyRenderer(e.Go)) problems.Add(e + " has no enabled renderer (invisible)");
+                        if (!AnyRenderer(e.Go) && e.A.ExpectVisible(e)) problems.Add(e + " has no enabled renderer (invisible)");
                         if (e.Go.GetComponentInChildren<Collider>() == null) problems.Add(e + " has no collider (not interactive)");
                         float d = Vector3.Distance(e.T.position, new Vector3(e.Rx.X, e.Rx.Y, e.Rx.Z));
                         if (d > 3f && now - e.RxAt < 1.0) problems.Add(e + " " + d.ToString("0.0") + " m from the owner's pose");
@@ -775,11 +775,27 @@ namespace TS2MP.Plugin
             else
             {
                 var shown = problems.Count > 12 ? problems.GetRange(0, 12) : problems;
-                _log.Warn(head + " | " + problems.Count + " problem(s): " + string.Join("; ", shown.ToArray()) + (problems.Count > 12 ? "; ..." : ""));
+                _log.Warn(head + " | " + problems.Count + " problem(s) by kind: " + Summary(problems) + " | first: " + string.Join("; ", shown.ToArray()) + (problems.Count > 12 ? "; ..." : ""));
             }
             var w = WantedShare.Instance; bool ok;
             if (w != null) { string s = w.SelfTest(out ok); pass &= ok; s = "SELFTEST " + (ok ? "PASS " : "FAIL ") + trigger + " | " + s; if (ok) _log.Info(s); else _log.Warn(s); }
             return pass;
+        }
+
+        // W11.1: every problem counted by kind (text without the entity name), so a log line shows all of them, not the first 12.
+        static string Summary(List<string> problems)
+        {
+            var by = new Dictionary<string, int>();
+            foreach (var p in problems)
+            {
+                string k = p; int q = p.IndexOf("' ", StringComparison.Ordinal);
+                if (q >= 0) k = p.Substring(q + 2); else { int sp = p.IndexOf(' '); if (sp > 0 && p.IndexOf(':') < sp) k = p.Substring(sp + 1); }
+                int dig = 0; while (dig < k.Length && (char.IsDigit(k[dig]) || k[dig] == ',' || k[dig] == '.')) dig++;
+                if (dig > 0) k = "N" + k.Substring(dig);
+                int n; by.TryGetValue(k, out n); by[k] = n + 1;
+            }
+            var parts = new List<string>(by.Count); foreach (var kv in by) parts.Add(kv.Value + "x " + kv.Key);
+            return string.Join("; ", parts.ToArray());
         }
 
         static bool AnyRenderer(GameObject g)

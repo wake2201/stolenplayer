@@ -41,6 +41,8 @@ namespace TS2MP.Plugin
             public Animation Anim; public Behaviour Agent; public bool AgentWas, Dog;
             public AnimationState[] St; public string[] Names; public uint[] Hashes; public uint Clip;
             public float RayT, HearT; public string Collapse; public int IndicatorKey; public ushort DecBits;
+            // W11.1 R1: observer visibility (original LOD / at-work rule on THIS PC); VisKey -1 = never written since observed
+            public float LodT; public bool LodOff; public int VisKey = -1; public bool RegateLogged; public CapsuleCollider Capsule; public bool CapsuleLooked;
         }
         sealed class Eng { public byte Actor; public double CalmSince = -1; public NerEntity E; public byte Perception; }
 
@@ -75,6 +77,13 @@ namespace TS2MP.Plugin
         Vector3 _me; float _detect; bool _pulseOn; object _gmObj;
         long _registered, _actionsSent, _actionsApplied, _actionsIgnored, _ctxRuns, _consQueued, _consApplied, _localIgnored, _engaged, _released, _delayedRouted, _takeovers, _takeoverFailed,
             _pulsesHear, _pulsesRay, _pulseFailed, _exclWrites, _knockFrozen, _crossfades, _snaps;
+        // W11.1 R1 / R2: original visibility + navigation gate
+        Func<object, SkinnedMeshRenderer[]> _allRend; Func<object, MeshRenderer[]> _extraRend; Func<object, float> _disableDist;
+        Func<object, bool> _lodOff, _surprise, _waking, _psCloseUp; Action<object, bool> _setLodOff;
+        static FieldInfo _startThis, _changeThis;
+        bool _visOk; static bool _lodOk;
+        Vector3 _mate; bool _mateFor;   // simulator: the teammate's avatar position while this PC simulates for both
+        static long _coroutineGates, _lodForMate; long _regates, _visWrites, _lodEvals;
 
         internal static readonly string[] Refused =
         {
@@ -116,6 +125,7 @@ namespace TS2MP.Plugin
                 int n = 0;
                 foreach (var m in Refused) foreach (var mi in AccessTools.GetDeclaredMethods(ai)) if (mi.Name == m && mi.ReturnType == typeof(void)) { _h.Patch(mi, skip); n++; }
                 InstallActors(ai, ps, gm, upd); InstallObserver(ai, ps, gm);
+                InstallVisibility(ai, ps, upd);
                 _inst = this;
             }
             catch { _h.UnpatchSelf(); _h = null; TranspileOk = false; throw; }
@@ -168,7 +178,69 @@ namespace TS2MP.Plugin
             _exclOk = _aiExcl != null && _aiMini != null && _aiSpotted != null && _aiRgbA != null && _psGm != null && _gmExIcon != null && _gmExQuestion != null && _miniColor != null;
         }
 
-        string Features { get { return "decision " + _decOk + " actors " + _actorsOk + " observerSensors " + _obsOk + " indicator " + _exclOk + " collapse " + (_aiCollapse != null); } }
+        // W11.1 R1: the coroutines that enable the A* agent (Startt IL_018d via AI.OnEnable IL_005b, ChangeBehaviour IL_0104 / IL_020a
+        // via Startt / AI.ApplyEvent IL_0413) leave an observed AI's agent disabled after every step; the original LOD / at-work
+        // visibility fields. R2: the LOD distance of AI.Update IL_0e9c covers the teammate on the simulator.
+        void InstallVisibility(Type ai, Type ps, MethodInfo upd)
+        {
+            _allRend = Fast.Getter<SkinnedMeshRenderer[]>(ai, "allRenderers"); _extraRend = Fast.Getter<MeshRenderer[]>(ai, "extraRenderers"); _disableDist = Fast.Getter<float>(ai, "disableDist");
+            _lodOff = Fast.Getter<bool>(ai, "disabledOnDistance"); _setLodOff = Fast.Setter<bool>(ai, "disabledOnDistance");
+            _surprise = Fast.Getter<bool>(ai, "surprise_moment"); _waking = Fast.Getter<bool>(ai, "waking_after_knockdown"); _psCloseUp = Fast.Getter<bool>(ps, "closeUp");
+            _visOk = _allRend != null && _extraRend != null && _disableDist != null && _lodOff != null && _setLodOff != null && _surprise != null && _waking != null && _psCloseUp != null && _outDisabled != null && _setOutDisabled != null;
+            var post = new HarmonyMethod(AccessTools.Method(typeof(NerResidents), "CoroutineGate"));
+            foreach (var n in ai.GetNestedTypes(BindingFlags.NonPublic | BindingFlags.Public))
+            {
+                bool start = n.Name.StartsWith("<Startt>", StringComparison.Ordinal), change = n.Name.StartsWith("<ChangeBehaviour>", StringComparison.Ordinal);
+                if (!start && !change) continue;
+                var mn = AccessTools.Method(n, "MoveNext"); var self = AccessTools.Field(n, "<>4__this");
+                if (mn == null || self == null) continue;
+                if (start) _startThis = self; else _changeThis = self;
+                _h.Patch(mn, postfix: post);
+            }
+            _lodOk = false;
+            _h.Patch(upd, transpiler: new HarmonyMethod(AccessTools.Method(typeof(NerResidents), "LodTranspiler")));
+        }
+
+        static void CoroutineGate(object __instance)
+        {
+            var s = _inst; if (s == null || __instance == null) return;
+            var f = _startThis != null && _startThis.DeclaringType == __instance.GetType() ? _startThis : _changeThis;
+            if (f == null || f.DeclaringType != __instance.GetType()) return;
+            object ai; try { ai = f.GetValue(__instance); } catch { return; }
+            if (!NerWorld.IsObserved(ai)) return;
+            var ag = s._agent(ai) as Behaviour;
+            if (ag != null && ag.enabled) { ag.enabled = false; _coroutineGates++; }
+        }
+
+        // IL_0e9c ldloc.0 (distance to AI.player) ; IL_0e9d ldarg.0 ; IL_0e9e ldfld disableDist  ->  LodDistance(this, loc.0)
+        static IEnumerable<CodeInstruction> LodTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            var list = new List<CodeInstruction>(instructions);
+            for (int i = 2; i < list.Count; i++)
+            {
+                var f = list[i].operand as FieldInfo;
+                if (list[i].opcode != OpCodes.Ldfld || f == null || f.Name != "disableDist") continue;
+                if (list[i - 1].opcode != OpCodes.Ldarg_0 || list[i - 2].opcode != OpCodes.Ldloc_0) continue;
+                var ld = list[i - 2];
+                var a0 = new CodeInstruction(OpCodes.Ldarg_0); a0.labels.AddRange(ld.labels); ld.labels.Clear();
+                list.Insert(i - 2, a0);                                                                              // this
+                list.Insert(i, new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(NerResidents), "LodDistance")));   // after ldloc.0
+                _lodOk = true;
+                break;
+            }
+            return list;
+        }
+
+        static float LodDistance(object ai, float own)
+        {
+            var s = _inst; if (s == null || !s._mateFor) return own;
+            var c = ai as Component; if (c == null) return own;
+            float mate = Vector3.Distance(c.transform.position, s._mate);
+            if (mate < own) _lodForMate++;
+            return NerVisibility.LodDistance(own, mate, true);
+        }
+
+        string Features { get { return "decision " + _decOk + " actors " + _actorsOk + " observerSensors " + _obsOk + " indicator " + _exclOk + " collapse " + (_aiCollapse != null) + " visibility " + _visOk + " lodBoth " + _lodOk + " coroutineGate " + (_startThis != null && _changeThis != null); } }
 
         // ---- transpiler: observed AI -> original presentation block only ----
         static bool SkipToPresentation(object ai) { if (!NerWorld.IsObserved(ai)) return false; _skipped++; return true; }
@@ -246,6 +318,7 @@ namespace TS2MP.Plugin
             bool esc = _esc(o), sees = _sees(o), call = _calling(o), chk = _check(o);
             if (esc) f |= NerResidentBits.EscapeHome; if (sees) f |= NerResidentBits.SeesPlayer; if (call) f |= NerResidentBits.CallingCops;
             if (_sitting(o)) f |= NerResidentBits.Sitting; if (chk) f |= NerResidentBits.CheckItOut; if (x.Dog) f |= NerResidentBits.Dog;
+            if (_outDisabled != null && _outDisabled(o)) f |= NerResidentBits.OutDisabled;
             if (esc || sees || call) f |= NerFlags.Alert;
             uint clip = 0; float best = 0f, nt = 0f;
             for (int i = 0; i < x.St.Length; i++) { var st = x.St[i]; if (st == null || !st.enabled) continue; if (st.weight > best) { best = st.weight; clip = x.Hashes[i]; nt = st.normalizedTime; } }
@@ -271,9 +344,10 @@ namespace TS2MP.Plugin
             if (observed)
             {
                 if (x.Agent != null) { x.AgentWas = x.Agent.enabled; x.Agent.enabled = false; }
-                x.Clip = 0; x.IndicatorKey = 0;
+                x.Clip = 0; x.IndicatorKey = 0; x.VisKey = -1; x.LodT = 0f; x.RegateLogged = false;
                 return;
             }
+            x.VisKey = -1;
             if (x.Agent == null) return;
             x.Agent.enabled = x.AgentWas || x.Agent.enabled;
             try
@@ -316,6 +390,7 @@ namespace TS2MP.Plugin
             _setEsc(o, s.Has(NerResidentBits.EscapeHome)); _setSees(o, s.Has(NerResidentBits.SeesPlayer)); _setCalling(o, s.Has(NerResidentBits.CallingCops));
             _setAsleep(o, s.Has(NerFlags.Knocked)); _setCheck(o, s.Has(NerResidentBits.CheckItOut)); _setPeace(o, s.Peace);
             if (first) x.DecBits = d.Bits;
+            if (_visOk) { bool od = s.Has(NerResidentBits.OutDisabled); if (_outDisabled(o) != od) _setOutDisabled(o, od); }   // presentation block IL_20c9 reads it
             bool active = s.Has(NerFlags.Active);
             if (e.Go.activeSelf != active && (active || e.Go.activeInHierarchy)) e.Go.SetActive(active);
             if (first) { e.T.position = new Vector3(s.X, s.Y, s.Z); e.T.rotation = Quaternion.Euler(0f, NerInterp.UnpackYaw(s.Yaw), 0f); _snaps++; Crossfade(x, s.Clip, s.ClipTime, true); }
@@ -340,7 +415,53 @@ namespace TS2MP.Plugin
             var gm = W.World.GameManagerObject; var ps = gm != null && _gmPS != null ? _gmPS(gm) as Component : null;
             if (ps != null && _obsOk) { _me = ps.transform.position; _detect = _psDetect(ps); _pulseOn = !DeathSync.LocalDown; }
             if (ps != null && _exclOk) _gmObj = _psGm(ps);
+            _psObj = ps; _closeUp = ps != null && _visOk && _psCloseUp(ps);
+            if (ps != null && !_obsOk) _me = ps.transform.position;
+            // R2: while this PC simulates the region for both players, the LOD distance also covers the teammate
+            _mateFor = false;
+            if (W.Role == NerRole.Owner && W.TeammateHere) { var av = W.Players.AvatarTransform; if (av != null) { _mate = av.position; _mateFor = true; } }
             if (W.Role == NerRole.Owner && _eng.Count > 0) ActorPoll(now);
+        }
+        object _psObj; bool _closeUp;
+
+        // R1: an observed AI never navigates (any original writer of agent.enabled is undone at once, counted) and shows the original
+        // visibility of THIS PC: LOD IL_0e81..IL_0fda against this PC's player (1 s cadence, flags from the simulator's state), at work
+        // IL_3641..IL_37ca / IL_23db..IL_24ba from the simulator's outOfHouseAndDisabled. Written on change only.
+        void Visibility(NerEntity e, X x, float dt)
+        {
+            var o = e.Native;
+            if (x.Agent != null && x.Agent.enabled)
+            {
+                x.Agent.enabled = false; _regates++;
+                if (!x.RegateLogged) { x.RegateLogged = true; if (_regates <= 10) W.Log.Info("NER resident " + e + ": RichAI agent re-enabled by original code while observed - disabled again (navigation is the simulator's)"); }
+            }
+            if (!_visOk || _psObj == null) return;
+            bool outDis = e.Rx.Has(NerResidentBits.OutDisabled);
+            x.LodT += dt;
+            if (x.LodT > NerVisibility.LodSeconds || x.VisKey < 0)
+            {
+                x.LodT = 0f; _lodEvals++;
+                float dist = Vector3.Distance(e.T.position, _me);
+                bool lod = NerVisibility.LodDisabled(dist, _disableDist(o), _closeUp, _surprise(o), e.Rx.Has(NerResidentBits.EscapeHome), e.Rx.Has(NerFlags.Knocked), _waking(o), e.Rx.Has(NerResidentBits.CheckItOut));
+                x.LodOff = lod; if (_lodOff(o) != lod) _setLodOff(o, lod);
+            }
+            bool rend = NerVisibility.RenderersOn(x.LodOff, outDis), col = NerVisibility.ColliderOn(outDis);
+            int key = (rend ? 1 : 0) | (col ? 2 : 0);
+            if (key == x.VisKey) return;
+            var all = _allRend(o); if (all == null) return;   // Startt (IL_0054..IL_009a) has not collected them yet
+            x.VisKey = key; _visWrites++;
+            foreach (var r in all) if (r != null && r.enabled != rend) r.enabled = rend;
+            var ex = _extraRend(o); if (ex != null) foreach (var r in ex) if (r != null && r.enabled != rend) r.enabled = rend;
+            if (!x.CapsuleLooked) { x.CapsuleLooked = true; x.Capsule = e.Go.GetComponent<CapsuleCollider>(); }
+            if (x.Capsule != null && x.Capsule.enabled != col) x.Capsule.enabled = col;
+            string tag = col ? "NPC" : "Untagged"; if (!e.T.CompareTag(tag)) e.T.tag = tag;
+        }
+
+        // Renderers the original rule wants on this PC (self-test).
+        internal bool ExpectedVisible(NerEntity e)
+        {
+            var x = Xof(e); if (x == null || !e.Observed || !_visOk) return true;
+            return NerVisibility.RenderersOn(x.LodOff, e.Rx.Has(NerResidentBits.OutDisabled));
         }
 
         public override void Present(NerEntity e, Vector3 pos, float yawDeg, float dt)
@@ -353,6 +474,7 @@ namespace TS2MP.Plugin
                 t.rotation = Quaternion.Euler(0f, yawDeg, 0f);
             }
             Crossfade(x, e.Rx.Clip, e.Rx.ClipTime, false);
+            if (e.Go.activeInHierarchy) Visibility(e, x, dt);
             Knockdown(e, x);
             if (_exclOk && _gmObj != null) Indicator(e, x);
             if (_pulseOn && e.Kind == NerKind.Resident && e.Go.activeInHierarchy)
@@ -382,7 +504,7 @@ namespace TS2MP.Plugin
         {
             var o = e.Native; bool spotted;
             try { spotted = _aiSpotted(o); } catch { return; }
-            bool outDis = NerDecisionBits.Has(x.DecBits, NerDecisionBits.OutDisabled);
+            bool outDis = e.Rx.Has(NerResidentBits.OutDisabled) || NerDecisionBits.Has(x.DecBits, NerDecisionBits.OutDisabled) && !_visOk;   // W11.1: streamed, not the 15 s baseline
             int key = NerPresentation.IndicatorKey(e.Rx.Peace, e.Rx.Flags, spotted, outDis);
             if (key == x.IndicatorKey) return;
             x.IndicatorKey = key;
@@ -635,11 +757,19 @@ namespace TS2MP.Plugin
             foreach (var k in _engDrop) _eng.Remove(k);
         }
 
+        public override bool ExpectVisible(NerEntity e) { return ExpectedVisible(e); }
+
         public override int Check(NerEntity e, List<string> problems)
         {
             var x = Xof(e); if (x == null) { problems.Add(e + " has no adapter data"); return 1; }
             if (e.Observed && x.Agent != null && x.Agent.enabled) problems.Add(e + " observed but its RichAI agent is enabled (two simulations)");
-            if (e.Local && !e.Observed && x.Agent != null && !x.Agent.enabled && x.AgentWas) problems.Add(e + " simulated here but its agent is disabled");
+            // the original LOD disables the agent of a far NPC on the simulator (IL_0e6d): only an NPC near a player must navigate
+            if (e.Local && !e.Observed && x.Agent != null && !x.Agent.enabled && x.AgentWas && _lodOff != null && !_lodOff(e.Native) && !(_outDisabled != null && _outDisabled(e.Native))) problems.Add(e + " simulated here but its agent is disabled");
+            if (e.Observed && e.HasState && _visOk && e.Go.activeInHierarchy && x.VisKey >= 0)
+            {
+                var all = _allRend(e.Native); bool want = ExpectedVisible(e);
+                if (all != null && all.Length > 0 && all[0] != null && all[0].enabled != want) problems.Add(e + " renderers " + (all[0].enabled ? "on" : "off") + " but the original visibility rule says " + (want ? "on" : "off"));
+            }
             return 1;
         }
 
@@ -649,7 +779,8 @@ namespace TS2MP.Plugin
             {
                 return "registered " + _registered + " updateSkipped " + _skipped + " refused " + _refused + " (" + Features + ") actions sent " + _actionsSent + " applied " + _actionsApplied + " ignored " + _actionsIgnored
                     + " engaged " + _eng.Count + " (" + _engaged + " / released " + _released + ") ctxRuns " + _ctxRuns + " consequences queued " + _consQueued + " applied " + _consApplied + " delayedRouted " + _delayedRouted + " localSensorIgnored " + _localIgnored
-                    + " takeovers " + _takeovers + " failed " + _takeoverFailed + " snaps " + _snaps + " crossfades " + _crossfades + " pulses ray " + _pulsesRay + " hear " + _pulsesHear + " failed " + _pulseFailed + " indicatorWrites " + _exclWrites + " knockdownFrozen " + _knockFrozen;
+                    + " takeovers " + _takeovers + " failed " + _takeoverFailed + " snaps " + _snaps + " crossfades " + _crossfades + " pulses ray " + _pulsesRay + " hear " + _pulsesHear + " failed " + _pulseFailed + " indicatorWrites " + _exclWrites + " knockdownFrozen " + _knockFrozen
+                    + " | agentGate coroutine " + _coroutineGates + " frame " + _regates + " visibility evals " + _lodEvals + " writes " + _visWrites + " simulatorLodForTeammate " + _lodForMate;
             }
         }
 

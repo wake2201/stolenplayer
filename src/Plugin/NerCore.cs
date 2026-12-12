@@ -62,6 +62,8 @@ namespace TS2MP.Plugin
         public virtual void FixedFrame(float dt) { }
         // Self-test of the real objects: appends problems, returns checked count.
         public virtual int Check(NerEntity e, List<string> problems) { return 0; }
+        // W11.1: whether the ORIGINAL presentation rules want this observed native rendered on this PC (legitimate culling: LOD, at work).
+        public virtual bool ExpectVisible(NerEntity e) { return true; }
         public abstract string Stats { get; }
         public virtual void Dispose() { }
     }

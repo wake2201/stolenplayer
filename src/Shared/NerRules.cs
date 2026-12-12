@@ -85,6 +85,29 @@ namespace TS2MP.Shared
         public static uint FleetId(uint routeHash, int rank) { return 0x80000000u | (routeHash & 0x7FFFFF00u) | ((uint)rank & 0xFFu); }
         public static bool IsFleetId(uint id) { return (id & 0x80000000u) != 0; }
 
+        // W11.1 (B4): ids for a whole fleet scan. The rank is taken among all cars whose ROUTE KEY (the masked hash that goes into the
+        // id) is equal - not per route object - ordered by full route hash, then assignedIndex (the RegisterCar order), so two routes
+        // whose masked hashes coincide still get distinct ids and the ids are unique within one controller. Both PCs see the same
+        // routes and the same RegisterCar order, so they compute the same ids. 0 = no id (more than 256 cars on one key).
+        public static void Assign(IList<uint> routeHash, IList<int> assigned, uint[] ids)
+        {
+            int n = routeHash.Count; var order = new int[n]; for (int i = 0; i < n; i++) order[i] = i;
+            Array.Sort(order, (a, b) =>
+            {
+                uint ka = routeHash[a] & 0x7FFFFF00u, kb = routeHash[b] & 0x7FFFFF00u;
+                if (ka != kb) return ka.CompareTo(kb);
+                if (routeHash[a] != routeHash[b]) return routeHash[a].CompareTo(routeHash[b]);
+                int c = assigned[a].CompareTo(assigned[b]); return c != 0 ? c : a.CompareTo(b);
+            });
+            int rank = 0; uint prev = 0;
+            for (int k = 0; k < n; k++)
+            {
+                int i = order[k]; uint key = routeHash[i] & 0x7FFFFF00u;
+                rank = k > 0 && key == prev ? rank + 1 : 0; prev = key;
+                ids[i] = rank <= 0xFF ? FleetId(routeHash[i], rank) : 0u;
+            }
+        }
+
         // Pitch / roll of a car in NerState.Clip (yaw is interpolated in NerState.Yaw): 16 bits each, 0..65535 = 0..360 deg.
         public static uint PackTilt(float pitchDeg, float rollDeg) { return ((uint)NerAngles.Pack(pitchDeg) << 16) | NerAngles.Pack(rollDeg); }
         public static float Pitch(uint clip) { return NerAngles.Unpack((ushort)(clip >> 16)); }

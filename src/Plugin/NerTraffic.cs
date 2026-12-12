@@ -51,7 +51,7 @@ namespace TS2MP.Plugin
         readonly Dictionary<int, NerEntity> _byIid = new Dictionary<int, NerEntity>();     // car instance id
         readonly Dictionary<int, NerEntity> _byBody = new Dictionary<int, NerEntity>();    // rigidbody game object instance id (impacts)
         readonly List<NerEntity> _mine = new List<NerEntity>(32);
-        readonly Dictionary<object, int> _rank = new Dictionary<object, int>();
+        readonly Dictionary<object, uint> _rank = new Dictionary<object, uint>();
         readonly List<Wp> _wps = new List<Wp>(256); bool _wpsBuilt;
         long _registered, _fleet, _pooledCars, _spawnsSkipped, _poolRefused, _spawnedFromPool, _poolMissing, _despawned, _takeovers, _routed, _impulsesSent, _impulsesApplied, _gated, _released, _strays;
         static double Now { get { return Time.realtimeSinceStartup; } }
@@ -173,20 +173,21 @@ namespace TS2MP.Plugin
                     RegisterPooled(ctrl, car);
                     continue;
                 }
-                var route = _startRoute(car) as Component; int rank;
-                if (route == null || !_rank.TryGetValue(car, out rank)) continue;
-                e = W.Register(this, NerKind.TrafficCar, NerTrafficRules.FleetId(NerPaths.Hash(route.transform), rank), car);
+                uint fid; if (!_rank.TryGetValue(car, out fid) || fid == 0) continue;
+                e = W.Register(this, NerKind.TrafficCar, fid, car);
                 if (e != null) { Bind(e, car, false, i); _fleet++; }
             }
         }
 
-        // Rank of each fleet car among its route's cars by assignedIndex (= the order SpawnTrafficVehicles registered them).
+        // Fleet id of each car (W11.1: NerTrafficRules.Assign - rank among the cars with the same route KEY, by full route hash then
+        // assignedIndex = the order SpawnTrafficVehicles registered them; 0.38.0 ranked per route object, so two routes sharing a key could get one id).
+        readonly List<Component> _fc = new List<Component>(); readonly List<uint> _fh = new List<uint>(); readonly List<int> _fa = new List<int>();
         void Ranks(IList list)
         {
-            _rank.Clear();
-            var byRoute = new Dictionary<object, List<Component>>();
-            foreach (var o in list) { var car = o as Component; if (car == null) continue; var r = _startRoute(car); if (r == null) continue; List<Component> l; if (!byRoute.TryGetValue(r, out l)) byRoute[r] = l = new List<Component>(); l.Add(car); }
-            foreach (var l in byRoute.Values) { l.Sort((a, b) => _assigned(a).CompareTo(_assigned(b))); for (int k = 0; k < l.Count; k++) _rank[l[k]] = k; }
+            _rank.Clear(); _fc.Clear(); _fh.Clear(); _fa.Clear();
+            foreach (var o in list) { var car = o as Component; if (car == null) continue; var r = _startRoute(car) as Component; if (r == null) continue; _fc.Add(car); _fh.Add(NerPaths.Hash(r.transform)); _fa.Add(_assigned(car)); }
+            var ids = new uint[_fc.Count]; NerTrafficRules.Assign(_fh, _fa, ids);
+            for (int k = 0; k < ids.Length; k++) _rank[_fc[k]] = ids[k];
         }
 
         void RegisterPooled(object ctrl, Component car)

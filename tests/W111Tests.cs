@@ -23,6 +23,7 @@ static class W111Tests
         Run("01 observed resident navigation: Startt / ChangeBehaviour enable the A* agent after NER gated it (B1 IL anchors); the coroutine postfix targets exist", AgentWriters);
         Run("02 observed resident visibility: original LOD IL_0e81..IL_0fda + at-work IL_3641 / IL_23db rules; 0.38.0 kept the renderer state of the moment it was observed (negative control)", Visibility);
         Run("03 simulator LOD covers the teammate (IL_0e9c is the only disableDist read; an NPC next to the teammate no longer freezes on the simulator)", SimulatorLod);
+        Run("04 traffic fleet identity: ids unique per controller even when two routes share the masked route key; order-independent (B4)", FleetIds);
         Console.WriteLine(_failed == 0 ? "W11.1 TESTS PASSED (" + _passed + ")" : "W11.1 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         return _failed == 0 ? 0 : 1;
     }
@@ -141,5 +142,30 @@ static class W111Tests
         // 0.38.0 negative control: owner P1 120 m away, NPC 4 m from P2 -> LOD-disabled on P1 (agent off every frame: frozen while its walk clip plays)
         Expect(NerVisibility.LodDisabled(120f, 50f, false, false, false, false, false, false), "0.38.0: frozen on the simulator next to P2");
         Expect(!NerVisibility.LodDisabled(NerVisibility.LodDistance(120f, 4f, true), 50f, false, false, false, false, false, false), "W11.1: simulated (agent on) next to P2");
+    }
+
+    // ---- 04 ----
+    static void FleetIds()
+    {
+        // source: RegisterCar IL_0041 assignedIndex = AITrafficController.RegisterCarAI(route) (controller-wide order), IL_0048 startRoute = route
+        var rc = Body("TurnTheGameOn.SimpleTrafficSystem.AITrafficCar", "RegisterCar");
+        int a = At(rc, 0x0041), s = At(rc, 0x0048);
+        Expect(a > 0 && IsCall(rc[a], "set_assignedIndex") && IsCall(rc[a - 1], "RegisterCarAI"), "RegisterCar IL_0041 assignedIndex = RegisterCarAI(route)");
+        Expect(s > 0 && rc[s].OpCode == OpCodes.Stfld && IsField(rc[s], "startRoute"), "RegisterCar IL_0048 startRoute = route");
+        // two routes whose hashes differ only in the low byte (masked away by FleetId), one car each
+        uint h1 = 0x12345601u, h2 = 0x12345677u, h3 = 0x0ABCDE00u;
+        Expect(NerTrafficRules.FleetId(h1, 0) == NerTrafficRules.FleetId(h2, 0), "negative control: 0.38.0 per-route-object rank gives both cars one id");
+        var hs = new List<uint> { h1, h2, h3, h3 }; var asg = new List<int> { 0, 1, 2, 3 }; var ids = new uint[4];
+        NerTrafficRules.Assign(hs, asg, ids);
+        Expect(ids.Distinct().Count() == 4 && ids.All(NerTrafficRules.IsFleetId), "W11.1: four distinct fleet ids");
+        Info("ids " + string.Join(" ", ids.Select(x => x.ToString("X8"))));
+        // the other PC: same cars, list in another order (instantiation order may differ) -> same id per car
+        var hs2 = new List<uint> { h3, h2, h3, h1 }; var asg2 = new List<int> { 3, 1, 2, 0 }; var ids2 = new uint[4];
+        NerTrafficRules.Assign(hs2, asg2, ids2);
+        Expect(ids2[0] == ids[3] && ids2[1] == ids[1] && ids2[2] == ids[2] && ids2[3] == ids[0], "same id per car on both PCs");
+        // more than 256 cars on one key: no id instead of a duplicate
+        var big = Enumerable.Repeat(h3, 300).ToList(); var bigA = Enumerable.Range(0, 300).ToList(); var bigIds = new uint[300];
+        NerTrafficRules.Assign(big, bigA, bigIds);
+        Expect(bigIds.Where(x => x != 0).Distinct().Count() == 256 && bigIds.Count(x => x == 0) == 44, "overflow: 256 ids, the rest unregistered (no duplicate)");
     }
 }

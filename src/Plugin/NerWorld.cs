@@ -66,7 +66,9 @@ namespace TS2MP.Plugin
         Func<NetDataWriter, bool> _sendState;
         // counters
         long _leaseChanges, _leaseMsgs, _baselinesSent, _baselinesRecv, _recordsDropped, _eventsSent, _eventsApplied, _statesSent, _statePartsSent, _stateBytes, _statesApplied,
-            _stateRefused, _actionsSent, _actionsRecv, _consSent, _consRecv, _resyncAsked, _resyncServed, _malformed, _missingNative, _unmatched, _takeovers, _releases, _collisions, _refusedParts;
+            _stateRefused, _actionsSent, _actionsRecv, _consSent, _consRecv, _resyncAsked, _resyncServed, _malformed, _missingNative, _unmatched, _takeovers, _releases, _collisions, _refusedParts, _scansBeforeBind;
+        readonly int[] _missingByKind = new int[16];
+        string MissingKinds() { var sb = new System.Text.StringBuilder(); for (int i = 0; i < _missingByKind.Length; i++) if (_missingByKind[i] > 0) sb.Append(sb.Length > 0 ? ", " : "").Append((NerKind)i).Append(' ').Append(_missingByKind[i]); return sb.ToString(); }
         int _largest; double _lastTickMs;
 
         static double Now { get { return Time.realtimeSinceStartup; } }
@@ -190,13 +192,22 @@ namespace TS2MP.Plugin
             if (_ents.Count != before) _log.Info("NER " + Regions.Name(_region) + ": " + _ents.Count + " native entities (+" + (_ents.Count - before) + ") role " + _role + (_collisions > 0 ? ", " + _collisions + " id collision(s) skipped" : ""));
         }
 
+        readonly HashSet<ulong> _collisionKeys = new HashSet<ulong>();
+        static string NameOf(Component c) { if (c == null) return "(none)"; var t = c.transform; return (t.parent != null ? t.parent.name + "/" : "") + t.name + " #" + c.GetInstanceID(); }
+
         // Adapter scan: a native of this PC for `key`. Returns the entity (existing or new); null on an id collision.
         internal NerEntity Register(NerAdapter a, NerKind kind, uint id, Component native)
         {
             ulong key = NerKinds.Key(kind, id); NerEntity e;
             if (_ents.TryGetValue(key, out e))
             {
-                if (e.Alive && !ReferenceEquals(e.Native, native)) { _collisions++; return null; }
+                if (e.Alive && !ReferenceEquals(e.Native, native))
+                {
+                    _collisions++;
+                    // W11.1: name both natives once per key (0.38.0 only counted them, 3 per scan)
+                    if (_collisionKeys.Add(key)) _log.Warn("NER id collision " + kind + " " + id.ToString("X8") + ": " + NameOf(e.Native) + " already holds it, " + NameOf(native) + " skipped (" + a.Name + ")");
+                    return null;
+                }
                 if (!e.Alive) Bind(e, native);
                 return e;
             }
@@ -554,13 +565,17 @@ namespace TS2MP.Plugin
             _recordsDropped += dropped;
             double now = Now;
             _rx.ApplyBaseline(h.Owner, _complete, now, _removed, _upserted);
+            // W11.1 (B5): the first baseline can arrive before this PC scanned the region (0.38.0: 107 records, 0 bound); scan first so
+            // the records bind to the natives now instead of on the next scan.
+            foreach (var k in _upserted) if (!_ents.ContainsKey(k)) { _nextScan = now + ScanSeconds; Scan(now); _scansBeforeBind++; break; }
             foreach (var k in _removed) { NerEntity e; if (_ents.TryGetValue(k, out e)) Forget(e); }
             int bound = 0, missing = 0;
+            Array.Clear(_missingByKind, 0, _missingByKind.Length);
             foreach (var k in _upserted)
             {
                 NerEntry en; if (!_rx.TryGet(k, out en)) continue;
                 NerEntity e = Ensure(k, en, h.Owner);
-                if (e == null || !e.Alive) { missing++; continue; }
+                if (e == null || !e.Alive) { missing++; _missingByKind[(int)NerKinds.KindOf(k) & 15]++; continue; }
                 ApplyRecord(e, en, true); bound++;
             }
             _missingNative = missing;
@@ -568,7 +583,7 @@ namespace TS2MP.Plugin
             foreach (var ev in _ready) ApplyEvent(ev);
             if (h.Reason != NerBaselineHeader.ReasonPeriodic || _baselinesRecv <= 3 || missing > 0)
                 _log.Info("NER baseline " + h.Id + " of P" + h.Owner + " (" + ReasonName(h.Reason) + ", " + Regions.Name(h.Region) + ") applied: " + _complete.Count + " record(s), " + bound + " bound to native(s), " + missing + " without a native here, "
-                    + _removed.Count + " removed, " + _ready.Count + " buffered event(s) after it" + (dropped > 0 ? ", " + dropped + " regional record(s) ignored (" + (_role == NerRole.Owner ? "this PC simulates the region" : "sender holds no lease") + ")" : ""));
+                    + (missing > 0 ? "(" + MissingKinds() + "), " : "") + _removed.Count + " removed, " + _ready.Count + " buffered event(s) after it" + (dropped > 0 ? ", " + dropped + " regional record(s) ignored (" + (_role == NerRole.Owner ? "this PC simulates the region" : "sender holds no lease") + ")" : ""));
         }
 
         // The native for a record: a registered scene native, or a remote dynamic entity created by the adapter.
@@ -721,7 +736,7 @@ namespace TS2MP.Plugin
                 var ib = _in[Other & 7];
                 return "NER region " + Regions.Name(_region) + " " + lease + " role " + _role + (_simOwner != 0 ? " (P" + _simOwner + " simulates)" : "") + " entities " + _ents.Count + " local " + local + " observed " + observed + " withState " + withState + " remote " + remote
                     + " | lease changes " + _leaseChanges + " msgs " + _leaseMsgs + " takeovers " + _takeovers + " releases " + _releases + (_host ? " book grants " + _book.Grants + " revokes " + _book.Revokes + " released " + _book.Releases + " timeouts " + _book.Timeouts + " departures " + _book.Departures : "")
-                    + " | baselines sent " + _baselinesSent + " recv " + _baselinesRecv + " regionalIgnored " + _recordsDropped + " missingNative " + _missingNative + " | events sent " + _eventsSent + " applied " + _eventsApplied
+                    + " | baselines sent " + _baselinesSent + " recv " + _baselinesRecv + " regionalIgnored " + _recordsDropped + " missingNative " + _missingNative + " scansBeforeBind " + _scansBeforeBind + " | events sent " + _eventsSent + " applied " + _eventsApplied
                     + (ib != null ? " inbound live " + ib.Live + " buffered " + ib.Buffered + " dup " + ib.Duplicates + " gaps " + ib.Gaps + " overflows " + ib.Overflows + " droppedByBaseline " + ib.DroppedByBaseline : " inbound none")
                     + " | states sent " + _statesSent + " parts " + _statePartsSent + " (~" + (_stateBytes / 1024) + " KB, largest " + _largest + " B, refused " + _refusedParts + ") applied " + _statesApplied + " refused " + _stateRefused + " (stale life " + _rx.StaleLives + ", old snapshot " + _rx.OldSnapshots + ", wrong owner " + _rx.WrongOwner + ")"
                     + " | actions sent " + _actionsSent + " recv " + _actionsRecv + " consequences sent " + _consSent + " recv " + _consRecv + " resync asked " + _resyncAsked + " served " + _resyncServed + " malformed " + _malformed + " collisions " + _collisions + " tick " + _lastTickMs.ToString("0.00") + " ms";

@@ -1,17 +1,13 @@
-// W9.1 (WP13) / W10.4 shared vehicle pursuit, Unity side (rules: src/Shared/VehiclePursuit.cs PursuitTracker, src/Shared/Wanted.cs).
-//   Every PC reports a level in the player snapshot (life byte bits 5-6): its PERSONAL level (own original pursuit:
-//   Police_Manager.current_stars while PlayerScript.isPoliceChase), or - on the holder of a merged pursuit - the vehicle level.
-//   Every 0.25 s, when both players occupy one car (committed driver + passenger, same region):
-//     holder PC (simulates the car; the original CarController.OnCollisionEnter ramming / tasing runs only there) runs ONE
-//       original pursuit at max(personal levels): not chasing -> Police_Manager.Activate_Chase(stars, null, false), chasing ->
-//       AddNewStar (below 2) / Activate_Chase(force) above;
-//     other PC never raises; its own running pursuit is ended without escape credit (NerPolice.EndWithoutCredit:
-//       officers / cars / helicopter removed at once, original End_Chase with StoryManager.CheckPoliceEscaped and achievements
-//       skipped); its personal level is kept and reported.
-//   0.37.3 raised the passenger too (two Police_Managers chasing one car: duplicate police, duplicate collisions).
-//   Separation: an innocent holder's borrowed pursuit ends without credit; a holder above its personal level restarts at it;
-//   the other player resumes its own pursuit at its personal level. A vehicle escape (holder report > 0 -> 0, not caught)
-//   clears the passenger's personal level. 2 s cooldown after every action (the snapshot needs a round trip).
+// W11.1 unified police pursuits, Unity side (rules: src/Shared/VehiclePursuit.cs UnifiedPursuit, src/Shared/Wanted.cs).
+//   Every PC reports its PERSONAL level in the player snapshot (life byte bits 5-6) and keeps its OWN original pursuit and units.
+//   Every 0.25 s while both players occupy one car (committed seats; driver / holder irrelevant): a PC below the occupants'
+//   effective level (highest personal level) is raised once when that level rises - original Activate_Chase (0 -> n),
+//   AddNewStar (n -> n + 1 below 2), forced Activate_Chase above - so the car is chased by both PCs' units (original budget x
+//   occupants). Original decrements (CopCar.DriveAway -> One_Police_Less) are never re-raised (0.38.0: endless waves, HUD 1 <-> 2);
+//   no unit is destroyed (0.38.0: Suppress -> RemoveEntities). Separation (debounced): personal 0 -> NerPolice.LeaveWithoutCredit
+//   (original End_Chase, credit hooks skipped, units leave by themselves); personal below the stars -> NerPolice.SendCarsAway (the
+//   extra cars' original DriveAway). Helicopter: one per shared car (original spawnedHeli gate). HUD: each PC's own original UI.
+//   2 s cooldown after every action (the snapshot needs a round trip). The W10.4 PursuitTracker remains only as a test control.
 using System;
 using System.Reflection;
 using HarmonyLib;
@@ -32,7 +28,7 @@ namespace TS2MP.Plugin
         // StarsPolice images) showing the holder's vehicle level on the PC that does not simulate the merged pursuit.
         Func<object, object> _pmChaseUi, _pmCopsMini, _pmStarsParent; MethodInfo _locText; Type _textT; PropertyInfo _textProp;
         bool _ownChaseLast; int _hudShown; long _hudShows, _hudUpdates, _hudHides, _hudChecksOk, _hudChecksBad; string _hudLastBad;
-        readonly PursuitTracker _track = new PursuitTracker();   // W10.4 (src/Shared/VehiclePursuit.cs)
+        readonly UnifiedPursuit _uni = new UnifiedPursuit();   // W11.1 (src/Shared/VehiclePursuit.cs); PursuitTracker (W10.4) retired
         public bool Ready { get; private set; }
         static double Now { get { return Time.realtimeSinceStartup; } }
 
@@ -59,51 +55,54 @@ namespace TS2MP.Plugin
             var gm = _world.GameManagerObject; var ps = gm != null ? _gmPS(gm) : null; var pm = ps != null ? _psPM(ps) : null;
             if (pm == null || (object)pm == null || !(pm as UnityEngine.Object)) { LocalStars = 0; _hudShown = 0; return; }
             int cur = _psChase(ps) ? _pmCur(pm) : 0;
-            LocalStars = (byte)(_track.Merged ? _track.Report : Mathf.Clamp(cur, 0, WantedRules.WireMax));   // personal level, or the vehicle level on the holder of a merged pursuit
+            LocalStars = (byte)_uni.Personal;   // W11.1: always the PERSONAL level (0.38.0: the vehicle level on the holder)
             double now = Now;
             if (now < _next) return;
             _next = now + 0.25;
-            Hud(pm, _psChase(ps), !DeathSync.LocalDown && _track.Merged && !_track.Holder ? _track.Display : 0);
+            Hud(pm, _psChase(ps), 0);   // W11.1: both PCs run their own original pursuit and UI; a 0.38.0 passenger HUD is hidden
+            HeliGate(pm);
             if (now < _cooldown || DeathSync.LocalDown) return;
             byte theirs; bool down; ushort car;
             bool fresh = _players.TryGetRemoteWanted(out theirs, out down);
-            bool same = _vehicles.SharesCarWithTeammate(out car);   // committed seats; a stale snapshot only holds the merge (tracker)
-            byte holder = same ? _vehicles.HolderOf(car) : (byte)0;
+            bool same = _vehicles.SharesCarWithTeammate(out car);   // committed seats (the holder / driver does not matter any more)
             bool chasing = _psChase(ps);
             var arr = _pmStars(pm) as Array; int max = arr != null ? arr.Length : WantedRules.WireMax;
             _checks++;
-            int level; bool wasMerged = _track.Merged;
-            var a = _track.Step(same && holder != 0, holder == _world.LocalSlot, chasing, cur, theirs, fresh, down, max, out level);
-            LocalStars = (byte)_track.Report;
-            if (_track.Merged != wasMerged) _log.Info("WANTED P" + _world.LocalSlot + (_track.Merged ? " merged vehicle pursuit in car " + car + " (holder P" + holder + (holder == _world.LocalSlot ? " = this PC simulates it" : ", this PC suppresses its own") + "), personal " + _track.Personal + ", teammate " + theirs : " left the merged vehicle pursuit, personal " + _track.Personal));
-            if (a == PursuitAction.None) return;
+            int level; bool wasMerged = _uni.Merged;
+            var a = _uni.Step(same, chasing, cur, theirs, fresh, down, max, out level);
+            LocalStars = (byte)_uni.Personal;
+            if (_uni.Merged != wasMerged) _log.Info("WANTED P" + _world.LocalSlot + (_uni.Merged ? " shares car " + car + " with the teammate: unified pursuit (own units kept, personal " + _uni.Personal + ", teammate " + theirs + ", stars here " + cur + ")" : " left the shared car: personal " + _uni.Personal + ", stars here " + cur));
+            if (a == UnifiedAction.None) return;
             _cooldown = now + 2.0;
             var police = NerPolice.Instance;
             string how = null;
             switch (a)
             {
-                case PursuitAction.Raise: how = Raise(pm, ps, level); break;
-                case PursuitAction.Resume: _activate.Invoke(pm, new object[] { level, null, false }); how = "own pursuit resumed at personal " + level + " (original Activate_Chase)"; break;
-                case PursuitAction.Suppress:
-                case PursuitAction.EndBorrowed:
-                case PursuitAction.Restart:
-                    bool ended = police != null && police.EndWithoutCredit(a == PursuitAction.Suppress ? "merged vehicle pursuit (holder simulates it)" : a == PursuitAction.EndBorrowed ? "borrowed vehicle pursuit ended (innocent holder left the shared car)" : "vehicle pursuit back to personal " + level);
-                    if (!ended) { how = a + " refused (arrest pending / police hooks missing)"; break; }
-                    if (a == PursuitAction.Restart && level > 0) _activate.Invoke(pm, new object[] { level, null, false });
-                    how = a == PursuitAction.Suppress ? "own pursuit ended without credit (holder simulates the vehicle pursuit)" : a == PursuitAction.EndBorrowed ? "borrowed pursuit ended without credit (no personal stars)" : "pursuit restarted at personal " + level;
+                case UnifiedAction.Activate: _activate.Invoke(pm, new object[] { level, null, false }); how = "pursuit of the shared car opened at " + level + " (original Activate_Chase, original budget)"; break;
+                case UnifiedAction.AddStar: _addStar.Invoke(pm, null); how = "raised to " + level + " (original AddNewStar: one more car)"; break;
+                case UnifiedAction.Force: _activate.Invoke(pm, new object[] { level, null, true }); how = "raised to " + level + " (original forced Activate_Chase: SpawnDelayPolice fills the missing cars)"; break;
+                case UnifiedAction.Leave:
+                    how = police != null && police.LeaveWithoutCredit("left the shared car with no personal stars") ? "borrowed pursuit ended without credit (units leave by the original path)" : "leave refused (arrest pending / police hooks missing)";
+                    break;
+                case UnifiedAction.Shed:
+                    int sent = police != null ? police.SendCarsAway(level) : 0;
+                    how = sent + " of " + level + " extra car(s) sent away (original CopCar.DriveAway -> One_Police_Less), back to personal " + _uni.Personal;
                     break;
             }
             _raised++;
-            _log.Info("WANTED P" + _world.LocalSlot + " " + a + ": " + how + " (stars " + cur + " -> " + (_psChase(ps) ? _pmCur(pm) : 0) + ", personal " + _track.Personal + ", teammate reports " + theirs + ")");
+            _log.Info("WANTED P" + _world.LocalSlot + " " + a + ": " + how + " (stars " + cur + " -> " + (_psChase(ps) ? _pmCur(pm) : 0) + ", personal " + _uni.Personal + ", teammate reports " + theirs + ", effective " + _uni.Effective + ")");
         }
 
-        string Raise(object pm, object ps, int target)
+        // W11.1 helicopter budget: one per shared car (UnifiedPursuit.HeliGate on the original Police_Manager.spawnedHeli gate).
+        bool _heliGated; long _heliGates;
+        void HeliGate(object pm)
         {
-            if (!_psChase(ps)) { _activate.Invoke(pm, new object[] { target, null, false }); return "vehicle pursuit at " + target + " (original Activate_Chase)"; }
-            int guard = 0;
-            while (_pmCur(pm) < target && _pmCur(pm) < 2 && guard++ < 3) _addStar.Invoke(pm, null);
-            if (_pmCur(pm) < target) { _activate.Invoke(pm, new object[] { target, null, true }); return "vehicle pursuit raised to " + target + " (original AddNewStar + forced Activate_Chase)"; }
-            return "vehicle pursuit raised to " + target + " (original AddNewStar)";
+            var police = NerPolice.Instance; if (police == null) return;
+            var v = UnifiedPursuit.HeliGate(_uni.Merged, police.OwnHelicopterAlive, police.TeammateHelicopterAlive, _heliGated);
+            if (v == null) return;
+            bool cur = police.HeliFlag(pm);
+            if (v.Value && !cur) { police.SetHeliFlag(pm, true); _heliGated = true; _heliGates++; _log.Info("WANTED P" + _world.LocalSlot + " helicopter budget: the teammate's helicopter covers the shared car (original spawnedHeli gate held)"); }
+            else if (!v.Value && _heliGated) { if (cur) police.SetHeliFlag(pm, false); _heliGated = false; _log.Info("WANTED P" + _world.LocalSlot + " helicopter gate released"); }
         }
 
         // W10.5 passenger HUD (rules: WantedHudRules). Presentation only, the same original calls the original makes:
@@ -175,13 +174,13 @@ namespace TS2MP.Plugin
         // F10 / SELFTEST: the passenger HUD matches the vehicle level this PC must show
         internal string SelfTest(out bool ok)
         {
-            int want = _track.Merged && !_track.Holder ? _track.Display : 0;
+            int want = 0;   // W11.1: no passenger HUD substitute (each PC shows its own original pursuit)
             ok = _hudShown == want || _ownChaseLast;   // an own original pursuit owns the HUD (suppressed within 0.25 s)
-            return "wanted merged " + _track.Merged + " holder " + _track.Holder + " display " + _track.Display + " hudShown " + _hudShown + " hudChecks ok/bad " + _hudChecksOk + "/" + _hudChecksBad;
+            return "wanted merged " + _uni.Merged + " personal " + _uni.Personal + " effective " + _uni.Effective + " applied " + _uni.Applied + " hudShown " + _hudShown + " hudChecks ok/bad " + _hudChecksOk + "/" + _hudChecksBad;
         }
 
-        public string Stats { get { return "WANTED_STATS checks " + _checks + " actions " + _raised + " reported " + LocalStars + " personal " + _track.Personal + " merged " + _track.Merged + " holder " + _track.Holder + " display " + _track.Display + " hud shown " + _hudShown + " shows " + _hudShows + " updates " + _hudUpdates + " hides " + _hudHides + " checks ok/bad " + _hudChecksOk + "/" + _hudChecksBad; } }
+        public string Stats { get { return "WANTED_STATS checks " + _checks + " actions " + _raised + " reported " + LocalStars + " personal " + _uni.Personal + " merged " + _uni.Merged + " effective " + _uni.Effective + " applied " + _uni.Applied + " raises " + _uni.Raises + " leaves " + _uni.Leaves + " sheds " + _uni.Sheds + " ownGains " + _uni.OwnGains + " heliGates " + _heliGates + " hud shown " + _hudShown + " hides " + _hudHides; } }
 
-        public void Dispose() { if (ReferenceEquals(Instance, this)) Instance = null; LocalStars = 0; _track.Reset(); }
+        public void Dispose() { if (ReferenceEquals(Instance, this)) Instance = null; LocalStars = 0; _uni.Reset(); }
     }
 }

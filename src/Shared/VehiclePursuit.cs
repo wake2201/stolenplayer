@@ -140,4 +140,85 @@ namespace TS2MP.Shared
 
         static int Clamp(int v, int cap) { return v < 0 ? 0 : v > cap ? cap : v; }
     }
+
+    // ------------------------------------------------------------------ W11.1 unified pursuits (replaces PursuitTracker in WantedShare)
+    // 0.38.0 two-PC evidence (docs/milestones/W11.1_EXECUTION_PLAN.md B7 / B8): the holder re-raised every original decrement
+    // (CopCar.DriveAway IL_0106 -> One_Police_Less: current_stars - 1) back to the vehicle level -> AddNewStar -> SpawnNewPoliceCar,
+    // an endless wave with the HUD oscillating 1 <-> 2; the passenger's units were destroyed on every merge (Suppress ->
+    // EndWithoutCredit -> RemoveEntities). Rules now:
+    //   - every PC keeps its OWN original pursuit and units; its units chase its own player (PolicemanAI / CopCar bind the local
+    //     PlayerScript) = the shared car while both sit in it. Nothing is destroyed by a merge, a seat or a driver change.
+    //   - each PC reports its PERSONAL level (what its own player earned); the occupants' effective level is the highest personal
+    //     level; a PC whose pursuit is below it is raised ONCE when the effective level rises (merge, new crime): 0 -> n original
+    //     Activate_Chase (the original budget for n stars), n -> n + 1 below 2 AddNewStar (exactly the missing car), above that
+    //     forced Activate_Chase (SpawnDelayPolice fills only up to the original car count). Budget = original budget x occupants.
+    //   - an original decrement is never re-raised (Applied only rises with the effective level).
+    //   - separation (debounced SplitSteps, a seat update never splits): personal 0 -> the pursuit leaves by the original end path
+    //     without escape credit (units drive away, not destroyed); personal > 0 below the current level -> the extra cars leave by
+    //     the original CopCar.DriveAway (each = One_Police_Less, the original decrement).
+    //   - arrest / escape end only that PC's pursuit (not chasing -> personal 0).
+    public enum UnifiedAction { None, Activate, AddStar, Force, Leave, Shed }
+
+    public sealed class UnifiedPursuit
+    {
+        public const int SplitSteps = 4;   // 4 x 0.25 s: a transient seat / snapshot gap never separates
+        public int Personal { get; private set; }
+        public int Applied { get; private set; }     // highest effective level this PC already honours while merged
+        public int Effective { get; private set; }
+        public bool Merged { get; private set; }
+        public long Raises, Leaves, Sheds, OwnGains;
+        int _seen, _apart;
+
+        public void Reset() { Personal = Applied = Effective = 0; Merged = false; _seen = 0; _apart = 0; }
+
+        static int Clamp(int v, int cap) { return v < 0 ? 0 : v > cap ? cap : v; }
+
+        // shared: both players occupy the same car (committed seats). Returns the action; level = target (Activate / Force) or the
+        // number of cars to send away (Shed).
+        public UnifiedAction Step(bool shared, bool chasing, int cur, int teammatePersonal, bool teammateFresh, bool teammateDown, int max, out int level)
+        {
+            level = 0;
+            int cap = max < WantedRules.WireMax ? max : WantedRules.WireMax; if (cap < 0) cap = 0;
+            int c = chasing ? Clamp(cur, cap) : 0;
+            // personal level: own original raises count, original decrements lower it, an ended pursuit clears it
+            if (!chasing) Personal = 0;
+            else if (!Merged) Personal = c;
+            else
+            {
+                if (c > _seen) { Personal = Clamp(Personal + (c - _seen), cap); OwnGains += c - _seen; }
+                else if (c < Personal) Personal = c;
+            }
+            _seen = c;
+            int team = teammateFresh && !teammateDown ? Clamp(teammatePersonal, cap) : 0;
+            if (shared) _apart = 0; else if (Merged) _apart++;
+            if (shared && !Merged) { Merged = true; Applied = c; }   // merge: the units that exist stay
+            if (Merged && !shared && _apart >= SplitSteps)
+            {
+                Merged = false; Effective = Personal; Applied = 0;
+                if (chasing && Personal == 0) { Leaves++; return UnifiedAction.Leave; }
+                if (chasing && c > Personal) { Sheds++; level = c - Personal; return UnifiedAction.Shed; }
+                return UnifiedAction.None;
+            }
+            if (!Merged) { Effective = Personal; return UnifiedAction.None; }
+            if (shared && !teammateFresh) return UnifiedAction.None;   // stale snapshot inside a shared car: hold
+            int target = Personal > team ? Personal : team;
+            Effective = target;
+            if (target <= Applied) { Applied = target; return UnifiedAction.None; }   // never re-raise an original decrement
+            Applied = target;
+            if (c >= target) return UnifiedAction.None;
+            level = target; _seen = target; Raises++;
+            if (!chasing) return UnifiedAction.Activate;
+            return c < 2 && target == c + 1 ? UnifiedAction.AddStar : UnifiedAction.Force;
+        }
+
+        // Helicopter budget (one per shared car, separate from the car budget): while merged, the PC without its own helicopter keeps
+        // the original gate Police_Manager.spawnedHeli (SpawnDelayPolice spawns one only while false) set when the teammate's
+        // helicopter is present. Returns the gate value to hold; null = leave the original field alone.
+        public static bool? HeliGate(bool merged, bool ownHeliAlive, bool teammateHeliAlive, bool gatedByUs)
+        {
+            if (merged && !ownHeliAlive && teammateHeliAlive) return true;
+            if (gatedByUs && !ownHeliAlive) return false;
+            return null;
+        }
+    }
 }

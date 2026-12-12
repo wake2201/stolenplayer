@@ -135,7 +135,7 @@ static class W932Tests
         Expect(p.Contains("_log.Info(\"PERF \" + _wanted.Stats)"), "WANTED_STATS in the periodic PERF lines");
         var ws = Src("Plugin", "WantedShare.cs");
         // W10.4: the W9.1 RaiseTo of the passenger PC caused the duplicate vehicle pursuit; superseded by PursuitTracker (W104 09)
-        Expect(ws.Contains("_track.Step(") && ws.Contains("_cooldown = now + 2.0"), "raise through the pure rule (W10.4 PursuitTracker), 2 s cooldown");
+        Expect(ws.Contains("_uni.Step(") && ws.Contains("_cooldown = now + 2.0"), "raise through the pure rule (W11.1 UnifiedPursuit, superseding the W10.4 PursuitTracker), 2 s cooldown");
     }
 
     // ------------------------------------------------------------------ 3 loot diamonds

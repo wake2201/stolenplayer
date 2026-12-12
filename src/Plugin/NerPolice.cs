@@ -68,6 +68,7 @@ namespace TS2MP.Plugin
                     if (mn != null) _h.Patch(mn, new HarmonyMethod(AccessTools.Method(typeof(NerPolice), "StepPrefix")));
                 }
                 var carT = AccessTools.TypeByName("CopCar"); var carAwake = carT != null ? AccessTools.Method(carT, "Awake", Type.EmptyTypes) : null;
+                if (carT != null) { _carDriveAway = AccessTools.Method(carT, "DriveAway", Type.EmptyTypes); _carAway = Fast.Getter<bool>(carT, "drivingAway"); if (_carAway == null) _carDriveAway = null; }
                 if (carAwake != null) _h.Patch(carAwake, postfix: new HarmonyMethod(AccessTools.Method(typeof(NerPolice), "CarAwakePostfix")));
                 var heliStart = heliT != null ? AccessTools.Method(heliT, "Start", Type.EmptyTypes) : null;
                 if (heliStart != null) _h.Patch(heliStart, postfix: new HarmonyMethod(AccessTools.Method(typeof(NerPolice), "HeliPostfix")));
@@ -126,6 +127,47 @@ namespace TS2MP.Plugin
             _endedNoCredit++;
             return !_psChase(ps);
         }
+
+        // W11.1 (WantedShare / UnifiedPursuit, separation with no personal stars): ends THIS PC's pursuit by the original path only -
+        // End_Chase (isPoliceChase false, UI, music) with the escape credit skipped; the officers / cars / helicopter are NOT removed:
+        // the original units react to the ended pursuit themselves (0.38.0 EndWithoutCredit destroyed them, B8). Pending spawn steps of
+        // the pursuit are refused (epoch); late units of its cars are not removed (markDead false).
+        internal bool LeaveWithoutCredit(string why)
+        {
+            if (!_lifeOk || _arrestPending || _endMethod == null) return false;
+            var pm = LocalPm(); var ps = pm != null ? PsOf(pm) : null;
+            if (ps == null || !_psChase(ps)) return false;
+            if (!_active) OnChase(pm);
+            EndLocal(IncidentState.Ended, false, why, false);
+            _noCredit = true;
+            try { _endMethod.Invoke(pm, null); } finally { _noCredit = false; }
+            _endedNoCredit++; _left++;
+            return !_psChase(ps);
+        }
+
+        // W11.1 separation above the personal level: `count` of this PC's own pursuit cars leave by the original CopCar.DriveAway
+        // (spawnedCopsAmount - 1, leave point, One_Police_Less = the original star decrement). Credit hooks are skipped meanwhile
+        // (One_Police_Less reaching 0 calls End_Chase).
+        internal int SendCarsAway(int count)
+        {
+            if (!_lifeOk || count <= 0 || _carDriveAway == null) return 0;
+            var pm = LocalPm(); var list = pm != null ? _pmCars(pm) as IList : null; if (list == null) return 0;
+            var cars = new List<Component>(); foreach (var o in list) { var c = o as Component; if (c != null && !NerWorld.IsObserved(c) && !_carAway(c)) cars.Add(c); }
+            int sent = 0;
+            _noCredit = true;
+            try { for (int i = cars.Count - 1; i >= 0 && sent < count; i--) { _carDriveAway.Invoke(cars[i], null); sent++; } }
+            catch (Exception ex) { W.Log.Warn("POLICE DriveAway failed (" + ex.Message + ")"); }
+            finally { _noCredit = false; }
+            _sentAway += sent;
+            return sent;
+        }
+
+        // W11.1 helicopter budget (WantedShare.HeliGate)
+        internal bool OwnHelicopterAlive { get { foreach (var g in _helis) if (g != null) return true; return false; } }
+        internal bool TeammateHelicopterAlive { get { foreach (var e in _remote) if (e.Kind == NerKind.Helicopter && e.Alive) return true; return false; } }
+        internal bool HeliFlag(object pm) { return _pmHeli(pm); }
+        internal void SetHeliFlag(object pm, bool v) { _pmSetHeli(pm, v); }
+        System.Reflection.MethodInfo _carDriveAway; Func<object, bool> _carAway; long _left, _sentAway;
 
         static void CoroutinePostfix(IEnumerator __result) { var p = Instance; if (p != null && __result != null) { if (p._steps.Count > 32) p._steps.Clear(); p._steps[__result] = p._epoch; } }
 
@@ -232,7 +274,7 @@ namespace TS2MP.Plugin
             _arrestPending = false; _ent.Respawned();
         }
 
-        void EndLocal(IncidentState state, bool remove, string why)
+        void EndLocal(IncidentState state, bool remove, string why, bool markDead = true)
         {
             if (!_active) return;
             _active = false;
@@ -243,7 +285,7 @@ namespace TS2MP.Plugin
             _lastTermMs = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
             if (state == IncidentState.Escaped) _escaped++; else _terminated++;
             W.Log.Info("POLICE pursuit #" + _pursuitNo + " of P" + W.Me + " " + state + " by " + why + (remove ? ": removed at once " + o + " officer(s), " + c + " car(s), " + h + " helicopter(s), pending spawns cancelled" : "") + " in " + _lastTermMs.ToString("0.00") + " ms");
-            _ent.Terminate(state != IncidentState.Escaped);
+            _ent.Terminate(markDead && state != IncidentState.Escaped);
             _carIds.Clear(); _cars.Clear(); _helis.Clear();
         }
 
@@ -290,7 +332,7 @@ namespace TS2MP.Plugin
         {
             get
             {
-                return "pursuits opened " + _opened + " escaped " + _escaped + " endedNoCredit " + _endedNoCredit + " (credit hooks " + _creditHooks + "/2) terminated " + _terminated + " removed officers " + _removedOfficers + " cars " + _removedCars
+                return "pursuits opened " + _opened + " escaped " + _escaped + " endedNoCredit " + _endedNoCredit + " leftNoCredit " + _left + " carsSentAway " + _sentAway + " (credit hooks " + _creditHooks + "/2) terminated " + _terminated + " removed officers " + _removedOfficers + " cars " + _removedCars
                     + " helis " + _removedHelis + " stepsCancelled " + _stepsCancelled + " endChaseRefused " + _endChaseRefused + " lastTerm " + _lastTermMs.ToString("0.00") + " ms carsAtAwake " + _carsHooked + " lateCars " + _lateCars + " lateOfficers " + _lateOfficers + (_arrestPending ? " (arrest pending)" : "");
             }
         }

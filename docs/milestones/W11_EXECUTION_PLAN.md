@@ -1,0 +1,92 @@
+# W11 — Native Entity Synchronization Rewrite (0.38.0) — execution plan
+
+Status: **IN PROGRESS.** W10.3, W10.4, W10.5, W10.6 and W11 stay OPEN until the real two-PC acceptance (TESTING §80) passes.
+
+## 1. Baseline audit (0.37.6, repository + logs)
+Logs available on this PC: client 0.37.6 `%LOCALAPPDATA%\TS2MP\logs\20261212-165933_game_13920\plugin.log` (pid 13920, P2, Madison,
+16:03-16:09). The host log of that run is NOT on this PC (only the client side is cited below).
+
+| # | Evidence (client log) | Architectural root cause in 0.37.x (file / method) |
+|---|---|---|
+| A1 | `NPCAUTH ... owner P2 gen 2` 16:06:13 → `owner P1 gen 3` 16:06:21 → `owner P2 gen 4` 16:09:25: three simulation transfers in 3.5 min | `NpcAuthorityRules.Frozen` = Paused / Down / Busy and `!RemoteFresh` (snapshot older than 1 s) with a 1 s hold (`NpcAuthoritySync.HostDecide`). Every pause menu, caught screen or 1 s snapshot gap moves the whole region's simulation. A transfer is a host commit both PCs act on independently: no release by the old simulator, no final state. |
+| A2 | 16:09:25 takeover → 16:09:26 `PURSUIT police call by 'NPC' (1 star): original StartPoliceChase` → `POLICE_INCIDENT open #1 P2` while P1 was being arrested | `NpcSync.SetMode` calls `ClearActors()` on every mode change: the NPC's engagement with P1 is dropped, the new simulator resumes `calling_cops` from the 1 Hz `NpcBehaviour` and the original call hits the NEW simulator's own player. Engagement is not part of the transferred state. |
+| A3 | `first states of P1 applied to 4 NPC(s)` at observer start; resync only via unreliable 1 Hz full states | No complete baseline. Late join = "unreliable full state on the next heartbeat"; `NpcBehaviour` (decision state) separately at 1 Hz; events (knockouts, ragdolls, police) as per-message side channels with no common ordering. |
+| A4 | (design) `ObserverRules.Release`: no state for 8 s → observed NPCs handed back to the observer's own original AI | Packet loss / a stalled sender silently creates a second authoritative simulation (forbidden by W11 §3). |
+| A5 | `POLICECOPY car of P1's incident #1 shown (original prefab, scripts stripped)` | Police of the other player = stripped copies (`PoliceReplica`): no collider owner, no minimap, no interaction, no perception. Same for traffic (`TrafficSync` copies; own fleet parked with `MoveCarToPool`). |
+| A6 | `SYNC_DIAG ENTITY Resident ... originals 32 registered 94` and SELFTEST PASS for the whole run | Self-tests compared registry entries and packets, not the state of the actual native entities (the W11 brief's §8 failure). |
+| A7 | (design) `NpcAuthoritySync`, `NpcSync`, `TrafficSync`, `PoliceIncidents`, `PoliceReplica`, `HitRouter`, `EntityDiag`, `NpcHearSync` | Seven independent writers with their own ids (census hash, entity ledger, incident id, traffic owner epoch), their own resync paths and message types (24-36): no single entity identity / lifecycle / ordering. |
+
+## 2. Original game architecture (reverse engineered, Assembly-CSharp 1.27c via Mono.Cecil IL dump in the session scratchpad;
+decompiled code never enters the repository)
+- **Residents** (`AI`, 100 in MainScene + region scenes): scene objects; A* `RichAI agent`; legacy `Animation NPCAnim`;
+  `AI.Update` = sensor pulses (RangeSensor 0.25 s while `isOnPossesionRange` IL_0091..IL_00c8, RaySensor 0.05 s within
+  `PlayerScript.detectDistance` IL_01a3..IL_0201), decisions, presentation block IL_257c..IL_278c (spotted / highlight / minimap
+  Size / exclamation sprite), knockdown freeze IL_2f18..IL_2f8f. Callbacks `Player_Is_Seen / Player_Lost / Player_In/Out_Hear_Range`,
+  `HeardSoundAction(Vector3,bool,float)`, `FallAsleep(float,bool)`, coroutine `Delayed_Police_Call` → `PlayerScript.StartPoliceChase(int, AI)`.
+  One bound player: `AI.player` / `PS` (FindGameObjectWithTag "Player").
+- **Pedestrians** (`SidewalkAI`, MadisonSt 6 / Hillville 4): scene objects placed by `SidewalkSpawner.<Start>d__3`; `OnEnable` IL_0012 binds
+  one PS; `isCar` / `carScript` = the driver of a traffic car (same class).
+- **Traffic** (TurnTheGameOn `AITrafficController.Instance`): fixed route fleets (`AITrafficWaypointRoute.Start` IL_0023 →
+  `SpawnTrafficVehicles` instantiates `spawnTrafficVehicles[]` in array order and `RegisterCar`; MadisonSt 4 cars, `usePooling` false) or pooled
+  (`SpawnTraffic` → `GetCarFromPool` → `EnableCar`, `MoveCarToPool`). Cars are driven by WheelColliders from native lists
+  (`Set_IsDrivingArray` IL_0000..IL_02e9: motor / brake / steer), `AITrafficCar.StopDriving` / `DisableAIProcessing` (`Set_CanProcess`).
+- **Police**: `Police_Manager` per scene bound to the local `PlayerScript`; `Activate_Chase(int, AI, bool)`, `AddNewStar`, `End_Chase`;
+  prefabs stored inactive (`SpawnNewPoliceCar` Instantiate → `SetActive(true)` IL_00bb / IL_010f); `CopCar.Awake` binds PS / GM, sets
+  `GM.was_police_stealth`, plays the siren; `CopCar.OnEnable` → `StartCheckOut`; `PolicemanAI.OnEnable` binds PS, starts
+  `ShowIconColor` (0.5 s → `minimapItem.IconColor = minimapColor`) and adds itself to `PS.PoliceManager.spawned_policemen` (IL_0134);
+  `PolicemanAI.Update` IL_0052..IL_00a0: minimap `Size` 8 while `highlight.highlighted` (not in hard mode) else 0; `HighlightMe` sets the
+  highlight for 60 s. `HelicopterAI.Start` / `Update`.
+- **Single-player assumptions** that multiplayer must bridge: one PS per NPC class; police per local player; `timeScale 0` on the pause
+  menu / caught screen (`DeathSync`, `LifeBits.Paused / Down`) stops that PC's simulation; NPC state is never saved (reload = scene + hour).
+
+## 3. New architecture: Native Entity Replication (NER)
+One replication system for every NPC category, built on the ORIGINAL entities of both PCs (no copies, no stripped prefabs).
+- **Identity**: `NerKey` = kind + 32-bit id. Scene entities: census path hash (residents, dogs, pedestrians), route path hash + spawn
+  index (fixed-fleet traffic). Dynamic entities (police, pooled traffic): `owner slot << 24 | serial`. Every entity carries a
+  **life generation** (u16, +1 per (re)spawn) - stale states / events of an older life are refused.
+- **Simulation ownership**: per entity. Region entities (residents, dogs, pedestrians, traffic) belong to the **region lease** holder; pursuit
+  entities (officers, police cars, helicopter) to the PC whose original `Police_Manager` spawned them (the pursuit target's PC - the only PC
+  where the original police code can target that player, IL: `PolicemanAI.OnEnable` IL_0012 / IL_0134).
+- **Region lease** (host coordinates, `NerLeaseBook`): first present player gets it and keeps it while present; a transfer happens only when
+  the holder leaves / disconnects / is loading, or stays frozen (pause / caught) for `FrozenGraceSeconds`; a stale snapshot alone never
+  transfers. Transfer = **Revoke → Release → Grant**: the holder switches its region entities to observed, sends a FINAL BASELINE and a
+  release; only then the host grants the next epoch (timeout: holder gone). At no time do two PCs simulate the same entity.
+- **Baseline**: complete, consistent snapshot of every entity a PC owns in a region (identity, life, kind, variant, pose, animation +
+  normalized time, persistent flags, decision state, engagement), reliable ordered on the entity channel, tagged with the owner's event
+  sequence. Sent on region entry of the other player, on request, after every grant / release.
+- **Events** (reliable ordered, same channel, per-owner sequence): spawn, despawn, knockout, wake, ragdoll, alert, police call, engagement.
+  The receiver buffers events until its baseline is applied, drops those already contained in it (seq ≤ baseline seq), applies the rest
+  in order; a sequence gap = resync request (never local simulation).
+- **State stream** (unreliable, MTU-bounded parts of the existing `SnapshotParts` planner): change-based, adaptive rate by distance to the
+  other player (10 / 4 / 1 Hz), owner timestamps; receiver = timestamped interpolation 100 ms behind (`NerInterp`), snap on large error.
+- **Actions** (non-owner → owner, reliable): perception (seen / lost / hear with the perceiving PC's gate inputs), heard sound, knockout,
+  ragdoll hit, vehicle impulse. The owner runs the ORIGINAL method on its native entity; the outcome replicates as event + state.
+- **Consequences** (owner → engaged player's PC, reliable): police call, taser, spotted, detection, seen flags - executed there with the
+  original `PlayerScript` methods.
+- **Observed mode** (non-owner, original object): decision code gated by one prefix per class, presentation driven by the stream
+  (original Animation clips, original minimap / alert indicator rules, siren), colliders kept, rigidbodies kinematic.
+- **Starvation** never releases an entity to local AI: it keeps the last state and asks for a baseline.
+- **World-state integration**: doors / locks / windows / loot stay with `WorldObjectSync` / `WorldLootSync`; NER only provides the NPC
+  owner to the host's region-object book (`Objects.NpcOwner`) and to `WorldObjectSync.AllowReset`; region entry waits for the WOBJ region
+  to be ready (`WorldObjectSync` "region ready") before NPC interactions are enabled.
+
+## 4. Phases (dependency order)
+1. Investigate + plan (this document). **done**
+2. Shared core `src/Shared/Ner*.cs` (keys, codecs, lease book, receiver stream, interpolation, rates, call gate) + `tests/W11Tests.cs`
+   over real LiteNetLib (late join, loss / reorder, transfers, gaps, two owners, stale lives).
+3. Plugin hub `NerWorld` (transport, lease client/host, baseline / events / state, actions, diagnostics, entity self-test on real objects)
+   + residents / dogs adapter (observed mode, perception, consequences, engagement in the baseline).
+4. Pedestrians + traffic (native fleet observed, pooled cars from the observer's own pool, drivers).
+5. Police (pursuit lifecycle, native observed police entities, arrest cleanup, merged vehicle pursuit via the kept `PursuitTracker`).
+6. Legacy removal (files, message types 24-36, tests) + integration fixes; protocol 58, mod 0.38.0.
+7. Runtime validation attempt (two local instances) + docs + release.
+
+## 5. Risks / blockers
+- Gameplay can only be proven on two real game instances; automated suites prove codecs, ordering, transfer and rules, not Unity behaviour.
+- `AI.Update` layout transpiler (IL_257c..IL_278c) is version-bound to 1.27c (refuses to install otherwise - logged).
+- Police perceiving a non-target player: the original officer can only chase its own PC's player; a sighting of the other player
+  starts THAT player's own pursuit on its PC (explicit pursuit targets), it does not retarget the officer.
+
+## 6. Phase log
+- Phase 1 (2026-12-12): baseline audit A1-A7 from the 0.37.6 client log + code; IL facts §2 (police spawn / marker, traffic drive /
+  stop, sensor pulses) re-verified on a fresh Cecil dump.

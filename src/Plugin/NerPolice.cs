@@ -75,7 +75,8 @@ namespace TS2MP.Plugin
                 foreach (var m in new[] { esc, ach }) if (m != null) _h.Patch(m, new HarmonyMethod(AccessTools.Method(typeof(NerPolice), "NoCreditPrefix")));
                 _endMethod = end; _creditHooks = (esc != null ? 1 : 0) + (ach != null ? 1 : 0);
                 _lifeOk = true;
-                InstallReplication(pmT, copT, carT, heliT);
+                try { InstallReplication(pmT, copT, carT, heliT); }
+                catch (Exception ex) { _repOk = false; _repError = "NER police replication not installed (" + ex.Message + "): pursuit entities stay on the spawning PC only"; }
                 Instance = this;
             }
             catch { _h.UnpatchSelf(); _h = null; throw; }
@@ -171,7 +172,7 @@ namespace TS2MP.Plugin
         {
             var p = Instance; var c = __instance as Component; if (p == null || c == null) return;
             if (NerWorld.IsObserved(c) || NerPolice.Spawning) return;   // the other PC's police car shown here
-            try { p.OnCarCreated(c.gameObject); } catch (Exception ex) { p.W.Log.Warn("POLICE car hook (" + ex.Message + ")"); }
+            try { p.OnCarCreated(c.gameObject); if (c != null) p.OnOwnCar(c); } catch (Exception ex) { p.W.Log.Warn("POLICE car hook (" + ex.Message + ")"); }
         }
 
         void OnCarCreated(GameObject car)
@@ -268,8 +269,11 @@ namespace TS2MP.Plugin
             _removedOfficers += officers; _removedCars += cars; _removedHelis += helis;
         }
 
+        string _repError;
+
         public override void Frame(double now, float dt)
         {
+            if (_repError != null) { W.Log.Warn(_repError); _repError = null; }
             if (!_lifeOk) return;
             var pm = LocalPm();
             if (!ReferenceEquals(pm, _pm) && (_active || _arrestPending || _pm != null))

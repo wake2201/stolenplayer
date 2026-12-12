@@ -82,10 +82,11 @@ namespace TS2MP.Plugin
             var ps = AccessTools.TypeByName("PlayerScript"); var ai = AccessTools.TypeByName("AI"); var pm = AccessTools.TypeByName("Police_Manager");
             var spc = ps != null && ai != null ? AccessTools.Method(ps, "StartPoliceChase", new[] { typeof(int), ai }) : null;
             var ull = pm != null ? AccessTools.Method(pm, "Update_Last_Location", Type.EmptyTypes) : null;
+            var killed = pm != null ? AccessTools.Method(pm, "PolicemanKilled", Type.EmptyTypes) : null;   // PolicemanAI.ActivateRagdoll IL_00c2: the hitter's escalation
             if (spc == null || ull == null) { log.Warn("NER hit replay scope incomplete (StartPoliceChase " + (spc != null) + ", Update_Last_Location " + (ull != null) + "): a replayed ragdoll may repeat the hitter's police call here"); }
             _h = new Harmony("com.ts2mp.multiplayer.w11hits");
             var skip = new HarmonyMethod(AccessTools.Method(typeof(NerHits), "Skip"));
-            if (spc != null) _h.Patch(spc, skip); if (ull != null) _h.Patch(ull, skip);
+            if (spc != null) _h.Patch(spc, skip); if (ull != null) _h.Patch(ull, skip); if (killed != null) _h.Patch(killed, skip);
         }
 
         internal static void Uninstall() { if (_h != null) { _h.UnpatchSelf(); _h = null; } }

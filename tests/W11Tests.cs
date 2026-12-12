@@ -547,9 +547,15 @@ static class W11Tests
         new[] { "Police_Manager", "f:policeWoman", "f:PoliceCar", "f:helicopter", "f:spawned_policemen", "f:spawned_cars", "f:current_stars", "m:SpawnNewPoliceCar", "m:Activate_Chase", "m:End_Chase", "m:Update", "m:NewHouseCalled", "m:Update_Last_Location", "m:SpawnDelayPolice", "m:PolicemanKilledResponse", "f:spawnedCopsAmount", "f:spawnedHeli" },
         new[] { "StoryManager", "m:CheckPoliceEscaped" },
         new[] { "AchievementManager", "m:SetAchievement" },
-        new[] { "PolicemanAI", "m:OnEnable", "m:Update", "m:HighlightMe", "m:ShowIconColor", "f:MyCar" },
-        new[] { "CopCar", "m:Awake", "m:OnEnable" },
-        new[] { "HelicopterAI", "m:Start" },
+        new[] { "PolicemanAI", "m:OnEnable", "m:Update", "m:HighlightMe", "m:ShowIconColor", "m:ActivateRagdoll", "m:Player_Is_Seen", "m:Player_Lost", "m:Player_Is_SeenChase", "m:Player_LostChase", "m:Player_In_Hear_Range", "m:Player_Out_Hear_Range",
+            "m:NewHouse", "m:NewLocation", "m:StartCheckOut", "m:WasShot", "m:OnTriggerEnter", "m:SeenPlayer", "m:WasAlerted", "m:SendBackToCar", "m:PlaceTracker", "m:WearMask",
+            "f:MyCar", "f:anim", "f:chase", "f:sees_player", "f:caught", "f:onceRagdoll", "f:minimapItem", "f:highlight", "f:ragdoll", "f:minimapColor", "f:PS" },
+        new[] { "PlayerScript", "f:invScript" },
+        new[] { "Inventory", "f:isHardMode" },
+        new[] { "CopCar", "m:Awake", "m:OnEnable", "m:Update", "m:PlayerIsSeen", "m:PlayerLost", "m:DriveToNewPlace", "m:StartCheckOut", "m:GoToPoint", "m:DriveAway", "m:MinimapEnable",
+            "f:sirenSound", "f:sirenLights", "f:sirensWorking", "f:minimapObject", "f:minimapIcon", "f:minimapColor", "f:Policeman" },
+        new[] { "HelicopterAI", "m:Start", "m:Update", "m:PlayerSeen", "f:copterSource" },
+        new[] { "Police_Manager", "m:PolicemanKilled", "f:policeWoman" },
     };
 
     static void OriginalIl()
@@ -608,7 +614,15 @@ static class W11Tests
         Expect(Touches(hitIl, "is_sitting_inside") && Calls(hitIl, "ActivateRagdoll") && Calls(hitIl, "FallAsleep"), "CarController.OnCollisionEnter: driver gate, ragdolls pedestrians, knocks residents out");
         var ped = Body("SidewalkAI", "Update");
         Expect(Touches(ped, "exclamation_sprite") && Touches(ped, "exclamationIcon") && Touches(ped, "exclamationQuestion") && Touches(ped, "IconColor") && ped.Count(x => x.Operand is MethodReference && ((MethodReference)x.Operand).Name == "StartPoliceChase") == 3, "SidewalkAI.Update: marker rules + 3 police calls on its own PlayerScript");
-        Info(checkedMembers + " members + 13 IL facts verified in " + Path.GetFileName(path));
+        // police: officer ragdoll dereferences PS / MyCar without guards (observer bridge), siren lights alternate every 0.35 s,
+        // officer minimap size 8 while highlighted outside hard mode
+        var rag2 = Body("PolicemanAI", "ActivateRagdoll");
+        Expect(Touches(rag2, "MyCar") && Calls(rag2, "DriveAway") && Calls(rag2, "PolicemanKilled") && Calls(rag2, "Destroy") && !rag2.Any(x => x.OpCode == OpCodes.Call && x.Operand is MethodReference && ((MethodReference)x.Operand).Name == "op_Inequality"), "PolicemanAI.ActivateRagdoll: MyCar / PS used without null checks, DriveAway, PolicemanKilled");
+        var carUpd = Body("CopCar", "Update");
+        Expect(Touches(carUpd, "sirenLights") && Touches(carUpd, "siren1") && carUpd.Any(x => x.OpCode == OpCodes.Ldc_R4 && Math.Abs((float)x.Operand - 0.35f) < 1e-6f), "CopCar.Update: siren lights alternate every 0.35 s");
+        var copUpd = Body("PolicemanAI", "Update").Take(60).ToList();
+        Expect(Touches(copUpd, "isHardMode") && Calls(copUpd, "get_highlighted") && copUpd.Any(x => x.OpCode == OpCodes.Ldc_R4 && (float)x.Operand == 8f), "PolicemanAI.Update: minimap Size 8 while highlighted outside hard mode");
+        Info(checkedMembers + " members + 16 IL facts verified in " + Path.GetFileName(path));
     }
 
     // ------------------------------------------------------------------ 11

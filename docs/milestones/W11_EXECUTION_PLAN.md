@@ -117,3 +117,13 @@ One replication system for every NPC category, built on the ORIGINAL entities of
   (pooled traffic); `NerHits` replay scope (StartPoliceChase / Update_Last_Location skipped only inside a ragdoll replay). Driver
   concern marker (`SidewalkNPCDetect`) stays per PC by design (perceives / reports only that PC's own player). INCOMPLETE (IL
   evidence in NerPedestrians.cs): pedestrians perceive only the simulating PC's player. W11Tests 14/14 (180 members + 13 IL facts).
+- Phase 5 (2026-12-12): `NerPolice.Replication` - pursuit entities owned by the spawning PC (PolicemanAI.OnEnable / CopCar.Awake /
+  HelicopterAI.Start postfixes register + Spawn event with the complete record; original Destroy -> Despawn). Observer: the ORIGINAL
+  prefab from its own Police_Manager (policeWoman, PoliceCar, helicopter, CopCar.Policeman) instantiated under an inactive holder,
+  registered observed (RichAI off) before activation, so Awake / OnEnable / Start / Update and every decision entry point of
+  PolicemanAI / CopCar / HelicopterAI are skipped for it (no local pursuit lists, no was_police_stealth); presentation: pose (+ tilt),
+  original clip, siren + 0.35 s light alternation, minimap colour / size rules, rotor; cleared when the owner leaves the region.
+  Officer ragdoll: own officer = original + Ragdoll event; observed officer = bridge mirroring IL_0000..IL_00a2 (the original
+  dereferences the gated PS and MyCar without null checks) + this PC's PolicemanKilled for its own hit + Ragdoll action; owner replays
+  the original in the NerHits scope (PolicemanKilled added to it). Fix: a pooled car taken over from the other PC is included in the
+  new simulator's baselines. W11Tests 14/14 (229 members + 16 IL facts).

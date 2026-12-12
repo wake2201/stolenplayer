@@ -458,7 +458,7 @@ namespace TS2MP.Plugin
                 bool regional = includeRegional || _role == NerRole.Owner;
                 foreach (var e in _list)
                 {
-                    if (!e.Alive || e.Remote) continue;
+                    if (!e.Alive || (e.Remote && !e.Local)) continue;   // a pooled car taken over from the other PC is this PC's now
                     bool reg = NerKinds.Regional(e.Kind);
                     if (reg ? !regional : !e.Local) continue;
                     try { _recs.Add(RecordOf(e)); } catch (Exception ex) { _log.Warn("NER record of " + e + " failed: " + ex.Message); }

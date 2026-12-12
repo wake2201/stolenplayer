@@ -151,6 +151,27 @@ Setup: both instances need plugin **0.3.1** (older builds are refused with `Prot
 
 Known/expected: shared calendar, rent and bank interest advance only from the host's clock (see PROGRESS "Known limitations"). Send back both `plugin.log` files and the times you noted in rows 6, 10, 12, 14.
 
+## 78. W10.5 checklist — critical sync repair (release `TS2-Multiplayer-0.37.5.zip` on BOTH PCs, protocol 56)
+Same ZIP on both PCs, keep both `LogOutput.log` (and `%LOCALAPPDATA%\TS2MP\logs`). Evidence lines: `TRAFFIC … catalog`, `SYNC_DIAG … traffic live … fleet|pooled … visibleCopies`, `TRAFFIC_AUDIT`, `TRAFFIC_DIGEST … PHYSICAL MISMATCH`, `SELFTEST PASS|FAIL`, `WANTED P2 HUD …`, `WANTED HUD check FAILED`, `WANTED_STATS`. Look at the screen, not only the log: every row needs "what I saw on BOTH PCs". Status: every row NOT TESTED.
+
+| # | Steps | Expected (screen + log evidence) | Result |
+|---|---|---|---|
+| 1 | Both in Madison together, 3 min, look at the same street | The SAME cars (model, colour, position, driver inside) on both PCs, none appearing / vanishing next to you. Log: `catalog N prefab(s)` with N > 0 on both, viewer `visibleCopies` = teammate's `ownActive`, `copyFailed 0`, no `PHYSICAL MISMATCH`, no `DOUBLE FLEET`; `SELFTEST PASS periodic` every 30 s on both | NOT TESTED |
+| 2 | F10 menu (developer menu on) → "Sync-Selbsttest (Ergebnis im Log)" on each PC while in Madison | Button label PASS; log `SELFTEST PASS f10 | traffic … | police … | hud …` | NOT TESTED |
+| 3 | The region authority (first player in Madison) travels to another region, the other stays | Cars keep driving on the remaining PC without a jump (resumed at the copies' poses): log `TRAFFIC Madison…: … own fleet car(s) driving again (original EnableCar), N at a copy's pose`, SYNC_DIAG `parked 0`; no empty street | NOT TESTED |
+| 4 | The player who left comes back | That PC shows the other's fleet as copies (its own fleet parked: `parked 4`), never two sets of cars | NOT TESTED |
+| 5 | Hillville / Verwood / pooled region (`pooled` in SYNC_DIAG): repeat 1 | Same traffic on both PCs (W10.4 per-owner rule unchanged) | NOT TESTED |
+| 6 | Drive into a traffic car / run over a pedestrian (each PC once) | Reaction / ragdoll on both PCs exactly once (W10.4 behaviour preserved); no `original StartPoliceChase` log line on the non-driver during the replay | NOT TESTED |
+| 7 | P2 wanted (2), P1 innocent drives, P2 enters as passenger | ONE pursuit; P1 HUD 2 stars; **P2 HUD shows 2 stars, the "police was called" banner and the cop minimap icon** (`WANTED P2 HUD shows the vehicle level 2`); no doubled police cars | NOT TESTED |
+| 8 | P1 gets a star while P2 rides along (level rises to 3) | Both HUDs 3 stars (`WANTED P2 HUD vehicle level -> 3`) | NOT TESTED |
+| 9 | P2 leaves the car | P2 HUD: own pursuit back at its personal level (original HUD), no further `WANTED P2 HUD` line (original HUD of its own pursuit); P1 not wanted any more | NOT TESTED |
+| 10 | Escape the police in the shared car | Both HUDs clear (`WANTED P2 HUD vehicle level hidden`), music stops on both | NOT TESTED |
+| 11 | Session end (disconnect) in Madison on the non-authority PC | That PC's own traffic comes back (parked fleet resumed) | NOT TESTED |
+| 12 | Known limitations (note what you see) | officers of the teammate's pursuit ignore you on foot; police copies have no minimap marker; pepper spray on the teammate; AI car dents not mirrored | NOT TESTED |
+| 13 | FPS in Madison 5 min, both players vs single player | note FPS on both PCs | NOT TESTED |
+
+Offline evidence (Claude): `tools\build.ps1 -Test` incl. `TS2MP.W105Tests` 9/9 (real LiteNetLib + Cecil; the 0.37.4 rules reproduced in-suite as negative controls: route cars variantUnknown 4/4 → copyFailed 4 / replicated 0 / digest "match", double fleet, passenger HUD 0).
+
 ## 77. W10.4 checklist — NPC, police & world sync (release `TS2-Multiplayer-0.37.4.zip` on BOTH PCs, protocol 55)
 Same ZIP on both PCs, keep both `LogOutput.log`. Evidence lines: `TRAFFIC`, `TRAFFIC_DIGEST`, `SYNC_DIAG ENTITY TrafficCar`, `HITS`, `PEDSTATS` / `ENTITY Pedestrian`, `POLICE_INCIDENT`, `POLICE_STATS`, `WANTED`. Status: every row NOT TESTED.
 

@@ -93,7 +93,7 @@ namespace TS2MP.Shared
         public string HostWaitReason { get; private set; }   // client: last HostNotReady (host still loading); null otherwise
 
         // Channels: 0 = reliable lifecycle (Welcome, SceneInfo), 1 = sequenced movement snapshots.
-        public const byte ChannelReliable = 0, ChannelState = 1, ChannelVehicle = 2;   // 2 = M4.1 vehicle snapshots (own sequence)
+        public const byte ChannelReliable = 0, ChannelState = 1, ChannelVehicle = 2, ChannelEntity = 3;   // 2 = M4.1 vehicle snapshots (own sequence); 3 = W11 NER lease / baseline / events / actions (ReliableOrdered: a baseline and the events after it stay in order, large baselines never block channel 0)
 
         // Post-handshake messages other than Welcome. Raised on the thread calling Tick() (Unity main thread in game).
         // W10.4: every subscriber gets the reader at the payload start. Before 0.37.4 ONE reader was passed to the whole
@@ -245,7 +245,7 @@ namespace TS2MP.Shared
             _net.AutoRecycle = true;
             _net.UnconnectedMessagesEnabled = false;
             _net.MaxConnectAttempts = 5;
-            _net.ChannelsCount = 3;
+            _net.ChannelsCount = 4;   // W11: + ChannelEntity
             _net.EnableStatistics = true;
 
             bool ok;

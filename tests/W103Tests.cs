@@ -41,7 +41,7 @@ static class W103Tests
         Run("08 digest mismatch: categories named, two in a row -> resync, full set -> match", DigestResync);
         Run("09 network limits: lifecycle <= 894 B, traffic pose parts <= GetMaxSinglePacketSize(Unreliable), digest size; 500 census NPCs + 200 cars per tick cost", LimitsAndCost);
         Run("10 original members looked up by the Unity side exist (Mono.Cecil, Assembly-CSharp 1.27c)", OriginalMembers);
-        Run("11 versions: protocol 55 / mod 0.37.4, message types 31..33 unique", Versions);
+        Run("11 versions: protocol 56 / mod 0.37.5, message types 31..33 unique", Versions);
         Console.WriteLine(_failed == 0 ? "W10.3 TESTS PASSED (" + _passed + ")" : "W10.3 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         Console.WriteLine("      logs: " + _logDir);
         return _failed == 0 ? 0 : 1;
@@ -600,7 +600,7 @@ static class W103Tests
     // ------------------------------------------------------------------ 11
     static void Versions()
     {
-        Expect(ProtocolInfo.ProtocolVersion == 55 && ProtocolInfo.ModVersion == "0.37.4", "protocol 55 / mod 0.37.4");
+        Expect(ProtocolInfo.ProtocolVersion == 56 && ProtocolInfo.ModVersion == "0.37.5", "protocol 56 / mod 0.37.5");
         Expect((byte)MsgType.EntityLife == 31 && (byte)MsgType.TrafficState == 32 && (byte)MsgType.EntityDigest == 33, "31..33");
         var vals = Enum.GetValues(typeof(MsgType)).Cast<byte>().ToList();
         Expect(vals.Distinct().Count() == vals.Count, "message types unique");

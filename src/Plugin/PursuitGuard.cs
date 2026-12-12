@@ -170,6 +170,9 @@ namespace TS2MP.Plugin
         static bool StartPrefix(int __0, object __1)
         {
             var g = _inst; if (g == null) return true;
+            // W10.5: inside a ragdoll replay (HitRouter) the call is skipped there; 0.37.4 still logged "original StartPoliceChase"
+            // here on the replaying PC (client log 20:19:21), which read as a second pursuit.
+            if (HitRouter.Replaying) return true;
             var u = __1 as UnityEngine.Object;
             bool marked = u != null && g._marked.ContainsKey(u.GetInstanceID());
             double age = Now - g._armedAt;

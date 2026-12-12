@@ -57,9 +57,13 @@ namespace TS2MP.Shared
         public bool Merged { get; private set; }
         public bool Holder { get; private set; }
         public int Report { get; private set; }
+        // W10.5: the level this PC's HUD must show. Holder of a merged pursuit: its own original pursuit (own UI). Other
+        // occupant: the holder's reported vehicle level (presented on the original star UI by WantedShare, no pursuit runs
+        // here - 0.37.4 showed nothing on the passenger). Not merged: the personal level (own original UI).
+        public int Display { get; private set; }
         int _team;
 
-        public void Reset() { Personal = 0; Merged = false; Holder = false; Report = 0; _team = 0; }
+        public void Reset() { Personal = 0; Merged = false; Holder = false; Report = 0; Display = 0; _team = 0; }
 
         // shared: both players occupy the same car (committed seats); holder: this PC simulates that car.
         // Returns the action and the level for Raise / Restart / Resume (Level).
@@ -87,6 +91,7 @@ namespace TS2MP.Shared
                 Holder = holder;
                 _team = team;
                 Report = Clamp(holder ? (chasing ? cur : 0) : Personal, cap);
+                Display = holder ? Report : team;
                 return a;
             }
             if (Merged)
@@ -101,11 +106,13 @@ namespace TS2MP.Shared
                 else if (Personal > 0 && !chasing) { a = PursuitAction.Resume; level = Personal; }
                 Holder = false; _team = team;
                 Report = Clamp(Personal, cap);
+                Display = Clamp(chasing ? cur : 0, cap);
                 return a;
             }
             Personal = chasing ? Clamp(cur, cap) : 0;
             Holder = false; _team = team;
             Report = Personal;
+            Display = Personal;
             return PursuitAction.None;
         }
 

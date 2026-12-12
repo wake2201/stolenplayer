@@ -372,11 +372,13 @@ namespace TS2MP.Plugin
                 GUILayout.Label(HostLine(true));
                 GUILayout.Label("UDP " + _port + (_runner.TestCampaignActive ? " – TESTKAMPAGNE" : " – normale Kampagne") + (_appliedStory >= 0 ? " – " + DevScenario.Label(_appliedStory) : ""));
                 if (GUILayout.Button("Hosten abbrechen")) CancelHost("cancelled in the developer menu");
+                DevSelfTestButton();
             }
             else if (_lc.Busy() && !_lc.IsHostState)
             {
                 GUILayout.Label("CLIENT: " + _lc.Status);
                 if (GUILayout.Button(_lc.State == MpState.Connected ? "Verbindung trennen" : "Abbrechen")) StopSession("disconnected in the developer menu");
+                DevSelfTestButton();
             }
             else
             {
@@ -394,6 +396,20 @@ namespace TS2MP.Plugin
             }
             GUILayout.EndScrollView();
             if (GUILayout.Button("Schließen (" + _settings.DevMenuKey + ")")) CloseMenu("button");
+        }
+
+        // W10.5: in-game sync self-test on the real objects (traffic copies, police copies, passenger HUD stars); result in the
+        // BepInEx log only ("SELFTEST PASS|FAIL f10 | ..."), the developer menu shows only that it ran.
+        string _selfTestNote;
+        void DevSelfTestButton()
+        {
+            if (_lc.State != MpState.Connected) return;
+            if (GUILayout.Button("Sync-Selbsttest (Ergebnis im Log)"))
+            {
+                var w = NpcWorld.Instance;
+                _selfTestNote = w == null ? "Selbsttest nicht verfügbar (NPC-System aus)" : (w.SelfTest("f10") ? "Selbsttest: PASS (Details im Log)" : "Selbsttest: FAIL (Details im Log)");
+            }
+            if (_selfTestNote != null) GUILayout.Label(_selfTestNote);
         }
 
         void DevHostSection(GameContext ctx)

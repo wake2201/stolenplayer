@@ -22,24 +22,33 @@ namespace TS2MP.Plugin
 {
     internal sealed class WantedShare : IDisposable
     {
+        internal static WantedShare Instance { get; private set; }
         internal static byte LocalStars;   // read by PlayerSync for every snapshot
         readonly InstanceLog _log; readonly WorldSync _world; readonly PlayerSync _players; readonly VehicleSync _vehicles;
         Func<object, object> _gmPS, _psPM, _pmStars; Func<object, bool> _psChase; Func<object, int> _pmCur;
         MethodInfo _activate, _addStar;
         double _next, _cooldown; long _raised, _checks;
+        // W10.5 passenger HUD: the original Police_Manager UI objects (PoliceChaseUI / copsMinimap animations, stars_parent,
+        // StarsPolice images) showing the holder's vehicle level on the PC that does not simulate the merged pursuit.
+        Func<object, object> _pmChaseUi, _pmCopsMini, _pmStarsParent; MethodInfo _locText; Type _textT; PropertyInfo _textProp;
+        bool _ownChaseLast; int _hudShown; long _hudShows, _hudUpdates, _hudHides, _hudChecksOk, _hudChecksBad; string _hudLastBad;
         readonly PursuitTracker _track = new PursuitTracker();   // W10.4 (src/Shared/VehiclePursuit.cs)
         public bool Ready { get; private set; }
         static double Now { get { return Time.realtimeSinceStartup; } }
 
         public WantedShare(InstanceLog log, WorldSync world, PlayerSync players, VehicleSync vehicles)
         {
-            _log = log; _world = world; _players = players; _vehicles = vehicles;
+            _log = log; _world = world; _players = players; _vehicles = vehicles; Instance = this;
             var gmT = AccessTools.TypeByName("GameManager"); var psT = AccessTools.TypeByName("PlayerScript"); var pmT = AccessTools.TypeByName("Police_Manager"); var aiT = AccessTools.TypeByName("AI");
             _gmPS = Fast.Getter<object>(gmT, "PS"); _psPM = Fast.Getter<object>(psT, "PoliceManager"); _psChase = Fast.Getter<bool>(psT, "isPoliceChase");
             _pmCur = Fast.Getter<int>(pmT, "current_stars"); _pmStars = Fast.Getter<object>(pmT, "StarsPolice");
             _activate = pmT != null && aiT != null ? AccessTools.Method(pmT, "Activate_Chase", new[] { typeof(int), aiT, typeof(bool) }) : null;
             _addStar = pmT != null ? AccessTools.Method(pmT, "AddNewStar", Type.EmptyTypes) : null;
+            _pmChaseUi = Fast.Getter<object>(pmT, "PoliceChaseUI"); _pmCopsMini = Fast.Getter<object>(pmT, "copsMinimap"); _pmStarsParent = Fast.Getter<object>(pmT, "stars_parent");
+            _textT = AccessTools.TypeByName("UnityEngine.UI.Text"); _textProp = _textT != null ? _textT.GetProperty("text") : null;
+            var loc = AccessTools.TypeByName("GleyLocalization.Manager"); _locText = loc != null ? AccessTools.Method(loc, "GetText", new[] { typeof(string) }) : null;
             Ready = _players != null && _vehicles != null && _gmPS != null && _psPM != null && _psChase != null && _pmCur != null && _pmStars != null && _activate != null && _addStar != null;
+            if (Ready && (_pmChaseUi == null || _pmCopsMini == null || _pmStarsParent == null)) _log.Warn("WANTED original star UI members (PoliceChaseUI / copsMinimap / stars_parent) not found: the passenger HUD cannot show the vehicle level");
             _log.Info(Ready ? "WANTED shared vehicle wanted level ready: same car -> highest level of the occupants (original Activate_Chase / AddNewStar)"
                             : "WANTED original police API incomplete: wanted levels stay individual");
         }
@@ -48,12 +57,13 @@ namespace TS2MP.Plugin
         {
             if (!Ready) return;
             var gm = _world.GameManagerObject; var ps = gm != null ? _gmPS(gm) : null; var pm = ps != null ? _psPM(ps) : null;
-            if (pm == null || (object)pm == null || !(pm as UnityEngine.Object)) { LocalStars = 0; return; }
+            if (pm == null || (object)pm == null || !(pm as UnityEngine.Object)) { LocalStars = 0; _hudShown = 0; return; }
             int cur = _psChase(ps) ? _pmCur(pm) : 0;
             LocalStars = (byte)(_track.Merged ? _track.Report : Mathf.Clamp(cur, 0, WantedRules.WireMax));   // personal level, or the vehicle level on the holder of a merged pursuit
             double now = Now;
             if (now < _next) return;
             _next = now + 0.25;
+            Hud(pm, _psChase(ps), !DeathSync.LocalDown && _track.Merged && !_track.Holder ? _track.Display : 0);
             if (now < _cooldown || DeathSync.LocalDown) return;
             byte theirs; bool down; ushort car;
             bool fresh = _players.TryGetRemoteWanted(out theirs, out down);
@@ -96,8 +106,82 @@ namespace TS2MP.Plugin
             return "vehicle pursuit raised to " + target + " (original AddNewStar)";
         }
 
-        public string Stats { get { return "WANTED_STATS checks " + _checks + " actions " + _raised + " reported " + LocalStars + " personal " + _track.Personal + " merged " + _track.Merged; } }
+        // W10.5 passenger HUD (rules: WantedHudRules). Presentation only, the same original calls the original makes:
+        //   Show   = Activate_Chase IL_0076..IL_00cd (text "Policewascalled", Play "Police_Chase_UI", copsMinimap "minimap_cop")
+        //            + SpawnPoliceSimple IL_002f..IL_0070 (stars_parent active, StarsPolice[i].enabled = i < level)
+        //   Update = AddNewStar IL_0018..IL_0052 (stars loop)
+        //   Hide   = End_Chase IL_002d..IL_004d (Play "Police_Chase_UI2", copsMinimap "minimap_cop_off")
+        // Never touched: PlayerScript.isPoliceChase, Police_Manager.current_stars, spawning, music (game state of the holder).
+        void Hud(object pm, bool ownChase, int target)
+        {
+            _ownChaseLast = ownChase;
+            if (_pmChaseUi == null || _pmStarsParent == null) return;
+            var act = WantedHudRules.Plan(_hudShown, target, ownChase);
+            try
+            {
+                switch (act)
+                {
+                    case HudAction.Show:
+                        var ui = _pmChaseUi(pm) as Animation;
+                        if (ui != null)
+                        {
+                            var txt = _textT != null ? ui.GetComponentInChildren(_textT) : null;   // Activate_Chase IL_007c GetComponentInChildren<Text>
+                            if (txt != null && _locText != null && _textProp != null) _textProp.SetValue(txt, _locText.Invoke(null, new object[] { "Policewascalled" }) as string, null);
+                            ui.Play("Police_Chase_UI");
+                        }
+                        var mini = _pmCopsMini != null ? _pmCopsMini(pm) as Animation : null; if (mini != null) mini.Play("minimap_cop");
+                        var sp = _pmStarsParent(pm) as GameObject; if (sp != null) sp.SetActive(true);
+                        Stars(pm, target); _hudShown = target; _hudShows++;
+                        _log.Info("WANTED P" + _world.LocalSlot + " HUD shows the vehicle level " + target + " of the merged pursuit (holder simulates it; original Police_Chase_UI / StarsPolice)");
+                        break;
+                    case HudAction.Update:
+                        Stars(pm, target); _hudShown = target; _hudUpdates++;
+                        _log.Info("WANTED P" + _world.LocalSlot + " HUD vehicle level -> " + target);
+                        break;
+                    case HudAction.Hide:
+                        var ui2 = _pmChaseUi(pm) as Animation; if (ui2 != null) ui2.Play("Police_Chase_UI2");
+                        var mini2 = _pmCopsMini != null ? _pmCopsMini(pm) as Animation : null; if (mini2 != null) mini2.Play("minimap_cop_off");
+                        _hudShown = 0; _hudHides++;
+                        _log.Info("WANTED P" + _world.LocalSlot + " HUD vehicle level hidden (original Police_Chase_UI2)");
+                        break;
+                    case HudAction.Release:
+                        _hudShown = 0;   // this PC's own original pursuit drew its UI (Activate_Chase): nothing to undo
+                        break;
+                }
+            }
+            catch (Exception ex) { _log.Warn("WANTED HUD " + act + " failed: " + ex.Message); _hudShown = 0; }
+            if (_hudShown > 0) HudCheck(pm);
+        }
 
-        public void Dispose() { LocalStars = 0; _track.Reset(); }
+        void Stars(object pm, int level)
+        {
+            var arr = _pmStars(pm) as Array; if (arr == null) return;
+            for (int i = 0; i < arr.Length; i++) { var img = arr.GetValue(i) as Behaviour; if (img != null) img.enabled = i < level; }
+        }
+
+        // In-game check of the actual HUD objects (not the packet): stars_parent active and exactly 'shown' star images enabled.
+        void HudCheck(object pm)
+        {
+            var arr = _pmStars(pm) as Array; var sp = _pmStarsParent(pm) as GameObject;
+            int on = 0; if (arr != null) for (int i = 0; i < arr.Length; i++) { var img = arr.GetValue(i) as Behaviour; if (img != null && img.enabled) on++; }
+            bool ok = sp != null && sp.activeInHierarchy && on == Math.Min(_hudShown, arr != null ? arr.Length : 0);
+            if (ok) { _hudChecksOk++; return; }
+            _hudChecksBad++;
+            string bad = "starsParent " + (sp != null && sp.activeInHierarchy) + " enabled " + on + " expected " + _hudShown;
+            if (bad != _hudLastBad) { _hudLastBad = bad; _log.Warn("WANTED HUD check FAILED: " + bad + " (re-applying the stars)"); }
+            Stars(pm, _hudShown);
+        }
+
+        // F10 / SELFTEST: the passenger HUD matches the vehicle level this PC must show
+        internal string SelfTest(out bool ok)
+        {
+            int want = _track.Merged && !_track.Holder ? _track.Display : 0;
+            ok = _hudShown == want || _ownChaseLast;   // an own original pursuit owns the HUD (suppressed within 0.25 s)
+            return "wanted merged " + _track.Merged + " holder " + _track.Holder + " display " + _track.Display + " hudShown " + _hudShown + " hudChecks ok/bad " + _hudChecksOk + "/" + _hudChecksBad;
+        }
+
+        public string Stats { get { return "WANTED_STATS checks " + _checks + " actions " + _raised + " reported " + LocalStars + " personal " + _track.Personal + " merged " + _track.Merged + " holder " + _track.Holder + " display " + _track.Display + " hud shown " + _hudShown + " shows " + _hudShows + " updates " + _hudUpdates + " hides " + _hudHides + " checks ok/bad " + _hudChecksOk + "/" + _hudChecksBad; } }
+
+        public void Dispose() { if (ReferenceEquals(Instance, this)) Instance = null; LocalStars = 0; _track.Reset(); }
     }
 }

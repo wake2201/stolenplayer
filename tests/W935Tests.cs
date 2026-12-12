@@ -175,7 +175,7 @@ static class W935Tests
         Expect((byte)RejectCode.HostInPrologue == 15 && (byte)RejectCode.HostNotReady == 13 && (byte)RejectCode.ScenarioInvalid == 14 && (byte)RejectCode.AuthFailed == 10, "wire values (old ones unchanged)");
         Expect(Validation.IsFatal(RejectCode.HostInPrologue) && !Validation.IsFatal(RejectCode.HostNotReady), "prologue: no retry loop; loading: retry");
         Expect(Lifecycle.Explain(null, RejectCode.HostInPrologue) == Lifecycle.PrologueJoinText && Lifecycle.PrologueJoinText.Contains("Prolog") && SessionNode.RejectMeaning(RejectCode.HostInPrologue).Contains("prologue"), "explained on both sides");
-        Expect(ProtocolInfo.ProtocolVersion == 55 && ProtocolInfo.ModVersion == "0.37.4", "protocol 51 / mod 0.37.0 (W10: NPC / police messages 24..28)");
+        Expect(ProtocolInfo.ProtocolVersion == 56 && ProtocolInfo.ModVersion == "0.37.5", "protocol 51 / mod 0.37.0 (W10: NPC / police messages 24..28)");
     }
 
     // ------------------------------------------------------------------ 08..10 real LiteNetLib sessions

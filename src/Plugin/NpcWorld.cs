@@ -23,9 +23,11 @@ namespace TS2MP.Plugin
         // SYNC_DIAG line per system every 30 s while connected, always on. Cost: a few string concatenations per 30 s.
         public const double DiagSeconds = 30.0;
 
+        internal static NpcWorld Instance { get; private set; }
+
         public NpcWorld(SessionNode node, InstanceLog log, WorldSync world, PlayerSync players)
         {
-            _log = log; _node = node;
+            _log = log; _node = node; Instance = this;
             try { _mark = new MarkDiag(log, world); } catch (Exception ex) { log.Error("MARK init failed", ex); _mark = null; }
             try { _auth = new NpcAuthoritySync(node, log, world, players); } catch (Exception ex) { log.Error("NPCAUTH init failed", ex); _auth = null; }
             try { _npc = new NpcSync(node, log, world, players); if (!_npc.Ready) { _npc.Dispose(); _npc = null; } } catch (Exception ex) { log.Error("NPCSYNC init failed", ex); _npc = null; }
@@ -101,6 +103,7 @@ namespace TS2MP.Plugin
                 _log.Info("SYNC_DIAG " + (_traffic != null ? _traffic.Diag() : "ENTITY TrafficCar off (no AITrafficController API)"));
                 if (_entities != null) _log.Info("SYNC_DIAG " + _entities.Stats);
                 if (_hits != null) _log.Info("SYNC_DIAG " + _hits.Stats);
+                SelfTest("periodic");
             }
             catch (Exception ex) { _log.Warn("SYNC_DIAG failed (" + ex.Message + ")"); }
         }
@@ -110,6 +113,20 @@ namespace TS2MP.Plugin
             get { return (_mark != null ? _mark.Stats : "MARK_STATS off") + " | " + (_police != null ? _police.Stats : "POLICE_STATS off") + " | " + (_auth != null ? _auth.Stats : "NPCAUTH_STATS off") + " | " + (_npc != null ? _npc.Stats : "NPCSYNC_STATS off") + " | " + (_copies != null ? _copies.Stats : "POLICECOPY_STATS off"); }
         }
 
-        public void Dispose() { _mark = null; if (_hits != null) { _hits.Dispose(); _hits = null; } if (_entities != null) { _entities.Dispose(); _entities = null; } if (_traffic != null) { _traffic.Dispose(); _traffic = null; } if (_copies != null) { _copies.Dispose(); _copies = null; } if (_npc != null) { _npc.Dispose(); _npc = null; } if (_auth != null) { _auth.Dispose(); _auth = null; } if (_police != null) { _police.Dispose(); _police = null; } }
+        // W10.5 in-game self-test (runs in the real game on the original / copy objects, not on packets): traffic copies visible and
+        // no double fleet, police copies visible, passenger HUD stars = vehicle level. Every 30 s with SYNC_DIAG and on demand
+        // (F10 developer menu "Sync-Selbsttest"). Log only: "SELFTEST PASS|FAIL <trigger> | ...".
+        internal bool SelfTest(string trigger)
+        {
+            bool all = true, ok; var parts = new System.Collections.Generic.List<string>(3);
+            if (_traffic != null) { parts.Add(_traffic.SelfTest(out ok)); all &= ok; } else parts.Add("traffic off");
+            if (_copies != null) { parts.Add(_copies.SelfTest(out ok)); all &= ok; } else parts.Add("policeCopies off");
+            var w = WantedShare.Instance; if (w != null) { parts.Add(w.SelfTest(out ok)); all &= ok; } else parts.Add("wanted off");
+            string line = "SELFTEST " + (all ? "PASS " : "FAIL ") + trigger + " | " + string.Join(" | ", parts.ToArray());
+            if (all) _log.Info(line); else _log.Warn(line);
+            return all;
+        }
+
+        public void Dispose() { if (ReferenceEquals(Instance, this)) Instance = null; _mark = null; if (_hits != null) { _hits.Dispose(); _hits = null; } if (_entities != null) { _entities.Dispose(); _entities = null; } if (_traffic != null) { _traffic.Dispose(); _traffic = null; } if (_copies != null) { _copies.Dispose(); _copies = null; } if (_npc != null) { _npc.Dispose(); _npc = null; } if (_auth != null) { _auth.Dispose(); _auth = null; } if (_police != null) { _police.Dispose(); _police = null; } }
     }
 }

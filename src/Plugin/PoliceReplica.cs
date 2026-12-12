@@ -316,6 +316,20 @@ namespace TS2MP.Plugin
             _copies.Clear();
         }
 
+        // W10.5 F10 / SELFTEST: every police copy of the teammate's pursuit is a live, visible object (renderer enabled)
+        internal string SelfTest(out bool ok)
+        {
+            int visible = 0, placed = 0;
+            foreach (var c in _copies.Values)
+            {
+                if (c.Go == null || !c.Go.activeInHierarchy) continue;
+                if (c.Placed) placed++;
+                foreach (var r in c.Go.GetComponentsInChildren<Renderer>()) if (r.enabled) { visible++; break; }
+            }
+            ok = visible == _copies.Count;
+            return "policeCopies " + _copies.Count + " visible " + visible + " placed " + placed + " localIncident " + (_inc != null ? _inc.LocalIncident : 0u);
+        }
+
         public string Stats
         {
             get

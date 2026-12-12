@@ -106,3 +106,14 @@ One replication system for every NPC category, built on the ORIGINAL entities of
   NerResidents.RoutesCall, WorldItemSync dog meat -> NerWorld.IsObserved, WorldObjectSync relock -> lease holder, LifeSync
   "w9hear" refused (bridge retired), F10 self-test -> NerWorld. W11Tests 13/13 (112 original members + 8 IL facts incl. the
   AI.Update anchors IL_257c..IL_278c). Old suites that test removed code are removed in phase 6.
+- Phase 4 (2026-12-12): `NerPedestrians` (original SidewalkAI observed: Update + decision points gated, RichAI off, stream pose +
+  original clip, marker rules IL_00ae / IL_0e5f / IL_0b57 as `NerPedestrianRules`; ragdoll = original ActivateRagdoll on the hitter's
+  PC + replay in the `NerHits` scope on the other PC, Ragdoll / Despawn events or a Ragdoll action to the simulator) and `NerTraffic`
+  (route fleets by route path + rank, pooled cars from the observer's OWN pool the way GetCarFromPool takes one; observer stops the
+  car through the controller - StopDriving would teleport it with goToStartOnStop - kinematic, MovePosition / MoveRotation with
+  pitch / roll in the state; drivers gated; observer pooled spawning skipped, observed cars never pooled; takeover routes to the
+  nearest waypoint ahead with the ChangeToRouteWaypoint setters; impacts of the driven car on an observed car -> Impulse action,
+  finite-mass share on the original rigidbody + original PlayAngry). Hub: `Ensure` lets an adapter create a regional dynamic native
+  (pooled traffic); `NerHits` replay scope (StartPoliceChase / Update_Last_Location skipped only inside a ragdoll replay). Driver
+  concern marker (`SidewalkNPCDetect`) stays per PC by design (perceives / reports only that PC's own player). INCOMPLETE (IL
+  evidence in NerPedestrians.cs): pedestrians perceive only the simulating PC's player. W11Tests 14/14 (180 members + 13 IL facts).

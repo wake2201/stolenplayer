@@ -86,7 +86,10 @@ namespace TS2MP.Plugin
             for (int i = 0; i < _clock.Length; i++) _clock[i] = new NerClock();
             Instance = this;
             try { _mark = new MarkDiag(log, world); } catch (Exception ex) { log.Error("MARK init failed", ex); _mark = null; }
+            try { NerHits.Install(log); } catch (Exception ex) { log.Error("NER hit replay scope failed (a replayed ragdoll may repeat the hitter's police call here)", ex); }
             Add(() => new NerResidents());
+            Add(() => new NerPedestrians());
+            Add(() => new NerTraffic());
             Add(() => new NerPolice());
             _node.MessageReceived += OnMessage;
             _log.Info("NER ready (protocol " + ProtocolInfo.ProtocolVersion + "): one replication system on the original entities - region lease (" + (_host ? "host decides" : "client follows") + ", first present player keeps it, freeze grace " + NerLeaseBook.FrozenGraceSeconds + " s, revoke / release / grant), complete baselines, ordered events, timestamped interpolation; adapters: " + AdapterNames());
@@ -574,7 +577,8 @@ namespace TS2MP.Plugin
             NerEntity e;
             if (_ents.TryGetValue(key, out e)) { if (!e.Local) e.Owner = owner; return e.Local ? null : e; }
             NerAdapter a; if (!_byKind.TryGetValue(NerKinds.KindOf(key), out a)) return null;
-            if (NerKinds.Regional(NerKinds.KindOf(key))) return null;   // scene native not (yet) found here: bound by the next scan
+            // scene natives (residents, pedestrians, route fleet cars) are bound by the next scan (Spawn returns null); dynamic ones
+            // (pooled traffic, police) are created here from this PC's own original objects
             try { e = a.Spawn(en.Rec, owner); } catch (Exception ex) { _log.Warn("NER spawn of " + NerKinds.Name(key) + " failed: " + ex.Message); e = null; }
             return e;
         }
@@ -792,6 +796,7 @@ namespace TS2MP.Plugin
             _ents.Clear(); _list.Clear(); _observedIds.Clear();
             foreach (var a in _adapters) { try { a.Dispose(); } catch { } }
             _adapters.Clear(); _byKind.Clear();
+            NerHits.Uninstall();
             if (_host && _world.Host != null) _world.Host.Objects.NpcOwner = null;
         }
     }

@@ -19,6 +19,68 @@ namespace TS2MP.Shared
     {
         // original SidewalkAI fields: escape, sees_player, callCops, sitting, surprised
         public const ushort Escape = 0x0100, SeesPlayer = 0x0200, CallCops = 0x0400, Sitting = 0x0800, Surprised = 0x1000;
+        // chasingPlayer, walkingBack, seeing_illegal
+        public const ushort Chasing = 0x2000, WalkingBack = 0x4000, SeeingIllegal = 0x8000;
+        // NerState.Aux of a pedestrian: walking / idling (the original walk state continued at a takeover)
+        public const ushort AuxWalking = 0x0001, AuxIdling = 0x0002;
+    }
+
+    // Pedestrian presentation (SidewalkAI.Update, 1.27c): IL_00ae..IL_00f3 icon exclamationIcon while peace < 140, else
+    // exclamationQuestion (checked once per second); IL_0e5f..IL_0eb3 sprite on with Color32(204, (byte)peace, 0, 255) while
+    // peace < 250, else off; minimap IconColor (not for isPolice) Color32(255, 209, 120, 200) once sees_player held > 0.5 s
+    // (seeTimer IL_0b57), Color32(255, 255, 255, 150) when not seeing (IL_0caf).
+    public struct NerPedMarker { public bool SpriteOn, Alert; public byte Green; public int Key; }
+
+    public static class NerPedestrianRules
+    {
+        public const float AlertPeace = 140f, SpritePeace = 250f, SeenSeconds = 0.5f;
+        public static NerPedMarker Marker(byte peace)
+        {
+            var m = new NerPedMarker { Alert = peace < AlertPeace, SpriteOn = peace < SpritePeace, Green = peace };
+            m.Key = 1 | (m.SpriteOn ? 2 : 0) | (m.Alert ? 4 : 0) | (peace << 3);
+            return m;
+        }
+        // seen timer of the observer copy of the original rule: grows while the simulator's state says sees_player, reset otherwise
+        public static bool Seen(bool sees, ref float timer, float dt) { timer = sees ? timer + dt : 0f; return timer > SeenSeconds; }
+    }
+
+    // ---- traffic (TurnTheGameOn AITrafficController, route fleets and pooled cars) ----
+    public static class NerTrafficBits
+    {
+        // NerState.Aux of a traffic car: driver's car_lights active, driving (controller isDriving), pooled car
+        public const ushort AuxLights = 0x0001, AuxDriving = 0x0002, AuxPooled = 0x0004;
+    }
+
+    public static class NerTrafficRules
+    {
+        // Route fleet identity (AITrafficWaypointRoute.SpawnTrafficVehicles instantiates spawnTrafficVehicles[] in array order and
+        // registers them in that order): route path hash + rank of the car among that route's cars by assignedIndex. The top bit
+        // keeps these ids out of the dynamic id space (owner slot 1 / 2 in the top byte, NerKinds.DynamicId).
+        public static uint FleetId(uint routeHash, int rank) { return 0x80000000u | (routeHash & 0x7FFFFF00u) | ((uint)rank & 0xFFu); }
+        public static bool IsFleetId(uint id) { return (id & 0x80000000u) != 0; }
+
+        // Pitch / roll of a car in NerState.Clip (yaw is interpolated in NerState.Yaw): 16 bits each, 0..65535 = 0..360 deg.
+        public static uint PackTilt(float pitchDeg, float rollDeg) { return ((uint)NerAngles.Pack(pitchDeg) << 16) | NerAngles.Pack(rollDeg); }
+        public static float Pitch(uint clip) { return NerAngles.Unpack((ushort)(clip >> 16)); }
+        public static float Roll(uint clip) { return NerAngles.Unpack((ushort)(clip & 0xFFFF)); }
+        public static ushort Speed(float mps) { return (ushort)(float.IsNaN(mps) || mps <= 0f ? 0 : mps >= 600f ? 60000 : (int)(mps * 100f + 0.5f)); }
+        public static float Speed(ushort v) { return v / 100f; }
+
+        // Vehicle impact on an observed car (CarController.OnCollisionEnter, driver PC, >= 7 m/s IL_007a): the contact against the
+        // kinematic observed car resolved this PC's car like an infinite mass; the owner applies the finite-mass share
+        // J * m / (M + m) to its original rigidbody.
+        public const float MinImpactSpeed = 7f, ImpulseGapSeconds = 0.25f;
+        public static float Share(float hitterMass, float carMass) { float s = hitterMass + carMass; return s <= 0f ? 0f : carMass / s; }
+
+        // Driver concern code (SidewalkNPCDetect.Update IL_0150..: concern 1 / 10 / 30 -> "" / "!" green / yellow / red).
+        public const byte ConcernNone = 0, ConcernGreen = 1, ConcernYellow = 2, ConcernRed = 3;
+        public static byte Concern(float concern) { return concern <= 1f ? ConcernNone : concern < 10f ? ConcernGreen : concern < 30f ? ConcernYellow : ConcernRed; }
+    }
+
+    public static class NerAngles
+    {
+        public static ushort Pack(float deg) { if (float.IsNaN(deg)) return 0; float d = deg % 360f; if (d < 0f) d += 360f; return (ushort)((int)(d / 360f * 65536f + 0.5f) & 0xFFFF); }
+        public static float Unpack(ushort v) { float d = v * (360f / 65536f); return d > 180f ? d - 360f : d; }
     }
 
     // NerDecision.Bits of a resident: the persistent original AI decision fields written into the new simulator at a takeover.

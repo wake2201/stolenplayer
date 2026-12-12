@@ -44,6 +44,7 @@ static class W11Tests
         Run("11 cost: 500-entity baseline assembly, 10k state applies, 100k interpolation samples, lease ticks", Cost);
         Run("12 versions: protocol 58 / mod 0.38.0, entity channel 3, MsgType 37..44", Versions);
         Run("13 original-entity rules: engagement (first actor kept, consequence target), perception packing + pulses, indicator, collapse freeze, own pursuit entities (late arrivals removed)", Rules);
+        Run("14 pedestrian / traffic rules: marker (icon < 140, sprite < 250, seen > 0.5 s), fleet ids outside the dynamic space, tilt packing, impact share, driver concern", TrafficRules);
         Console.WriteLine(_failed == 0 ? "W11 TESTS PASSED (" + _passed + ")" : "W11 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         Console.WriteLine("      logs: " + _logDir);
         return _failed == 0 ? 0 : 1;
@@ -525,9 +526,23 @@ static class W11Tests
         new[] { "bl_MiniMapItem", "f:IconColor", "f:Size" },
         new[] { "SensorToolkit.Sensor", "m:Pulse" },
         // pedestrians (NerPedestrians)
-        new[] { "SidewalkAI", "m:Update", "m:ActivateRagdoll", "f:escape", "f:sees_player", "f:callCops", "f:sitting", "f:surprised", "f:isCar", "f:peace_amount", "f:agent", "f:anim", "f:onceRagdoll" },
+        new[] { "SidewalkAI", "m:Update", "m:ActivateRagdoll", "m:IsSeen", "m:IsNotSeen", "m:SpotMe", "m:Surprised", "m:ChasePlayer", "m:ChooseNewPoint", "m:BackToSidewalk", "m:SetTriggerRange", "m:PlayAngry", "m:CheckRecognize",
+            "f:escape", "f:sees_player", "f:callCops", "f:sitting", "f:surprised", "f:isCar", "f:peace_amount", "f:agent", "f:anim", "f:onceRagdoll", "f:chasingPlayer", "f:walking", "f:idling", "f:walkingBack",
+            "f:seeing_illegal", "f:isPolice", "f:exclamation_sprite", "f:minimap_icon", "f:GM", "f:car_lights", "f:carScript" },
+        new[] { "SidewalkNPCDetect", "m:Update", "f:concern", "f:ConcernTxt", "f:PS" },
+        new[] { "GameManager", "f:exclamationIcon", "f:exclamationQuestion" },
         // traffic (NerTraffic): observer drives its own original car kinematically
-        new[] { "TurnTheGameOn.SimpleTrafficSystem.AITrafficCar", "m:StartDriving", "m:StopDriving", "m:EnableAIProcessing", "m:DisableAIProcessing", "m:ChangeToRouteWaypoint", "m:RegisterCar", "m:MoveCarToPool" },
+        new[] { "TurnTheGameOn.SimpleTrafficSystem.AITrafficCar", "m:StartDriving", "m:StopDriving", "m:EnableAIProcessing", "m:DisableAIProcessing", "m:ChangeToRouteWaypoint", "m:RegisterCar", "m:MoveCarToPool", "f:<assignedIndex>k__BackingField", "f:startRoute", "f:rb", "f:goToStartOnStop" },
+        new[] { "TurnTheGameOn.SimpleTrafficSystem.AITrafficController", "f:Instance", "f:carList", "f:carRouteList", "f:trafficPool", "f:rigidbodyList", "f:usePooling", "f:isDisabledNL", "m:Set_IsDrivingArray", "m:Set_CanProcess", "m:EnableCar", "m:MoveCarToPool", "m:GetCarFromPool", "m:SpawnTraffic",
+            "m:Set_SpeedLimitArray", "m:Set_WaypointDataListCountArray", "m:Set_WaypointRoute", "m:Set_RouteInfo", "m:Set_RouteProgressArray", "m:Set_CurrentRoutePointIndexArray", "m:Set_RoutePointPositionArray" },
+        new[] { "TurnTheGameOn.SimpleTrafficSystem.AITrafficPoolEntry", "f:assignedIndex", "f:trafficPrefab" },
+        new[] { "TurnTheGameOn.SimpleTrafficSystem.AITrafficWaypointRoute", "f:waypointDataList", "f:routeInfo", "f:spawnTrafficVehicles", "m:SpawnTrafficVehicles" },
+        new[] { "TurnTheGameOn.SimpleTrafficSystem.AITrafficWaypoint", "f:onReachWaypointSettings" },
+        new[] { "TurnTheGameOn.SimpleTrafficSystem.CarAIWaypointInfo", "f:_transform", "f:_waypoint" },
+        new[] { "TurnTheGameOn.SimpleTrafficSystem.AITrafficWaypointSettings", "f:parentRoute", "f:waypointIndexnumber", "f:waypoint", "f:speedLimit" },
+        new[] { "TurnTheGameOn.SimpleTrafficSystem.SpawnRandomFromPool", "m:Update" },
+        new[] { "TurnTheGameOn.SimpleTrafficSystem.SpawnTypeFromPool", "m:Update" },
+        new[] { "CarController", "m:OnCollisionEnter", "f:is_sitting_inside" },
         // police (NerPolice)
         new[] { "Police_Manager", "f:policeWoman", "f:PoliceCar", "f:helicopter", "f:spawned_policemen", "f:spawned_cars", "f:current_stars", "m:SpawnNewPoliceCar", "m:Activate_Chase", "m:End_Chase", "m:Update", "m:NewHouseCalled", "m:Update_Last_Location", "m:SpawnDelayPolice", "m:PolicemanKilledResponse", "f:spawnedCopsAmount", "f:spawnedHeli" },
         new[] { "StoryManager", "m:CheckPoliceEscaped" },
@@ -581,7 +596,19 @@ static class W11Tests
         Expect(det >= 13 && size > det && end + 1 < upd.Count && upd[start].OpCode == OpCodes.Ldarg_0 && fld(start + 4, "player") && upd[end].OpCode == OpCodes.Ldarg_0 && fld(end + 1, "catchedPlayer") && fld(end - 3, "exclamation_sprite"),
             "AI.Update presentation block anchors (detectNPCDistance at " + det + ", last minimap Size at " + size + ")");
         Info("AI.Update presentation block IL_" + upd[start].Offset.ToString("x4") + "..IL_" + upd[end].Offset.ToString("x4") + " (transpiler anchors as verified)");
-        Info(checkedMembers + " members + 8 IL facts verified in " + Path.GetFileName(path));
+        // traffic: the observer's pooled car is taken like the original GetCarFromPool takes one, RegisterCar records the route
+        // (route fleet identity), StopDriving with goToStartOnStop teleports to the route start (observer stops via the controller)
+        var gcp = types["TurnTheGameOn.SimpleTrafficSystem.AITrafficController"].Methods.First(m => m.Name == "GetCarFromPool" && m.Parameters.Count == 1).Body.Instructions.ToList();
+        Expect(Touches(gcp, "isDisabledNL") && Calls(gcp, "set_isKinematic") && Calls(gcp, "EnableCar") && Calls(gcp, "RemoveAt"), "GetCarFromPool: isDisabledNL, isKinematic false, EnableCar, trafficPool.RemoveAt");
+        var reg = Body("TurnTheGameOn.SimpleTrafficSystem.AITrafficCar", "RegisterCar");
+        Expect(reg.Any(x => x.OpCode == OpCodes.Stfld && ((FieldReference)x.Operand).Name == "startRoute") && Calls(reg, "set_assignedIndex"), "AITrafficCar.RegisterCar stores startRoute + assignedIndex");
+        var stop = Body("TurnTheGameOn.SimpleTrafficSystem.AITrafficCar", "StopDriving");
+        Expect(Touches(stop, "goToStartOnStop") && Calls(stop, "set_position") && Calls(stop, "Set_IsDrivingArray"), "AITrafficCar.StopDriving teleports to the route start with goToStartOnStop");
+        var hitIl = Body("CarController", "OnCollisionEnter");
+        Expect(Touches(hitIl, "is_sitting_inside") && Calls(hitIl, "ActivateRagdoll") && Calls(hitIl, "FallAsleep"), "CarController.OnCollisionEnter: driver gate, ragdolls pedestrians, knocks residents out");
+        var ped = Body("SidewalkAI", "Update");
+        Expect(Touches(ped, "exclamation_sprite") && Touches(ped, "exclamationIcon") && Touches(ped, "exclamationQuestion") && Touches(ped, "IconColor") && ped.Count(x => x.Operand is MethodReference && ((MethodReference)x.Operand).Name == "StartPoliceChase") == 3, "SidewalkAI.Update: marker rules + 3 police calls on its own PlayerScript");
+        Info(checkedMembers + " members + 13 IL facts verified in " + Path.GetFileName(path));
     }
 
     // ------------------------------------------------------------------ 11
@@ -653,5 +680,23 @@ static class W11Tests
         Expect(pe.CarCreated(8) == EntityDecision.RemoveLate && pe.Officer(9, 7) == EntityDecision.RemoveLate && pe.Officer(100, 0) == EntityDecision.Ignore, "late arrivals of a terminated pursuit removed, scene police kept");
         pe.Respawned(); Expect(pe.CarCreated(11) == EntityDecision.Ignore, "after the respawn new cars are not this pursuit's");
         Expect(NerConvert.Peace(254.6f) == 255 && NerConvert.Peace(float.NaN) == 0 && NerConvert.ClipTime(NerConvert.ClipTime(0.75f)) == 0.75f, "conversions");
+    }
+    // ------------------------------------------------------------------ 14
+    static void TrafficRules()
+    {
+        var m = NerPedestrianRules.Marker(139); Expect(m.Alert && m.SpriteOn && m.Green == 139, "peace 139: '!' + sprite");
+        m = NerPedestrianRules.Marker(140); Expect(!m.Alert && m.SpriteOn, "peace 140: '?' + sprite");
+        m = NerPedestrianRules.Marker(250); Expect(!m.SpriteOn, "peace 250: no sprite");
+        Expect(NerPedestrianRules.Marker(139).Key != NerPedestrianRules.Marker(140).Key && NerPedestrianRules.Marker(10).Key == NerPedestrianRules.Marker(10).Key, "marker key changes with the state only");
+        float t = 0f; bool seen = false; for (int i = 0; i < 20; i++) seen = NerPedestrianRules.Seen(true, ref t, 0.03f);
+        Expect(seen && !NerPedestrianRules.Seen(false, ref t, 0.03f) && t == 0f, "minimap seen colour after 0.5 s, reset when not seeing");
+        uint a = NerTrafficRules.FleetId(0xDEADBEEF, 3), b = NerTrafficRules.FleetId(0xDEADBEEF, 4);
+        Expect(a != b && NerTrafficRules.IsFleetId(a) && !NerTrafficRules.IsFleetId(NerKinds.DynamicId(1, 77)) && !NerTrafficRules.IsFleetId(NerKinds.DynamicId(2, 0xFFFFFF)), "fleet ids: distinct ranks, never in the dynamic id space");
+        uint tilt = NerTrafficRules.PackTilt(-7.5f, 3.25f);
+        Expect(Math.Abs(NerTrafficRules.Pitch(tilt) + 7.5f) < 0.01f && Math.Abs(NerTrafficRules.Roll(tilt) - 3.25f) < 0.01f, "pitch / roll round trip (< 0.01 deg)");
+        Expect(Math.Abs(NerTrafficRules.Roll(NerTrafficRules.PackTilt(0f, 359f)) + 1f) < 0.01f, "angles wrap to -180..180");
+        Expect(Math.Abs(NerTrafficRules.Speed(NerTrafficRules.Speed(13.37f)) - 13.37f) < 0.006f && NerTrafficRules.Speed(float.NaN) == 0, "speed packing");
+        Expect(Math.Abs(NerTrafficRules.Share(1500f, 1500f) - 0.5f) < 1e-6f && NerTrafficRules.Share(0f, 0f) == 0f, "finite-mass impact share");
+        Expect(NerTrafficRules.Concern(1f) == NerTrafficRules.ConcernNone && NerTrafficRules.Concern(9.9f) == NerTrafficRules.ConcernGreen && NerTrafficRules.Concern(10f) == NerTrafficRules.ConcernYellow && NerTrafficRules.Concern(30f) == NerTrafficRules.ConcernRed, "driver concern codes");
     }
 }

@@ -167,7 +167,7 @@ static partial class W10Tests
 
     static void Versions()
     {
-        Expect(ProtocolInfo.ProtocolVersion == 58 && ProtocolInfo.ModVersion == "0.38.0", "protocol 58 / mod 0.38.0 (W10.5)");
+        Expect(ProtocolInfo.ProtocolVersion == 59 && ProtocolInfo.ModVersion == "0.38.1", "protocol 59 / mod 0.38.1 (W10.5)");
         var vals = Enum.GetValues(typeof(MsgType)).Cast<byte>().ToList();
         Expect(vals.Count == vals.Distinct().Count() && !vals.Any(v => v >= 24 && v <= 36), "message types unique, W10.x 24..36 retired (W11)");
         var b = File.ReadAllText(Path.Combine(Root(), "tools", "build.ps1"));

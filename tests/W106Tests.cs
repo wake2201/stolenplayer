@@ -34,7 +34,7 @@ static class W106Tests
         Run("01 R2 merged-pursuit attribution: 0.37.5 tracker wipes the stars the holder earned while merged (EndBorrowed 1 -> 0, reproduced); 0.37.6 keeps them (Restart at the earned level), innocent holder still ends a borrowed pursuit", Attribution);
         Run("02 R2 edge cases: raise is not a gain, escape / arrest while merged clears and holds 3 s, passenger's own call while merged is kept and suppressed, role swap keeps one pursuit", AttributionEdges);
         Run("03 R3 repeated police calls: 0.37.5 accepts the 85-call 'NPC_Dog 2' burst (reproduced); gate accepts the escalation 1 -> 2 -> 3 immediately, equal repeats once per 2 s, other callers independent, bounded memory", CallGate);
-        Run("12 versions: protocol 58 / mod 0.38.0, message types unique", Versions);
+        Run("12 versions: protocol 59 / mod 0.38.1, message types unique", Versions);
         Console.WriteLine(_failed == 0 ? "W10.6 TESTS PASSED (" + _passed + ")" : "W10.6 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         return _failed == 0 ? 0 : 1;
     }
@@ -191,7 +191,7 @@ static class W106Tests
 
     static void Versions()
     {
-        Expect(ProtocolInfo.ProtocolVersion == 58 && ProtocolInfo.ModVersion == "0.38.0", "protocol 58 / mod 0.38.0");
+        Expect(ProtocolInfo.ProtocolVersion == 59 && ProtocolInfo.ModVersion == "0.38.1", "protocol 59 / mod 0.38.1");
         var values = Enum.GetValues(typeof(MsgType)).Cast<byte>().ToList();
         Expect(values.Count == values.Distinct().Count(), "message types unique");
     }

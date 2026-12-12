@@ -301,7 +301,7 @@ static class W91Tests
 
     static void Versions()
     {
-        Expect(ProtocolInfo.ModVersion == "0.38.0" && ProtocolInfo.ProtocolVersion == 58, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
+        Expect(ProtocolInfo.ModVersion == "0.38.1" && ProtocolInfo.ProtocolVersion == 59, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
         var p = File.ReadAllText(Path.Combine(Root(), "tools", "package.ps1"));
         Expect(p.Contains("VersionStamp"), "ZIP entry timestamps derived from the version (BepInEx chainloader cache keys on the DLL write time)");
     }

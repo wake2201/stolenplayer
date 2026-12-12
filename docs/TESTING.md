@@ -151,6 +151,38 @@ Setup: both instances need plugin **0.3.1** (older builds are refused with `Prot
 
 Known/expected: shared calendar, rent and bank interest advance only from the host's clock (see PROGRESS "Known limitations"). Send back both `plugin.log` files and the times you noted in rows 6, 10, 12, 14.
 
+## 81. W11.1 checklist — NER stabilization + unified police pursuits (release `TS2-Multiplayer-0.38.1.zip` on BOTH PCs, protocol 59)
+Same ZIP on both PCs (0.38.0 cannot join: protocol 59). §80 stays open; this list re-tests its failures first. Press F10 → **Selbsttest** after every
+scenario. New evidence lines: `SELFTEST FAIL … | N problem(s) by kind: …` (summary), `SYNC_DIAG NER residents … agentGate … visibility …`, `NER id collision <kind> <id>:
+<native> already holds it, <native> skipped` (should not appear; send it if it does), `NER baseline … N bound …` (bound > 0 at the first baseline),
+`SYNC_DIAG NER precision vehicles … onTime … late … err mean … max … delay … | walkers …`, `WANTED P<n> … unified pursuit …`, `WANTED_STATS … raises … leaves
+… sheds … heliGates …`, `POLICE … leftNoCredit … carsSentAway …`.
+
+| # | Steps | Expected (screen + log evidence) | Result |
+|---|---|---|---|
+| 1 | P1 simulates Madison; P2 joins, enters houses with residents (incl. house 104 street) | Indoor residents VISIBLE on P2 (bodies, not only status icons); no resident walks in mid-air near the shop beside house 104; SELFTEST on P2: no "agent enabled" / "renderers off" problems (0.38.0: 39–41) | NOT TESTED |
+| 2 | P2 far from residents that P1 stands next to (and the reverse) | Residents near P2 keep walking on P1's simulation (no frozen walker); far ones may be culled by the original LOD on each PC | NOT TESTED |
+| 3 | Traffic in Madison, both players outside | `traffic N car(s)` with N ≈ the single-player count (0.38.0: 1); no `NER id collision` line | NOT TESTED |
+| 4 | Late join: P2 joins while P1 is in Madison | First `NER baseline … applied: R record(s), B bound` with B ≈ R (0.38.0: 107 / 0) | NOT TESTED |
+| 5 | Vehicle precision: P2 watches a traffic car and a police car pass at speed at 20–80 m | Smooth, no rubber-banding; `precision vehicles … err mean` < 0.5 m, `late` small; SELFTEST: no "m from the owner's pose" for cars (0.38.0: police car 3.1 m) | NOT TESTED |
+| 6 | Merge with 1 star: P1 has 1 star (1 car), P2 innocent gets into P1's car | P1's car / officer stays (nothing vanishes); P2 log `Activate … opened at 1` — exactly one more car arrives; HUD on both shows 1 star | NOT TESTED |
+| 7 | Keep driving 3 min in the merged pursuit; swap driver once | No new waves when a police car drives away (stars may drop by the original rules and do not bounce back 1 ↔ 2); driver swap: no `WANTED … Activate/AddStar/Force` line | NOT TESTED |
+| 8 | New crime while merged: the wanted player rams a pedestrian (2 stars) | The other PC adds exactly one car (`AddStar`) | NOT TESTED |
+| 9 | Helicopter: reach 3 stars while merged | At most one helicopter over the shared car (`helicopter budget … gate held` on the other PC) | NOT TESTED |
+| 10 | Split: innocent player leaves the car | Innocent PC: `Leave … borrowed pursuit ended without credit`, its police drive off (not deleted); no escape achievement / story credit; wanted player keeps its own pursuit | NOT TESTED |
+| 11 | Split above personal level (borrowed 2, own 1) | `Shed … 1 of 1 extra car(s) sent away`; that PC back to 1 star | NOT TESTED |
+| 12 | Arrest / escape of one player while merged | Only that player's pursuit ends; the other keeps its own | NOT TESTED |
+| 13 | Both players detectable: P2 commits a crime on foot near P1's police | P2's own pursuit starts on P2's PC (own stars, own units) | NOT TESTED |
+| 14 | Regression: doors, locks, windows, cameras, loot, inventory, economy, story, player vehicles, saving | Unchanged from 0.38.0 | NOT TESTED |
+| 15 | Performance: 5 min busy Madison street, merged pursuit | FPS on both PCs; `traffic out/in B/s` in the LATENCY lines vs 0.38.0 (≈ 0.8 / 5 KB/s) | NOT TESTED |
+
+Known limits (note what you see): pedestrians perceive only the simulating PC's player; officers chase / taze only their own PC's player (in a shared car both
+PCs' units chase the car; ramming / tasing consequences come only from the car's simulating PC, contacts of the other PC's units there are presentation only);
+traffic car model may differ per PC (random original prefab).
+
+Offline evidence (Claude): `tools\build.ps1 -Test -Release` ALL 68 SUITES PASSED incl. `TS2MP.W111Tests` 6/6 (0.38.0 failures reproduced as negative controls,
+original IL via Mono.Cecil). Release sha256 `48e7e24dd8af897a53bfde18a923b7dca9b63deaf5532240e5d939b92dcc6b0c` (plugin `530b2a64…`). NOT IN-GAME TESTED.
+
 ## 80. W11 checklist — native entity replication (release `TS2-Multiplayer-0.38.0.zip` on BOTH PCs, protocol 58)
 Same ZIP on both PCs (0.37.x cannot join: protocol 58). Keep both `LogOutput.log`. Developer route: two local instances via F10 (host prepares, client joins);
 press F10 → **Selbsttest** in each region you test, after every scenario. Evidence lines: `NER ready`, `NER <region>: this PC SIMULATES / OBSERVES the region`,

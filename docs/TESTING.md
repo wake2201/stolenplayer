@@ -151,6 +151,28 @@ Setup: both instances need plugin **0.3.1** (older builds are refused with `Prot
 
 Known/expected: shared calendar, rent and bank interest advance only from the host's clock (see PROGRESS "Known limitations"). Send back both `plugin.log` files and the times you noted in rows 6, 10, 12, 14.
 
+## 83. W11.3 checklist — wanted state, police targeting, respawn integrity (release `TS2-Multiplayer-0.38.3.zip` on BOTH PCs, protocol 61)
+Same ZIP on both PCs (0.38.2 cannot join: protocol 61). §82 / §81 / §80 stay open. Send both `LogOutput.log` + `plugin.log` after the run.
+Evidence lines: `ENCOUNTER P<n> life a -> b` / `pursuit n opened`, `ENCOUNTER teammate …`, `WANTED encounter of '<npc>' owned by P<n> life …`,
+`WANTED call … accepted (origin Original|Replicated …)` / `… rejected: its encounter belongs to P<n> life …, which ended`, `WANTED P<n> a -> b by Police_Manager.<writer> | source … | reason … | origin … | encounter life … pursuit …`,
+`WANTED escalation memory of '<npc>' for P<n> life …`, `WANTED consequence <kind> … rejected: StaleLife|StalePursuit|NotPursued|Down`, `POLICE <unit> '<name>' released P<n> (…)`,
+`POLICE taser of '…' on P<n> refused`, `SYNC_DIAG NER encounters … | consequences rejected …`, `PURSUIT_STATS … | WANTED encounters …`, `… eligibility: ineligibleRefused … disengaged … bindings …`.
+
+| # | Steps | Expected (screen + log evidence) | Result |
+|---|---|---|---|
+| 1 | P1 commits a crime (stars), P2 innocent next to P1's police; P1 gets arrested | No officer / police car chases, rams or tases P2; `POLICE … released P1 (down …)`: no eligible target left; P2 keeps 0 stars | NOT TESTED |
+| 2 | Same with roles swapped (P2 wanted, P1 innocent) and with the region simulated by the other PC | Same result on both PCs (rule is symmetric) | NOT TESTED |
+| 3 | P1 arrested and respawned beside the police that arrested it | No repeated taser animation on either PC, no new taser / caught screen; `WANTED consequence Tazed … rejected` if a late one arrives | NOT TESTED |
+| 4 | Resident calls the police on P1 (alarm), P1 arrested before the delayed call fires, P2 innocent nearby (0.38.2 log case) | No pursuit for P2 (`WANTED delayed call … rejected: its encounter belongs to P1 life …`); P1 after the respawn not chased by that call | NOT TESTED |
+| 5 | After the respawn P1 commits a NEW crime in front of the same resident | Original response: police call for P1 (`owned by P1 life <new>`), stars from 1 (`escalation memory … life <new>`), not 3 | NOT TESTED |
+| 6 | Same resident calls twice / a replicated call arrives twice | One pursuit, no double escalation (`WANTED repeated call … skipped`) | NOT TESTED |
+| 7 | Both players wanted (separate crimes), police near both | Units chase either wanted player and switch when one hides / is down; no unit chases an innocent one | NOT TESTED |
+| 8 | Partial arrest in a shared car (both in one car with stars), P1 arrested | Handover as in §82 #8: the same units keep chasing P2; after P1's respawn none of them returns to P1 (`acts.Exclude`); P2's stars kept | NOT TESTED |
+| 9 | Repeated arrests / escapes (3 cycles each) | Every new pursuit opens at the original severity (`WANTED … by Police_Manager.Activate_Chase … reason …`); no 2 / 3-star pursuit without a matching cause line | NOT TESTED |
+| 10 | Officer run over during a pursuit | Original 3 stars after 1 s (`PolicemanKilled` line); not after the arrest | NOT TESTED |
+| 11 | Regression: NER movement / interpolation / traffic / visibility / routines / helicopter / shared vehicle merge / §82 scenarios | Unchanged from 0.38.2 | NOT TESTED |
+| 12 | Performance: 5 min busy Madison street with a pursuit | FPS on both PCs vs 0.38.2; `consequences sent / recv`, Encounter messages ≈ 1 per 5 s + per change | NOT TESTED |
+
 ## 82. W11.2 checklist — dynamic NPC targeting, instant events, pursuit continuity (release `TS2-Multiplayer-0.38.2.zip` on BOTH PCs, protocol 60)
 Same ZIP on both PCs (0.38.1 cannot join: protocol 60). §81 / §80 stay open. Send both `LogOutput.log` + `plugin.log` after the run.
 Evidence lines: `KNOW … latency …` / `KNOW_STATS`, `NPCACTOR …`, `SYNC_DIAG NER residents … targets … switches …`, `… perception … officers … cars …`,

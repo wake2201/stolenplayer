@@ -32,7 +32,8 @@ namespace TS2MP.Shared
         LightSwitch = 8, FuseBox = 9, Alarm = 10, Residence = 11, Resident = 12, Guard = 13, Dog = 14, Police = 15,
         Pedestrian = 16, StoryObject = 17, StoryActivator = 18, Medkit = 19, HiddenItem = 20, MailBox = 21,
         ParcelLocker = 22, ItemSpawner = 23, FileCabinet = 24, CopCar = 25,
-        Breakable = 26   // W2A: original DestroyObject (crowbar-breakable furniture, toilets, House 102 barrier stages)
+        Breakable = 26,  // W2A: original DestroyObject (crowbar-breakable furniture, toilets, House 102 barrier stages)
+        GarageSwitch = 27, GarageDoor = 28   // W11.4: original Garage_Switch / GarageDoor (shared interactables, src/Shared/Interact.cs)
     }
 
     public sealed class KindInfo
@@ -50,7 +51,7 @@ namespace TS2MP.Shared
             new KindInfo(ObjectKind.Door,           "Door",                IdentityCategory.Static,        "doors, drawers, cupboards, containers; no save key"),
             new KindInfo(ObjectKind.Lockpick,       "Lockpick",            IdentityCategory.Static,        "lock on a door set; NPCs relock (Door.ResetLock)"),
             new KindInfo(ObjectKind.LockedWindow,   "LockedWindow",        IdentityCategory.Static,        "window glass/alarm"),
-            new KindInfo(ObjectKind.Safe,           "SafeMaster",          IdentityCategory.Static,        "safe minigame"),
+            new KindInfo(ObjectKind.Safe,           "SafeCrack",           IdentityCategory.Static,        "safe (W11.4: the per-safe SafeCrack; SafeMaster is the one stethoscope minigame of the scene); shared open state + cracking reservation"),
             new KindInfo(ObjectKind.SecurityCamera, "SecurityCamera",      IdentityCategory.Static,        "camera; W6B: permanent disable shared per region epoch (DisableCamera(999)); discovery key Camera_*"),
             new KindInfo(ObjectKind.SecurityPanel,  "SecurityPanel",       IdentityCategory.Static,        "panel deactivation"),
             new KindInfo(ObjectKind.LightSwitch,    "LightSwitch",         IdentityCategory.Static,        "lights"),
@@ -72,6 +73,8 @@ namespace TS2MP.Shared
             new KindInfo(ObjectKind.FileCabinet,    "RandomFileCabinet",   IdentityCategory.Unsupported,   "random contents"),
             new KindInfo(ObjectKind.CopCar,         "CopCar",              IdentityCategory.Dynamic,       "police car, spawned"),
             new KindInfo(ObjectKind.Breakable,      "DestroyObject",       IdentityCategory.Static,        "crowbar breakable (DestroyObject.Destroy_Thing); no save key, rebuilt on every scene load"),
+            new KindInfo(ObjectKind.GarageSwitch,   "Garage_Switch",       IdentityCategory.Static,        "W11.4 garage door switch (isOpen); shared per region epoch"),
+            new KindInfo(ObjectKind.GarageDoor,     "GarageDoor",          IdentityCategory.Static,        "W11.4 automatic garage door (Animator, isGarageOpen); shared per region epoch"),
         };
 
         public static KindInfo Get(ObjectKind k) { foreach (var i in All) if (i.Kind == k) return i; return null; }

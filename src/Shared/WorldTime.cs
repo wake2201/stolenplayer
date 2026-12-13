@@ -1,4 +1,4 @@
-﻿// M3.1: per-region time of day. Game facts (CODEBASE_MAP §3.12): Enviro keeps time as EnviroCore.internalHour (0..24),
+// M3.1: per-region time of day. Game facts (CODEBASE_MAP §3.12): Enviro keeps time as EnviroCore.internalHour (0..24),
 // advanced by deltaTime / GameTime.cycleLengthInMinutes (28 min per day normally, 0.2 while PassTime sleeps);
 // EnviroCore.SetInternalTimeOfDay(float) is the game's own setter (SaveGame.LoadGame). DayNightTime.Update runs one
 // hourly tick (rent, abilities, day/week rollover, bank interest) whenever the hour index changes.
@@ -544,6 +544,45 @@ namespace TS2MP.Shared
             if (e == null) return false;
             Outbox.Add(e); return true;
         }
+
+        // ---- W11.4 shared interactables (security panels, light switches, fuse boxes, garages, safes; src/Shared/Interact.cs) ----
+        public readonly InteractBook InteractBook = new InteractBook();
+        readonly List<InteractEntry> _interactBuf = new List<InteractEntry>();
+        public ProposalCode Interact(byte slot, InteractRequest r, double now, out string why)
+        {
+            var rec = Reg.Get(StateScope.Region, r.Ns, ObjectStateRules.RegionKey); RegionObjectRecord rr;
+            if (rec == null || !RegionObjectRecord.TryParse(rec.Value, out rr)) { why = "region not shared"; InteractBook.Refused++; return ProposalCode.Stale; }
+            if (InteractBook.SetEpoch(r.Ns, rr.Epoch)) CommitInteractAll(r.Ns);
+            var code = InteractBook.Handle(slot, r, RegionOfSlot(slot) == r.Ns, now, out why);
+            if (code == ProposalCode.Accepted) CommitInteract(r.Ns, r.Kind);
+            return code;
+        }
+        // The holder left the region or disconnected: its reservations end.
+        public int InteractReleaseAbsent(byte slot, bool connected)
+        {
+            var touched = new List<KeyValuePair<int, ObjectKind>>();
+            int n = InteractBook.ReleaseHolder(slot, connected ? RegionOfSlot(slot) : int.MinValue, touched);
+            foreach (var t in touched) CommitInteract(t.Key, t.Value);
+            return n;
+        }
+        void CommitInteractAll(int ns) { foreach (var k in InteractRules.Kinds) CommitInteract(ns, k); }
+        void CommitInteract(int ns, ObjectKind k)
+        {
+            InteractBook.Entries(ns, k, _interactBuf);
+            ushort epoch = InteractBook.EpochOf(ns);
+            for (int p = 0; p < InteractRules.MaxPages; p++)
+            {
+                int from = p * InteractPage.PerPage, n = Math.Max(0, Math.Min(InteractPage.PerPage, _interactBuf.Count - from));
+                string key = InteractRules.PageKey(k, p);
+                var cur = Reg.Get(StateScope.Region, ns, key);
+                if (n == 0 && cur == null) continue;
+                var bytes = InteractPage.Write(epoch, _interactBuf, from, n);
+                if (cur != null && cur.Value != null && Equal(cur.Value, bytes)) continue;
+                var e = Reg.Commit(StateScope.Region, ns, key, bytes);
+                if (e != null) Outbox.Add(e);
+            }
+        }
+        static bool Equal(byte[] a, byte[] b) { if (a.Length != b.Length) return false; for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false; return true; }
 
         // ---- W2B shared parcel codes ----
         public IParcelHost ParcelHost;   // host plugin: host ParcelStorage / GameManager lists / SPrefs (src/Plugin/ParcelSync.cs)
@@ -1280,6 +1319,12 @@ namespace TS2MP.Shared
                 if (vid == VehicleIds.None || p.Value == null || p.Value.Length != 1 || p.Value[0] != 1) code = ProposalCode.Invalid;
                 else code = UseMedkit(senderSlot, vid, out why);
                 LastNote = "medkit car#" + vid + " by P" + senderSlot + " -> " + code + (why != null ? " (" + why + ")" : "");
+            }
+            else if (p.Scope == StateScope.Session && p.Key == WorldKeys.InteractTxn)
+            {
+                InteractRequest ir; string why = null;
+                if (p.ScopeArg != 0 || !InteractRequest.TryParse(p.Value, out ir)) { code = ProposalCode.Invalid; LastNote = "interact by P" + senderSlot + " -> Invalid"; }
+                else { code = Interact(senderSlot, ir, now, out why); LastNote = "interact " + ir + " by P" + senderSlot + " -> " + code + (why != null ? " (" + why + ")" : ""); }
             }
             else if (p.Scope == StateScope.Session && p.Key == WorldKeys.ParcelCode)
             {

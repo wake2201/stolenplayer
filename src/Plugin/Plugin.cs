@@ -229,6 +229,7 @@ namespace TS2MP.Plugin
         HeavySync _heavy;    // H1 heavy-object leases (needs WorldLootSync: its PickUpHeavy hook + host catalogs)
         MedkitSync _medkit;      // V1.4.1 shared single-use car medkit
         ParcelSync _parcels;     // W2B shared parcel-locker codes
+        InteractSync _interact;  // W11.4 shared security panels, light switches, fuse boxes, garages, safes
         StorySync _story;        // W6A shared story progression
         MissionSync _missions;   // W9.3.3 shared residence missions (all original missions, host campaign) + original stars
         KnowledgeSync _knowledge; // W9.3.3 shared resident routines + RobTips
@@ -373,6 +374,8 @@ namespace TS2MP.Plugin
             catch (Exception ex) { log.Error("MEDKIT init failed (shared medkit disabled)", ex); _medkit = null; }
             try { _parcels = new ParcelSync(node, log, _world); if (!_parcels.Ready) { _parcels.Dispose(); _parcels = null; } }
             catch (Exception ex) { log.Error("PARCEL init failed (shared parcel codes disabled)", ex); _parcels = null; }
+            try { _interact = new InteractSync(node, log, _world); if (!_interact.Ready) { _interact.Dispose(); _interact = null; } }
+            catch (Exception ex) { log.Error("INTERACT init failed (shared interactables disabled)", ex); _interact = null; }
             try { _story = new StorySync(node, log, _world); if (!_story.Ready) { _story.Dispose(); _story = null; } else _story.Players = _sync; }
             catch (Exception ex) { log.Error("STORY init failed (shared story disabled)", ex); _story = null; }
             try { _missions = new MissionSync(node, log, _world); if (!_missions.Ready) { _missions.Dispose(); _missions = null; } } catch (Exception ex) { log.Error("MISSION init failed (missions stay per PC)", ex); _missions = null; }
@@ -461,7 +464,7 @@ namespace TS2MP.Plugin
         void DisposeSystems()
         {
             Release(ref _doors, "WOBJ"); Release(ref _campaign, "CAMPAIGN"); Release(ref _cargo, "CARGO"); Release(ref _heavy, "HEAVY"); Release(ref _loot, "WLOOT"); Release(ref _mirror, "MIRROR");
-            Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _lootMarkers, "MARKER"); Release(ref _throw, "THROW"); Release(ref _ner, "NER"); Release(ref _camSweep, "CAMSWEEP"); Release(ref _damage, "VDAMAGE"); Release(ref _wanted, "WANTED"); Release(ref _progress, "PROGRESS"); Release(ref _xpShare, "XP"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _story, "STORY"); Release(ref _missions, "MISSION"); Release(ref _knowledge, "KNOW"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
+            Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _lootMarkers, "MARKER"); Release(ref _throw, "THROW"); Release(ref _ner, "NER"); Release(ref _camSweep, "CAMSWEEP"); Release(ref _damage, "VDAMAGE"); Release(ref _wanted, "WANTED"); Release(ref _progress, "PROGRESS"); Release(ref _xpShare, "XP"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _interact, "INTERACT"); Release(ref _story, "STORY"); Release(ref _missions, "MISSION"); Release(ref _knowledge, "KNOW"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
             Release(ref _vehicles, "VEHICLE"); Release(ref _world, "WORLD"); Release(ref _sync, "SYNC");
         }
 
@@ -525,6 +528,7 @@ namespace TS2MP.Plugin
             if (_doors != null) _log.Info("PERF " + _doors.Stats);
             if (_medkit != null) _log.Info("PERF " + _medkit.Stats);
             if (_parcels != null) _log.Info("PERF " + _parcels.Stats);
+            if (_interact != null) _log.Info("PERF " + _interact.Stats);
             if (_story != null) _log.Info("PERF " + _story.Stats);
             if (_missions != null) _log.Info("PERF " + _missions.Stats);
             if (_knowledge != null) _log.Info("PERF " + _knowledge.Stats);
@@ -661,6 +665,11 @@ namespace TS2MP.Plugin
             {
                 try { _parcels.Update(); }
                 catch (Exception ex) { _log.Error("PARCEL update exception (shared parcel codes disabled)", ex); _parcels.Dispose(); _parcels = null; }
+            }
+            if (_interact != null)
+            {
+                try { _interact.Update(); }
+                catch (Exception ex) { _log.Error("INTERACT update exception (shared interactables disabled)", ex); _interact.Dispose(); _interact = null; }
             }
             if (_story != null)
             {

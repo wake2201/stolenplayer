@@ -28,6 +28,7 @@ static partial class W114Tests
         Run("P1.03 production police install: constructor never touches W and installs no replication; Initialize after Attach on its own Harmony id; every partial install throws; rollback unpatches + unsubscribes; Dispose disposes it; SELFTEST asks readiness; NerWorld starts every adapter through AdapterLifecycle", PoliceInstallSource);
         Run("P1.04 original members of the police replication / perception / eligibility / handover install exist in Assembly-CSharp 1.27c with the accessor types (Setter needs the exact field type)", PoliceMembersIl);
         Phase2();
+        Phase4();
         Phase6();
         Phase7();
         foreach (var c in _cases) Run(c.Key, c.Value);

@@ -828,6 +828,14 @@ namespace TS2MP.Plugin
             LocalDoor(door, (byte)(ObjectStateRules.DoorOpen | ObjectStateRules.DoorBroken), ObjectOp.Set, WorldCensus.Instance);
         }
 
+        // W11.4: the ready shared region (census digest accepted, epoch initialized) for the interactables (InteractSync)
+        internal bool TryReadyRegion(out int region, out ushort epoch, out byte owner)
+        {
+            region = _region; epoch = 0; owner = 0;
+            if (_phase != Phase.Ready || !_recOk) return false;
+            epoch = _rec.Epoch; owner = _rec.Owner; return true;
+        }
+
         // W9.3.2: the region's simulation owner from the ready region record (security-camera sweep, CameraSweepSync)
         internal bool TryRegionOwner(int region, out byte owner)
         {

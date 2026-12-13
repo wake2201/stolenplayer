@@ -232,6 +232,7 @@ namespace TS2MP.Shared
         public const string Hideout = "hideout";       // Session scope (arg 0): HideoutState 8 B, host-committed shared hideout ownership (W1)
         public const string MedkitUse = "medkitUse"; // Session scope (arg = vehicle id): 1 byte 1 = Player 2 uses that car's medkit (client proposal, V1.4.1 protocol 33), never stored
         public const string Medkit = "medkit";       // Session scope (arg 0): MedkitState 4 B, host-committed single-use car medkit (V1.4.1)
+        public const string InteractTxn = InteractRules.TxnKey;   // W11.4: Session scope (arg 0): InteractRequest 14 B (client proposal); committed "wact<kind>[.p]" Region scope (src/Shared/Interact.cs)
         public const string ParcelCode = "parcelCode"; // Session scope (arg 0): ParcelCodeRequest (source + pref), Player-2 parcel-code discovery (client proposal, W2B protocol 36), never stored
         public const string Parcels = "parcels";     // Session scope (arg 0): ParcelState, host-committed shared parcel codes (host discoveredOnMap set, W2B)
         public const string StoryAdvance = "storyAdvance"; // Session scope (arg 0): StoryAdvanceRequest, Player-2 original story trigger (client proposal, W6A protocol 37), never stored

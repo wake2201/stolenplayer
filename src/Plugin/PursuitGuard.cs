@@ -4,11 +4,13 @@
 //     sees_player / checkItOut) is marked. A marked AI still running to its escape point gets calledCops = true: on arrival
 //     the original then skips the call (IL_3174 brtrue) and, without a pursuit, sends it home with calledCops reset (IL_31b4..
 //     IL_31e5) - the original return path, nothing invented.
-//   PlayerScript.StartPoliceChase(int, AI) prefix: a call from a marked AI within PursuitRules.StaleSeconds is skipped (logged);
-//     an AI is unmarked when it is seen calm once (1 s poll) - a later sighting by it is a new, legitimate pursuit.
+//   PlayerScript.StartPoliceChase(int, AI) prefix (W11.3: Priority.First, the one decision for every origin - WantedGate): a call
+//     of an NPC whose encounter belongs to an ended life is skipped (logged); the encounter ends when the NPC is calm (1 s poll) or
+//     a new offence re-owns it - a later sighting by it is a new, legitimate pursuit. (0.38.2 used a 180 s window: PursuitRules.)
 //   No End_Chase / escape credit / autosave is produced: a refused call simply never starts a chase.
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using HarmonyLib;
 using TS2MP.Shared;
 using UnityEngine;
@@ -20,9 +22,9 @@ namespace TS2MP.Plugin
         static PursuitGuard _inst;
         readonly InstanceLog _log; Harmony _h; Type _aiT;
         Func<object, bool> _esc, _calling, _sees, _check, _called; Action<object, bool> _setCalled;
-        readonly Dictionary<int, UnityEngine.Object> _marked = new Dictionary<int, UnityEngine.Object>(16);
+
         readonly List<int> _drop = new List<int>(8);
-        double _armedAt = -1, _nextPoll; long _refused, _armed, _calmed;
+        double _armedAt = -1, _nextPoll; long _refused, _armed;
         readonly PoliceCallGate _calls = new PoliceCallGate();   // W10.6 (R3)
         static double Now { get { return Time.realtimeSinceStartup; } }
         public bool Ready { get { return _h != null; } }
@@ -39,7 +41,9 @@ namespace TS2MP.Plugin
                 if (start == null || _esc == null || _calling == null || _sees == null || _check == null || _called == null || _setCalled == null)
                 { _log.Warn("PURSUIT guard API incomplete: stale police calls after a respawn are not filtered"); return; }
                 _h = new Harmony("com.ts2mp.multiplayer.pursuit");
-                _h.Patch(start, new HarmonyMethod(AccessTools.Method(typeof(PursuitGuard), "StartPrefix")));
+                _h.Patch(start, new HarmonyMethod(AccessTools.Method(typeof(PursuitGuard), "StartPrefix")) { priority = Priority.First }, finalizer: new HarmonyMethod(AccessTools.Method(typeof(PursuitGuard), "StartFinalizer")));
+                InstallWriters();
+                WantedGate.InstallStars(_h, _log);
                 InstallCopGuard(ps);
                 _inst = this;
             }
@@ -150,74 +154,137 @@ namespace TS2MP.Plugin
         }
 
         // DeathSync: right after the respawn restored the player (isPoliceChase already false).
+        // W11.3 (G3): NPCs still engaged now belong to the encounter that ended with the arrest unless an offence already gave them
+        // an owner - their calls are stale until they are calm again or a new offence re-owns them (WantedGate; 0.38.2: a 180 s window).
         internal void Arm()
         {
             if (_h == null) return;
-            _marked.Clear(); int escaping = 0;
+            int marked = 0, escaping = 0; byte me = WantedGate.Me; var w = NerWorld.Instance; ushort ended = w != null ? w.Enc.EndedLife : (ushort)0;
             try
             {
                 foreach (var o in UnityEngine.Object.FindObjectsOfType(_aiT))
                 {
                     var c = o as Behaviour; if (c == null || !c.isActiveAndEnabled || !Engaged(o)) continue;
-                    _marked[o.GetInstanceID()] = o;
+                    if (NerWorld.IsObserved(o)) continue;   // the teammate's simulator owns its calls
+                    WantedGate.ArmEnded(o, me, ended);
+                    if (!WantedGate.OwnedByEnded(o)) continue;   // a valid encounter of the teammate keeps its escape / call
+                    marked++;
                     if (_esc(o) && !_called(o)) { _setCalled(o, true); escaping++; }
                 }
             }
             catch (Exception ex) { _log.Warn("PURSUIT guard arm incomplete (" + ex.Message + ")"); }
             _armedAt = Now; _nextPoll = Now + 1.0; _armed++;
-            if (_marked.Count > 0) _log.Info("PURSUIT " + _marked.Count + " NPC(s) engaged in the ended encounter marked (" + escaping + " still escaping: original call skipped on arrival, they return home); their calls are stale for " + PursuitRules.StaleSeconds + " s or until calm");
+            if (marked > 0) _log.Info("PURSUIT " + marked + " NPC(s) engaged in the ended encounter (life " + ended + ") stay bound to it (" + escaping + " still escaping: original call skipped on arrival, they return home); their calls are stale until they are calm or a new offence re-owns them");
         }
 
+        // W11.3 (G5): the ONE decision for every StartPoliceChase on this PC (Priority.First; Harmony runs every prefix, the others
+        // see WantedGate.Handling and leave the call to this one). Origins: the remote context (queued for the encounter owner), a
+        // replicated call (stamp validated on arrival), a hit replay (the hitter's PC called), a local / resumed / replayed call.
         static bool StartPrefix(int __0, object __1)
         {
             var g = _inst; if (g == null) return true;
-            // W10.5: inside a replay of the other PC's action (NerWorld.Replaying) the call is skipped there; 0.37.4 still logged "original StartPoliceChase"
-            // here on the replaying PC (client log 20:19:21), which read as a second pursuit.
-            if (NerWorld.Replaying) return true;
-            var u = __1 as UnityEngine.Object;
-            // W10.6 (R3): the same NPC calls at most once per 2 s (original surprise cool-down; 0.37.5: 85 calls of 'NPC_Dog 2').
-            // A call this PC routes to the teammate (NerResidents: NPC engaged with the teammate) is not a local call: not gated here.
-            if (u != null && !NerResidents.RoutesCall(__1) && !g._calls.Accept(u.GetInstanceID(), __0, Now))
+            WantedGate.Handling = true;
+            try { return g.Decide(__0, __1); }
+            catch (Exception ex) { g._log.Warn("WANTED call decision failed (" + ex.Message + "): original call"); return true; }
+        }
+        static void StartFinalizer() { WantedGate.Handling = false; WantedGate.Reason = null; }
+
+        bool Decide(int stars, object ai)
+        {
+            var u = ai as UnityEngine.Object; string src = u != null ? "'" + u.name + "'" : "a non-NPC caller";
+            var w = NerWorld.Instance; byte me = WantedGate.Me;
+            if (NerContext.Depth > 0) { NerContext.QueueCall(stars, ai); return false; }   // the encounter owner's PC runs it (or this PC after the context)
+            if (NerHits.Active) { NerHits.Skipped++; return false; }                        // replayed ragdoll: the hitter's PC made its call
+            if (NerWorld.ApplyingConsequence)
             {
-                long d = g._calls.Duplicates;
-                if (d <= 3 || d % 25 == 0) g._log.Info("PURSUIT repeated police call by '" + u.name + "' (" + __0 + " star(s)) within " + PoliceCallGate.MinSeconds + " s skipped (one call per NPC per 2 s like the original surprise cool-down; " + d + " skipped so far)");
-                return false;
-            }
-            bool marked = u != null && g._marked.ContainsKey(u.GetInstanceID());
-            double age = Now - g._armedAt;
-            if (!marked || !PursuitRules.Refuse(true, age))
-            {
-                // diagnostics for QA (an event, not per frame): who starts / extends a pursuit
-                g._log.Info("PURSUIT police call by " + (u != null ? "'" + u.name + "'" : "a non-NPC caller") + " (" + __0 + " star(s))" + (g._armedAt >= 0 ? ", " + age.ToString("0") + " s after the last respawn" : "") + ": original StartPoliceChase");
+                // the teammate's simulator decided for this PC's player; NerWorld.OnConsequence already validated life / pursuit
+                if (u != null && !_calls.Accept(u.GetInstanceID(), stars, Now)) { Repeated(u, stars, WantedOrigin.Replicated); return false; }
+                WantedGate.Reason = "replicated call by " + src;
+                _log.Info("WANTED call " + stars + " star(s) by " + src + " for P" + me + " accepted (origin Replicated, life " + WantedGate.Life(me) + ", decided by the region's simulator): original StartPoliceChase");
                 return true;
             }
-            g._refused++;
-            g._log.Info("PURSUIT stale police call by '" + u.name + "' " + age.ToString("0") + " s after the respawn skipped (callback of the ended encounter; no chase, no escape credit, no autosave)");
-            return false;
+            if (u != null && w != null && NerWorld.IsObserved(ai)) { _observedRefused++; return false; }   // an observed NPC's simulator decides
+            byte owner; ushort life;
+            bool valid = WantedGate.Resolve(ai, NerResidents.CallFallback(), out owner, out life);
+            string how = WantedGate.ResumeOwner != 0 ? "delayed call" : NerWorld.Replaying ? "replayed action" : "call";
+            if (!valid)
+            {
+                _refused++; WantedGate.StaleCalls++; WantedGate.MarkRefused(ai);
+                _log.Info("WANTED " + how + " " + stars + " star(s) by " + src + " rejected: its encounter belongs to P" + owner + " life " + life + ", which ended (now life " + WantedGate.Life(owner) + "); no chase, no escalation, no escape credit");
+                return false;
+            }
+            if (owner != me)
+            {
+                if (u == null || w == null) { WantedGate.MarkRefused(ai); return false; }
+                if (!NerResidents.RouteCall(stars, ai, owner, life, how)) WantedGate.MarkRefused(ai); else WantedGate.MarkAccepted(ai);
+                return false;
+            }
+            if (u != null && !_calls.Accept(u.GetInstanceID(), stars, Now)) { Repeated(u, stars, WantedOrigin.Original); WantedGate.MarkRefused(ai); return false; }
+            WantedGate.MarkAccepted(ai); WantedGate.Reason = how + " by " + src;
+            _log.Info("WANTED " + how + " " + stars + " star(s) by " + src + " for P" + me + " accepted (origin Original, encounter " + WantedGate.OwnerText(ai) + ", life " + life + (_armedAt >= 0 ? ", " + (Now - _armedAt).ToString("0") + " s after the last respawn" : "") + "): original StartPoliceChase");
+            return true;
+        }
+
+        void Repeated(UnityEngine.Object u, int stars, WantedOrigin origin)
+        {
+            long d = _calls.Duplicates;
+            if (d <= 3 || d % 25 == 0) _log.Info("WANTED repeated call by '" + u.name + "' (" + stars + " star(s), origin " + origin + ") within " + PoliceCallGate.MinSeconds + " s skipped (one call per NPC per 2 s like the original surprise cool-down; " + d + " skipped so far)");
+        }
+
+        // ---- W11.3 (G5): every original writer of the wanted level - structured diagnostics; never inside a remote context ----
+        Func<object, int> _pmStars; long _ctxWritersRefused, _observedRefused, _changes;
+        void InstallWriters()
+        {
+            var pm = AccessTools.TypeByName("Police_Manager"); if (pm == null) return;
+            _pmStars = Fast.Getter<int>(pm, "current_stars"); if (_pmStars == null) return;
+            var pre = new HarmonyMethod(AccessTools.Method(typeof(PursuitGuard), "WriterPrefix")); var post = new HarmonyMethod(AccessTools.Method(typeof(PursuitGuard), "WriterPostfix"));
+            int n = 0;
+            foreach (var m in new[] { "Activate_Chase", "AddNewStar", "One_Police_Less", "SpawnPoliceSimple", "PolicemanKilled" })
+            {
+                var mi = AccessTools.Method(pm, m); if (mi != null) { _h.Patch(mi, pre, post); n++; }
+            }
+            _log.Info("WANTED diagnostics on " + n + "/5 original writers (Police_Manager Activate_Chase / AddNewStar / One_Police_Less / SpawnPoliceSimple / PolicemanKilled)");
+        }
+
+        static bool WriterPrefix(object __instance, MethodBase __originalMethod, ref int __state)
+        {
+            var g = _inst; __state = -1; if (g == null) return true;
+            if (NerContext.Depth > 0)
+            {   // a remote context never writes this PC's wanted state (the encounter owner's PC does)
+                g._ctxWritersRefused++;
+                if (g._ctxWritersRefused <= 5 || g._ctxWritersRefused % 50 == 0) g._log.Info("WANTED " + __originalMethod.Name + " inside the remote context of P" + NerContext.Actor + " refused (" + g._ctxWritersRefused + "): never leaks into P" + WantedGate.Me + "'s Police_Manager");
+                return false;
+            }
+            try { __state = g._pmStars(__instance); } catch { __state = -1; }
+            return true;
+        }
+
+        static void WriterPostfix(object __instance, MethodBase __originalMethod, int __state, bool __runOriginal)
+        {
+            var g = _inst; if (g == null || !__runOriginal || __state < 0) return;
+            int now; try { now = g._pmStars(__instance); } catch { return; }
+            string name = __originalMethod.Name;
+            if (now == __state && name != "Activate_Chase" && name != "PolicemanKilled") return;
+            g._changes++;
+            var w = NerWorld.Instance; byte me = WantedGate.Me; var e = w != null ? w.Enc.Own : default(EncounterState);
+            string reason = WantedGate.Reason ?? (name == "PolicemanKilled" ? "officer down (PolicemanKilledResponse: 3 stars after 1 s)" : name == "One_Police_Less" ? "officer removed" : WantedShare.Applying ? "shared vehicle level" : "original pursuit logic");
+            g._log.Info(WantedDiag.Line(me, __state, now, "Police_Manager." + name, WantedGate.Reason != null ? "call" : "-", reason, NerWorld.ApplyingConsequence ? WantedOrigin.Replicated : WantedOrigin.Original, e.Life, e.Pursuit));
         }
 
         public void Update()
         {
-            if (_h == null || (_marked.Count == 0 && _stale.Count == 0) || Now < _nextPoll) return;
+            if (_h == null || Now < _nextPoll) return;
             _nextPoll = Now + 1.0;
             PollStale();
-            if (_marked.Count == 0) return;
-            if (Now - _armedAt >= PursuitRules.StaleSeconds) { _marked.Clear(); return; }
-            _drop.Clear();
-            foreach (var kv in _marked)
-            {
-                var o = kv.Value;
-                try { if (o == null || !o || !Engaged(o)) _drop.Add(kv.Key); } catch { _drop.Add(kv.Key); }
-            }
-            foreach (var k in _drop) { _marked.Remove(k); _calmed++; }
+            WantedGate.PollCalm(o => Engaged(o));
         }
 
-        public string Stats { get { return "PURSUIT_STATS calls " + _calls.Accepted + " repeatedSkipped " + _calls.Duplicates + " armed " + _armed + " marked " + _marked.Count + " refused " + _refused + " calmed " + _calmed + " staleCops " + _stale.Count + " marked " + _staleMarked + " blocked " + _staleBlocked + " taseRefused " + _staleTaseRefused + " gone " + _staleGone + " resent " + _staleResent + " chaseCleared " + _chaseCleared; } }
+        public string Stats { get { return "PURSUIT_STATS calls " + _calls.Accepted + " repeatedSkipped " + _calls.Duplicates + " armed " + _armed + " staleRefused " + _refused + " observedRefused " + _observedRefused + " contextWritersRefused " + _ctxWritersRefused + " wantedChanges " + _changes + " staleCops " + _stale.Count + " marked " + _staleMarked + " blocked " + _staleBlocked + " taseRefused " + _staleTaseRefused + " gone " + _staleGone + " resent " + _staleResent + " chaseCleared " + _chaseCleared + " | " + WantedGate.Stats; } }
 
         public void Dispose()
         {
             if (ReferenceEquals(_inst, this)) _inst = null;
-            _marked.Clear(); _stale.Clear();
+            _stale.Clear(); WantedGate.Reset();
             if (_h != null) { _h.UnpatchSelf(); _h = null; }
         }
     }

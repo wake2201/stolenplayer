@@ -352,7 +352,7 @@ static class W9Tests
         Expect(d.Contains("if (_guard != null) _guard.Arm();") && d.Contains("if (_guard != null) _guard.Update();") && d.Contains("_guard.Dispose()"), "pursuit guard armed after the in-place respawn, polled, disposed");
         Expect(Src("Shared", "PersonalSave.cs").Contains("LoadSaveKey = DeathRules.RespawnLabelKey"), "respawn button shows the original Continue key");
         var g = Src("Plugin", "PursuitGuard.cs");
-        Expect(g.Contains("\"StartPoliceChase\", new[] { typeof(int), _aiT }") && g.Contains("PursuitRules.Refuse(true, age)") && !g.Contains("End_Chase(") && g.IndexOf("Destroy(", StringComparison.Ordinal) < 0, "guard: prefix on the verified overload, no End_Chase, nothing destroyed (W10: incident removal lives in PoliceIncidents)");
+        Expect(g.Contains("\"StartPoliceChase\", new[] { typeof(int), _aiT }") && g.Contains("bool valid = WantedGate.Resolve(ai, NerResidents.CallFallback(), out owner, out life);") && !g.Contains("End_Chase(") && g.IndexOf("Destroy(", StringComparison.Ordinal) < 0, "guard: prefix on the verified overload, no End_Chase, nothing destroyed (W10: incident removal lives in PoliceIncidents)");
         Expect(g.Contains("if (_esc(o) && !_called(o)) { _setCalled(o, true);"), "escaping NPC: original arrival skips the call and returns home");
     }
 
@@ -512,7 +512,7 @@ static class W9Tests
 
     static void Versions()
     {
-        Expect(ProtocolInfo.ModVersion == "0.38.2" && ProtocolInfo.ProtocolVersion == 60, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
+        Expect(ProtocolInfo.ModVersion == "0.38.3" && ProtocolInfo.ProtocolVersion == 61, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
         Expect(WorldKeys.IsW9(WorldKeys.Death) && WorldKeys.IsW9(WorldKeys.Life) && WorldKeys.IsW9(WorldKeys.BankOp) && WorldKeys.IsW9(WorldKeys.Bank) && WorldKeys.IsW9(WorldKeys.Home) && !WorldKeys.IsW9("p2xp"), "W9 keys");
     }
 

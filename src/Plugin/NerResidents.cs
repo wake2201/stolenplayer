@@ -53,7 +53,7 @@ namespace TS2MP.Plugin
             public NerEntity E; public readonly NerTargets T = new NerTargets(); public readonly byte[] Perc = new byte[NerTargets.Slots];
             public byte Actor { get { return T.Target; } }
         }
-        readonly Dictionary<object, byte> _delay = new Dictionary<object, byte>();   // D6: Delayed_Police_Call enumerator -> player it was started for
+        readonly Dictionary<object, uint> _delay = new Dictionary<object, uint>();   // D6 / W11.3: Delayed_Police_Call enumerator -> encounter owner (bits 16-23) + life (bits 0-15) at creation
         bool _mateOk, _ownOk; Vector3 _matePos, _ownPos;
         long _switches, _recorded, _retriggers, _lostGone, _delayCaptured, _delayDropped;
         static int _psSites; bool _delayOk;
@@ -618,6 +618,7 @@ namespace TS2MP.Plugin
             byte me = W.Me;
             Record(g, me, k.Value, LocalPerception(ai), now);
             if (!NerAction.Perception(k.Value)) return true;   // knockout / heard sound: the original runs (this PC's player caused it)
+            if (g.Actor != 0 && Busy(g.E.Native)) WantedGate.Busy(g.E.Native, g.Actor);   // W11.3 (G3)
             byte prev = g.Actor, sel = Select(g, now);
             if (sel != prev) Switched(g, prev, sel, "own sensor " + k.Value, false);
             if (sel == me || sel == 0) return true;
@@ -637,11 +638,11 @@ namespace TS2MP.Plugin
         {
             switch (k)
             {
-                case NerActionKind.Seen: g.T.Seen(p, Illegal(flags), now); g.Perc[p] = flags; break;
+                case NerActionKind.Seen: g.T.Seen(p, Illegal(flags), now); g.Perc[p] = flags; if (Illegal(flags)) WantedGate.Offence(g.E.Native, p, "seen in or at a possession"); break;
                 case NerActionKind.Lost: g.T.Lost(p, now); break;
                 case NerActionKind.InHear: g.T.InHear(p); g.Perc[p] = flags; break;
                 case NerActionKind.OutHear: g.T.OutHear(p); break;
-                case NerActionKind.Knockout: g.T.Attacked(p, now); break;
+                case NerActionKind.Knockout: g.T.Attacked(p, now); WantedGate.Offence(g.E.Native, p, "knockout"); break;
             }
         }
 
@@ -721,6 +722,7 @@ namespace TS2MP.Plugin
                     g = new Eng { E = e }; _eng[e.Iid] = g;
                 }
                 Record(g, a.Sender, a.Kind, a.Flags, now);
+                if (g.Actor != 0 && Busy(g.E.Native)) WantedGate.Busy(g.E.Native, g.Actor);   // W11.3 (G3): an alarm without an offence belongs to the target it started with (before any switch)
                 byte prev = g.Actor, sel = Select(g, now);
                 if (sel != a.Sender) { _recorded++; if (sel != prev) Switched(g, prev, sel, "P" + a.Sender + " " + a.Kind, true); return; }
                 if (sel != prev) Switched(g, prev, sel, "P" + a.Sender + " " + a.Kind + " on that player's PC", false);
@@ -740,11 +742,12 @@ namespace TS2MP.Plugin
                 _applying = true; _cause = a.Sender;
                 try
                 {
-                    if (a.Kind == NerActionKind.Heard) _heardM.Invoke(o, new object[] { new Vector3(a.X, a.Y, a.Z), (a.Flags & 1) != 0, a.F });
+                    if (a.Kind == NerActionKind.Heard) { WantedGate.Busy(o, a.Sender); _heardM.Invoke(o, new object[] { new Vector3(a.X, a.Y, a.Z), (a.Flags & 1) != 0, a.F }); }
                     else if (a.Kind == NerActionKind.Knockout)
                     {
                         Eng g; if (!_eng.TryGetValue(e.Iid, out g)) { g = new Eng { E = e }; _eng[e.Iid] = g; }
                         g.T.Attacked(a.Sender, now);   // the attacker becomes the highest threat for this NPC (after it wakes up)
+                        WantedGate.Offence(o, a.Sender, "knockout");   // W11.3 (G3): the alarm after waking up is the attacker's
                         _asleepM.Invoke(o, new object[] { a.F, (a.Flags & 1) != 0 });   // original FallAsleep(timerr, callCops)
                     }
                     else return;
@@ -820,46 +823,63 @@ namespace TS2MP.Plugin
 
         static bool ConsPolice(int __0, object __1)
         {
-            if (NerContext.Depth > 0) { Queue(NerConsequenceKind.PoliceCall, __0); return false; }
+            if (WantedGate.Handling) return true;   // W11.3: PursuitGuard (Priority.First) decided this call for every origin
+            if (NerContext.Depth > 0) return NerContext.QueueCall(__0, __1);
             if (_routing) return true;
-            // an observed NPC never calls the police on this PC (its simulator decides; the call arrives as a consequence)
+            // fallback without the PursuitGuard decision: an observed NPC never calls the police on this PC
             if (NerWorld.IsObserved(__1)) { _refused++; return false; }
-            // W11.2 (D6): outside the remote context the call belongs to the player it was started for - a resumed
-            // AI.<Delayed_Police_Call> (captured when the coroutine was created) or a replayed hearing / knockout of the other
-            // player (_cause); 0.38.1 routed to whoever was engaged at RESUME time
-            var s = _inst; if (s == null) return true;
-            byte actor = CallActor();
-            if (actor == 0 || actor == s.W.Me) return true;
-            var c = __1 as Component; NerEntity e;
-            if (c == null || !s._byIid.TryGetValue(c.GetInstanceID(), out e) || !e.Alive || !s.W.TeammateHere)
-            {
-                s._delayDropped++;
-                s.W.Log.Info("NPCACTOR PoliceCall(" + __0 + ") of '" + (c != null ? c.name : "?") + "' for P" + actor + " dropped (that player is not in this region any more; never charged to this PC's player)");
-                return false;
-            }
-            s.W.SendConsequence(e.Key, NerConsequenceKind.PoliceCall, actor, __0);
-            s._delayedRouted++;
-            s.W.Log.Info("NPCACTOR " + (_resumeActor != 0 ? "delayed " : "") + "PoliceCall(" + __0 + ") of '" + c.name + "' routed to P" + actor + " (the player it was started for)");
+            byte owner; ushort life;
+            if (!WantedGate.Resolve(__1, CallFallback(), out owner, out life)) { WantedGate.MarkRefused(__1); return false; }
+            var s = _inst; if (s == null || owner == s.W.Me) return true;
+            RouteCall(__0, __1, owner, life, _resumeActor != 0 ? "delayed call" : "call");
             return false;
         }
 
-        static byte CallActor() { return NerCallAttribution.AtCall(_resumeActor, _applying ? _cause : (byte)0); }
+        // W11.2 (D6) / W11.3 (G3): the player a call belongs to when no encounter owner is known - a resumed AI.<Delayed_Police_Call>
+        // (captured when the coroutine was created) or a replayed hearing / knockout of the other player (_cause); 0 = this PC's player
+        internal static byte CallFallback() { return NerCallAttribution.AtCall(_resumeActor, _applying ? _cause : (byte)0); }
+        static byte CallActor() { return CallFallback(); }
 
-        // PursuitGuard: a call this PC routes to the teammate is not a local call (not counted against the local repeat gate).
-        internal static bool RoutesCall(object ai) { var s = _inst; if (s == null || NerContext.Depth > 0 || _routing) return false; byte a = CallActor(); return a != 0 && a != s.W.Me; }
+        // W11.3: a call of this PC's NPC whose encounter belongs to the teammate -> the teammate's PC runs the original call, stamped
+        // with the encounter's life (the teammate's PC rejects it when that life ended in the meantime)
+        internal static bool RouteCall(int stars, object ai, byte owner, ushort life, string how)
+        {
+            var s = _inst; var c = ai as Component; NerEntity e;
+            if (s == null) return false;
+            if (c == null || !s._byIid.TryGetValue(c.GetInstanceID(), out e) || !e.Alive || !s.W.TeammateHere)
+            {
+                s._delayDropped++;
+                s.W.Log.Info("WANTED " + how + " " + stars + " star(s) of '" + (c != null ? c.name : "?") + "' for P" + owner + " dropped (that player is not in this region any more; never charged to this PC's player)");
+                return false;
+            }
+            s.W.SendConsequence(e.Key, NerConsequenceKind.PoliceCall, owner, stars, life);
+            s._delayedRouted++;
+            s.W.Log.Info("NPCACTOR " + how + " PoliceCall(" + stars + ") of '" + c.name + "' routed to P" + owner + " (its encounter owner, life " + life + ": " + WantedGate.OwnerText(ai) + "; the original call runs on that PC)");
+            return true;
+        }
 
-        // D6: the player a delayed police call belongs to = the remote context's target / the replayed action's sender at creation
-        static void DelayCreated(object __result)
+        // PursuitGuard (0.38.2): a call this PC routes to the teammate is not a local call (not counted against the local repeat gate).
+        internal static bool RoutesCall(object ai) { var s = _inst; if (s == null || NerContext.Depth > 0 || _routing) return false; byte o; ushort l; WantedGate.Resolve(ai, CallFallback(), out o, out l); return o != 0 && o != s.W.Me; }
+
+        // D6 / G3: a delayed police call belongs to the encounter it was created in (owner + life at creation), not to the target at
+        // resume time; resumed after that life ended it is rejected (E3: 0.38.2 charged P1's alarm to the innocent P2)
+        static void DelayCreated(object __instance, object __result)
         {
             var s = _inst; if (s == null || __result == null) return;
-            byte a = NerCallAttribution.AtCreation(NerContext.Depth > 0, NerContext.Actor, _applying ? _cause : (byte)0);
-            if (a == 0 || a == s.W.Me) return;   // this PC's player: the original call path
+            byte fb = NerCallAttribution.AtCreation(NerContext.Depth > 0, NerContext.Actor, _applying ? _cause : (byte)0);
+            byte owner; ushort life; WantedGate.Resolve(__instance, fb, out owner, out life);
+            if (owner == 0 || life == 0) return;
             if (s._delay.Count > 256) s._delay.Clear();
-            s._delay[__result] = a; s._delayCaptured++;
+            s._delay[__result] = (uint)owner << 16 | life; s._delayCaptured++;
         }
-        static void DelayResume(object __instance) { var s = _inst; byte a; _resumeActor = s != null && s._delay.TryGetValue(__instance, out a) ? a : (byte)0; }
-        static void DelayStep(object __instance, bool __result) { _resumeActor = 0; var s = _inst; if (!__result && s != null) s._delay.Remove(__instance); }
-        static void DelayEnd() { _resumeActor = 0; }
+        static void DelayResume(object __instance)
+        {
+            var s = _inst; uint v;
+            if (s != null && s._delay.TryGetValue(__instance, out v)) { WantedGate.ResumeOwner = (byte)(v >> 16); WantedGate.ResumeLife = (ushort)v; _resumeActor = s.W.Me != WantedGate.ResumeOwner ? WantedGate.ResumeOwner : (byte)0; }
+            else { WantedGate.ResumeOwner = 0; _resumeActor = 0; }
+        }
+        static void DelayStep(object __instance, bool __result) { _resumeActor = 0; WantedGate.ResumeOwner = 0; var s = _inst; if (!__result && s != null) s._delay.Remove(__instance); }
+        static void DelayEnd() { _resumeActor = 0; WantedGate.ResumeOwner = 0; }
         static bool ConsTaze(int __1) { if (NerContext.Depth == 0) return true; Queue(NerConsequenceKind.Tazed, __1); return false; }
         static bool ConsSpotted() { if (NerContext.Depth == 0) return true; Queue(NerConsequenceKind.Spotted, 0); return false; }
         static bool ConsDetection() { if (NerContext.Depth == 0) return true; Queue(NerConsequenceKind.Detection, 0); return false; }
@@ -907,6 +927,7 @@ namespace TS2MP.Plugin
             {
                 var g = kv.Value;
                 if (g.E == null || !g.E.Alive || !g.E.Local) { _engDrop.Add(kv.Key); continue; }
+                if (g.Actor != 0 && Busy(g.E.Native)) WantedGate.Busy(g.E.Native, g.Actor);   // W11.3 (G3): an alarm without an offence belongs to the target it started with (before any switch)
                 byte prev = g.Actor, sel = Select(g, now);
                 if (sel != prev) Switched(g, prev, sel, prev != 0 && !g.T.Available(prev) ? "P" + prev + " gone / down / left the region" : "threat expired or higher threat", true);
                 if (sel == 0 && !g.T.Any(now)) { _engDrop.Add(kv.Key); _released++; }

@@ -77,15 +77,21 @@ namespace TS2MP.Plugin
         }
 
         // W11.3 (G3, E3): a police call made inside the remote context belongs to the NPC's encounter owner (the offender), not to the
-        // context target; an owner whose life ended gets nothing; this PC's own player is called after the context is left (the
-        // PlayerScript inputs are the teammate's while inside).
-        internal static Func<ulong, byte, ushort, KeyValuePair<byte, ushort>> CallOwner;
+        // context target; an owner whose life ended gets nothing (WantedGate.Resolve); this PC's own player is called after the context
+        // is left (the PlayerScript inputs are the teammate's while inside).
         internal static bool QueueCall(int stars, object npc)
         {
-            var w = NerWorld.Instance; byte target = Actor; ushort life = w != null ? w.Enc.LifeOf(Actor) : (ushort)0;
-            if (CallOwner != null) { var o = CallOwner(Key, Actor, life); if (o.Key != Actor) OwnerRouted++; target = o.Key; life = o.Value; }
-            if (target == 0) { OwnerStale++; if (w != null) w.Log.Info("WANTED call " + stars + " star(s) of " + NerKinds.Name(Key) + " inside P" + Actor + "'s context rejected: the NPC's alarm belongs to an ended encounter (stale owner)"); return false; }
-            QueueFor(NerConsequenceKind.PoliceCall, stars, target, life, npc ?? _npc);
+            var w = NerWorld.Instance; var ai = npc ?? _npc; byte target; ushort life;
+            bool valid = WantedGate.Resolve(ai, Actor, out target, out life);
+            if (!valid)
+            {
+                OwnerStale++; WantedGate.StaleCalls++; WantedGate.MarkRefused(ai);
+                if (w != null) w.Log.Info("WANTED call " + stars + " star(s) of " + NerKinds.Name(Key) + " inside P" + Actor + "'s context rejected: its encounter belongs to P" + target + " life " + life + ", which ended (now life " + WantedGate.Life(target) + ")");
+                return false;
+            }
+            if (target != Actor) OwnerRouted++;
+            WantedGate.MarkAccepted(ai);
+            QueueFor(NerConsequenceKind.PoliceCall, stars, target, life, ai);
             return false;
         }
 
@@ -134,7 +140,7 @@ namespace TS2MP.Plugin
             if (detection != null) h.Patch(detection, new HarmonyMethod(AccessTools.Method(typeof(NerContext), "DetectionPrefix")));
             _installed = true;
         }
-        static bool StartPrefix(int __0, object __1) { if (Depth == 0) return true; return QueueCall(__0, __1); }
+        static bool StartPrefix(int __0, object __1) { if (Depth == 0 || WantedGate.Handling) return true; return QueueCall(__0, __1); }   // W11.3: PursuitGuard decides when installed
         static bool TazePrefix(int __1) { if (Depth == 0) return true; Queue(NerConsequenceKind.Tazed, __1); return false; }
         static bool SpottedPrefix() { if (Depth == 0) return true; Queue(NerConsequenceKind.Spotted, 0); return false; }
         static bool DetectionPrefix() { if (Depth == 0) return true; Queue(NerConsequenceKind.Detection, 0); return false; }

@@ -26,6 +26,7 @@ namespace TS2MP.Plugin
 
         internal NerEncounters(NerWorld w) { W = w; _own.Life = 1; }
 
+        internal ushort EndedLife { get; private set; }   // the own life that ended last (PursuitGuard.Arm binds the still engaged NPCs to it)
         internal EncounterState Own { get { _own.Slot = W.Me; return _own; } }
         internal EncounterState Of(byte slot) { return slot == W.Me ? Own : _book.Get(slot); }
         internal ushort LifeOf(byte slot) { return Of(slot).Life; }
@@ -58,7 +59,7 @@ namespace TS2MP.Plugin
 
         internal void LifeEnded(string why)
         {
-            ushort was = _own.Life;
+            ushort was = _own.Life; EndedLife = was;
             _own.Life = EncounterRules.Next(_own.Life); _own.Active = false; _own.Stars = 0; _lifeEnds++; _dirty = true;
             W.Log.Info("ENCOUNTER P" + W.Me + " life " + was + " -> " + _own.Life + " (" + why + "): every alarm, delayed call, taser decision and pursuit step of life " + was + " is stale from now on");
             Flush();   // at once: the teammate's PC must stop deciding against the ended encounter

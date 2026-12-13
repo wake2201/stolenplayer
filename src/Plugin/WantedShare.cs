@@ -18,6 +18,7 @@ namespace TS2MP.Plugin
 {
     internal sealed class WantedShare : IDisposable
     {
+        internal static bool Applying;   // W11.3: WANTED diagnostics attribute the original writers it invokes
         internal static WantedShare Instance { get; private set; }
         internal static byte LocalStars;   // read by PlayerSync for every snapshot
         readonly InstanceLog _log; readonly WorldSync _world; readonly PlayerSync _players; readonly VehicleSync _vehicles;
@@ -81,6 +82,8 @@ namespace TS2MP.Plugin
             _cooldown = now + 2.0;
             var police = NerPolice.Instance;
             string how = null;
+            Applying = true; WantedGate.Reason = "shared vehicle level " + level + " (" + a + ")";
+            try {
             switch (a)
             {
                 case UnifiedAction.Activate: _activate.Invoke(pm, new object[] { level, null, false }); how = "pursuit of the shared car opened at " + level + " (original Activate_Chase, original budget)"; break;
@@ -94,6 +97,7 @@ namespace TS2MP.Plugin
                     how = sent + " of " + level + " extra car(s) sent away (original CopCar.DriveAway -> One_Police_Less), back to personal " + _uni.Personal;
                     break;
             }
+            } finally { Applying = false; WantedGate.Reason = null; }
             _raised++;
             _log.Info("WANTED P" + _world.LocalSlot + " " + a + ": " + how + " (stars " + cur + " -> " + (_psChase(ps) ? _pmCur(pm) : 0) + ", personal " + _uni.Personal + ", teammate reports " + theirs + ", effective " + _uni.Effective + ")");
         }

@@ -154,3 +154,20 @@ namespace TS2MP.Shared
         }
     }
 }
+
+namespace TS2MP.Shared
+{
+    // G3: who a police call belongs to (WantedGate.Resolve on the simulating PC). Order: a resumed delayed call's captured encounter,
+    // then the NPC's open encounter, then the fallback (the remote context's target / a replayed action's sender / this PC's player)
+    // with that player's current life. Valid only while the owner's life is unchanged.
+    public static class CallOwnerRule
+    {
+        public static bool Resolve(byte resumeOwner, ushort resumeLife, NpcEncounter enc, byte fallback, byte me, System.Func<byte, ushort> lifeOf, out byte owner, out ushort life)
+        {
+            if (resumeOwner != 0) { owner = resumeOwner; life = resumeLife; }
+            else if (enc != null && enc.Open) { owner = enc.Owner; life = enc.Life; }
+            else { owner = fallback != 0 ? fallback : me; life = lifeOf(owner); }
+            return life == lifeOf(owner);
+        }
+    }
+}

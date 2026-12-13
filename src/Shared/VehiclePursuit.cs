@@ -211,6 +211,20 @@ namespace TS2MP.Shared
             return c < 2 && target == c + 1 ? UnifiedAction.AddStar : UnifiedAction.Force;
         }
 
+
+        // W11.2 (D5): the teammate (other occupant) was arrested / collapsed while this PC was merged: the vehicle level this PC
+        // already honours becomes its PERSONAL level, so the split that follows the teammate leaving the car neither Leaves (0.38.1:
+        // a borrowed level was dropped and the survivor's units left) nor Sheds. Original decrements later lower it as usual.
+        public bool TeammateArrested(bool chasing, int cur, int max)
+        {
+            if (!Merged || !chasing) return false;
+            int cap = max < WantedRules.WireMax ? max : WantedRules.WireMax; if (cap < 0) cap = 0;
+            int c = Clamp(cur, cap), keep = Applied < c ? Applied : c;
+            if (keep <= Personal) return false;
+            Personal = keep; _seen = c; Adopted++;
+            return true;
+        }
+        public long Adopted;
         // Helicopter budget (one per shared car, separate from the car budget): while merged, the PC without its own helicopter keeps
         // the original gate Police_Manager.spawnedHeli (SpawnDelayPolice spawns one only while false) set when the teammate's
         // helicopter is present. Returns the gate value to hold; null = leave the original field alone.
@@ -220,5 +234,29 @@ namespace TS2MP.Shared
             if (gatedByUs && !ownHeliAlive) return false;
             return null;
         }
+    }
+}
+
+namespace TS2MP.Shared
+{
+    // W11.2 (P1) pursuit continuity on a partial arrest. 0.38.1: the arrested PC removed its units at once (global single-player
+    // cleanup, NerPolice.EndLocal remove) although the other occupant was still pursued.
+    public static class PursuitHandover
+    {
+        // arrested PC: its living officers / cars are handed to the still pursued teammate (simulated there from now on)
+        public static bool HandOver(bool teammateHere, bool teammateFresh, bool teammatePursued, bool teammateDown, int ownUnits)
+        { return teammateHere && teammateFresh && teammatePursued && !teammateDown && ownUnits > 0; }
+        public static bool HandOver0381() { return false; }   // negative control: always removed
+
+        // Original state of a unit carried by the Handover event (NerEvent.Arg). The receiver writes it into its copy after the
+        // original initialisation (CopCar.Awake / PolicemanAI.OnEnable), so the unit continues instead of restarting (check-out).
+        public const int CarSirens = 1, CarToScene = 2, CarAway = 4, CarRam = 8, CarManSpawned = 16, CarDoor = 32, CarSees = 64, CarPossession = 128, CarSiren1 = 256;
+        public const int CopChase = 1, CopSees = 2, CopCaught = 4, CopBackToCar = 8, CopIdling = 16, CopCheckOut = 32, CopSeesChase = 64;
+        // officer: state bits in the low byte, the serial of its car's dynamic id (same owner as the officer) above
+        public static int OfficerArg(int bits, uint carSerial) { return (bits & 0xFF) | (int)((carSerial & 0xFFFFFFu) << 8); }
+        public static int OfficerBits(int arg) { return arg & 0xFF; }
+        public static uint OfficerCar(int arg) { return ((uint)arg >> 8) & 0xFFFFFFu; }
+        // the unit is handed only while it still takes part (a car driving away already left the pursuit: One_Police_Less ran)
+        public static bool Handable(bool alive, bool local, bool carDrivingAway) { return alive && local && !carDrivingAway; }
     }
 }

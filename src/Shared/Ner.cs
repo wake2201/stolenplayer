@@ -142,7 +142,7 @@ namespace TS2MP.Shared
     }
 
     // ---- events (owner -> other PC, ordered per owner + region by Seq) ----
-    public enum NerEventKind : byte { Spawn = 1, Despawn = 2, Knockout = 3, Wake = 4, Ragdoll = 5, Alert = 6, Engage = 7, Release = 8, Impulse = 9, Discover = 10 }
+    public enum NerEventKind : byte { Spawn = 1, Despawn = 2, Knockout = 3, Wake = 4, Ragdoll = 5, Alert = 6, Engage = 7, Release = 8, Impulse = 9, Discover = 10, Handover = 11 }   // W11.2: Handover = a police unit of the arrested player's pursuit is simulated by the receiving PC from now on (Arg: original state bits + car link, F: reachDist)
 
     public struct NerEvent
     {
@@ -150,6 +150,7 @@ namespace TS2MP.Shared
         public NerEventKind Kind; public ulong Key; public ushort Life; public int Arg; public float F; public float X, Y, Z;
         public NerRecord Record;   // Spawn only
         public const int HeaderSize = 4 + 1 + 2 + 4;
+        public const byte NerEventMax = 11;
         public const int BodySize = 1 + 1 + 4 + 2 + 4 + 4 + 12;
         public void Write(NetDataWriter w)
         {
@@ -163,7 +164,7 @@ namespace TS2MP.Shared
             e.Region = r.GetInt(); e.Owner = r.GetByte(); e.Epoch = r.GetUShort(); e.Seq = r.GetUInt();
             byte k = r.GetByte(); e.Kind = (NerEventKind)k; byte kind = r.GetByte(); uint id = r.GetUInt(); e.Key = NerKinds.Key((NerKind)kind, id);
             e.Life = r.GetUShort(); e.Arg = r.GetInt(); e.F = r.GetFloat(); e.X = r.GetFloat(); e.Y = r.GetFloat(); e.Z = r.GetFloat();
-            if (k < 1 || k > 10 || !NerKinds.Valid(kind) || e.Owner < 1 || e.Owner > 7) return false;
+            if (k < 1 || k > NerEventMax || !NerKinds.Valid(kind) || e.Owner < 1 || e.Owner > 7) return false;
             if (e.Kind == NerEventKind.Spawn && (!NerRecord.TryRead(r, out e.Record) || e.Record.Key != e.Key)) return false;
             return true;
         }

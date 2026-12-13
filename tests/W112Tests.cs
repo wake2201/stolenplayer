@@ -31,6 +31,8 @@ static class W112Tests
         Run("08 delayed police call attribution: Delayed_Police_Call IL (iterator, StartPoliceChase IL_0087, 5 callers); captured at creation (0.38.1 resolved at resume time: negative control)", DelayedAttribution);
         Run("09 pedestrians / officers / police cars: original bindings (D4: OnEnable / Awake bind one PlayerScript), self-pulsing sensors whose callbacks the observer forwards, perception callback IL, PS.transform sites redirected (SidewalkAI 5, PolicemanAI 3, CopCar 3), player-side calls -> consequences", OtherKindsIl);
         Run("10 police targets: a pursued player outranks an innocent one (units of either pursuit chase / taze the pursued players; 0.38.1: only the own PC's player - negative control); CarCompromised / CarUncompromised consequences; perception flag bits", PoliceTargets);
+        Run("11 partial arrest, survivor liability: merged survivor whose level came from the arrested teammate keeps it at the split (0.38.1 UnifiedPursuit: Leave = the survivor's units left, negative control); handover rule (teammate present / fresh / pursued / not down / units > 0); both arrested = no handover; state packing", PartialArrest);
+        Run("12 handover IL: original GotCaught freezes the arrested PC (timeScale 0), SpawnDelayPolice d__46 accounting (Policeman, spawned_cars.Add, spawnedCopsAmount + 1) the adoption mirrors, CopCar.Awake / PolicemanAI.OnEnable binding (spawned_policemen.Add IL_0134), CopCar.OnEnable = StartCheckOut (restart, not run), DriveAway / One_Police_Less / End_Chase budget, carried state fields exist", HandoverIl);
         Console.WriteLine(_failed == 0 ? "W11.2 TESTS PASSED (" + _passed + ")" : "W11.2 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         return _failed == 0 ? 0 : 1;
     }
@@ -358,5 +360,87 @@ static class W112Tests
         // flag bits distinct
         var bits = new[] { NerPerception.OnPossession, NerPerception.InPossessionRange, NerPerception.Invisible, NerPerception.Illegal, NerPerception.Recognized, NerPerception.Inside };
         int or = 0; foreach (var b in bits) { Expect((or & b) == 0, "bit " + b + " unique"); or |= b; }
+    }
+
+    // ---- 11 ----
+    static void PartialArrest()
+    {
+        int lvl;
+        // survivor P1 (personal 0) merged with P2 (personal 3): the vehicle level 3 is honoured on P1's PC (units of P1's PM)
+        Func<bool, UnifiedPursuit> run = fixd =>
+        {
+            var u = new UnifiedPursuit();
+            u.Step(true, true, 0, 3, true, false, 5, out lvl);   // merge (P1 not chasing yet -> Activate 3)
+            u.Step(true, true, 3, 3, true, false, 5, out lvl);
+            Expect(u.Merged && u.Applied == 3 && u.Personal == 0, "setup merged applied 3 personal 0: " + u.Applied + "/" + u.Personal);
+            if (fixd) Expect(u.TeammateArrested(true, 3, 5) && u.Personal == 3, "TeammateArrested keeps the honoured level as personal");
+            return u;
+        };
+        // 0.38.1 (negative control): P2 arrested -> down, leaves the car -> split -> Leave
+        var old = run(false); UnifiedAction a = UnifiedAction.None;
+        for (int i = 0; i < UnifiedPursuit.SplitSteps + 1; i++) { var x = old.Step(false, true, 3, 0, true, true, 5, out lvl); if (x != UnifiedAction.None) a = x; }
+        Expect(a == UnifiedAction.Leave, "0.38.1 control: the survivor left its pursuit (" + a + ")");
+        var neu = run(true); a = UnifiedAction.None;
+        for (int i = 0; i < UnifiedPursuit.SplitSteps + 1; i++) { var x = neu.Step(false, true, 3, 0, true, true, 5, out lvl); if (x != UnifiedAction.None) a = x; }
+        Expect(a == UnifiedAction.None && neu.Personal == 3 && !neu.Merged, "W11.2: no Leave / Shed, personal 3 kept (" + a + ", " + neu.Personal + ")");
+        // original decrement later lowers it as usual
+        neu.Step(false, true, 2, 0, true, true, 5, out lvl); Expect(neu.Personal == 2, "original decrement lowers the kept level");
+        // repeated call / not merged / not chasing: no change
+        Expect(!neu.TeammateArrested(true, 2, 5), "not merged: no adoption");
+        var nc = run(false); Expect(!nc.TeammateArrested(false, 3, 5), "not chasing: no adoption");
+        // own personal already higher: nothing to adopt
+        var hi = new UnifiedPursuit(); hi.Step(false, true, 3, 0, true, false, 5, out lvl); hi.Step(true, true, 3, 2, true, false, 5, out lvl);   // WantedRules.WireMax caps at 3
+        bool hiAdopt = hi.TeammateArrested(true, 3, 5); Expect(!hiAdopt && hi.Personal == 3, "own level 3 >= applied: unchanged (" + hiAdopt + ", personal " + hi.Personal + ", applied " + hi.Applied + ", merged " + hi.Merged + ")");
+
+        // handover rule
+        Expect(PursuitHandover.HandOver(true, true, true, false, 3), "teammate here, fresh, pursued, standing, units -> handover");
+        Expect(!PursuitHandover.HandOver0381(), "0.38.1 control: always removed");
+        Expect(!PursuitHandover.HandOver(true, true, true, true, 3), "both arrested (teammate down): original removal, pursuit concludes");
+        Expect(!PursuitHandover.HandOver(true, true, false, false, 3), "teammate not pursued: original removal");
+        Expect(!PursuitHandover.HandOver(false, true, true, false, 3), "teammate in another region: original removal");
+        Expect(!PursuitHandover.HandOver(true, false, true, false, 3), "stale teammate snapshot: original removal");
+        Expect(!PursuitHandover.HandOver(true, true, true, false, 0), "no units: nothing to hand");
+        Expect(PursuitHandover.Handable(true, true, false) && !PursuitHandover.Handable(true, true, true) && !PursuitHandover.Handable(false, true, false) && !PursuitHandover.Handable(true, false, false), "a car driving away / dead / foreign unit is not handed");
+        // officer arg packing round trip
+        foreach (var bits in new[] { 0, 1, 0x7F, 0x55 }) foreach (var s in new uint[] { 0, 1, 0x123456, 0xFFFFFF })
+        {
+            int arg = PursuitHandover.OfficerArg(bits, s);
+            Expect(PursuitHandover.OfficerBits(arg) == bits && PursuitHandover.OfficerCar(arg) == s, "officer arg round trip " + bits + "/" + s);
+        }
+        // event codec: Handover (kind 11) accepted, 12 rejected
+        var w = new NetDataWriter();
+        var ev = new NerEvent { Region = 3, Owner = 2, Epoch = 1, Seq = 9, Kind = NerEventKind.Handover, Key = NerKinds.Key(NerKind.PoliceCar, NerKinds.DynamicId(2, 7)), Life = 1, Arg = 0x1FF, F = 12.5f };
+        ev.Write(w); var r = new NetDataReader(w.CopyData()); r.GetByte(); NerEvent back;
+        Expect(NerEvent.TryRead(r, out back) && back.Kind == NerEventKind.Handover && back.Arg == 0x1FF && back.F == 12.5f && back.Key == ev.Key, "Handover event round trip");
+        var raw = w.CopyData(); raw[1 + 4 + 1 + 2 + 4] = 12; r = new NetDataReader(raw); r.GetByte();
+        Expect(!NerEvent.TryRead(r, out back), "kind 12 rejected");
+    }
+
+    // ---- 12 ----
+    static void HandoverIl()
+    {
+        var gc = Body("GameManager", "GotCaught");
+        Expect(gc.Any(i => IsCall(i, "set_timeScale")), "GameManager.GotCaught sets Time.timeScale (caught screen freezes the arrested PC)");
+        var d = Body(Nested("Police_Manager", "<SpawnDelayPolice>"), "MoveNext");
+        int pol = d.FindIndex(i => i.OpCode == OpCodes.Stfld && IsField(i, "Policeman")), add = d.FindIndex(i => IsCall(i, "Add") && i.Previous != null), amt = d.FindIndex(pol, i => i.OpCode == OpCodes.Stfld && IsField(i, "spawnedCopsAmount"));
+        Expect(pol >= 0 && amt > pol && d.Skip(pol).Take(amt - pol).Any(i => i.OpCode == OpCodes.Ldfld && IsField(i, "spawned_cars")) && d.Skip(pol).Take(amt - pol).Any(i => IsCall(i, "Add")), "SpawnDelayPolice: Policeman, spawned_cars.Add, spawnedCopsAmount store (the adoption mirrors)");
+        Expect(d.Any(i => i.OpCode == OpCodes.Ldfld && IsField(i, "policeWoman")), "SpawnDelayPolice reads Police_Manager.policeWoman (CopCar.Policeman)");
+        var aw = Body("CopCar", "Awake");
+        foreach (var fld in new[] { "agent", "player", "GM", "PS" }) Expect(aw.Any(i => i.OpCode == OpCodes.Stfld && IsField(i, fld)), "CopCar.Awake binds " + fld);
+        var ce = Body("CopCar", "OnEnable"); Expect(ce.Any(i => IsCall(i, "StartCheckOut")), "CopCar.OnEnable = StartCheckOut (restart: not run on adoption)");
+        var oe = Body("PolicemanAI", "OnEnable"); int ia = At(oe, 0x134);
+        Expect(ia >= 0 && IsCall(oe[ia], "Add") && oe.Take(ia).Any(i => i.OpCode == OpCodes.Ldfld && IsField(i, "spawned_policemen")), "PolicemanAI.OnEnable IL_0134 spawned_policemen.Add");
+        foreach (var fld in new[] { "agent", "player", "PS" }) Expect(oe.Any(i => i.OpCode == OpCodes.Stfld && IsField(i, fld)), "PolicemanAI.OnEnable binds " + fld);
+        var da = Body("CopCar", "DriveAway");
+        Expect(da.Any(i => IsCall(i, "One_Police_Less")) && da.Any(i => i.OpCode == OpCodes.Stfld && IsField(i, "drivingAway")) && da.Any(i => IsCall(i, "Remove")), "CopCar.DriveAway: drivingAway, spawned_cars.Remove, One_Police_Less (a car driving away is not handed)");
+        var ol = Body("Police_Manager", "One_Police_Less"); Expect(ol.Any(i => IsCall(i, "End_Chase")), "One_Police_Less ends the chase at 0 stars");
+        var up = Body("Police_Manager", "Update"); Expect(up.Any(i => IsCall(i, "End_Chase")) && up.Any(i => i.OpCode == OpCodes.Ldfld && IsField(i, "spawnedCopsAmount")), "Police_Manager.Update: End_Chase gated by spawnedCopsAmount (adopted cars count)");
+        var car = Types()["CopCar"]; var cop = Types()["PolicemanAI"];
+        foreach (var fld in new[] { "sirensWorking", "drivingToScene", "drivingAway", "driveAtPlayer", "policeManSpawn", "doorOpened", "sees_player", "enteredPossesion", "siren1", "reachDist", "Policeman" })
+            Expect(car.Fields.Any(x => x.Name == fld), "CopCar." + fld);
+        foreach (var fld in new[] { "chase", "sees_player", "caught", "backToCar", "idling", "checkOutLocation", "seesPlayerChase", "MyCar" })
+            Expect(cop.Fields.Any(x => x.Name == fld), "PolicemanAI." + fld);
+        Expect(!cop.Methods.Any(m => m.Name == "Awake" || m.Name == "Start"), "PolicemanAI has no Awake / Start (OnEnable is its whole initialisation)");
+        Expect(!car.Methods.Any(m => m.Name == "Start"), "CopCar has no Start");
     }
 }

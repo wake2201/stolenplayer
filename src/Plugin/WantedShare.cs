@@ -28,6 +28,7 @@ namespace TS2MP.Plugin
         // StarsPolice images) showing the holder's vehicle level on the PC that does not simulate the merged pursuit.
         Func<object, object> _pmChaseUi, _pmCopsMini, _pmStarsParent; MethodInfo _locText; Type _textT; PropertyInfo _textProp;
         bool _ownChaseLast; int _hudShown; long _hudShows, _hudUpdates, _hudHides, _hudChecksOk, _hudChecksBad; string _hudLastBad;
+        bool _mateDown;
         readonly UnifiedPursuit _uni = new UnifiedPursuit();   // W11.1 (src/Shared/VehiclePursuit.cs); PursuitTracker (W10.4) retired
         public bool Ready { get; private set; }
         static double Now { get { return Time.realtimeSinceStartup; } }
@@ -69,6 +70,10 @@ namespace TS2MP.Plugin
             var arr = _pmStars(pm) as Array; int max = arr != null ? arr.Length : WantedRules.WireMax;
             _checks++;
             int level; bool wasMerged = _uni.Merged;
+            // W11.2 (D5): the other occupant arrested / collapsed while merged: the survivor keeps the vehicle level as its own
+            if (fresh && down && !_mateDown && _uni.TeammateArrested(chasing, cur, max))
+                _log.Info("WANTED P" + _world.LocalSlot + " teammate arrested / down in the shared car: vehicle level kept as personal " + _uni.Personal + " (no Leave / Shed at the split; units stay)");
+            _mateDown = fresh && down;
             var a = _uni.Step(same, chasing, cur, theirs, fresh, down, max, out level);
             LocalStars = (byte)_uni.Personal;
             if (_uni.Merged != wasMerged) _log.Info("WANTED P" + _world.LocalSlot + (_uni.Merged ? " shares car " + car + " with the teammate: unified pursuit (own units kept, personal " + _uni.Personal + ", teammate " + theirs + ", stars here " + cur + ")" : " left the shared car: personal " + _uni.Personal + ", stars here " + cur));

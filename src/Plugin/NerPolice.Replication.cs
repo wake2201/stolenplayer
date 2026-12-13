@@ -42,6 +42,7 @@ namespace TS2MP.Plugin
         {
             public NerClips Clips; public Behaviour Agent; public bool AgentWas; public object Mini; public object Highlight; public float NextMini; public float Size = -1f;
             public AudioSource Siren, Rotor; public GameObject[] Lights; public float Blink; public bool Alt; public GameObject MiniObj; public bool ColorSet;
+            public readonly List<KeyValuePair<Transform, string>> Tags = new List<KeyValuePair<Transform, string>>(2); public readonly List<Behaviour> Raycasts = new List<Behaviour>(1);   // observer-only changes (restored on a W11.2 adoption)
         }
 
         Type _copT, _carT, _heliT, _richT; Func<object, Animation> _copAnim; Func<object, bool> _copChase, _copSees, _copCaught, _copOnce, _carSirenOn; Func<object, object> _copMini, _copHighlight, _carMiniIcon, _gmInv;
@@ -86,7 +87,7 @@ namespace TS2MP.Plugin
                     }
             _h.Patch(AccessTools.Method(copT, "OnEnable", Type.EmptyTypes), postfix: new HarmonyMethod(AccessTools.Method(typeof(NerPolice), "CopEnablePostfix")));
             _h.Patch(_copRagdollM, new HarmonyMethod(AccessTools.Method(typeof(NerPolice), "CopRagdollPrefix")), new HarmonyMethod(AccessTools.Method(typeof(NerPolice), "CopRagdollPostfix")));
-            InstallPerception(copT, carT);
+            InstallPerception(copT, carT); InstallHandover(pmT, carT);
             _repOk = true;
         }
 
@@ -109,9 +110,9 @@ namespace TS2MP.Plugin
             var cSeen = Fast.Call0(carT, "PlayerIsSeen"); var cLost = Fast.Call0(carT, "PlayerLost");
             if (cp == null || cps == null || seen == null || lost == null || inH == null || outH == null || kp == null || kps == null || cSeen == null || cLost == null || carSees == null || carRam == null)
             { _repError = "NER police perception members incomplete: units perceive only their own PC's player"; return; }
-            _copB = new NerActors.Binding { Name = "officer", GetPlayer = cp, SetPlayer = cps, Busy = o => _copChase(o) || _copSees(o), Police = true, Seen = seen, Lost = lost, InHear = inH, OutHear = outH,
+            _copB = new NerActors.Binding { Name = "officer", GetPlayer = cp, SetPlayer = cps, Busy = o => _copChase(o) || _copSees(o), Police = true, OwnBlocked = () => _arrestPending, Seen = seen, Lost = lost, InHear = inH, OutHear = outH,
                 SeenNames = new[] { "Player_Is_Seen" }, LostNames = new[] { "Player_Lost" }, InHearNames = new[] { "Player_In_Hear_Range" }, OutHearNames = new[] { "Player_Out_Hear_Range" } };
-            _carB = new NerActors.Binding { Name = "police car", GetPlayer = kp, SetPlayer = kps, Busy = o => carSees(o) || carRam(o), Police = true, Seen = cSeen, Lost = cLost,
+            _carB = new NerActors.Binding { Name = "police car", GetPlayer = kp, SetPlayer = kps, Busy = o => carSees(o) || carRam(o), Police = true, OwnBlocked = () => _arrestPending, Seen = cSeen, Lost = cLost,
                 SeenNames = new[] { "PlayerIsSeen" }, LostNames = new[] { "PlayerLost" } };
             _psSitesCop = NerContext.Patch(_h, copT, "Update"); _psSitesCar = NerContext.Patch(_h, carT, "Update", "GetClosestLeavePoint");
             var pre = new HarmonyMethod(AccessTools.Method(typeof(NerPolice), "CtxUpdatePrefix")); var fin = new HarmonyMethod(AccessTools.Method(typeof(NerPolice), "CtxUpdateFinalizer"));
@@ -151,7 +152,10 @@ namespace TS2MP.Plugin
 
         void PerceptionPoll(double now) { if (_copA != null) _copA.Poll(now); if (_carA != null) _carA.Poll(now); }
 
-        public override void OnConsequence(NerConsequence c) { NerEntity e; if (W.TryEntity(c.Key, out e)) NerContext.ApplyConsequence(W, c, e, null); }
+        public override void OnConsequence(NerConsequence c)
+        {
+            NerEntity e; if (W.TryEntity(c.Key, out e)) NerContext.ApplyConsequence(W, c, e, null);
+        }
 
         string PerceptionStats { get { return " | perception psTransformSites officer " + _psSitesCop + " car " + _psSitesCar + " officers " + (_copA != null ? _copA.Stats : "-") + " cars " + (_carA != null ? _carA.Stats : "-"); } }
 
@@ -222,6 +226,7 @@ namespace TS2MP.Plugin
                 else s.Aux = (ushort)(p.Rotor != null && p.Rotor.isPlaying ? HeliRotor : 0);
             }
             s.Flags = f;
+            var act = ActorsOf(e.Kind); if (act != null) s.Engaged = act.Target(e);   // W11.2: the player this unit pursues (survivor budget, diagnostics)
             return true;
         }
 
@@ -236,9 +241,8 @@ namespace TS2MP.Plugin
             var go = UnityEngine.Object.Instantiate(prefab, pos, rot, _holder.transform);   // inactive: Awake / OnEnable not yet run
             var c = go.GetComponent(kind == NerKind.Officer ? _copT : kind == NerKind.PoliceCar ? _carT : _heliT);
             if (c == null) { UnityEngine.Object.Destroy(go); _remoteMissing++; return null; }
-            foreach (var tr in go.GetComponentsInChildren<Transform>(true)) if (tr.CompareTag("Policeman") || tr.CompareTag("PoliceCar")) { tr.tag = "Untagged"; _untagged++; }   // CodenameAI.CallOffPolice IL_001c / IL_005d: FindGameObjectWithTag must find THIS PC's own officer / car
-            if (_raycastT != null) foreach (var rc in go.GetComponentsInChildren(_raycastT, true)) { var b = rc as Behaviour; if (b != null) { b.enabled = false; _raycastOff++; } }   // PoliceCarRaycast catches THIS PC's player (GetTazed): never from the other PC's police
             var p = MakeP(kind, c);
+            ObserverOnly(go, p);   // CodenameAI.CallOffPolice IL_001c / IL_005d: FindGameObjectWithTag must find THIS PC's own officer / car; PoliceCarRaycast catches THIS PC's player (GetTazed): never from the other PC's police
             var e = W.RegisterRemote(this, kind, s.Id, c, owner);   // observed before activation: its original Awake / OnEnable / Start are skipped
             e.Ext = p; SetObserved(e, true);
             Spawning = true;
@@ -407,6 +411,7 @@ namespace TS2MP.Plugin
 
         public override void OnEvent(NerEntity e, NerEvent ev)
         {
+            if (ev.Kind == NerEventKind.Handover) { if (e.Kind == NerKind.Officer || e.Kind == NerKind.PoliceCar) Adopt(e, ev); return; }
             if (ev.Kind != NerEventKind.Ragdoll || e.Kind != NerKind.Officer || !e.Observed || !e.Alive) return;
             BridgeRagdoll(e, NerHits.Forward((byte)((ev.Arg >> 24) & 0xFF)), false);
         }
@@ -431,7 +436,7 @@ namespace TS2MP.Plugin
             get
             {
                 return LifeStats + " | replication own " + _ownRegistered + " remote shown " + _remoteSpawned + " (now " + _remote.Count + ") missing " + _remoteMissing + " despawned " + _remoteDespawned + " leftCleared " + _leftCleared
-                    + " gatedCalls " + _gated + " ragdolls own " + _ragLocal + " sent " + _ragSent + " replayed " + _ragReplayed + " bridged " + _ragBridged + " raycastOff " + _raycastOff + " untagged " + _untagged + (_repOk ? "" : " (replication OFF)") + PerceptionStats;
+                    + " gatedCalls " + _gated + " ragdolls own " + _ragLocal + " sent " + _ragSent + " replayed " + _ragReplayed + " bridged " + _ragBridged + " raycastOff " + _raycastOff + " untagged " + _untagged + (_repOk ? "" : " (replication OFF)") + PerceptionStats + HandoverStats;
             }
         }
     }

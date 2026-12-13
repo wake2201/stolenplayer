@@ -238,6 +238,22 @@ namespace TS2MP.Plugin
             return e;
         }
 
+        // W11.2 (P1) police handover. ReleaseTo: this PC's own dynamic entity is simulated by `owner` from now on (this PC shows it,
+        // like a RegisterRemote copy; it is not streamed here any more). Adopt: the other PC's dynamic entity is simulated HERE from
+        // now on (streamed by this PC; the caller announces it with a Spawn record so the old owner's book follows the new owner).
+        internal void ReleaseTo(NerEntity e, byte owner)
+        {
+            if (e == null || !e.Local || NerKinds.Regional(e.Kind)) return;
+            e.Local = false; e.Remote = true; e.Owner = owner; e.Sent = false;
+            SetObserved(e, true);
+        }
+        internal void Adopt(NerEntity e, ushort life)
+        {
+            if (e == null || e.Local || NerKinds.Regional(e.Kind)) return;
+            e.Remote = false; e.Local = true; e.Life = life == 0 ? (ushort)1 : life; e.Sent = false;
+            SetObserved(e, false);
+        }
+
         internal void Unregister(NerEntity e)
         {
             if (e == null) return;

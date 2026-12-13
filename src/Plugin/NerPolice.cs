@@ -263,7 +263,7 @@ namespace TS2MP.Plugin
             if (!active) _pm = pm;
             _arrestPending = true; _ent.ArrestBegin();
             if (!active) return;
-            EndLocal(PoliceRules.CaughtState(police), true, "GotCaught(" + reason + ")");
+            EndLocal(PoliceRules.CaughtState(police), true, "GotCaught(" + reason + ")", true, HandTarget());
         }
 
         internal void OnRespawned()
@@ -274,17 +274,18 @@ namespace TS2MP.Plugin
             _arrestPending = false; _ent.Respawned();
         }
 
-        void EndLocal(IncidentState state, bool remove, string why, bool markDead = true)
+        void EndLocal(IncidentState state, bool remove, string why, bool markDead = true, byte handTo = 0)
         {
             if (!_active) return;
             _active = false;
             var t0 = Stopwatch.GetTimestamp();
             _epoch++;   // every pending original coroutine step of the pursuit is refused from now on
             int o = 0, c = 0, h = 0;
-            if (remove && _pm != null && ReferenceEquals(_pm, LocalPm())) RemoveEntities(_pm, out o, out c, out h);
+            bool handed = false;
+            if (remove && _pm != null && ReferenceEquals(_pm, LocalPm())) { if (handTo != 0) { HandOver(_pm, handTo, out o, out c, out h); handed = true; } else RemoveEntities(_pm, out o, out c, out h); }
             _lastTermMs = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
             if (state == IncidentState.Escaped) _escaped++; else _terminated++;
-            W.Log.Info("POLICE pursuit #" + _pursuitNo + " of P" + W.Me + " " + state + " by " + why + (remove ? ": removed at once " + o + " officer(s), " + c + " car(s), " + h + " helicopter(s), pending spawns cancelled" : "") + " in " + _lastTermMs.ToString("0.00") + " ms");
+            W.Log.Info("POLICE pursuit #" + _pursuitNo + " of P" + W.Me + " " + state + " by " + why + (handed ? ": " + o + " officer(s), " + c + " car(s) HANDED to P" + handTo + " (still pursued; same entities keep pursuing it), " + h + " helicopter(s) removed, pending spawns cancelled" : remove ? ": removed at once " + o + " officer(s), " + c + " car(s), " + h + " helicopter(s), pending spawns cancelled" : "") + " in " + _lastTermMs.ToString("0.00") + " ms");
             _ent.Terminate(markDead && state != IncidentState.Escaped);
             _carIds.Clear(); _cars.Clear(); _helis.Clear();
         }

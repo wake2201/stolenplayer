@@ -29,6 +29,7 @@ namespace TS2MP.Plugin
             public Action<object> Seen, Lost, InHear, OutHear;
             public string[] SeenNames, LostNames, InHearNames, OutHearNames;
             public bool Police;
+            public Func<bool> OwnBlocked;   // this PC's player is no target (police: its arrest is pending)
         }
 
         sealed class Eng { public NerEntity E; public readonly NerTargets T = new NerTargets(); public readonly byte[] Perc = new byte[NerTargets.Slots]; }
@@ -140,7 +141,8 @@ namespace TS2MP.Plugin
             if (!force && now - _playersAt <= PollSeconds && now >= _playersAt) return;
             _playersAt = now;
             var ps = NerContext.LocalPs(W) as Component;
-            _ownOk = ps != null && !DeathSync.LocalDown; if (ps != null) _ownPos = ps.transform.position; _ownPursued = NerContext.LocalPursued(W);
+            bool blocked = false; if (B.OwnBlocked != null) { try { blocked = B.OwnBlocked(); } catch { } }
+            _ownOk = ps != null && !DeathSync.LocalDown && !blocked; if (ps != null) _ownPos = ps.transform.position; _ownPursued = NerContext.LocalPursued(W);
             var tv = W.Players.Teammate(); var av = W.Players.AvatarTransform;
             _mateOk = tv.Connected && tv.HasData && !tv.Down && av != null && W.TeammateHere; if (_mateOk) _matePos = av.position; _matePursued = tv.Pursued;
         }
@@ -201,6 +203,7 @@ namespace TS2MP.Plugin
         }
 
         internal void Forget(NerEntity e) { if (e != null) _eng.Remove(e.Iid); }
+
         internal void Clear() { _eng.Clear(); _sentAt.Clear(); }
 
         internal string Stats

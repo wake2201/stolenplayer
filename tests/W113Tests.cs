@@ -119,7 +119,7 @@ static class W113Tests
         Expect(EncounterRules.Accept0382() == ConsequenceVerdict.Accept, "NEGATIVE CONTROL 0.38.2: the stale taser / call ran on the respawned player");
 
         var world = Src("Plugin", "NerWorld.cs");
-        int acc = world.IndexOf("EncounterRules.Accept(c.Kind, c.Life, c.Pursuit, Enc.Own, DeathSync.LocalDown)", StringComparison.Ordinal);
+        int acc = world.IndexOf("EncounterRules.Accept(NerKinds.KindOf(c.Key), c.Kind, c.Life, c.Pursuit, Enc.Own, DeathSync.LocalDown)", StringComparison.Ordinal);   // W11.4: source-aware overload
         int run = world.IndexOf("a.OnConsequence(c);", StringComparison.Ordinal);
         Expect(acc > 0 && run > acc, "NerWorld.OnConsequence validates before the adapter runs the original player method");
         Expect(world.Contains("Life = life != 0 ? life : t.Life, Pursuit = t.Pursuit"), "NerWorld.SendConsequence stamps the target's encounter");
@@ -177,8 +177,8 @@ static class W113Tests
         Expect(m.Get(npc, 1, 2) == 1, "P1's next life starts at 1 again (= the original scene reload on arrest)");
         m.Store(npc, 1, 1, 3); m.Store(npc, 1, 1, 5); Expect(m.Get(npc, 1, 1) == 3 && NpcStarMemory.Escalate(3) == 3, "max 3");
         var g = Src("Plugin", "WantedGate.cs");
-        Expect(g.Contains("if (id != 0 && _refusedIid == id) { _refusedIid = 0; StarWritesSkipped++; return; }"), "production: the increment after a refused call is skipped");
-        Expect(g.Contains("return Stars.Get(Iid(ai), o, l);"), "production: reads come from the memory of the call's owner and life");
+        Expect(g.Contains("if (iid != 0 && _refusedIid == iid) { _refusedIid = 0; StarWritesSkipped++; return; }"), "production: the increment after a refused call is skipped");
+        Expect(g.Contains("return Stars.Get(Sid(ai), o, l);"), "production: reads come from the memory of the call's owner and life (W11.4: stable NPC id)");
     }
 
     // ---- 05 ----

@@ -838,6 +838,8 @@ namespace TS2MP.Plugin
         // W11.2 (D6) / W11.3 (G3): the player a call belongs to when no encounter owner is known - a resumed AI.<Delayed_Police_Call>
         // (captured when the coroutine was created) or a replayed hearing / knockout of the other player (_cause); 0 = this PC's player
         internal static byte CallFallback() { return NerCallAttribution.AtCall(_resumeActor, _applying ? _cause : (byte)0); }
+        // W11.4 (phase 6): the stable NER key (kind + census id, the same on both PCs) of a registered resident / dog, 0 = not registered
+        internal static ulong KeyOf(object ai) { var s = _inst; var c = ai as Component; NerEntity e; return s != null && c != null && s._byIid.TryGetValue(c.GetInstanceID(), out e) ? e.Key : 0UL; }
         static byte CallActor() { return CallFallback(); }
 
         // W11.3: a call of this PC's NPC whose encounter belongs to the teammate -> the teammate's PC runs the original call, stamped

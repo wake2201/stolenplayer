@@ -27,6 +27,8 @@ static partial class W114Tests
         Run("P1.02 readiness: a required part OFF / an install error fails (no degraded pass); all parts on = ready; 0.38.3 had no readiness (SELFTEST passed with replication OFF)", ReadinessRules);
         Run("P1.03 production police install: constructor never touches W and installs no replication; Initialize after Attach on its own Harmony id; every partial install throws; rollback unpatches + unsubscribes; Dispose disposes it; SELFTEST asks readiness; NerWorld starts every adapter through AdapterLifecycle", PoliceInstallSource);
         Run("P1.04 original members of the police replication / perception / eligibility / handover install exist in Assembly-CSharp 1.27c with the accessor types (Setter needs the exact field type)", PoliceMembersIl);
+        Phase2();
+        Phase6();
         foreach (var c in _cases) Run(c.Key, c.Value);
         Console.WriteLine(_failed == 0 ? "W11.4 TESTS PASSED (" + _passed + ")" : "W11.4 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         return _failed == 0 ? 0 : 1;

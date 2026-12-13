@@ -68,6 +68,19 @@ namespace TS2MP.Shared
             return ConsequenceVerdict.Accept;
         }
 
+        // W11.4 (phase 6): the taser rule depends on WHO tased. Police (officer / police car / helicopter) only tase a pursued player
+        // inside the stamped pursuit (rule above). A resident / guard tases or sprays in its own encounter (AI.Update attack branch,
+        // no pursuit required: the original single player runs it while isPoliceChase is false) - bound to the player's LIFE only,
+        // which the common checks above already validated. 0.38.3 applied the pursuit rule to every source: client 19:10:37
+        // "consequence Tazed(6) of Resident:748B6F3C for P2 rejected: NotPursued".
+        public static ConsequenceVerdict Accept(NerKind source, NerConsequenceKind k, ushort stampLife, ushort stampPursuit, EncounterState cur, bool down)
+        {
+            if (k == NerConsequenceKind.Tazed && !PoliceSource(source))
+                return Accept(NerConsequenceKind.Spotted, stampLife, stampPursuit, cur, down);   // the life / caught-screen checks only
+            return Accept(k, stampLife, stampPursuit, cur, down);
+        }
+        public static bool PoliceSource(NerKind k) { return k == NerKind.Officer || k == NerKind.PoliceCar || k == NerKind.Helicopter; }
+
         // 0.38.2 negative control: every consequence ran (no stamp existed)
         public static ConsequenceVerdict Accept0382() { return ConsequenceVerdict.Accept; }
     }
@@ -124,9 +137,20 @@ namespace TS2MP.Shared
         public const int Initial = 1, Max = 3;
         readonly Dictionary<long, int> _m = new Dictionary<long, int>();
         public long Escalations { get; private set; }
-        static long K(int npc, byte player, ushort life) { return ((long)npc << 24) | ((long)player << 16) | life; }
-        public int Get(int npc, byte player, ushort life) { int v; return _m.TryGetValue(K(npc, player, life), out v) ? v : Initial; }
-        public void Store(int npc, byte player, ushort life, int stars)
+        // W11.4: npc = a stable id (NpcIds.Stable: NER kind + census id, the same on both PCs) so the memory survives a simulator
+        // handover; NpcIds.Local (instance id) only for an NPC the census does not know
+        static long K(long npc, byte player, ushort life) { return (npc << 24) | ((long)player << 16) | life; }
+        public int Get(long npc, byte player, ushort life) { int v; return _m.TryGetValue(K(npc, player, life), out v) ? v : Initial; }
+        // every (player, life, stars) entry of one NPC (handover export)
+        public int Export(long npc, List<NpcAlarmStars> into)
+        {
+            into.Clear();
+            foreach (var kv in _m) if ((kv.Key >> 24) == npc && into.Count < NpcAlarm.MaxStars) into.Add(new NpcAlarmStars { Player = (byte)((kv.Key >> 16) & 0xFF), Life = (ushort)(kv.Key & 0xFFFF), Stars = (byte)kv.Value });
+            return into.Count;
+        }
+        // handover import: the previous simulator's memory, never lowering what this PC already knows
+        public void Import(long npc, NpcAlarmStars s) { if (s.Player == 0 || s.Life == 0) return; if (Get(npc, s.Player, s.Life) < s.Stars) Store(npc, s.Player, s.Life, s.Stars); }
+        public void Store(long npc, byte player, ushort life, int stars)
         {
             if (stars < Initial) stars = Initial; if (stars > Max) stars = Max;
             if (_m.Count > 1024) _m.Clear();
@@ -137,6 +161,53 @@ namespace TS2MP.Shared
         public static int Escalate(int stars) { return stars < Max ? stars + 1 : stars; }
         public int Count { get { return _m.Count; } }
         public void Clear() { _m.Clear(); }
+    }
+
+    // W11.4 (phase 6) stable NPC identity for the alarm owner / escalation memory: NER key (kind << 32 | census id) of a regional
+    // NPC, identical on both PCs; an NPC without a census id keeps its local instance id (bit 35 set, never sent).
+    public static class NpcIds
+    {
+        public const long LocalFlag = 1L << 35;
+        public static long Stable(ulong nerKey) { return (long)(nerKey & 0x7FFFFFFFFUL); }
+        public static long Local(int iid) { return LocalFlag | (uint)iid; }
+        public static bool IsStable(long id) { return id != 0 && (id & LocalFlag) == 0; }
+        public static ulong NerKey(long id) { return (ulong)id; }
+    }
+
+    public struct NpcAlarmStars { public byte Player; public ushort Life; public byte Stars; }
+
+    // MsgType 46 NpcAlarm (W11.4, reliable, entity channel): the alarm owner (G3) and escalation memory (G4) of one regional NPC,
+    // sent by the PC that simulates it on every change, so the PC that takes the region over (lease handover) continues the same
+    // encounter: same owner + life, same next-call star level. Owner 0 = the NPC is calm again.
+    public struct NpcAlarm
+    {
+        public const int MaxStars = 8, Header = 1 + 4 + 1 + 2 + 1, Entry = 1 + 2 + 1, MaxSize = 1 + Header + MaxStars * Entry;
+        public NerKind Kind; public uint Id; public byte Owner; public ushort Life;
+        public List<NpcAlarmStars> Stars;
+        public ulong Key { get { return NerKinds.Key(Kind, Id); } }
+        public void Write(NetDataWriter w)
+        {
+            w.Put((byte)MsgType.NpcAlarm); w.Put((byte)Kind); w.Put(Id); w.Put(Owner); w.Put(Life);
+            int n = Stars != null ? Math.Min(Stars.Count, MaxStars) : 0; w.Put((byte)n);
+            for (int i = 0; i < n; i++) { w.Put(Stars[i].Player); w.Put(Stars[i].Life); w.Put(Stars[i].Stars); }
+        }
+        // reader positioned after the MsgType byte
+        public static bool TryRead(NetDataReader r, out NpcAlarm a, List<NpcAlarmStars> stars)
+        {
+            a = default(NpcAlarm); if (r.AvailableBytes < Header) return false;
+            a.Kind = (NerKind)r.GetByte(); a.Id = r.GetUInt(); a.Owner = r.GetByte(); a.Life = r.GetUShort(); int n = r.GetByte();
+            if (n > MaxStars || r.AvailableBytes < n * Entry) return false;
+            if (a.Kind != NerKind.Resident && a.Kind != NerKind.Dog && a.Kind != NerKind.Pedestrian) return false;
+            if (a.Owner > 7 || (a.Owner != 0 && a.Life == 0)) return false;
+            stars.Clear();
+            for (int i = 0; i < n; i++)
+            {
+                var s = new NpcAlarmStars { Player = r.GetByte(), Life = r.GetUShort(), Stars = r.GetByte() };
+                if (s.Player < 1 || s.Player > 7 || s.Life == 0 || s.Stars < NpcStarMemory.Initial || s.Stars > NpcStarMemory.Max) return false;
+                stars.Add(s);
+            }
+            a.Stars = stars; return true;
+        }
     }
 
     // 0.38.2 negative control of E4: one field per NPC object, never reset by the in-place respawn

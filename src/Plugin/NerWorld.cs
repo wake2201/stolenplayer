@@ -164,6 +164,7 @@ namespace TS2MP.Plugin
             double now = Now;
             if (_mark != null) { try { _mark.Update(); } catch (Exception ex) { _log.Error("MARK update exception (diagnostics off)", ex); _mark = null; } }
             try { Enc.Update(now); } catch (Exception ex) { _log.Warn("ENCOUNTER update failed (" + ex.Message + ")"); }
+            try { WantedGate.Flush(this); } catch (Exception ex) { _log.Warn("WANTED alarm flush failed (" + ex.Message + ")"); }
             bool conn = _node.IsConnected;
             if (conn != _wasConnected)
             {
@@ -570,12 +571,13 @@ namespace TS2MP.Plugin
         // ---- network ----
         void OnMessage(NetPeer peer, byte type, NetPacketReader r)
         {
-            if (type < (byte)MsgType.NerLease || type > (byte)MsgType.Encounter) return;
+            if (type < (byte)MsgType.NerLease || type > (byte)MsgType.NpcAlarm) return;
             try
             {
                 switch ((MsgType)type)
                 {
                     case MsgType.Encounter: { EncounterState s; if (!EncounterCodec.TryRead(r, out s)) { _malformed++; return; } Enc.OnMessage(s); return; }
+                    case MsgType.NpcAlarm: { NpcAlarm a; if (!NpcAlarm.TryRead(r, out a, _alarmStars)) { _malformed++; return; } WantedGate.OnAlarm(this, a); return; }
                     case MsgType.NerLease: { NerLease l; if (!NerLease.TryRead(r, out l)) { _malformed++; return; } _leaseMsgs++; if (!_host) ApplyLease(l); return; }
                     case MsgType.NerRelease: { NerRelease x; if (!NerRelease.TryRead(r, out x)) { _malformed++; return; } NerLease g; if (_host && _book.OnRelease(x, Now, out g)) HostCommit(g, "released by P" + x.Slot); return; }
                     case MsgType.NerResync: { NerResync x; if (!NerResync.TryRead(r, out x)) { _malformed++; return; } OnResync(x); return; }
@@ -764,6 +766,7 @@ namespace TS2MP.Plugin
         internal bool SendReliable(Action<NetDataWriter> write) { _scratch.Reset(); write(_scratch); return _node.TrySend(_scratch, DeliveryMethod.ReliableOrdered, SessionNode.ChannelEntity); }
         internal NerEncounters Enc { get; private set; }
         long _consRejected; string _consRejectedWhy = "-";
+        readonly List<NpcAlarmStars> _alarmStars = new List<NpcAlarmStars>(8);
         static bool _applyingCons; internal static bool ApplyingConsequence { get { return _applyingCons; } }
 
         void OnConsequence(NerConsequence c)
@@ -772,7 +775,7 @@ namespace TS2MP.Plugin
             if (c.Target != Me) return;
             NerAdapter a; if (!_byKind.TryGetValue(NerKinds.KindOf(c.Key), out a)) return;
             // W11.3 (G1): validated against this PC's own encounter BEFORE the original player method runs (0.38.2 ran every one)
-            var v = EncounterRules.Accept(c.Kind, c.Life, c.Pursuit, Enc.Own, DeathSync.LocalDown);
+            var v = EncounterRules.Accept(NerKinds.KindOf(c.Key), c.Kind, c.Life, c.Pursuit, Enc.Own, DeathSync.LocalDown);   // W11.4: source-aware (resident / guard taser bound to the life, police taser to the pursuit)
             if (v != ConsequenceVerdict.Accept)
             {
                 _consRejected++; _consRejectedWhy = c.Kind + " " + v;

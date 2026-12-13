@@ -15,6 +15,10 @@ namespace TS2MP.Shared
         public const ushort EscapeHome = 0x0100, SeesPlayer = 0x0200, CallingCops = 0x0400, Sitting = 0x0800, CheckItOut = 0x1000, Dog = 0x2000;
         // W11.1 (protocol 59): AI.outOfHouseAndDisabled of the simulator (at work: hidden, collider off, tag Untagged - IL_3641..IL_37ca)
         public const ushort OutDisabled = 0x4000;
+        // W11.4 phase 5: AI.armed_weapon active (the bat in hand: AI.Update IL_2985..IL_2999 SetActive(true) at the surprise moment,
+        // with armedAnimation - the clip already travels as the dominant clip). Visual + threat only: AI.Update calls no damage on the
+        // player (its only PlayerScript calls are AlertNPCsOnPossesion / Detection / GetTazed / PlaySpotted / StartPoliceChase).
+        public const ushort Armed = 0x8000;
     }
 
     // W11.1 R1 / R2: the original visibility of a resident (AI.Update, 1.27c), kept on the observer and extended to both players

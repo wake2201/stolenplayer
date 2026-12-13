@@ -118,6 +118,7 @@ namespace TS2MP.Plugin
                 || _setEsc == null || _setSees == null || _setCalling == null || _setAsleep == null || _setCheck == null || _setPeace == null)
                 throw new Exception("original AI state fields incomplete");
             _hourBhv = Fast.Getter<int>(ai, "hourBhv"); _sleeping = Fast.Getter<bool>(ai, "isSleeping"); _isSitting = Fast.Getter<bool>(ai, "isSitting");
+            _armedWeapon = Fast.Getter<GameObject>(ai, "armed_weapon");   // W11.4 phase 5 (optional: missing -> no armed bit)
             _outHouse = Fast.Getter<bool>(ai, "OutOfHouse"); _outDisabled = Fast.Getter<bool>(ai, "outOfHouseAndDisabled"); _explore = Fast.Getter<bool>(ai, "explore_home");
             _located = Fast.Getter<bool>(ai, "player_was_located"); _sleepTimer = Fast.Getter<float>(ai, "sleeping_timer");
             _setHour = Fast.Setter<int>(ai, "hourBhv"); _setSleeping = Fast.Setter<bool>(ai, "isSleeping"); _setIsSitting = Fast.Setter<bool>(ai, "isSitting"); _setSitting = Fast.Setter<bool>(ai, "sitting");
@@ -376,6 +377,7 @@ namespace TS2MP.Plugin
             if (esc) f |= NerResidentBits.EscapeHome; if (sees) f |= NerResidentBits.SeesPlayer; if (call) f |= NerResidentBits.CallingCops;
             if (_sitting(o)) f |= NerResidentBits.Sitting; if (chk) f |= NerResidentBits.CheckItOut; if (x.Dog) f |= NerResidentBits.Dog;
             if (_outDisabled != null && _outDisabled(o)) f |= NerResidentBits.OutDisabled;
+            if (_armedWeapon != null) { var aw = _armedWeapon(o); if (aw != null && aw.activeSelf) f |= NerResidentBits.Armed; }
             if (esc || sees || call) f |= NerFlags.Alert;
             uint clip = 0; float best = 0f, nt = 0f;
             for (int i = 0; i < x.St.Length; i++) { var st = x.St[i]; if (st == null || !st.enabled) continue; if (st.weight > best) { best = st.weight; clip = x.Hashes[i]; nt = st.normalizedTime; } }
@@ -449,6 +451,7 @@ namespace TS2MP.Plugin
             _setAsleep(o, s.Has(NerFlags.Knocked)); _setCheck(o, s.Has(NerResidentBits.CheckItOut)); _setPeace(o, s.Peace);
             if (first) x.DecBits = d.Bits;
             if (_visOk) { bool od = s.Has(NerResidentBits.OutDisabled); if (_outDisabled(o) != od) _setOutDisabled(o, od); }   // presentation block IL_20c9 reads it
+            if (_armedWeapon != null) { var aw = _armedWeapon(o); bool armed = s.Has(NerResidentBits.Armed); if (aw != null && aw.activeSelf != armed) { aw.SetActive(armed); _armedShown++; } }   // W11.4: original bat in hand on the copy
             bool active = s.Has(NerFlags.Active);
             if (e.Go.activeSelf != active && (active || e.Go.activeInHierarchy)) e.Go.SetActive(active);
             if (first) { e.T.position = new Vector3(s.X, s.Y, s.Z); e.T.rotation = Quaternion.Euler(0f, NerInterp.UnpackYaw(s.Yaw), 0f); _snaps++; Crossfade(x, s.Clip, s.ClipTime, true); }

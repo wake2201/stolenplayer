@@ -27,6 +27,7 @@ namespace TS2MP.Plugin
         readonly Dictionary<int, Spray> _sprays = new Dictionary<int, Spray>();
         readonly HashSet<int> _sprayVisual = new HashSet<int>();
         long _spraysSeen, _spraysOwned, _sprayHitsSent, _sprayShown, _sprayHitsApplied;
+        Func<object, GameObject> _armedWeapon; long _armedShown;   // W11.4 phase 5: AI.armed_weapon (bat) mirrored by NerResidentBits.Armed
 
         void InstallSpray(Type ai, Type ps)
         {
@@ -106,6 +107,6 @@ namespace TS2MP.Plugin
             _sprayShown++;
         }
 
-        string SprayStats { get { return " | spray seen " + _spraysSeen + " byResident " + _spraysOwned + " hitsSent " + _sprayHitsSent + " shown " + _sprayShown + " hitsApplied " + _sprayHitsApplied; } }
+        string SprayStats { get { return " | spray seen " + _spraysSeen + " byResident " + _spraysOwned + " hitsSent " + _sprayHitsSent + " shown " + _sprayShown + " hitsApplied " + _sprayHitsApplied + " | armedShown " + _armedShown + (_armedWeapon == null ? " (armed_weapon missing)" : ""); } }
     }
 }

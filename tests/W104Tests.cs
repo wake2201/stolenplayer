@@ -196,7 +196,7 @@ static class W104Tests
     // ------------------------------------------------------------------ 12
     static void Versions()
     {
-        Expect(ProtocolInfo.ProtocolVersion == 62 && ProtocolInfo.ModVersion == "0.38.4", "protocol 60 / mod 0.38.2");
+        Expect(ProtocolInfo.ProtocolVersion == 63 && ProtocolInfo.ModVersion == "0.38.4", "protocol 60 / mod 0.38.2");
         var values = Enum.GetValues(typeof(MsgType)).Cast<byte>().ToList();
         Expect(values.Count == values.Distinct().Count(), "message types unique");
         Expect(!values.Any(v => v >= 34 && v <= 36), "34..36 retired with the 0.37.x traffic sync (W11)");

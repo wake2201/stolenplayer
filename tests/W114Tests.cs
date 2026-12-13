@@ -29,8 +29,10 @@ static partial class W114Tests
         Run("P1.04 original members of the police replication / perception / eligibility / handover install exist in Assembly-CSharp 1.27c with the accessor types (Setter needs the exact field type)", PoliceMembersIl);
         Phase2();
         Phase4();
+        Phase5();
         Phase6();
         Phase7();
+        Phase7Shop();
         foreach (var c in _cases) Run(c.Key, c.Value);
         Console.WriteLine(_failed == 0 ? "W11.4 TESTS PASSED (" + _passed + ")" : "W11.4 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         return _failed == 0 ? 0 : 1;

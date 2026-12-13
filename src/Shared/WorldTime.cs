@@ -453,6 +453,8 @@ namespace TS2MP.Shared
         public Func<byte, StateEntry, ProposalCode> XpHook;          // W9.1 host plugin: shared XP reports / acks (SharedXpSync)
         public Func<byte, StateEntry, ProposalCode> W9Hook;          // W9 host plugin: death / bank / home proposals (LifeSync)
         public Func<byte, StateEntry, ProposalCode> W933Hook;        // W9.3.3 host plugin: shared missions / routines / RobTips proposals (W933Router)
+        public Func<byte, StateEntry, ProposalCode> ShopHook;        // W11.4 phase 7 host plugin: shop transactions "w114buy" (ShopSync)
+        public void CommitShop(int page, byte[] value) { if (value == null || page < 0 || page >= ShopBook.MaxPages) return; var e = Reg.Commit(StateScope.Session, 0, ShopBook.PageKey(page), value); if (e != null) Outbox.Add(e); }
         public Func<StorageTxnRequest, ProposalCode> StorageTxnHook;
         public delegate bool LiveParkFn(ushort id, out ParkRecord p);
         public LiveParkFn LivePark;   // M4.2.2: freshest pose/fuel known to the host plugin (own physics or last snapshot)
@@ -1319,6 +1321,12 @@ namespace TS2MP.Shared
                 if (vid == VehicleIds.None || p.Value == null || p.Value.Length != 1 || p.Value[0] != 1) code = ProposalCode.Invalid;
                 else code = UseMedkit(senderSlot, vid, out why);
                 LastNote = "medkit car#" + vid + " by P" + senderSlot + " -> " + code + (why != null ? " (" + why + ")" : "");
+            }
+            else if (p.Scope == StateScope.Session && p.Key == WorldKeys.ShopBuy)
+            {
+                if (p.ScopeArg != senderSlot || senderSlot != 2) code = ProposalCode.NotAuthorized;
+                else code = ShopHook != null ? ShopHook(senderSlot, p) : ProposalCode.NotAuthorized;
+                LastNote = p.Key + " by P" + senderSlot + " -> " + code;
             }
             else if (p.Scope == StateScope.Session && p.Key == WorldKeys.InteractTxn)
             {

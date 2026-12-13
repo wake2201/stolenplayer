@@ -658,8 +658,11 @@ static class WalletTests
         // W9 (WP3): the Darkbank moved from Refuse to a host transaction (w9bankOp, LifeSync) - shared bank, exactly once
         foreach (var m in new[] { "Darkbank.DepositMoney", "Darkbank.WithdrawMoney" })
             Expect(Policy(m) == MoneyPolicy.HostTxn, m + " = W9 shared bank host transaction (w9bankOp), refused only when its hook is missing");
-        foreach (var m in new[] { "StockManager.BuyShares", "Whiplist.UpgradeEngine", "DroneUpgradePanel.BuyUpgrade" })
-            Expect(Policy(m) == MoneyPolicy.Refuse, m + " refused on the client");
+        // W11.4 phase 7: car / tool / drone upgrades, paint, drone restore and shares moved from Refuse to a host transaction
+        // (w114buy, ShopSync) - the host charges the shared cash once; refused only when its hook is missing. The cheat edit stays refused.
+        foreach (var m in new[] { "StockManager.BuyShares", "StockManager.SellShares", "Whiplist.UpgradeEngine", "Whiplist.UpgradeTraction", "Whiplist.UpgradeBrakes", "Whiplist.DeductColorPrice", "DroneUpgradePanel.BuyUpgrade", "DroneTech.RestoreDrone", "UpgradeIt.BuyUpgrade" })
+            Expect(Policy(m) == MoneyPolicy.HostTxn && Writer(m).Reason.Contains("w114buy"), m + " = W11.4 shop host transaction (w114buy)");
+        Expect(Policy("Inventory.EndCheatEdit") == MoneyPolicy.Refuse && refuse == 1, "only the cheat edit is still refused (" + refuse + ")");
         Expect(Policy("Shop_Manager.Buy_Item") == MoneyPolicy.Purchase && purchase == 1, "only the shop purchase is a checked purchase");
         foreach (var m in new[] { "Inventory.BuyGarage", "HouseRenovator.BuyAddition", "HouseRenovator.BuyRepairs", "HouseRenovator.SetWallpaperBedroom" })
             Expect(Policy(m) == MoneyPolicy.HostTxn, m + " = W1 hideout host transaction (hbuy), refused only when its hook is missing");
@@ -681,6 +684,7 @@ static class WalletTests
         Expect(LootDecision.DecideP2(1, 0, true, hill, 1, 1, 0, new ItemFacts(), LootState.Available, true, 0, false, out cls, out why) == ProposalCode.Accepted && cls == LootClass.Money, "W4.2D: Hillville world money is a shared money take (host scene-file catalog)");
     }
     static MoneyPolicy Policy(string tm) { foreach (var m in WalletPolicy.Writers) if (m.Type + "." + m.Method == tm && m.Policy != MoneyPolicy.Count) return m.Policy; foreach (var m in WalletPolicy.Writers) if (m.Type + "." + m.Method == tm) return m.Policy; throw new Exception("not in table: " + tm); }
+    static MoneyWriter Writer(string tm) { foreach (var m in WalletPolicy.Writers) if (m.Type + "." + m.Method == tm) return m; throw new Exception("not in table: " + tm); }
 
     static void Codecs()
     {

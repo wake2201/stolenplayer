@@ -72,7 +72,8 @@ namespace TS2MP.Plugin
             if (!_names || _players == null || Time.timeScale <= 0f) return false;
             Vector3 head;
             if (!_players.TryGetAvatarHead(out head)) return false;
-            var cam = RenderCamera();                         // W9.3.3: the camera that renders the screen (drone, cutscene, player)
+            var av = _players.AvatarTransform;
+            var cam = RenderCamera(av != null ? av.gameObject.layer : 0);   // W11.4: the camera that renders the teammate's body
             if (cam == null) return false;
             var sp = cam.WorldToScreenPoint(head);
             if (sp.z <= 0.3f || sp.z > MaxDistance) return false;
@@ -85,21 +86,36 @@ namespace TS2MP.Plugin
         }
 
         // W9.3.3: Camera.main is the player camera tagged MainCamera even while the drone camera renders the screen (name tag
-        // projected from the wrong camera = floating tag). The rendering camera: enabled, active, on screen (no RenderTexture),
-        // highest depth. Camera.GetAllCameras into a reused buffer: no allocation per Repaint.
+        // projected from the wrong camera = floating tag). Camera.GetAllCameras into a reused buffer: no allocation per Repaint.
+        // W11.4 (phase 7): 0.38.3 took the highest-depth on-screen camera of ANY kind - the 0.38.3 logs show the tag projected from
+        // 'Exclamation Markers Camera', 'Lock Camera', 'Lockpick Modern', 'Panel Camera', 'Safe Camera', 'Window Camera' (minigame /
+        // marker overlays). The gameplay camera now = enabled, active, on screen, perspective, full viewport and its culling mask
+        // renders the teammate's layer (CameraPick.World); a full-screen opaque camera above it that does not render that layer
+        // (a minigame view replacing the world) hides the tag (CameraPick.Covered).
         Camera[] _camBuf = new Camera[16];
-        internal Camera RenderCamera()
+        internal Camera RenderCamera(int avatarLayer)
         {
             if (Camera.allCamerasCount > _camBuf.Length) _camBuf = new Camera[Camera.allCamerasCount + 8];
             int n = Camera.GetAllCameras(_camBuf); Camera best = null;
+            int bit = 1 << Mathf.Clamp(avatarLayer, 0, 31);
             for (int i = 0; i < n; i++)
             {
                 var c = _camBuf[i];
-                if (c == null || !c.enabled || !c.gameObject.activeInHierarchy || c.targetTexture != null || c.cullingMask == 0) continue;
+                if (c == null || !c.enabled || !c.gameObject.activeInHierarchy) continue;
+                var r = c.rect;
+                if (!CameraPick.World(c.targetTexture != null, c.orthographic, c.cullingMask, bit, r.width, r.height)) continue;
                 if (best == null || c.depth > best.depth) best = c;
             }
+            if (best != null)
+                for (int i = 0; i < n; i++)
+                {
+                    var c = _camBuf[i];
+                    if (c == null || c == best || !c.enabled || !c.gameObject.activeInHierarchy) continue;
+                    var r = c.rect;
+                    if (CameraPick.Covered(c.depth > best.depth, c.targetTexture != null, c.clearFlags == CameraClearFlags.Skybox || c.clearFlags == CameraClearFlags.SolidColor, c.cullingMask, bit, r.width, r.height)) { best = null; break; }
+                }
             for (int i = 0; i < n; i++) _camBuf[i] = null;
-            if (best != _lastCam) { _lastCam = best; _camSwitches++; if (best != null) _log.Info("LABELS name tag camera: '" + best.name + "' (depth " + best.depth + ")"); }
+            if (best != _lastCam) { _lastCam = best; _camSwitches++; _log.Info(best != null ? "LABELS name tag camera: '" + best.name + "' (depth " + best.depth + ")" : "LABELS name tag hidden: no gameplay camera renders the teammate (minigame / menu view)"); }
             return best;
         }
         Camera _lastCam; long _camSwitches;

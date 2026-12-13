@@ -293,9 +293,10 @@ static class W933Tests
     {
         var l = Src("Plugin", "PlayerLabels.cs");
         var tag = Between(l, "public bool TryTag(", "void EnsureStyle(");
-        Expect(tag.Contains("var cam = RenderCamera();") && !tag.Contains("= Camera.main"), "name tag projects with the rendering camera, not Camera.main");
-        var rc = Between(l, "internal Camera RenderCamera()", "Camera _lastCam;");
-        Expect(rc.Contains("Camera.GetAllCameras(_camBuf)") && rc.Contains("c.targetTexture != null") && rc.Contains("c.depth > best.depth") && rc.Contains("!c.enabled"), "enabled on-screen camera with the highest depth (drone camera while flying), no allocation");
+        // W11.4 (phase 7): RenderCamera takes the teammate's layer (CameraPick) - same assertion
+        Expect(tag.Contains("var cam = RenderCamera(av != null ? av.gameObject.layer : 0);") && !tag.Contains("= Camera.main"), "name tag projects with the rendering camera, not Camera.main");
+        var rc = Between(l, "internal Camera RenderCamera(int avatarLayer)", "Camera _lastCam;");
+        Expect(rc.Contains("Camera.GetAllCameras(_camBuf)") && rc.Contains("CameraPick.World(c.targetTexture != null") && rc.Contains("c.depth > best.depth") && rc.Contains("!c.enabled"), "enabled on-screen camera with the highest depth (drone camera while flying), no allocation");
         var up = Between(l, "public void Update()", "string ReadLayout()");
         Expect(up.Contains("TryGetRemotePose(out pos, out yaw, out inVehicle)") && up.Contains("SetPositionAndRotation(pos, Quaternion.Euler(0f, yaw, 0f))") && !up.Contains("SetParent(avatar"), "arrow follows the synced pose on foot, not the hidden avatar (W10.1 supersedes \"in vehicles\": hidden while seated, the car icon shows the player)");
         Expect(up.Contains("now - _poseLostAt > 1.0) DropBlip()") && up.Contains("SlotColor(_remoteSlot)"), "stale pose drops it; colour by the other player's slot");

@@ -1,4 +1,4 @@
-﻿// BepInEx 5 plugin entry.
+// BepInEx 5 plugin entry.
 // N1.2: a normally started game (Steam) runs in F8 mode: no patch and no network until the player opens the F8 menu in the
 // main menu and prepares a host (W4.2B.3: before the save loads) or joins; see MultiplayerMenu.cs. The developer launcher
 // (-ts2mp-role argument) keeps the fixed-role mode used for local two-instance tests.
@@ -257,7 +257,7 @@ namespace TS2MP.Plugin
         public bool PerfStats; public int PerfIntervalSeconds = 30;
         FrameStats _frameStats; readonly CostMeter _modCost = new CostMeter(); double _nextPerf;
         int _gc0, _gc1, _gc2; long _netOut0, _netIn0; long _frameTicks;
-        GUIStyle _style, _tagStyle;
+        GUIStyle _style;
 
         // W4.2B.2 F8 multiplayer test campaign: every TS2MP record of this process (Player-2 record, spawn, fleet, client
         // pending file) moves to <data>\testcampaign, and the test conveniences start. Called by the F8 menu after the save
@@ -814,18 +814,9 @@ namespace TS2MP.Plugin
             GUI.Label(new Rect(6, 2, 1400, 20), s, _style);
             if (_world != null) GUI.Label(new Rect(6, 18, 1400, 20), "TS2MP world | " + _world.StatusLine, _style);
             if (_vehicles != null) GUI.Label(new Rect(6, 34, 1400, 20), "TS2MP vehicles | " + _vehicles.StatusLine, _style);
-
-            Vector3 world; string label;
-            var cam = Camera.main;
-            if (_sync != null && cam != null && _sync.TryGetNameTag(out world, out label))
-            {
-                var sp = cam.WorldToScreenPoint(world);
-                if (sp.z > 0)
-                {
-                    if (_tagStyle == null) { _tagStyle = new GUIStyle(GUI.skin.label); _tagStyle.alignment = TextAnchor.MiddleCenter; _tagStyle.fontSize = 13; }
-                    GUI.Label(new Rect(sp.x - 100, Screen.height - sp.y - 10, 200, 20), label, _tagStyle);
-                }
-            }
+            // W11.4 (phase 7): the debug overlay no longer draws a second name tag (0.38.3: "Host <id>" / "Player 2 <id>" projected
+            // from Camera.main beside the PlayerLabels tag = two tags, one floating while a minigame / drone camera rendered).
+            // Exactly one renderer: PlayerLabels.TryTag above.
         }
 
         void OnApplicationQuit() { Shutdown("application quit"); }

@@ -205,7 +205,9 @@ static partial class W10Tests
             var s = File.ReadAllText(f);
             Expect(!s.Contains("\"ActivatePlanning\"") && !s.Contains("\"DisablePlanningMode\"") && !s.Contains("\"planningActive\""), Path.GetFileName(f) + " never drives PlanningMode");
             if (Path.GetFileName(f) == "NerResidents.cs")   // W11: reads this PC's own spotted flag for the original indicator, never writes it
-                Expect(s.Contains("Fast.Getter<bool>(ai, \"spotted\")") && !s.Contains("Setter<bool>(ai, \"spotted\")") && !s.Contains("\"SpotNPC\""), "NerResidents.cs only reads a resident's spotted state");
+                Expect(s.Contains("Fast.Getter<bool>(ai, \"spotted\")") && !s.Contains("Setter<bool>(ai, \"spotted\")"), "NerResidents.cs never writes a resident's spotted state directly");
+            if (Path.GetFileName(f) == "NerResidents.cs")   // W11.2 (D2): a teammate's mark is applied with the ORIGINAL AI.SpotNPC(false) on this PC's copy (its own gates, no sound); planning mode itself stays personal
+                Expect(s.Contains("AccessTools.Method(ai, \"SpotNPC\", new[] { typeof(bool) })") && s.Contains("_spotM.Invoke(e.Native, new object[] { false })"), "NerResidents.cs marks only through the original SpotNPC(false)");
             else Expect(!s.Contains("\"spotted\"") && !s.Contains("\"SpotNPC\""), Path.GetFileName(f) + " never writes a resident's spotted state");
         }
     }

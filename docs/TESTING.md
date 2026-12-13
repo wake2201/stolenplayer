@@ -151,6 +151,22 @@ Setup: both instances need plugin **0.3.1** (older builds are refused with `Prot
 
 Known/expected: shared calendar, rent and bank interest advance only from the host's clock (see PROGRESS "Known limitations"). Send back both `plugin.log` files and the times you noted in rows 6, 10, 12, 14.
 
+## 82. W11.2 checklist — dynamic NPC targeting, instant events, pursuit continuity (release `TS2-Multiplayer-0.38.2.zip` on BOTH PCs, protocol 60)
+Same ZIP on both PCs (0.38.1 cannot join: protocol 60). §81 / §80 stay open. Send both `LogOutput.log` + `plugin.log` after the run.
+Evidence lines: `KNOW … latency …` / `KNOW_STATS`, `NPCACTOR …`, `SYNC_DIAG NER residents … targets … switches …`, `… perception … officers … cars …`,
+`POLICE pursuit #… HANDED to P<n>`, `POLICE … now pursues P<n> from this PC`, `WANTED P… teammate arrested …`, `NER traffic … model mismatch`.
+1. **Routines (D1):** P1 discovers a routine while P2 has the routines panel open → P2's panel shows it within ~0.1 s (`KNOW … latency`), no duplicate reward. Reconnect P2 → routine still present.
+2. **Marking:** P1 marks an NPC (planning) → highlighted on P2 too; P2's own planning mode unaffected.
+3. **Dynamic targets (prompt example):** P1 makes noise near a resident → resident investigates; P2 steps into its view → resident reacts to P2 (alert, chase / call). Repeat with roles swapped and with the region simulated by the other PC.
+4. **No oscillation:** both players stand at similar distances in a resident's view for 30 s → it does not flip between them (switch count in `SYNC_DIAG`).
+5. **Hidden / down / left:** the targeted player hides / is knocked down / leaves the region → NPC drops or switches target; no reaction to an absent player.
+6. **Pedestrians / police perception:** P2 (not the simulator) commits a crime in front of a pedestrian → police call attributed to P2 (P2's stars). An officer chases / tases P2 → taze on P2's PC.
+7. **Delayed call:** a resident calls the police on P2 after its delay while P1 is closer → P2 gets the stars.
+8. **Partial arrest (D5):** both in one car with stars, P1 (driver or passenger) arrested → P2 keeps its stars, the same police cars / officers keep chasing P2 (no despawn / respawn, sirens and minimap icons stay), no extra wave; P2 may drive on (exit, re-enter as driver) or flee on foot. P2 arrested later or escapes → pursuit ends normally. Both arrested together → original end.
+9. **Pepper spray:** a resident with pepper spray sprays P2 while P1 simulates → P2 sees the spray and gets the original spray effect; P1 unaffected unless in the cone.
+10. **Traffic models:** drive through Madison / Hillville fleets → each route car is the same model on both PCs (no `model mismatch` lines after a fresh session start).
+Result: all NOT TESTED.
+
 ## 81. W11.1 checklist — NER stabilization + unified police pursuits (release `TS2-Multiplayer-0.38.1.zip` on BOTH PCs, protocol 59)
 Same ZIP on both PCs (0.38.0 cannot join: protocol 59). §80 stays open; this list re-tests its failures first. Press F10 → **Selbsttest** after every
 scenario. New evidence lines: `SELFTEST FAIL … | N problem(s) by kind: …` (summary), `SYNC_DIAG NER residents … agentGate … visibility …`, `NER id collision <kind> <id>:

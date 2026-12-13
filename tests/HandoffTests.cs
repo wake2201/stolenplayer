@@ -466,7 +466,7 @@ static class HandoffTests
         Expect(ProtocolInfo.ProtocolVersion == 61 && ProtocolInfo.ModVersion == "0.38.3", "protocol 32 / mod 0.21.1");
         var s = Snap(Ranger, 5, Madison); s.Flags = VehicleStateFlags.Moving | VehicleStateFlags.Driven | VehicleStateFlags.EngineOn;
         var w = new NetDataWriter(); s.Write(w);
-        Expect(w.Length == VehicleSnapshot.WireSize && w.Length == 39, "39 bytes (M5.0 steer)");
+        Expect(w.Length == VehicleSnapshot.WireSize && w.Length == 55, "55 bytes (M5.0 steer + W11.4 generation / velocities)");
         var rd = new NetDataReader(w.CopyData()); rd.GetByte();
         VehicleSnapshot o;
         Expect(VehicleSnapshot.TryRead(rd, out o) && o.Flags == s.Flags, "Moving flag round trip");

@@ -112,8 +112,23 @@ namespace TS2MP.Shared
             return l.Count > 0 ? l[0] : VehicleIds.None;
         }
 
+        // W11.4: authority generation of a car = number of holder changes the host committed (starts at 1 with the first holder).
+        // Committed BEFORE the record that changes the holder (same outbox, reliable ordered): a PC that learns it is the holder
+        // already knows the generation it simulates under.
+        public uint AuthGen(ushort id)
+        {
+            var e = id == VehicleIds.None ? null : _reg.Get(StateScope.Session, id, WorldKeys.VehicleGen);
+            return e != null && e.Value != null && e.Value.Length == 4 ? BitConverter.ToUInt32(e.Value, 0) : 0u;
+        }
+
         bool Put(ushort id, VehicleRecord r, List<StateEntry> outbox)
         {
+            VehicleRecord cur; bool had = TryGet(id, out cur);
+            if (r.Holder != 0 && (!had || cur.Holder != r.Holder))
+            {
+                var g = _reg.Commit(StateScope.Session, id, WorldKeys.VehicleGen, BitConverter.GetBytes(AuthGen(id) + 1));
+                if (g != null && outbox != null) outbox.Add(g);
+            }
             var e = _reg.Commit(StateScope.Session, id, WorldKeys.Vehicle, r.ToBytes());
             if (e != null && outbox != null) outbox.Add(e);
             return e != null;
@@ -379,17 +394,20 @@ namespace TS2MP.Shared
     {
         readonly Dictionary<ushort, VehicleRecord> _map = new Dictionary<ushort, VehicleRecord>();
         readonly Dictionary<ushort, ParkRecord> _park = new Dictionary<ushort, ParkRecord>();
+        readonly Dictionary<ushort, uint> _gen = new Dictionary<ushort, uint>();
         public int Count { get { return _map.Count; } }
+        public uint AuthGen(ushort id) { uint g; return _gen.TryGetValue(id, out g) ? g : 0u; }
 
         public void Refresh(StateRegistry reg)
         {
-            _map.Clear(); _park.Clear();
+            _map.Clear(); _park.Clear(); _gen.Clear();
             foreach (var e in reg.Entries)
             {
                 if (e.Scope != StateScope.Session || e.ScopeArg <= 0 || e.ScopeArg > ushort.MaxValue) continue;
                 VehicleRecord r; ParkRecord p;
                 if (e.Key == WorldKeys.Vehicle && VehicleRecord.TryParse(e.Value, out r)) _map[(ushort)e.ScopeArg] = r;
                 else if (e.Key == WorldKeys.VehiclePark && ParkRecord.TryParse(e.Value, out p)) _park[(ushort)e.ScopeArg] = p;
+                else if (e.Key == WorldKeys.VehicleGen && e.Value != null && e.Value.Length == 4) _gen[(ushort)e.ScopeArg] = BitConverter.ToUInt32(e.Value, 0);
             }
         }
 
@@ -462,13 +480,19 @@ namespace TS2MP.Shared
         public float Fuel;           // the holder's SaveGame.gasTankLeft for this car (M4.2 per-vehicle fuel)
         public float Steer;          // M5.0 front-wheel steer angle of the holder's EVP controller (degrees, +-127), observer wheel visuals only
         public VehicleAudioState Audio; // W9.3: the holder's original EVP continuous sources (only with VehicleStateFlags.HasAudio)
-        public const int WireSize = 39;   // base size; + Audio.WireSize with HasAudio (<= 64 B)
+        // W11.4 (protocol 62): the host-committed authority generation the holder simulates under (FleetBook.AuthGen; a snapshot of an
+        // older generation is from a previous authority and rejected) and the holder's ORIGINAL Rigidbody velocity / angular velocity
+        // (momentum kept across a handover, velocity-aware interpolation on the observer).
+        public uint Gen; public Vec3 Vel, AngVel;
+        public const float MaxVel = 327f, MaxAngVel = 32.7f;
+        public const int WireSize = 39 + 4 + 12;   // base size; + Audio.WireSize with HasAudio
         public const int MaxWireSize = WireSize + 1 + 3 * VehicleAudioRoles.Count;
         public int Size { get { return WireSize + ((Flags & VehicleStateFlags.HasAudio) != 0 ? Audio.WireSize : 0); } }
         public const float MaxSteer = 127f;
 
         static short Q(float v) { return (short)Math.Round(Math.Max(-1f, Math.Min(1f, v)) * 32767f); }
         static float DQ(short v) { return v / 32767f; }
+        static short QV(float v, float scale, float max) { if (float.IsNaN(v) || float.IsInfinity(v)) v = 0f; return (short)Math.Round(Math.Max(-max, Math.Min(max, v)) * scale); }
 
         public void Write(NetDataWriter w)
         {
@@ -479,6 +503,9 @@ namespace TS2MP.Shared
             w.Put((byte)Flags);
             w.Put((ushort)Math.Round(Math.Max(0f, Math.Min(TravelRules.MaxFuel, Fuel)) * 100f));
             w.Put((sbyte)Math.Round(float.IsNaN(Steer) ? 0f : Math.Max(-MaxSteer, Math.Min(MaxSteer, Steer))));
+            w.Put(Gen);
+            w.Put(QV(Vel.X, 100f, MaxVel)); w.Put(QV(Vel.Y, 100f, MaxVel)); w.Put(QV(Vel.Z, 100f, MaxVel));
+            w.Put(QV(AngVel.X, 1000f, MaxAngVel)); w.Put(QV(AngVel.Y, 1000f, MaxAngVel)); w.Put(QV(AngVel.Z, 1000f, MaxAngVel));
             if ((Flags & VehicleStateFlags.HasAudio) != 0) Audio.Write(w);
         }
 
@@ -493,6 +520,9 @@ namespace TS2MP.Shared
             s.Flags = (VehicleStateFlags)r.GetByte();
             s.Fuel = r.GetUShort() / 100f;
             s.Steer = r.GetSByte();
+            s.Gen = r.GetUInt();
+            s.Vel = new Vec3(r.GetShort() / 100f, r.GetShort() / 100f, r.GetShort() / 100f);
+            s.AngVel = new Vec3(r.GetShort() / 1000f, r.GetShort() / 1000f, r.GetShort() / 1000f);
             if ((s.Flags & VehicleStateFlags.HasAudio) != 0) { VehicleAudioState a; if (!VehicleAudioState.TryRead(r, out a)) return false; s.Audio = a; }
             else if (r.AvailableBytes != 0) return false;
             float n = x * x + y * y + z * z + w * w;
@@ -506,7 +536,7 @@ namespace TS2MP.Shared
         static bool Finite(float f) { return !float.IsNaN(f) && !float.IsInfinity(f); }
     }
 
-    public enum VehicleVerdict { Accept, Stale, UnknownVehicle, NotDriverAuthority, WrongRegion, TooMany }
+    public enum VehicleVerdict { Accept, Stale, UnknownVehicle, NotDriverAuthority, WrongRegion, TooMany, StaleAuthority }
 
     // Receiver-side acceptance: registered vehicle, sender is its simulating owner, newer sequence per vehicle, and the
     // vehicle is in the receiver's region (others are ignored: no remote visual simulation for unviewed regions).
@@ -516,10 +546,16 @@ namespace TS2MP.Shared
         public int MaxTracked = FleetBook.MaxVehicles;
         public int Tracked { get { return _last.Count; } }
 
-        public VehicleVerdict Check(VehicleSnapshot s, bool registered, bool senderOwns, int localRegion)
+        public VehicleVerdict Check(VehicleSnapshot s, bool registered, bool senderOwns, int localRegion) { return Check(s, registered, senderOwns, localRegion, 0u); }
+
+        // W11.4: minGen = the authority generation this PC knows for the car (host-committed with the holder change). A snapshot
+        // simulated under an older generation comes from a previous authority (delayed in flight, or a holder that has not yet
+        // learned it lost the car) and never moves the car here.
+        public VehicleVerdict Check(VehicleSnapshot s, bool registered, bool senderOwns, int localRegion, uint minGen)
         {
             if (!registered) return VehicleVerdict.UnknownVehicle;
             if (!senderOwns) return VehicleVerdict.NotDriverAuthority;
+            if (s.Gen < minGen) return VehicleVerdict.StaleAuthority;
             uint last;
             bool has = _last.TryGetValue(s.Id, out last);
             if (has && !SnapshotValidation.IsNewer(s.Seq, last)) return VehicleVerdict.Stale;
@@ -576,16 +612,46 @@ namespace TS2MP.Shared
             double rt = localNow - _offset - InterpolationDelay;
             while (_count >= 3 && At(1).T <= rt) { _start = (_start + 1) % Capacity; _count--; }   // keep one older sample
             var a = At(0);
-            if (_count == 1 || rt <= a.T) { p = Pose(a.S, rt > a.T); return true; }
+            if (_count == 1 || rt <= a.T) { p = Pose(a.S, rt > a.T); if (_count == 1 && rt > a.T) Extrapolate(ref p, a.S, rt - a.T); return true; }
             var b = At(1);
-            if (rt >= b.T) { p = Pose(b.S, false); return true; }
+            if (rt >= b.T) { p = Pose(b.S, false); Extrapolate(ref p, b.S, rt - b.T); return true; }
             if (b.T - a.T > MaxGap || Vec3.Distance(a.S.Pos, b.S.Pos) > TeleportDistance) { p = Pose(b.S, true); return true; }
             float k = (float)((rt - a.T) / (b.T - a.T));
-            p.Pos = Vec3.Lerp(a.S.Pos, b.S.Pos, k);
+            p.Pos = Interpolate(a.S, b.S, (float)(b.T - a.T), k);
             p.Rot = Quat.Nlerp(a.S.Rot, b.S.Rot, k);
             p.Flags = b.S.Flags;
             return true;
         }
+
+        // W11.4: holder velocities (v2 snapshots, Gen != 0) give a cubic Hermite path between two samples - the curve the holder's
+        // ORIGINAL physics drove (bumps, curves) instead of a chord through it. Velocity-less samples (heavy objects, pre-v2) stay
+        // linear; a Hermite point further than HermiteMaxDeviation from the chord (inconsistent velocity) falls back to linear.
+        public const float HermiteMaxDeviation = 1.5f;
+        public const double MaxExtrapolation = 0.15;
+        public static Vec3 Interpolate(VehicleSnapshot a, VehicleSnapshot b, float dt, float k)
+        {
+            var lin = Vec3.Lerp(a.Pos, b.Pos, k);
+            if (a.Gen == 0 || b.Gen == 0 || dt <= 0f) return lin;
+            float k2 = k * k, k3 = k2 * k;
+            float h00 = 2 * k3 - 3 * k2 + 1, h10 = k3 - 2 * k2 + k, h01 = -2 * k3 + 3 * k2, h11 = k3 - k2;
+            var h = new Vec3(h00 * a.Pos.X + h10 * dt * a.Vel.X + h01 * b.Pos.X + h11 * dt * b.Vel.X,
+                             h00 * a.Pos.Y + h10 * dt * a.Vel.Y + h01 * b.Pos.Y + h11 * dt * b.Vel.Y,
+                             h00 * a.Pos.Z + h10 * dt * a.Vel.Z + h01 * b.Pos.Z + h11 * dt * b.Vel.Z);
+            return Vec3.Distance(h, lin) > HermiteMaxDeviation ? lin : h;
+        }
+
+        // past the newest sample (late packet): continue along the holder's velocity for at most MaxExtrapolation s
+        static void Extrapolate(ref VehiclePose p, VehicleSnapshot s, double late)
+        {
+            if (s.Gen == 0 || late <= 0) return;
+            float t = (float)Math.Min(late, MaxExtrapolation);
+            p.Pos = new Vec3(s.Pos.X + s.Vel.X * t, s.Pos.Y + s.Vel.Y * t, s.Pos.Z + s.Vel.Z * t);
+        }
+
+        // W11.4 handover: the newest authoritative sample (pose + velocity) of the previous holder, for continuing its momentum
+        public bool Newest(out VehicleSnapshot s, out double senderTime) { s = default(VehicleSnapshot); senderTime = 0; if (_count == 0) return false; var e = At(_count - 1); s = e.S; senderTime = e.T; return true; }
+        // local time at which the newest sample was simulated by its holder (sender time + min clock offset)
+        public double LocalTimeOf(double senderTime) { return senderTime + _offset; }
 
         static VehiclePose Pose(VehicleSnapshot s, bool snapped) { return new VehiclePose { Pos = s.Pos, Rot = s.Rot, Flags = s.Flags, Snapped = snapped }; }
     }
@@ -941,6 +1007,82 @@ namespace TS2MP.Shared
             if (!shop.TryBalance(out balance)) { why = "host balance unavailable (scene loading)"; return ProposalCode.Busy; }
             if (balance < Price) { why = "shared balance " + balance + " < " + Price; return ProposalCode.Stale; }
             return ProposalCode.Accepted;
+        }
+    }
+}
+
+namespace TS2MP.Shared
+{
+    // W11.4 (B2): passenger exit when the normal spot beside the seat is not usable. 0.38.3 kept the passenger seated for good
+    // ("no free spot beside the seat" x9 while the observed Ranger floated 0.4..0.7 m above the ground): the two spots were
+    // validated against the car's own ground level, which a broken replica gets wrong. The moving-car restriction stays; a car
+    // whose replica is invalid (destroyed, holder disconnected, stream stale, no ground below it) or repeated failures open the
+    // recovery search: a ring of candidates around the car's box, each validated on real ground with a free player capsule and
+    // a clear line from the seat (never through a wall). Never a ground clamp of the car itself.
+    public enum ExitPath : byte { Stay, Normal, Recovery }
+
+    public static class ExitRecovery
+    {
+        public const double StaleStreamSeconds = 3.0;
+        public const int FailsBeforeRecovery = 2;
+        public const float MaxGroundBelowCar = 4.0f;          // no ground within this below the car's lowest point = broken replica
+        public const float MaxSeatHeightDelta = 2.5f;         // recovery ground relative to the seat
+        public static readonly float[] Margins = { 0.6f, 1.2f, 2.0f, 3.0f };
+        public const int PerRing = 8;
+
+        public static bool CarInvalid(bool carAlive, bool connected, double streamAge, bool groundBelow)
+        {
+            return !carAlive || !connected || streamAge > StaleStreamSeconds || !groundBelow;
+        }
+
+        public static ExitPath Decide(bool jointHold, bool moving, bool invalid, bool normalSpot, int fails)
+        {
+            if (jointHold) return ExitPath.Stay;            // M4.3 Phase B freeze: the journey owns the seat
+            if (moving && !invalid) return ExitPath.Stay;    // original: nobody leaves a moving car
+            if (normalSpot) return ExitPath.Normal;
+            return invalid || fails >= FailsBeforeRecovery ? ExitPath.Recovery : ExitPath.Stay;
+        }
+
+        // Candidate feet positions in car-local XZ (box min / max), ring by ring: the seat's side first, then front / back, the
+        // other side last; within a ring ordered by distance from the seat.
+        public static List<Vec3> Candidates(float minX, float maxX, float minZ, float maxZ, float seatX, float seatZ)
+        {
+            var all = new List<Vec3>(Margins.Length * PerRing);
+            float side = seatX <= (minX + maxX) * 0.5f ? -1f : 1f;
+            foreach (var m in Margins)
+            {
+                var ring = new List<Vec3>(PerRing);
+                float lx = minX - m, rx = maxX + m, bz = minZ - m, fz = maxZ + m, cz = Math.Max(minZ, Math.Min(maxZ, seatZ));
+                ring.Add(new Vec3(side < 0 ? lx : rx, 0f, cz));
+                ring.Add(new Vec3(side < 0 ? lx : rx, 0f, (minZ + maxZ) * 0.5f));
+                ring.Add(new Vec3(side < 0 ? lx : rx, 0f, bz));
+                ring.Add(new Vec3(side < 0 ? lx : rx, 0f, fz));
+                ring.Add(new Vec3(seatX, 0f, bz));
+                ring.Add(new Vec3(seatX, 0f, fz));
+                ring.Add(new Vec3(side < 0 ? rx : lx, 0f, cz));
+                ring.Add(new Vec3(side < 0 ? rx : lx, 0f, (minZ + maxZ) * 0.5f));
+                all.AddRange(ring);
+            }
+            return all;
+        }
+    }
+
+    // W11.4: handover momentum. The new holder continues from the previous holder's newest authoritative sample when it is
+    // fresh: its pose advanced by the sample's age along its velocity, its velocity / angular velocity unchanged. A stale or
+    // missing sample (parked car, travel) starts at rest from the committed park pose, like before.
+    public static class HandoverRules
+    {
+        public const double MaxSampleAge = 0.5;
+        // newGen = the generation this PC now simulates under; the sample must come from an earlier (or, before the generation
+        // arrived, the same committed) authority period - never from a later one
+        public static bool UseMomentum(bool hasSample, double sampleAge, uint sampleGen, uint newGen)
+        {
+            return hasSample && sampleAge >= 0 && sampleAge <= MaxSampleAge && sampleGen != 0 && sampleGen <= newGen;
+        }
+        public static Vec3 Advance(Vec3 pos, Vec3 vel, double age)
+        {
+            float t = (float)Math.Max(0.0, Math.Min(MaxSampleAge, age));
+            return new Vec3(pos.X + vel.X * t, pos.Y + vel.Y * t, pos.Z + vel.Z * t);
         }
     }
 }

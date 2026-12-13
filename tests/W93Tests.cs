@@ -16,7 +16,7 @@ static class W93Tests
     static int Main()
     {
         // phase 1: snapshot audio block + lights, send policy, observer mirror glue
-        Run("01 snapshot v47: base 39 B unchanged without audio; audio block 1 + 3 B per playing role; round trip exact", SnapshotAudio);
+        Run("01 snapshot v47: base 55 B (W11.4: 39 B + generation / velocities) unchanged without audio; audio block 1 + 3 B per playing role; round trip exact", SnapshotAudio);
         Run("02 snapshot validation: truncated / padded / unknown flag bits / mask-length mismatch refused", SnapshotMalformed);
         Run("03 audio quantization: pitch 1/16384 (0 .. 3.99), volume 1/255, NaN / negative -> 0, clamped", Quantization);
         Run("04 send policy: revving while parked (pitch change, same pose) is sent; idle jitter below the step is not; heartbeat kept", RevvingSends);
@@ -70,18 +70,18 @@ static class W93Tests
     {
         var plain = Snap(VehicleStateFlags.EngineOn | VehicleStateFlags.LightsOn, default(VehicleAudioState));
         var b = Bytes(plain);
-        Expect(b.Length == VehicleSnapshot.WireSize && b.Length == 39 && plain.Size == 39, "base snapshot stays 39 B (" + b.Length + ")");
+        Expect(b.Length == VehicleSnapshot.WireSize && b.Length == 55 && plain.Size == 55, "base snapshot stays 55 B (" + b.Length + ")");
         VehicleSnapshot r;
         Expect(Read(b, out r) && (r.Flags & VehicleStateFlags.LightsOn) != 0 && r.Audio.Mask == 0, "lights bit survives, no audio");
         var a = Revving(1.234f);
         var s = Snap(VehicleStateFlags.EngineOn | VehicleStateFlags.HasAudio, a);
         b = Bytes(s);
-        Expect(b.Length == 39 + 1 + 3 * 3 && s.Size == b.Length, "3 playing roles -> 49 B (" + b.Length + ")");
+        Expect(b.Length == 55 + 1 + 3 * 3 && s.Size == b.Length, "3 playing roles -> 65 B (" + b.Length + ")");
         Expect(Read(b, out r) && r.Audio.Mask == a.Mask && Math.Abs(r.Audio.Pitch(VehicleAudioRoles.Engine) - 1.234f) < 1e-4f && r.Audio.VolumeQ(VehicleAudioRoles.Engine) == VehicleAudioState.QVolume(0.18f)
             && r.Audio.Playing(VehicleAudioRoles.Skid) && r.Audio.Volume(VehicleAudioRoles.Skid) == 0f && !r.Audio.Playing(VehicleAudioRoles.Transmission), "round trip per role");
         var all = default(VehicleAudioState); for (int i = 0; i < VehicleAudioRoles.Count; i++) all.Set(i, true, 1f + i * 0.1f, 0.1f * i);
         b = Bytes(Snap(VehicleStateFlags.HasAudio, all));
-        Expect(b.Length == VehicleSnapshot.MaxWireSize && b.Length == 64 && Read(b, out r) && Math.Abs(r.Audio.Pitch(7) - 1.7f) < 1e-4f, "all 8 roles -> 64 B maximum");
+        Expect(b.Length == VehicleSnapshot.MaxWireSize && b.Length == 80 && Read(b, out r) && Math.Abs(r.Audio.Pitch(7) - 1.7f) < 1e-4f, "all 8 roles -> 80 B maximum (W11.4: +16)");
     }
 
     static void SnapshotMalformed()
@@ -97,10 +97,10 @@ static class W93Tests
         Expect(!Read(padPlain, out r), "bytes after a snapshot without HasAudio refused");
         var bad = (byte[])plain.Clone(); bad[1 + 2 + 4 + 4 + 4 + 12 + 8] |= 0x40;
         Expect(!Read(bad, out r), "unknown flag bit 0x40 refused");
-        var lie = (byte[])b.Clone(); lie[39] = 0xFF;   // mask claims 8 roles, 3 present
+        var lie = (byte[])b.Clone(); lie[VehicleSnapshot.WireSize] = 0xFF;   // mask claims 8 roles, 3 present (W11.4: the audio block follows the 55 B base)
         Expect(!Read(lie, out r), "mask / length mismatch refused");
         var ok = Bytes(Snap(VehicleStateFlags.HasAudio, default(VehicleAudioState)));
-        Expect(ok.Length == 40 && Read(ok, out r) && r.Audio.Mask == 0, "HasAudio with an empty mask = silent (40 B), accepted");
+        Expect(ok.Length == VehicleSnapshot.WireSize + 1 && Read(ok, out r) && r.Audio.Mask == 0, "HasAudio with an empty mask = silent (56 B), accepted");
     }
 
     static void Quantization()
@@ -139,7 +139,7 @@ static class W93Tests
             Expect(st.Contains(f), "verified field " + f);
         Expect(st.Contains("if (s != null && s.isPlaying && s.isActiveAndEnabled) st.Set(i, true, s.pitch, s.volume);"), "holder reads what the original computed (no re-simulation)");
         var v = Src("Plugin", "VehicleSync.cs");
-        Expect(v.Contains("var audio = ReadAudio(lc);") && v.Contains("lc.Policy.ShouldSend(now, pos, rot, flags, region, audio)") && v.Contains("Steer = steer, Audio = audio };"), "holder stream carries the audio block");
+        Expect(v.Contains("var audio = ReadAudio(lc);") && v.Contains("lc.Policy.ShouldSend(now, pos, rot, flags, region, audio)") && v.Contains("Steer = steer, Audio = audio, Gen = _view.AuthGen(lc.Id) };"), "holder stream carries the audio block");
     }
 
     static void MirrorGlue()

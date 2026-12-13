@@ -292,6 +292,7 @@ namespace TS2MP.Shared
         public const string P2Pos = "p2pos";             // Player scope (arg 2): client proposal, Player 2's last valid position (P2PosReport, W4.2), never stored
         public const string ItemTxn = "itemTxn";         // Session scope (arg 0): client proposal, one dropped-item transaction (ItemTxnRequest, W3)
         public const string VehicleDoor = "vdoor";      // Session scope (arg = vehicle id): committed 1-byte door mask (+ slow bits, M4.3.1); client proposal {door, open, mode} (M5.0 protocol 9, mode protocol 11)
+        public const string VehicleGen = "vgen";        // Session scope (arg = vehicle id): uint authority generation (holder changes), host-committed (W11.4)
         public const string VehiclePark = "vpark";      // Session scope (arg = vehicle id): ParkRecord, host-committed (M4.2)
         public const string Travel = "travel";          // Player scope (arg = sender slot): TravelRequest proposal, never stored (M4.2)
         public const string TravelCancel = "travelCancel"; // Player scope: u32 request id proposal, never stored (M4.2)

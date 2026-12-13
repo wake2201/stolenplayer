@@ -43,6 +43,9 @@ namespace TS2MP.Plugin
             public NerClips Clips; public Behaviour Agent; public bool AgentWas; public object Mini; public object Highlight; public float NextMini; public float Size = -1f;
             public AudioSource Siren, Rotor; public GameObject[] Lights; public float Blink; public bool Alt; public GameObject MiniObj; public bool ColorSet;
             public readonly List<KeyValuePair<Transform, string>> Tags = new List<KeyValuePair<Transform, string>>(2); public readonly List<Behaviour> Raycasts = new List<Behaviour>(1);   // observer-only changes (restored on a W11.2 adoption)
+            // W11.4 (B2): an observed police car / helicopter body is moved kinematically in the physics step to the owner's pose (one
+            // physical simulation per unit: no gravity / contact response of a second copy, real contact velocity for this PC's car)
+            public Rigidbody Rb; public bool RbKinWas; public RigidbodyInterpolation RbInterpWas; public bool RbSaved; public Vector3 TP; public Quaternion TR; public bool HasT;
         }
 
         Type _copT, _carT, _heliT, _richT; Func<object, Animation> _copAnim; Func<object, bool> _copChase, _copSees, _copCaught, _copOnce, _carSirenOn; Func<object, object> _copMini, _copHighlight, _carMiniIcon, _gmInv;
@@ -343,9 +346,35 @@ namespace TS2MP.Plugin
 
         public override void SetObserved(NerEntity e, bool observed)
         {
-            var p = Pof(e); if (p == null || p.Agent == null) return;
-            if (observed) { p.AgentWas = p.Agent.enabled; p.Agent.enabled = false; }
-            else p.Agent.enabled = p.AgentWas || p.Agent.enabled;
+            var p = Pof(e); if (p == null) return;
+            if (p.Agent != null)
+            {
+                if (observed) { p.AgentWas = p.Agent.enabled; p.Agent.enabled = false; }
+                else p.Agent.enabled = p.AgentWas || p.Agent.enabled;
+            }
+            if (e.Kind == NerKind.Officer || e.Go == null) return;
+            if (p.Rb == null) p.Rb = e.Go.GetComponent<Rigidbody>();
+            if (p.Rb == null) return;
+            if (observed)
+            {
+                if (!p.RbSaved) { p.RbKinWas = p.Rb.isKinematic; p.RbInterpWas = p.Rb.interpolation; p.RbSaved = true; }
+                if (!p.Rb.isKinematic) { p.Rb.velocity = Vector3.zero; p.Rb.angularVelocity = Vector3.zero; }
+                p.Rb.isKinematic = true; p.Rb.interpolation = RigidbodyInterpolation.Interpolate; p.HasT = false;
+            }
+            else if (p.RbSaved) { p.Rb.isKinematic = p.RbKinWas; p.Rb.interpolation = p.RbInterpWas; p.RbSaved = false; p.HasT = false; }   // exact original state (adoption)
+        }
+
+        // W11.4: observed police cars / helicopters with a body follow in the physics step (as NerTraffic does)
+        public override void FixedFrame(float dt)
+        {
+            if (!_repOk) return;
+            foreach (var kv in _police)
+            {
+                var e = kv.Value; if (!e.Observed || !e.Alive) continue;
+                var p = Pof(e); if (p == null || p.Rb == null || !p.HasT || !p.Rb.isKinematic) continue;
+                if ((p.Rb.position - p.TP).sqrMagnitude > NerPresentation.SnapDistance * NerPresentation.SnapDistance) { p.Rb.position = p.TP; p.Rb.rotation = p.TR; continue; }
+                p.Rb.MovePosition(p.TP); p.Rb.MoveRotation(p.TR);
+            }
         }
 
         public override void Despawn(NerEntity e)
@@ -391,7 +420,9 @@ namespace TS2MP.Plugin
                 }
                 return;
             }
-            e.T.SetPositionAndRotation(pos, Quaternion.Euler(NerTrafficRules.Pitch(e.Rx.Clip), yawDeg, NerTrafficRules.Roll(e.Rx.Clip)));
+            var rot = Quaternion.Euler(NerTrafficRules.Pitch(e.Rx.Clip), yawDeg, NerTrafficRules.Roll(e.Rx.Clip));
+            if (p.Rb != null && p.Rb.isKinematic && p.RbSaved) { p.TP = pos; p.TR = rot; if (!p.HasT) { p.HasT = true; p.Rb.position = pos; p.Rb.rotation = rot; e.T.SetPositionAndRotation(pos, rot); } }
+            else e.T.SetPositionAndRotation(pos, rot);
             if (e.Kind == NerKind.PoliceCar && p.Lights != null && p.Lights.Length >= 2 && (e.Rx.Aux & CarLights) != 0)
             {
                 p.Blink += dt; if (p.Blink <= 0.35f) return;   // CopCar.Update IL_0900..IL_0961: alternate the two siren lights every 0.35 s
@@ -490,6 +521,7 @@ namespace TS2MP.Plugin
             var p = Pof(e); if (p == null) { problems.Add(e + ": police entity without bindings"); return 1; }
             if (e.Observed && p.Agent != null && p.Agent.enabled) problems.Add(e + ": observed police entity with an enabled RichAI (would drive / walk on its own)");
             if (e.Observed && e.Kind == NerKind.Officer && p.Mini != null && !p.ColorSet) problems.Add(e + ": observed officer without its original minimap colour");
+            if (e.Observed && e.Kind != NerKind.Officer && p.Rb != null && !p.Rb.isKinematic) problems.Add(e + ": observed but its rigidbody is dynamic (two physics simulations)");
             return 1;
         }
 

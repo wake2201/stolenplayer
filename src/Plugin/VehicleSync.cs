@@ -1094,7 +1094,7 @@ namespace TS2MP.Plugin
                     lc.Pres = CarPresentation.Real;
                     if (lc.IsProxy)
                     {
-                        if (lc.Observed) ExitObserved(lc); else ExitProxy(lc);
+                        if (lc.Observed) HandoverExit(lc); else ExitProxy(lc);   // W11.4: exact restore + the previous holder's momentum
                         lc.Arranged = true;   // V1.4: a handoff in place keeps the pose (never rearranged)
                         // handoff in place (hideout copy): the frozen original resumes physics where it stands
                         if (gm != null) { _setGmCar(gm, lc.Go); var tr = _carTrunk(lc.Car); _setGmTrunk(gm, tr != null ? tr : lc.T); }
@@ -1913,7 +1913,7 @@ namespace TS2MP.Plugin
         // opens, unparent, CarExitRot, camera clip GetOutCar, controls back after 0.6 s). Never set: current_vehicle,
         // is_in_vehicle, is_sitting_inside, controls, engine, lease or simulation authority.
         enum RideStage { Requested, Granted, Seated, Exiting }
-        sealed class Ride { public ushort Id; public LocalCar Car; public uint ProposalId, ConfirmId; public double At; public RideStage Stage; public Transform Seat; public bool Tpp, DoorsClosed, ViaDoor, KeptInteract; }
+        sealed class Ride { public ushort Id; public LocalCar Car; public uint ProposalId, ConfirmId; public double At; public RideStage Stage; public Transform Seat; public bool Tpp, DoorsClosed, ViaDoor, KeptInteract; public int ExitFails; }
         Ride _ride;
         public const double RideGrantSeconds = 4.0, RideExitSeconds = 0.6;
         long _rideRequests, _rideGranted, _rideDenied, _rideSeated, _rideExits, _rideForced, _camSwitches;
@@ -2302,10 +2302,30 @@ namespace TS2MP.Plugin
         void TryExitRide(Ride t, UnityEngine.Object ps)
         {
             var psc = (Component)ps; var lc = t.Car;
-            if (JointHolds(t.Id)) { _exitBlocked++; Quiet("passenger exit: joint journey in progress (stays seated)"); return; }   // M4.3 Phase B freeze
-            if (!lc.Remote.Stopped(Now)) { _exitBlocked++; Quiet("passenger exit: the car is moving (stays seated)"); return; }
-            Vector3 feet; int spot;
-            if (!FindExitSpot(lc, psc.transform, out feet, out spot)) { _exitBlocked++; Quiet("passenger exit: no free spot beside the seat (stays seated)"); return; }
+            // W11.4 (B2): moving-car restriction kept; a broken replica (destroyed, holder gone, stream stale, no ground below it) or
+            // repeated failures of the normal spot open the validated recovery search instead of trapping the player.
+            bool joint = JointHolds(t.Id);
+            bool invalid = !joint && ExitRecovery.CarInvalid(lc.Go != null && lc.Go.activeInHierarchy, _node.IsConnected, Now - lc.FollowRecv, CarGroundBelow(lc, psc.transform));
+            bool moving = !lc.Remote.Stopped(Now);
+            Vector3 feet = Vector3.zero; int spot = -1;
+            bool normal = !joint && (!moving || invalid) && FindExitSpot(lc, psc.transform, out feet, out spot);
+            if (!normal) feet = Vector3.zero;
+            var path = ExitRecovery.Decide(joint, moving, invalid, normal, t.ExitFails);
+            if (path == ExitPath.Stay)
+            {
+                _exitBlocked++;
+                if (joint) Quiet("passenger exit: joint journey in progress (stays seated)");   // M4.3 Phase B freeze
+                else if (moving && !invalid) Quiet("passenger exit: the car is moving (stays seated)");
+                else { t.ExitFails++; Quiet("passenger exit: no free spot beside the seat (stays seated, attempt " + t.ExitFails + "; recovery search from attempt " + ExitRecovery.FailsBeforeRecovery + ")"); }
+                return;
+            }
+            if (path == ExitPath.Recovery)
+            {
+                if (!FindRecoverySpot(lc, psc.transform, out feet)) { _exitBlocked++; _exitRecoveryFailed++; t.ExitFails++; _log.Warn("PASSENGER recovery exit of " + CarName(t.Id) + " found no validated spot (invalid replica " + invalid + ", attempt " + t.ExitFails + "): stays seated"); return; }
+                _exitRecoveries++; spot = 2;
+                _log.Warn("PASSENGER recovery exit of " + CarName(t.Id) + " (" + (invalid ? "car replica invalid: alive " + (lc.Go != null && lc.Go.activeInHierarchy) + ", connected " + _node.IsConnected + ", stream " + (Now - lc.FollowRecv).ToString("0.0") + " s, ground below " + CarGroundBelow(lc, psc.transform) : t.ExitFails + " failed normal attempts") + ") at validated ground " + Fmt(feet));
+            }
+            t.ExitFails = 0;
             if (t.Tpp) SetPassengerCamera(t, ps, false);
             HideSelfBody();
             float carYaw = lc.T.localEulerAngles.y;
@@ -2316,7 +2336,7 @@ namespace TS2MP.Plugin
             t.Stage = RideStage.Exiting; t.At = Now; t.Seat = null;
             if (_players != null) _players.LocalSeated = false;
             ReleaseSeat(t.Id);
-            _log.Info("PASSENGER getting out of " + CarName(t.Id) + " at " + Fmt(feet) + " (" + (spot == 0 ? "beside the seat" : "mirrored side, primary blocked") + ", no door animated)");
+            _log.Info("PASSENGER getting out of " + CarName(t.Id) + " at " + Fmt(feet) + " (" + (spot == 0 ? "beside the seat" : spot == 1 ? "mirrored side, primary blocked" : "recovery spot") + ", no door animated)");
         }
 
         void PlaceOutside(Component psc, Vector3 feet)
@@ -2870,7 +2890,9 @@ namespace TS2MP.Plugin
                 if (!lc.Mine || !lc.Active || lc.IsProxy) { if (lc.LastDriver != 0) DriverChange(lc, 0, region); lc.EngineSeen = false; lc.HandbrakeWas = false; continue; }   // W9.3: edges restart when this PC simulates again (no stale engine on / off event after a handoff)
                 bool engine = _engine(lc.Car);
                 byte driver = ReferenceEquals(cur, lc.Car) && _sitting(lc.Car) ? _me : (byte)0;
-                if (driver != lc.LastDriver) DriverChange(lc, driver, region);
+                bool driverChanged = driver != lc.LastDriver;
+                if (driverChanged) DriverChange(lc, driver, region);
+                DriveFrame(lc, driver != 0, driverChanged, now);   // W11.4 drive-state diagnostics (driver change + every 10 s)
                 var p = lc.T.position; var r = lc.T.rotation;
                 var pos = new Vec3(p.x, p.y, p.z); var rot = new Quat(r.x, r.y, r.z, r.w);
                 float speed = lc.Rb != null ? Mathf.Max(lc.Rb.velocity.magnitude, lc.Rb.angularVelocity.magnitude * 1.5f) : 0f;
@@ -2896,7 +2918,8 @@ namespace TS2MP.Plugin
                 lc.LastEngine = engine;
                 if (!_node.IsConnected || !lc.Policy.ShouldSend(now, pos, rot, flags, region, audio)) continue;
                 uint seq; _seqById.TryGetValue(lc.Id, out seq); _seqById[lc.Id] = ++seq;
-                var s = new VehicleSnapshot { Id = lc.Id, Seq = seq, TimeMs = (uint)(now * 1000.0), Region = region, Pos = pos, Rot = rot, Flags = flags, Fuel = fuel, Steer = steer, Audio = audio };
+                var s = new VehicleSnapshot { Id = lc.Id, Seq = seq, TimeMs = (uint)(now * 1000.0), Region = region, Pos = pos, Rot = rot, Flags = flags, Fuel = fuel, Steer = steer, Audio = audio, Gen = _view.AuthGen(lc.Id) };
+                if (lc.Rb != null && !lc.Rb.isKinematic) { var v = lc.Rb.velocity; var av = lc.Rb.angularVelocity; s.Vel = new Vec3(v.x, v.y, v.z); s.AngVel = new Vec3(av.x, av.y, av.z); }   // W11.4: the original body's momentum
                 _w.Reset(); s.Write(_w);
                 _node.Send(_w, DeliveryMethod.Sequenced, SessionNode.ChannelVehicle);
                 _sent++; _sentBytes += _w.Length;
@@ -2933,10 +2956,11 @@ namespace TS2MP.Plugin
             VehicleRecord rec;
             bool known = Rec(s.Id, out rec);
             bool owns = known && FleetView.SenderSimulates(rec, _other, s.Region);
-            var v = _filter.Check(s, known, owns, _region);
+            var v = _filter.Check(s, known, owns, _region, _view.AuthGen(s.Id));   // W11.4: older authority generation rejected
             switch (v)
             {
                 case VehicleVerdict.Stale: _stale++; return;
+                case VehicleVerdict.StaleAuthority: _staleAuth++; if (_staleAuth <= 5 || _staleAuth % 100 == 0) _log.Info("VEHICLE snapshot of " + CarName(s.Id) + " from a previous authority rejected (gen " + s.Gen + " < " + _view.AuthGen(s.Id) + ", " + _staleAuth + " so far)"); return;
                 case VehicleVerdict.UnknownVehicle: _unknown++; return;
                 case VehicleVerdict.NotDriverAuthority: _notOwner++; return;
                 case VehicleVerdict.TooMany: _tooMany++; return;
@@ -3420,7 +3444,7 @@ namespace TS2MP.Plugin
                 + " entryPromptShown=" + _hintShows + " exitBlocked=" + _exitBlocked + " canInteractKept=" + _canInteractKept + " logOnlyFeedback=" + _quiet
                 + " seat+foot avg=" + (_frames > 0 ? (_rideFootTicks * 1e6 / Stopwatch.Frequency / _frames).ToString("0.0") : "0") + "us"
                 + " | handoff req/granted/denied/entered=" + _takeRequests + "/" + _takeGranted + "/" + _takeDenied + "/" + _takeEntered + " solidSwitches=" + _solidSwitches + " seatFrames=" + _seatPosed
-                + ShopStats + StateStats
+                + ShopStats + StateStats + AuthorityStats
                 + (_host ? " fleetWrites=" + _fleetWrites + "/" + (_writer != null ? _writer.Writes + " fail=" + _writer.Failures : "-") + " reservations=" + _world.Host.Travel.Pending
                     + " decisions/commits/rollbacks=" + _world.Host.Travel.Decisions + "/" + _world.Host.Travel.Commits + "/" + _world.Host.Travel.Rollbacks : "")
                 + " | joint holds/departures/departFailed/seated/onFoot/recovered/menuBlocked=" + _jHolds + "/" + _jDepartures + "/" + _jDepartFailed + "/" + _jSeated + "/" + _jOnFoot + "/" + _jRecovered + "/" + _jTownBlocked

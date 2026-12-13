@@ -726,6 +726,6 @@ static class TravelTests
         Expect(commits >= 5 && commits <= 6, "driving: ≤ one parking commit per 2 s: " + commits);
         Expect(pol.ShouldCommit(10.01, new Vec3(100, 0, 0), Quat.Identity, 50f, 0), "engine off / stopped: immediate commit");
         Expect(!pol.ShouldCommit(30, new Vec3(100, 0, 0), Quat.Identity, 50f, 0), "parked and unchanged: no commit");
-        Console.WriteLine("      sizes: request 35 B, grant 11 B, park 29 B, vehicle record 9 B, snapshot 39 B");
+        Console.WriteLine("      sizes: request 35 B, grant 11 B, park 29 B, vehicle record 9 B, snapshot 55 B (W11.4)");
     }
 }

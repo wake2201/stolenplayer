@@ -17,7 +17,7 @@ static class VehicleTests
         Run("claims: holder only, occupied, one vehicle per driver, locked, wrong region, release, release-all", Claims);
         Run("claim proposals through WorldHost: dedup, invalid, disconnect releases", ClaimProposals);
         Run("fleet state revisions replicate to a client (snapshot + deltas, stale delta rejected)", Revisions);
-        Run("snapshot codec: 39 bytes incl. fuel + steer (M5.0), round trip, malformed rejected", SnapshotCodec);
+        Run("snapshot codec: 55 bytes incl. fuel + steer (M5.0) + authority generation / velocity / angular velocity (W11.4), round trip, malformed rejected", SnapshotCodec);
         Run("filter: unknown, not owner, stale/out-of-order, wrong region, bounded tracking", Filter);
         Run("fleet view: cached records and sender authority", View);
         Run("pose buffer: interpolation, out-of-order ignored, teleport snap, bounded capacity", Buffer);
@@ -192,7 +192,7 @@ static class VehicleTests
     {
         VehicleSnapshot o; int len;
         var fs = Snap(Ranger, 5, 1.5, Madison, 10f); fs.Fuel = 42.37f; fs.Steer = -23.6f;
-        Expect(RoundTrip(fs, out o, out len) && len == VehicleSnapshot.WireSize && len == 39, "39 bytes: " + len);
+        Expect(RoundTrip(fs, out o, out len) && len == VehicleSnapshot.WireSize && len == 55, "55 bytes: " + len);
         Expect(o.Steer == -24f, "steer round trip (whole degrees): " + o.Steer);
         var big = Snap(Ranger, 5, 1.5, Madison, 10f); big.Steer = 500f;
         VehicleSnapshot o2; int len2;
@@ -298,6 +298,6 @@ static class VehicleTests
         int udpOverhead = 28 + 4;   // IPv4+UDP + LiteNetLib sequenced header (approx.)
         double moving = 20 * (VehicleSnapshot.WireSize + udpOverhead), parked = 0.5 * (VehicleSnapshot.WireSize + udpOverhead);
         Console.WriteLine("      per vehicle: moving ≈ " + moving + " B/s (payload " + 20 * VehicleSnapshot.WireSize + " B/s), parked ≈ " + parked + " B/s; record delta " + (VehicleRecord.WireSize + 20) + " B per change");
-        Expect(moving < 1500 && parked < 50, "budget");
+        Expect(moving < 1800 && parked < 50, "budget");   // W11.4: +16 B per snapshot (generation + original velocities): 20 x 87 = 1740 B/s per moving car (0.38.3: 1420 B/s)
     }
 }

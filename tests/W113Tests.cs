@@ -329,7 +329,7 @@ static class W113Tests
         var h = Src("Plugin", "NerPolice.Handover.cs");
         Expect(h.Contains("acts.Exclude(e.Iid, ev.Owner);"), "production: adoption excludes the arrested owner");
         var a = Src("Plugin", "NerActors.cs");
-        Expect(a.Contains("internal void LifeEnded(byte p)") && Src("Plugin", "NerPolice.Replication.cs").Contains("W.Enc.RemoteLifeEnded += p =>"), "the teammate's life end releases every unit simulated here at once (no wait for the poll)");
+        Expect(a.Contains("internal void LifeEnded(byte p)") && Src("Plugin", "NerPolice.Replication.cs").Contains("_lifeEndedSub = p => { if (_copA != null) _copA.LifeEnded(p); if (_carA != null) _carA.LifeEnded(p); };") && Src("Plugin", "NerPolice.Replication.cs").Contains("W.Enc.RemoteLifeEnded += _lifeEndedSub"), "the teammate's life end releases every unit simulated here at once (no wait for the poll)");
         Expect(a.Contains("if (B.Disengage != null) { try { B.Disengage(g.E.Native, sel == 0);"), "switch away from an ineligible target disengages it (own or teammate)");
     }
 }

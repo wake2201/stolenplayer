@@ -83,11 +83,12 @@ namespace TS2MP.Plugin
                     foreach (var mi in AccessTools.GetDeclaredMethods(pair.Key))
                     {
                         if (mi.Name != m) continue;
-                        if (mi.ReturnType == typeof(void)) _h.Patch(mi, gate); else if (mi.ReturnType == typeof(IEnumerator)) _h.Patch(mi, gateEnum);
+                        if (mi.ReturnType == typeof(void)) _hr.Patch(mi, gate); else if (mi.ReturnType == typeof(IEnumerator)) _hr.Patch(mi, gateEnum);
                     }
-            _h.Patch(AccessTools.Method(copT, "OnEnable", Type.EmptyTypes), postfix: new HarmonyMethod(AccessTools.Method(typeof(NerPolice), "CopEnablePostfix")));
-            _h.Patch(_copRagdollM, new HarmonyMethod(AccessTools.Method(typeof(NerPolice), "CopRagdollPrefix")), new HarmonyMethod(AccessTools.Method(typeof(NerPolice), "CopRagdollPostfix")));
+            _hr.Patch(AccessTools.Method(copT, "OnEnable", Type.EmptyTypes), postfix: new HarmonyMethod(AccessTools.Method(typeof(NerPolice), "CopEnablePostfix")));
+            _hr.Patch(_copRagdollM, new HarmonyMethod(AccessTools.Method(typeof(NerPolice), "CopRagdollPrefix")), new HarmonyMethod(AccessTools.Method(typeof(NerPolice), "CopRagdollPostfix")));
             InstallPerception(copT, carT); InstallHandover(pmT, carT);
+            if (_psSitesCop <= 0 || _psSitesCar <= 0) throw new Exception("PS.transform context sites not found (PolicemanAI.Update " + _psSitesCop + ", CopCar.Update / GetClosestLeavePoint " + _psSitesCar + ")");
             _repOk = true;
         }
 
@@ -109,17 +110,17 @@ namespace TS2MP.Plugin
             var seen = Fast.Call0(copT, "Player_Is_Seen"); var lost = Fast.Call0(copT, "Player_Lost"); var inH = Fast.Call0(copT, "Player_In_Hear_Range"); var outH = Fast.Call0(copT, "Player_Out_Hear_Range");
             var cSeen = Fast.Call0(carT, "PlayerIsSeen"); var cLost = Fast.Call0(carT, "PlayerLost");
             if (cp == null || cps == null || seen == null || lost == null || inH == null || outH == null || kp == null || kps == null || cSeen == null || cLost == null || carSees == null || carRam == null)
-            { _repError = "NER police perception members incomplete: units perceive only their own PC's player"; return; }
+            throw new Exception("original police perception members incomplete (PolicemanAI player / sensor callbacks, CopCar player / PlayerIsSeen / PlayerLost / sees_player / driveAtPlayer)");
             _copB = new NerActors.Binding { Name = "officer", GetPlayer = cp, SetPlayer = cps, Busy = o => _copChase(o) || _copSees(o), Police = true, OwnBlocked = () => _arrestPending, Seen = seen, Lost = lost, InHear = inH, OutHear = outH,
                 SeenNames = new[] { "Player_Is_Seen" }, LostNames = new[] { "Player_Lost" }, InHearNames = new[] { "Player_In_Hear_Range" }, OutHearNames = new[] { "Player_Out_Hear_Range" } };
             _carB = new NerActors.Binding { Name = "police car", GetPlayer = kp, SetPlayer = kps, Busy = o => carSees(o) || carRam(o), Police = true, OwnBlocked = () => _arrestPending, Seen = cSeen, Lost = cLost,
                 SeenNames = new[] { "PlayerIsSeen" }, LostNames = new[] { "PlayerLost" } };
             InstallEligibility(copT, carT);
-            _psSitesCop = NerContext.Patch(_h, copT, "Update"); _psSitesCar = NerContext.Patch(_h, carT, "Update", "GetClosestLeavePoint");
+            _psSitesCop = NerContext.Patch(_hr, copT, "Update"); _psSitesCar = NerContext.Patch(_hr, carT, "Update", "GetClosestLeavePoint");
             var pre = new HarmonyMethod(AccessTools.Method(typeof(NerPolice), "CtxUpdatePrefix")); var fin = new HarmonyMethod(AccessTools.Method(typeof(NerPolice), "CtxUpdateFinalizer"));
-            _h.Patch(AccessTools.Method(copT, "Update", Type.EmptyTypes), pre, finalizer: fin);
-            _h.Patch(AccessTools.Method(carT, "Update", Type.EmptyTypes), pre, finalizer: fin);
-            NerContext.InstallPlayerCalls(_h);
+            _hr.Patch(AccessTools.Method(copT, "Update", Type.EmptyTypes), pre, finalizer: fin);
+            _hr.Patch(AccessTools.Method(carT, "Update", Type.EmptyTypes), pre, finalizer: fin);
+            NerContext.InstallPlayerCalls(_hr);
         }
 
         // ---- W11.3 (G2) police eligibility: disengage / guard with the original state the units set ----
@@ -143,8 +144,10 @@ namespace TS2MP.Plugin
             bool carOk = _carRam != null && _carSetRam != null && _carLost != null;
             if (copOk) { _copB.Disengage = CopDisengage; _copB.Guard = CopGuard; }
             if (carOk) { _carB.Disengage = CarDisengage; _carB.Guard = CarGuard; }
-            W.Enc.RemoteLifeEnded += p => { if (_copA != null) _copA.LifeEnded(p); if (_carA != null) _carA.LifeEnded(p); };
-            if (!copOk || !carOk) W.Log.Warn("POLICE eligibility members incomplete (officer " + copOk + ", car " + carOk + "): ineligible targets are only deselected, their original chase state stays");
+            if (!copOk || !carOk) throw new Exception("original police eligibility members incomplete (officer " + copOk + ", car " + carOk + ")");
+            if (W.Enc == null) throw new InvalidOperationException("encounter book not ready before the police eligibility hooks");
+            _lifeEndedSub = p => { if (_copA != null) _copA.LifeEnded(p); if (_carA != null) _carA.LifeEnded(p); };
+            W.Enc.RemoteLifeEnded += _lifeEndedSub;
         }
 
         void CopGuard(object o)

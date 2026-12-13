@@ -90,25 +90,55 @@ namespace TS2MP.Plugin
             Enc = new NerEncounters(this);   // W11.3 (G1): before the adapters (they subscribe to its events)
             try { _mark = new MarkDiag(log, world); } catch (Exception ex) { log.Error("MARK init failed", ex); _mark = null; }
             try { NerHits.Install(log); } catch (Exception ex) { log.Error("NER hit replay scope failed (a replayed ragdoll may repeat the hitter's police call here)", ex); }
-            Add(() => new NerResidents());
-            Add(() => new NerPedestrians());
-            Add(() => new NerTraffic());
-            Add(() => new NerPolice());
+            Add("residents", () => new NerResidents());
+            Add("pedestrians", () => new NerPedestrians());
+            Add("traffic", () => new NerTraffic());
+            Add("police", () => new NerPolice());
             _node.MessageReceived += OnMessage;
             _log.Info("NER ready (protocol " + ProtocolInfo.ProtocolVersion + "): one replication system on the original entities - region lease (" + (_host ? "host decides" : "client follows") + ", first present player keeps it, freeze grace " + NerLeaseBook.FrozenGraceSeconds + " s, revoke / release / grant), complete baselines, ordered events, timestamped interpolation; adapters: " + AdapterNames());
         }
 
-        void Add(Func<NerAdapter> make)
+        // W11.4 (B1): construct -> attach -> initialize (AdapterLifecycle). A failure is logged with the full stack, rolled back
+        // (Dispose unpatches what the adapter installed) and remembered: SELFTEST fails for an adapter that did not start.
+        readonly List<string> _adapterFailures = new List<string>(2);
+        void Add(string name, Func<NerAdapter> make)
         {
-            NerAdapter a = null;
-            try { a = make(); } catch (Exception ex) { _log.Error("NER adapter init failed", ex); a = null; }
-            if (a == null) return;
-            a.Attach(this);
-            _adapters.Add(a);
-            foreach (var k in a.Kinds) _byKind[k] = a;
+            var r = AdapterLifecycle.Start(make, a => a.Attach(this), a => a.Initialize(), a => a.Dispose());
+            Started(name, r);
         }
 
-        internal void AddAdapter(NerAdapter a) { if (a == null) return; a.Attach(this); _adapters.Add(a); foreach (var k in a.Kinds) _byKind[k] = a; }
+        internal void AddAdapter(NerAdapter a)
+        {
+            if (a == null) return;
+            Started(a.Name, AdapterLifecycle.Start(() => a, x => x.Attach(this), x => x.Initialize(), x => x.Dispose()));
+        }
+
+        void Started(string name, AdapterStart<NerAdapter> r)
+        {
+            if (!r.Ok)
+            {
+                string why = "NER adapter '" + name + "' failed at " + r.FailedAt + " and was rolled back";
+                _adapterFailures.Add(why + (r.Error != null ? " (" + r.Error.GetType().Name + ": " + r.Error.Message + ")" : ""));
+                if (r.Error != null) _log.Error(why, r.Error); else _log.Error(why);
+                return;
+            }
+            _adapters.Add(r.Adapter);
+            foreach (var k in r.Adapter.Kinds) _byKind[k] = r.Adapter;
+            Readiness rd = null; try { rd = r.Adapter.Ready(); } catch (Exception ex) { _log.Error("NER adapter '" + name + "' readiness check failed", ex); }
+            if (rd != null) { if (rd.Ready) _log.Info("NER adapter " + rd); else _log.Error("NER adapter " + rd); }
+        }
+
+        // SELFTEST: every adapter that failed to start and every required part that is not ready
+        internal void ReadinessProblems(List<string> problems)
+        {
+            foreach (var f in _adapterFailures) problems.Add(f);
+            foreach (var a in _adapters)
+            {
+                Readiness rd = null;
+                try { rd = a.Ready(); } catch (Exception ex) { problems.Add("NER adapter " + a.Name + " readiness check failed: " + ex.Message); }
+                if (rd != null) rd.Problems(problems);
+            }
+        }
 
         string AdapterNames() { var s = new List<string>(); foreach (var a in _adapters) s.Add(a.Name); return s.Count == 0 ? "none" : string.Join(", ", s.ToArray()); }
         internal T Adapter<T>() where T : NerAdapter { foreach (var a in _adapters) { var t = a as T; if (t != null) return t; } return null; }
@@ -824,6 +854,7 @@ namespace TS2MP.Plugin
         internal bool SelfTest(string trigger)
         {
             var problems = new List<string>(8); int checkedN = 0, records = 0, bound = 0;
+            ReadinessProblems(problems);   // W11.4 (B1): 0.38.3 passed SELFTEST with police replication OFF
             double now = Now;
             foreach (var e in _list)
             {

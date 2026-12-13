@@ -50,7 +50,7 @@ namespace TS2MP.Plugin
             _copSetCar = Fast.Setter<GameObject>(copT, "MyCar"); _pmAmount = Fast.Getter<int>(pmT, "spawnedCopsAmount");
             _carAwakeM = AccessTools.Method(carT, "Awake", Type.EmptyTypes); _copEnableM = AccessTools.Method(copT, "OnEnable", Type.EmptyTypes);
             _handOk = ok && _carReach != null && _carSetReach != null && _carSetPoliceman != null && _copSetCar != null && _pmAmount != null && _carAwakeM != null && _copEnableM != null;
-            if (!_handOk) _repError = "NER police handover members incomplete: a partial arrest removes the arrested player's units (0.38.1 behaviour)";
+            if (!_handOk) throw new Exception("original police handover members incomplete (CopCar / PolicemanAI state bits, reachDist, Policeman, MyCar, spawnedCopsAmount, Awake, OnEnable)");
         }
 
         static int Pack(Func<object, bool>[] get, object o) { int b = 0; for (int i = 0; i < get.Length; i++) if (get[i](o)) b |= 1 << i; return b; }

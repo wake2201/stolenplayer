@@ -76,11 +76,50 @@ namespace TS2MP.Plugin
                 foreach (var m in new[] { esc, ach }) if (m != null) _h.Patch(m, new HarmonyMethod(AccessTools.Method(typeof(NerPolice), "NoCreditPrefix")));
                 _endMethod = end; _creditHooks = (esc != null ? 1 : 0) + (ach != null ? 1 : 0);
                 _lifeOk = true;
-                try { InstallReplication(pmT, copT, carT, heliT); }
-                catch (Exception ex) { _repOk = false; _repError = "NER police replication not installed (" + ex.Message + "): pursuit entities stay on the spawning PC only"; }
+                _initTypes = new[] { pmT, copT, carT, heliT };
                 Instance = this;
             }
             catch { _h.UnpatchSelf(); _h = null; throw; }
+        }
+
+        // W11.4 (B1): replication, perception, eligibility and handover need the world (W.Enc, W.Log) and are installed after
+        // Attach, all on their own Harmony id: a failure unpatches every replication hook (atomic), drops the subscription,
+        // is logged with the stack and keeps the adapter NOT READY (SELFTEST FAIL) - never a silent local-only police.
+        Type[] _initTypes; Harmony _hr; Action<byte> _lifeEndedSub; string _repFailure;
+        public override void Initialize()
+        {
+            if (W == null) throw new InvalidOperationException("police adapter initialized before attach");
+            if (_initTypes == null) throw new InvalidOperationException("police adapter constructed without its original types");
+            _hr = new Harmony("com.ts2mp.multiplayer.w11police.replication");
+            try
+            {
+                InstallReplication(_initTypes[0], _initTypes[1], _initTypes[2], _initTypes[3]);
+                _repFailure = null;
+            }
+            catch (Exception ex)
+            {
+                RollbackReplication();
+                _repFailure = ex.GetType().Name + ": " + ex.Message;
+                W.Log.Error("NER police replication NOT installed, every replication hook rolled back: pursuit units of either PC are not shared (SELFTEST fails)", ex);
+            }
+        }
+
+        void RollbackReplication()
+        {
+            try { if (_hr != null) _hr.UnpatchSelf(); } catch (Exception ex) { if (W != null) W.Log.Error("NER police replication rollback failed", ex); }
+            if (_lifeEndedSub != null && W != null && W.Enc != null) W.Enc.RemoteLifeEnded -= _lifeEndedSub;
+            _lifeEndedSub = null; _repOk = false; _handOk = false; _copB = _carB = null; _copA = _carA = null; _psSitesCop = _psSitesCar = 0;
+        }
+
+        public override Readiness Ready()
+        {
+            var r = new Readiness("police");
+            r.Require("lifecycle", _lifeOk).Require("replication", _repOk)
+             .Require("perception", _copB != null && _carB != null && _psSitesCop > 0 && _psSitesCar > 0)
+             .Require("eligibility", _copB != null && _copB.Disengage != null && _carB != null && _carB.Disengage != null && _lifeEndedSub != null)
+             .Require("handover", _handOk);
+            r.Error = _repFailure;
+            return r;
         }
 
         static Type Nested(Type t, string prefix)
@@ -317,7 +356,7 @@ namespace TS2MP.Plugin
 
         public override void Frame(double now, float dt)
         {
-            if (_repError != null) { W.Log.Warn(_repError); _repError = null; }
+            if (_repError != null) { W.Log.Error(_repError); _repError = null; }
             PerceptionPoll(now);
             if (!_lifeOk) return;
             var pm = LocalPm();
@@ -344,6 +383,7 @@ namespace TS2MP.Plugin
         {
             if (ReferenceEquals(Instance, this)) Instance = null;
             _steps.Clear(); DisposeReplication();
+            RollbackReplication(); _hr = null;
             if (_h != null) { _h.UnpatchSelf(); _h = null; }
         }
     }

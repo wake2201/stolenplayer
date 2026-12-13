@@ -35,6 +35,11 @@ namespace TS2MP.Plugin
     {
         protected NerWorld W;
         public void Attach(NerWorld w) { W = w; }
+        // W11.4 (B1): second lifecycle stage, after Attach: hooks / subscriptions that need the world. Throwing here rolls the
+        // adapter back (Dispose) and records the failure for SELFTEST; a constructor must not touch W.
+        public virtual void Initialize() { }
+        // W11.4: required parts of this adapter (null = nothing beyond construction). A part that is not ready fails SELFTEST.
+        public virtual Readiness Ready() { return null; }
         public abstract string Name { get; }
         public abstract NerKind[] Kinds { get; }
         public virtual bool Regional { get { return true; } }

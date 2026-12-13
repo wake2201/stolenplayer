@@ -42,12 +42,16 @@ namespace TS2MP.Shared
         public static ushort Next(ushort g) { g++; return g == 0 ? (ushort)1 : g; }   // 0 = "never" / unknown
 
         // G2: may a police unit actively pursue / ram / tase / arrest this player? Only a player with an active pursuit, and not one
-        // whose earlier pursuit this unit already served (bound = the player's pursuit generation when the unit first engaged it,
-        // 0 = never engaged). Perception (sight / hearing / investigating) is not limited by this.
-        public static bool PoliceEligible(bool available, bool active, ushort pursuit, ushort bound)
+        // whose earlier encounter this unit already served (bound = Key(life, pursuit) when the unit first engaged that player,
+        // 0 = never engaged). Original police never establish an offence themselves (no PolicemanAI / CopCar caller of
+        // StartPoliceChase): a new offence opens a pursuit first. Perception (sight / hearing) is recorded regardless.
+        public static bool PoliceEligible(bool available, bool active, uint current, uint bound)
         {
-            return available && active && pursuit != 0 && (bound == 0 || bound == pursuit);
+            return available && active && (bound == 0 || bound == current);
         }
+        public static uint Key(ushort life, ushort pursuit) { return ((uint)life << 16) | pursuit; }
+        // 0.38.2 negative control (NerActors.Select): every present player that is not down was a candidate
+        public static bool PoliceCandidate0382(bool available) { return available; }
 
         // G1: the target PC validates a consequence against its own current encounter before running the original player method.
         public static ConsequenceVerdict Accept(NerConsequenceKind k, ushort stampLife, ushort stampPursuit, EncounterState cur, bool down)

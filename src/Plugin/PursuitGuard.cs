@@ -129,6 +129,7 @@ namespace TS2MP.Plugin
 
         static bool TazePrefix(Transform __0)
         {
+            var pol = NerPolice.Instance; if (pol != null && pol.RefuseTaser(__0)) return false;   // W11.3 (G2): police never tase a player without an active pursuit
             var g = _inst; if (g == null || g._stale.Count == 0 || __0 == null) return true;
             var cop = g._copT != null ? __0.GetComponent(g._copT) : null;
             if (cop == null || !g._stale.ContainsKey(cop.GetInstanceID())) return true;

@@ -135,6 +135,7 @@ namespace TS2MP.Plugin
             if (_psChase(ps) && !(_active && ReferenceEquals(pm, _pm))) OnChase(pm);
             _remote.Remove(e);
             W.Adopt(e, e.Rx.Life);
+            var acts = ActorsOf(e.Kind); if (acts != null) acts.Exclude(e.Iid, ev.Owner);   // W11.3 (G2): never re-acquires the arrested player (life ended)
             foreach (var kv in p.Tags) if (kv.Key != null) kv.Key.tag = kv.Value; p.Tags.Clear();
             foreach (var b in p.Raycasts) if (b != null) b.enabled = true; p.Raycasts.Clear();
             Spawning = true;   // no second registration by the Awake / OnEnable postfixes: the entity keeps its key

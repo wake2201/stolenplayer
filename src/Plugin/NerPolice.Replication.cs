@@ -114,11 +114,77 @@ namespace TS2MP.Plugin
                 SeenNames = new[] { "Player_Is_Seen" }, LostNames = new[] { "Player_Lost" }, InHearNames = new[] { "Player_In_Hear_Range" }, OutHearNames = new[] { "Player_Out_Hear_Range" } };
             _carB = new NerActors.Binding { Name = "police car", GetPlayer = kp, SetPlayer = kps, Busy = o => carSees(o) || carRam(o), Police = true, OwnBlocked = () => _arrestPending, Seen = cSeen, Lost = cLost,
                 SeenNames = new[] { "PlayerIsSeen" }, LostNames = new[] { "PlayerLost" } };
+            InstallEligibility(copT, carT);
             _psSitesCop = NerContext.Patch(_h, copT, "Update"); _psSitesCar = NerContext.Patch(_h, carT, "Update", "GetClosestLeavePoint");
             var pre = new HarmonyMethod(AccessTools.Method(typeof(NerPolice), "CtxUpdatePrefix")); var fin = new HarmonyMethod(AccessTools.Method(typeof(NerPolice), "CtxUpdateFinalizer"));
             _h.Patch(AccessTools.Method(copT, "Update", Type.EmptyTypes), pre, finalizer: fin);
             _h.Patch(AccessTools.Method(carT, "Update", Type.EmptyTypes), pre, finalizer: fin);
             NerContext.InstallPlayerCalls(_h);
+        }
+
+        // ---- W11.3 (G2) police eligibility: disengage / guard with the original state the units set ----
+        // Officer (PolicemanAI): sees_player (Player_Is_Seen), seesPlayerChase (Update IL_05ee..IL_0669 sensorChase), tryShooting
+        // (Update IL_0b0f, taser pose IL_0f14..IL_0f86), shot + taserObject + agent off (taser IL_1017..IL_1139, the fields
+        // DeathSync.EndTaser releases), activelyFollowing (SeenPlayer IL_0065); no eligible target left -> original SendBackToCar
+        // (AllBoolsFalse + return to the car). Car (CopCar): sees_player (PlayerIsSeen / PlayerLost), driveAtPlayer (ram, IL_02a3);
+        // no eligible target left and no own pursuit -> original DriveAway.
+        Action<object, bool> _copSetSeesChase, _copSetTry, _copSetShot; Func<object, bool> _copSeesChase, _copTry, _copShot; Action<object, float> _copSetFollow;
+        Func<object, object> _copTaser, _copAgent; Action<object> _copSendBack, _carAwayCall, _carLost; Action<object, bool> _carSetRam; Func<object, bool> _carRam;
+        long _taseRefused;
+        void InstallEligibility(Type copT, Type carT)
+        {
+            _copSeesChase = Fast.Getter<bool>(copT, "seesPlayerChase"); _copSetSeesChase = Fast.Setter<bool>(copT, "seesPlayerChase");
+            _copTry = Fast.Getter<bool>(copT, "tryShooting"); _copSetTry = Fast.Setter<bool>(copT, "tryShooting");
+            _copShot = Fast.Getter<bool>(copT, "shot"); _copSetShot = Fast.Setter<bool>(copT, "shot"); _copSetFollow = Fast.Setter<float>(copT, "activelyFollowing");
+            _copTaser = Fast.Getter<object>(copT, "taserObject"); _copAgent = Fast.Getter<object>(copT, "agent");
+            _copSendBack = Fast.Call0(copT, "SendBackToCar"); _carAwayCall = Fast.Call0(carT, "DriveAway"); _carLost = Fast.Call0(carT, "PlayerLost");
+            _carRam = Fast.Getter<bool>(carT, "driveAtPlayer"); _carSetRam = Fast.Setter<bool>(carT, "driveAtPlayer");
+            bool copOk = _copSeesChase != null && _copSetSeesChase != null && _copTry != null && _copSetTry != null && _copShot != null && _copSetShot != null && _copTaser != null && _copAgent != null;
+            bool carOk = _carRam != null && _carSetRam != null && _carLost != null;
+            if (copOk) { _copB.Disengage = CopDisengage; _copB.Guard = CopGuard; }
+            if (carOk) { _carB.Disengage = CarDisengage; _carB.Guard = CarGuard; }
+            W.Enc.RemoteLifeEnded += p => { if (_copA != null) _copA.LifeEnded(p); if (_carA != null) _carA.LifeEnded(p); };
+            if (!copOk || !carOk) W.Log.Warn("POLICE eligibility members incomplete (officer " + copOk + ", car " + carOk + "): ineligible targets are only deselected, their original chase state stays");
+        }
+
+        void CopGuard(object o)
+        {
+            if (_copSeesChase(o)) _copSetSeesChase(o, false);
+            if (_copTry(o)) _copSetTry(o, false);
+            if (_copShot(o)) ReleaseTaser(o);
+        }
+        void ReleaseTaser(object o)
+        {
+            _copSetShot(o, false);
+            var t = _copTaser(o) as GameObject; if (t != null) t.SetActive(false);
+            var a = _copAgent(o) as Behaviour; if (a != null) a.enabled = true;
+        }
+        void CopDisengage(object o, bool none)
+        {
+            _copSetSeesChase(o, false); _copSetTry(o, false); if (_copShot(o)) ReleaseTaser(o);
+            if (_copSetFollow != null) _copSetFollow(o, 0f);
+            if (none && _copSendBack != null && !OwnChase()) _copSendBack(o);   // the original return path
+        }
+        void CarGuard(object o) { if (_carRam(o)) _carSetRam(o, false); }
+        bool OwnChase() { var pm = LocalPm(); var ps = pm != null ? PsOf(pm) : null; return ps != null && _psChase(ps); }
+        void CarDisengage(object o, bool none)
+        {
+            _carLost(o); _carSetRam(o, false);
+            if (none && _carAwayCall != null && !OwnChase()) _carAwayCall(o);
+        }
+
+        // PlayerScript.GetTazed by an officer / police car of this PC on this PC's player (outside a replicated consequence, which
+        // was validated against the encounter on arrival): refused unless this player is pursued (E1 / E2)
+        internal bool RefuseTaser(Transform by)
+        {
+            if (by == null || NerWorld.ApplyingConsequence || NerContext.Depth > 0 || _copT == null) return false;
+            var cop = by.GetComponent(_copT); var car = cop == null && _carT != null ? by.GetComponentInParent(_carT) : null;
+            if (cop == null && car == null) return false;   // guards, residents, mob, priest: not pursuit-bound
+            if (NerContext.LocalPursued(W) && !DeathSync.LocalDown) return false;
+            _taseRefused++;
+            if (_taseRefused <= 10 || _taseRefused % 25 == 0) W.Log.Info("POLICE taser of '" + by.name + "' on P" + W.Me + " refused: P" + W.Me + " has no active pursuit (" + _taseRefused + " refused)");
+            try { if (cop != null) CopDisengage(cop, true); else CarDisengage(car, true); } catch { }
+            return true;
         }
 
         NerActors ActorsOf(NerKind k)
@@ -135,7 +201,7 @@ namespace TS2MP.Plugin
         {
             __state = false; var p = Instance; if (p == null || NerContext.Depth > 0 || NerWorld.IsObserved(__instance)) return;
             var e = p.PoliceOf(__instance); if (e == null || !e.Local) return;
-            var a = p.ActorsOf(e.Kind); if (a != null) __state = a.UpdateEnter(e);
+            var a = p.ActorsOf(e.Kind); if (a != null) { __state = a.UpdateEnter(e); if (!__state) a.GuardOwn(e); }   // W11.3 (G2)
         }
         static void CtxUpdateFinalizer(bool __state) { if (__state) NerContext.Exit(NerWorld.Instance); }
 

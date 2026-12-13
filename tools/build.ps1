@@ -5,7 +5,8 @@
 #   -Test     runs all offline suites (implies -Package: the installer / package tests use the staged test package)
 #   -Release  (W9.3.2) after everything else (with -Test: only after all suites passed) writes the published
 #             build\release\TS2-Multiplayer-<ver>.zip + .sha256; refuses if that version was already released
-param([string]$GamePath, [switch]$Deploy, [switch]$Test, [switch]$Package, [switch]$Release)
+#   -Label    with -Release: TS2-Multiplayer-<ver>-<Label>.zip (e.g. QA = intermediate QA release of an unfinished milestone)
+param([string]$GamePath, [switch]$Deploy, [switch]$Test, [switch]$Package, [switch]$Release, [string]$Label)
 . "$PSScriptRoot\common.ps1"
 
 $game    = Resolve-GamePath $GamePath
@@ -163,6 +164,6 @@ if ($Test) {
 }
 
 if ($Release) {
-    & "$PSScriptRoot\package.ps1" -Release
+    if ($Label) { & "$PSScriptRoot\package.ps1" -Release -Label $Label } else { & "$PSScriptRoot\package.ps1" -Release }
     if ($LASTEXITCODE -ne 0) { throw "release packaging refused or failed (exit $LASTEXITCODE)" }
 }

@@ -11,7 +11,7 @@
 # W9.3.2 (release safety): test / package builds go to build\test-release (overwritten freely); only -Release writes the
 # published build\release, and it REFUSES to touch an existing ZIP, .sha256 or staging folder of that version (a test run
 # once overwrote the published 0.36.0 ZIP). -OutDir overrides the folder (package-test uses a temporary one).
-param([switch]$Release, [string]$OutDir)
+param([switch]$Release, [string]$OutDir, [string]$Label)   # -Label QA -> TS2-Multiplayer-<ver>-QA (intermediate QA release; same plugin, version and protocol)
 . "$PSScriptRoot\common.ps1"
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 
@@ -20,7 +20,8 @@ $ver   = [regex]::Match($protocolSrc, 'ModVersion = "([^"]+)"').Groups[1].Value
 $proto = [regex]::Match($protocolSrc, 'ProtocolVersion = (\d+);').Groups[1].Value
 if (-not $ver -or -not $proto) { throw 'cannot read ModVersion / ProtocolVersion from Protocol.cs' }
 
-$name   = "TS2-Multiplayer-$ver"
+if ($Label -and $Label -notmatch "^[A-Za-z0-9]+$") { throw "invalid -Label $Label" }
+$name   = "TS2-Multiplayer-$ver" + $(if ($Label) { "-$Label" } else { "" })
 $relDir = if ($OutDir) { $OutDir } elseif ($Release) { Join-Path $BuildDir 'release' } else { Join-Path $BuildDir 'test-release' }
 $stage  = Join-Path $relDir $name
 $zip    = Join-Path $relDir "$name.zip"
@@ -58,6 +59,7 @@ if (Test-Path $zip) { Remove-Item $zip -Force }
 # extracted newer DLL kept the cached old banner ("Loading [TS2 Multiplayer 0.16.0]" in the 0.34.0 host log).
 $vp = $ver.Split('.') | ForEach-Object { [int]$_ }
 $VersionStamp = [DateTimeOffset]::new(2026, 1, 1, 0, 0, 0, [TimeSpan]::Zero).AddMinutes($vp[0] * 100000 + $vp[1] * 1000 + $vp[2])
+if ($Label) { $VersionStamp = $VersionStamp.AddSeconds(30) }   # a labelled QA build never shares its stamp with the final release of the same version (BepInEx metadata cache)
 $stamp = $VersionStamp
 $all = @($files + $manifestRel) | Sort-Object -CaseSensitive
 $fs = [IO.File]::Open($zip, 'CreateNew')

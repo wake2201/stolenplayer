@@ -151,8 +151,8 @@ Setup: both instances need plugin **0.3.1** (older builds are refused with `Prot
 
 Known/expected: shared calendar, rent and bank interest advance only from the host's clock (see PROGRESS "Known limitations"). Send back both `plugin.log` files and the times you noted in rows 6, 10, 12, 14.
 
-## 84. W11.4 checklist — police init, vehicle authority, encounter sources, gamertag (development build 0.38.4 PARTIAL, `build\plugin\TS2MP.Plugin.dll` on BOTH PCs, protocol 62)
-No release ZIP (phases 3 / 4 / 5 not implemented). Copy the same `TS2MP.Plugin.dll` into `BepInEx\plugins` on both PCs (0.38.3 cannot
+## 84. W11.4 checklist — police init, vehicle authority, encounter sources, gamertag (QA release `TS2-Multiplayer-0.38.4-QA.zip` on BOTH PCs, protocol 62; intermediate, W11.4 not finished)
+Same ZIP on both PCs, extracted into the game folder (sha256 `6bcba3d0abf3f77548bb6b333e57ac6294d877ea07b1f1c124f5c7996b4c3c60`; phases 3 / 4 / 5 not implemented; 0.38.3 cannot
 join: protocol 62). §83 / §82 / §81 / §80 stay open. Send both `LogOutput.log` + `plugin.log` after the run.
 Evidence lines: `NER adapter police READY …` / `NER adapter … FAILED at …` (+ stack), `SELFTEST … police NOT READY …`, `VEHICLE_DRIVE …`,
 `VEHICLE_DRIVE_ANOMALY …`, `… StaleAuthority …`, `handover … momentum` / `at rest`, `passenger exit … recovery spot`, `WANTED encounter of …

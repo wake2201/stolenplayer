@@ -459,7 +459,8 @@ static class W932Tests
     {
         Expect(ProtocolInfo.ModVersion == "0.38.4" && ProtocolInfo.ProtocolVersion == 62, "mod 0.36.2 / protocol 48 (new messages 21-23)");
         var pk = File.ReadAllText(Path.Combine(Root(), "tools", "package.ps1"));
-        Expect(pk.Contains("param([switch]$Release, [string]$OutDir)") && pk.Contains("Join-Path $BuildDir 'test-release'") && pk.Contains("RELEASE REFUSED") && pk.Contains("exit 3"), "test builds to build\test-release, -Release refuses existing artifacts");
+        // QA packaging (0.38.4-QA): optional -Label for an intermediate release name; same refusal rules
+        Expect(pk.Contains("param([switch]$Release, [string]$OutDir, [string]$Label)") && pk.Contains("Join-Path $BuildDir 'test-release'") && pk.Contains("RELEASE REFUSED") && pk.Contains("exit 3"), "test builds to build\test-release, -Release refuses existing artifacts");
         var b = File.ReadAllText(Path.Combine(Root(), "tools", "build.ps1"));
         int t = b.IndexOf("ALL $ran SUITES PASSED", StringComparison.Ordinal), r = b.IndexOf("package.ps1\" -Release", StringComparison.Ordinal);
         Expect(t > 0 && r > t, "-Release runs only after every suite passed");

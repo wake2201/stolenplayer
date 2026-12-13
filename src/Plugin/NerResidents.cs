@@ -12,12 +12,14 @@
 //     state (IL_000b..IL_008b, IL_205a..IL_2188); the original sensors pulsed for THIS PC's player (IL_0091..IL_00c8,
 //     IL_01a3..IL_0201) - their callbacks and the other decision entry points are refused here and sent to the simulating
 //     PC as NerActions (with this PC's possession / invisibility gate inputs).
-//   Simulating PC, action of the other player: the same original method runs on its native; while an NPC is engaged with the
-//     remote player its AI.Update runs in the remote context (AI.player = remote avatar, PlayerScript perception inputs from
-//     the remote snapshot / the action's gate flags); player-side calls (StartPoliceChase, GetTazed, PlaySpotted, Detection,
-//     isSeenByNPC / wasSeenIllegal / was_seen_stealth) are not run here but sent as NerConsequences to the engaged player's
-//     PC, which runs the original method on its own PlayerScript. The delayed police call coroutine (AI.<Delayed_Police_Call>)
-//     follows the engagement too.
+//   Simulating PC, perception of both players (W11.2 T1): every Seen / Lost / InHear / OutHear / knockout of EITHER player
+//     (own sensor callbacks and the other PC's actions) is recorded per player (NerTargets); the NPC reacts to the selected
+//     target (threat class, no oscillation, unavailable players excluded) and switches without restarting. While the target is
+//     the remote player AI.Update / the callbacks run in the remote context (NerContext: AI.player = remote avatar, PS.transform
+//     reads -> the avatar, PlayerScript perception inputs from the remote snapshot / the action's gate flags); player-side calls
+//     (StartPoliceChase, GetTazed, PlaySpotted, Detection, isSeenByNPC / wasSeenIllegal / was_seen_stealth) are not run here but
+//     sent as NerConsequences to the target's PC, which runs the original method on its own PlayerScript. A delayed police call
+//     (AI.<Delayed_Police_Call>) belongs to the player it was started for (captured at coroutine creation, D6).
 //   Takeover: the new simulator writes the previous simulator's decision record + flags + engagement into its own AI and
 //     restarts the A* path where the NPC stands (original RichAI.Teleport).
 using System;
@@ -44,7 +46,17 @@ namespace TS2MP.Plugin
             // W11.1 R1: observer visibility (original LOD / at-work rule on THIS PC); VisKey -1 = never written since observed
             public float LodT; public bool LodOff; public int VisKey = -1; public bool RegateLogged; public CapsuleCollider Capsule; public bool CapsuleLooked;
         }
-        sealed class Eng { public byte Actor; public double CalmSince = -1; public NerEntity E; public byte Perception; }
+        // W11.2 (T1): per NPC an independent perception record per player + the selected target (NerTargets); Perc = the perceiving
+        // PC's gate flags of each player's last Seen / InHear (possession / invisibility, NerPerception)
+        sealed class Eng
+        {
+            public NerEntity E; public readonly NerTargets T = new NerTargets(); public readonly byte[] Perc = new byte[NerTargets.Slots];
+            public byte Actor { get { return T.Target; } }
+        }
+        readonly Dictionary<object, byte> _delay = new Dictionary<object, byte>();   // D6: Delayed_Police_Call enumerator -> player it was started for
+        bool _mateOk, _ownOk; Vector3 _matePos, _ownPos;
+        long _switches, _recorded, _retriggers, _lostGone, _delayCaptured, _delayDropped;
+        static int _psSites; bool _delayOk;
 
         Harmony _h;
         readonly List<KeyValuePair<uint, Component>> _census = new List<KeyValuePair<uint, Component>>();
@@ -61,7 +73,7 @@ namespace TS2MP.Plugin
         Action<object, int> _setHour; Action<object, bool> _setSleeping, _setIsSitting, _setSitting, _setOutHouse, _setOutDisabled, _setExplore, _setLocated; Action<object, float> _setSleepTimer;
         bool _decOk;
         // actors (remote context)
-        static int _ctxDepth; static byte _ctxActor; static ulong _ctxKey; static bool _applying, _routing;
+        static bool _applying, _routing; static byte _cause, _resumeActor;   // W11.2: context statics in NerContext; _cause = player of a replayed non-perception action, _resumeActor = player a resumed delayed police call belongs to
         Func<object, object> _gmPS; Func<object, GameObject> _aiPlayer; Action<object, GameObject> _aiSetPlayer;
         Func<object, bool> _psVeh, _psHide, _psMove, _psSeen, _psIllegal, _gmStealth;
         Action<object, bool> _psSetVeh, _psSetHide, _psSetMove, _psSetSeen, _psSetIllegal, _gmSetStealth;
@@ -158,6 +170,21 @@ namespace TS2MP.Plugin
             {
                 var mi = pm != null ? AccessTools.Method(pm, m) : null;
                 if (mi != null) _h.Patch(mi, new HarmonyMethod(AccessTools.Method(typeof(NerResidents), "CtxSkip")));
+            }
+            // W11.2 (T2): PS.transform reads of the context methods follow the target (IL: Update 6, HeardSound 1, EscapeHomeAndCallCops 1)
+            _psSites = NerContext.Patch(_h, ai, "Update", "HeardSound", "EscapeHomeAndCallCops");
+            // W11.2 (D6): AI.Delayed_Police_Call(float) (callers SurpriseMotherfucka IL_00e7, Discover_Breakin IL_0089, HeardSoundAction
+            // IL_015b, BrokenWindowCallCops IL_0014, Update IL_3196) returns the iterator; its MoveNext calls PS.StartPoliceChase at
+            // IL_0087 after the delay - attributed to the player the call was started for, not the target at resume time
+            var dpc = AccessTools.Method(ai, "Delayed_Police_Call", new[] { typeof(float) });
+            Type dIt = null; foreach (var n in ai.GetNestedTypes(BindingFlags.NonPublic | BindingFlags.Public)) if (n.Name.StartsWith("<Delayed_Police_Call>", StringComparison.Ordinal)) dIt = n;
+            var dMove = dIt != null ? AccessTools.Method(dIt, "MoveNext") : null;
+            if (dpc != null && dMove != null)
+            {
+                _h.Patch(dpc, postfix: new HarmonyMethod(AccessTools.Method(typeof(NerResidents), "DelayCreated")));
+                _h.Patch(dMove, new HarmonyMethod(AccessTools.Method(typeof(NerResidents), "DelayResume")), new HarmonyMethod(AccessTools.Method(typeof(NerResidents), "DelayStep")),
+                    finalizer: new HarmonyMethod(AccessTools.Method(typeof(NerResidents), "DelayEnd")));
+                _delayOk = true;
             }
             _actorsOk = true;
         }
@@ -272,7 +299,7 @@ namespace TS2MP.Plugin
             return NerVisibility.LodDistance(own, mate, true);
         }
 
-        string Features { get { return "decision " + _decOk + " actors " + _actorsOk + " observerSensors " + _obsOk + " indicator " + _exclOk + " collapse " + (_aiCollapse != null) + " visibility " + _visOk + " lodBoth " + _lodOk + " coroutineGate " + (_startThis != null && _changeThis != null); } }
+        string Features { get { return "decision " + _decOk + " actors " + _actorsOk + " observerSensors " + _obsOk + " indicator " + _exclOk + " collapse " + (_aiCollapse != null) + " visibility " + _visOk + " lodBoth " + _lodOk + " coroutineGate " + (_startThis != null && _changeThis != null) + " psTransformSites " + _psSites + " delayedAttribution " + _delayOk; } }
 
         // ---- transpiler: observed AI -> original presentation block only ----
         static bool SkipToPresentation(object ai) { if (!NerWorld.IsObserved(ai)) return false; _skipped++; return true; }
@@ -408,8 +435,9 @@ namespace TS2MP.Plugin
                 _setAsleep(o, s.Has(NerFlags.Knocked)); _setCheck(o, s.Has(NerResidentBits.CheckItOut)); _setPeace(o, s.Peace);
                 bool active = s.Has(NerFlags.Active); if (e.Go.activeSelf != active && (active || e.Go.activeInHierarchy)) e.Go.SetActive(active);
                 // the engagement continues on this PC (0.37.6 A2: it was cleared here and the call went to the wrong player)
+                // W11.2: the previous simulator's selected target continues (remembered sight contact; new contacts arrive as actions)
                 _eng.Remove(e.Iid);
-                if (s.Engaged != 0) { _eng[e.Iid] = new Eng { Actor = s.Engaged, E = e }; _engaged++; }
+                if (s.Engaged != 0) { var g = new Eng { E = e }; double now = Now; g.T.Seen(s.Engaged, false, now); g.T.Lost(s.Engaged, now); g.T.Force(s.Engaged, now); _eng[e.Iid] = g; _engaged++; }
                 _takeovers++;
             }
             catch (Exception ex) { _takeoverFailed++; W.Log.Warn("NER resident takeover of " + e + " incomplete (" + ex.Message + ")"); }
@@ -452,7 +480,7 @@ namespace TS2MP.Plugin
             // R2: while this PC simulates the region for both players, the LOD distance also covers the teammate
             _mateFor = false;
             if (W.Role == NerRole.Owner && W.TeammateHere) { var av = W.Players.AvatarTransform; if (av != null) { _mate = av.position; _mateFor = true; } }
-            if (W.Role == NerRole.Owner && _eng.Count > 0) ActorPoll(now);
+            if (W.Role == NerRole.Owner && _eng.Count > 0) TargetPoll(now);
         }
         object _psObj; bool _closeUp;
 
@@ -574,24 +602,108 @@ namespace TS2MP.Plugin
             W.SendAction(e, kind.Value, 0, f, p, flags); _actionsSent++;
         }
 
-        // Simulator: a local sensor callback of THIS PC's player. Ignored while the NPC reacts to the remote player; else it
-        // engages this PC's player (the engagement is part of the state - a takeover keeps it).
+        // Simulator: a local sensor callback of THIS PC's player (W11.2 T1). The stimulus is always recorded for this PC's player;
+        // the original callback runs when this player is (or becomes) the NPC's selected target. While the NPC reacts to the remote
+        // player the callback is recorded only - when this player becomes the target later its contact is re-applied (Retrigger).
         bool SimulatorAllows(object ai, string method)
         {
-            if (_applying || !W.Live || W.Role != NerRole.Owner) return true;
-            var k = NerPerception.ActionOf(method); if (k == null || !NerAction.Perception(k.Value)) return true;
+            if (_applying || !W.Live || W.Role != NerRole.Owner || !_actorsOk) return true;
+            var k = NerPerception.ActionOf(method); if (k == null) return true;
             var u = ai as Component; if (u == null) return true;
-            Eng g; int iid = u.GetInstanceID();
-            if (_eng.TryGetValue(iid, out g))
+            Eng g; int iid = u.GetInstanceID(); double now = Now;
+            if (!_eng.TryGetValue(iid, out g))
             {
-                if (NerEngagement.LocalSensorIgnored(g.Actor, W.Me)) { _localIgnored++; return false; }
-                return true;
+                if (k.Value != NerActionKind.Seen && k.Value != NerActionKind.InHear && k.Value != NerActionKind.Knockout) return true;
+                NerEntity e; if (!_byIid.TryGetValue(iid, out e)) return true;
+                g = new Eng { E = e }; _eng[iid] = g;
             }
-            if (k.Value == NerActionKind.Seen || k.Value == NerActionKind.InHear)
+            byte me = W.Me;
+            Record(g, me, k.Value, LocalPerception(ai), now);
+            if (!NerAction.Perception(k.Value)) return true;   // knockout / heard sound: the original runs (this PC's player caused it)
+            byte prev = g.Actor, sel = Select(g, now);
+            if (sel != prev) Switched(g, prev, sel, "own sensor " + k.Value, false);
+            if (sel == me || sel == 0) return true;
+            _localIgnored++;   // recorded; the NPC keeps reacting to the selected (remote) player
+            return false;
+        }
+
+        static bool Illegal(byte flags) { return NerPerception.Has(flags, NerPerception.OnPossession) || NerPerception.Has(flags, NerPerception.InPossessionRange); }
+
+        byte LocalPerception(object ai)
+        {
+            if (!_obsOk) return 0;
+            try { var ps = _psObj; return NerPerception.Pack(_aiPoss(ai), _aiPossRange(ai), ps != null && _psInvis(ps)); } catch { return 0; }
+        }
+
+        void Record(Eng g, byte p, NerActionKind k, byte flags, double now)
+        {
+            switch (k)
             {
-                NerEntity e; if (_byIid.TryGetValue(iid, out e)) { _eng[iid] = new Eng { Actor = W.Me, E = e }; _engaged++; }
+                case NerActionKind.Seen: g.T.Seen(p, Illegal(flags), now); g.Perc[p] = flags; break;
+                case NerActionKind.Lost: g.T.Lost(p, now); break;
+                case NerActionKind.InHear: g.T.InHear(p); g.Perc[p] = flags; break;
+                case NerActionKind.OutHear: g.T.OutHear(p); break;
+                case NerActionKind.Knockout: g.T.Attacked(p, now); break;
             }
-            return true;
+        }
+
+        // availability / distance of both players (cached per poll) -> the arbiter
+        byte Select(Eng g, double now)
+        {
+            if (now - _playersAt > TargetPollSeconds || now < _playersAt) Players();
+            var pos = g.E.T.position; byte me = W.Me, other = W.Other;
+            g.T.SetAvailable(me, _ownOk); if (_ownOk) g.T.SetDistance(me, Vector3.Distance(pos, _ownPos));
+            if (other != me) { g.T.SetAvailable(other, _mateOk); if (_mateOk) g.T.SetDistance(other, Vector3.Distance(pos, _matePos)); }
+            bool busy; try { busy = Busy(g.E.Native); } catch { busy = false; }
+            return g.T.Select(now, busy);
+        }
+
+        double _playersAt = -1;
+        void Players()
+        {
+            _playersAt = Now; var ps = _psObj as Component;
+            _ownOk = ps != null && !DeathSync.LocalDown; if (ps != null) _ownPos = ps.transform.position;
+            var tv = W.Players.Teammate(); var av = W.Players.AvatarTransform;
+            _mateOk = tv.Connected && tv.HasData && !tv.Down && av != null && W.TeammateHere; if (_mateOk) _matePos = av.position;
+        }
+
+        // The selected target changed. A target that became unavailable (left / down / disconnected) while the NPC saw it ends like
+        // the original Player_Lost; the new target's open contact is re-applied with the original callback in its context.
+        void Switched(Eng g, byte prev, byte sel, string why, bool retrigger)
+        {
+            double now = Now; byte me = W.Me; var o = g.E.Native;
+            if (prev != 0 && prev != me && !g.T.Available(prev)) LostGone(g, prev);
+            if (prev != 0 && sel != 0) _switches++; else if (prev == 0) _engaged++;
+            if (prev != me || sel != me)
+                W.Log.Info("NPCACTOR '" + o.name + "' target " + (prev == 0 ? "-" : "P" + prev) + " -> " + (sel == 0 ? "-" : "P" + sel) + " (" + why + "; threat "
+                    + (prev == 0 ? "-" : g.T.Threat(prev, now).ToString()) + " / " + (sel == 0 ? "-" : g.T.Threat(sel, now).ToString()) + ")");
+            if (retrigger && sel != 0) Retrigger(g, sel);
+        }
+
+        void Retrigger(Eng g, byte p)
+        {
+            Action<object> call = g.T.InSight(p) ? _seenCall : (g.T.Threat(p, Now) == NerThreat.InHear ? _inHearCall : null);
+            if (call == null) return;   // remembered / attack-only contact: the NPC continues its original state against the new target
+            if (!EnterContext(g.E, g, p)) return;
+            bool ctx = p != W.Me;
+            _applying = true;
+            try { call(g.E.Native); _retriggers++; }
+            catch (Exception ex) { W.Log.Warn("NPCACTOR re-apply of P" + p + " contact failed (" + ex.Message + ")"); }
+            finally { _applying = false; if (ctx) ExitContext(g.E); }
+        }
+
+        void LostGone(Eng g, byte p)
+        {
+            var o = g.E.Native; bool sees; try { sees = _sees(o); } catch { sees = false; }
+            g.T.Forget(p);
+            if (!sees) return;
+            _lostGone++;
+            if (W.Players.AvatarTransform != null && EnterContext(g.E, g, p))
+            {
+                _applying = true;
+                try { _lostCall(o); } catch { } finally { _applying = false; ExitContext(g.E); }
+            }
+            else _setSees(o, false);   // no avatar to run the original Player_Lost against: the sight contact ends
         }
 
         // ---- simulator: actions of the other player ----
@@ -599,36 +711,47 @@ namespace TS2MP.Plugin
         {
             if (!_actorsOk) return;
             var o = e.Native;
+            double now = Now;
             if (NerAction.Perception(a.Kind))
             {
-                Eng g; bool had = _eng.TryGetValue(e.Iid, out g);
-                if (had && !NerEngagement.Applies(g.Actor, a.Sender)) { _actionsIgnored++; return; }   // engaged with the other player: no switching
-                if (!had)
+                // W11.2 (T1): the sender's stimulus is recorded independently of the current target (0.38.1: ignored while engaged
+                // with the other player or while the NPC was busy, D3); the original callback runs when the sender is the target
+                Eng g;
+                if (!_eng.TryGetValue(e.Iid, out g))
                 {
-                    if ((a.Kind != NerActionKind.Seen && a.Kind != NerActionKind.InHear) || Busy(o)) { _actionsIgnored++; return; }
-                    g = new Eng { Actor = a.Sender, E = e }; _eng[e.Iid] = g; _engaged++;
-                    W.Log.Info("NPCACTOR '" + o.name + "' engaged with P" + a.Sender + " (" + a.Kind + " on that player's PC)");
+                    if (a.Kind != NerActionKind.Seen && a.Kind != NerActionKind.InHear) { _actionsIgnored++; return; }
+                    g = new Eng { E = e }; _eng[e.Iid] = g;
                 }
-                g.Perception = a.Flags;
-                if (!EnterContext(e, g)) { _actionsIgnored++; return; }
+                Record(g, a.Sender, a.Kind, a.Flags, now);
+                byte prev = g.Actor, sel = Select(g, now);
+                if (sel != a.Sender) { _recorded++; if (sel != prev) Switched(g, prev, sel, "P" + a.Sender + " " + a.Kind, true); return; }
+                if (sel != prev) Switched(g, prev, sel, "P" + a.Sender + " " + a.Kind + " on that player's PC", false);
+                bool ctx = a.Sender != W.Me;
+                if (!EnterContext(e, g, a.Sender)) { _actionsIgnored++; return; }
                 _applying = true;
                 try
                 {
                     if (a.Kind == NerActionKind.Seen) _seenCall(o); else if (a.Kind == NerActionKind.Lost) _lostCall(o);
                     else if (a.Kind == NerActionKind.InHear) _inHearCall(o); else _outHearCall(o);
                 }
-                finally { _applying = false; ExitContext(e); }
+                finally { _applying = false; if (ctx) ExitContext(e); }
             }
             else
             {
-                _applying = true;
+                // position-based hearing / knockout: one shared original reaction; a police call it starts belongs to the sender (D6)
+                _applying = true; _cause = a.Sender;
                 try
                 {
-                    if (a.Kind == NerActionKind.Heard) _heardM.Invoke(o, new object[] { new Vector3(a.X, a.Y, a.Z), (a.Flags & 1) != 0, a.F });   // position-based: one shared reaction
-                    else if (a.Kind == NerActionKind.Knockout) _asleepM.Invoke(o, new object[] { a.F, (a.Flags & 1) != 0 });                       // original FallAsleep(timerr, callCops)
+                    if (a.Kind == NerActionKind.Heard) _heardM.Invoke(o, new object[] { new Vector3(a.X, a.Y, a.Z), (a.Flags & 1) != 0, a.F });
+                    else if (a.Kind == NerActionKind.Knockout)
+                    {
+                        Eng g; if (!_eng.TryGetValue(e.Iid, out g)) { g = new Eng { E = e }; _eng[e.Iid] = g; }
+                        g.T.Attacked(a.Sender, now);   // the attacker becomes the highest threat for this NPC (after it wakes up)
+                        _asleepM.Invoke(o, new object[] { a.F, (a.Flags & 1) != 0 });   // original FallAsleep(timerr, callCops)
+                    }
                     else return;
                 }
-                finally { _applying = false; }
+                finally { _applying = false; _cause = 0; }
             }
             _actionsApplied++;
         }
@@ -639,10 +762,10 @@ namespace TS2MP.Plugin
         static void UpdatePrefix(object __instance, ref bool __state)
         {
             __state = false;
-            var s = _inst; if (s == null || s._eng.Count == 0 || _ctxDepth > 0) return;
+            var s = _inst; if (s == null || s._eng.Count == 0 || NerContext.Depth > 0) return;
             var u = __instance as UnityEngine.Object; Eng e;
             if (u == null || !s._eng.TryGetValue(u.GetInstanceID(), out e) || e.Actor == s.W.Me || e.E == null || !e.E.Local) return;
-            __state = s.EnterContext(e.E, e);
+            __state = s.EnterContext(e.E, e, e.Actor);
         }
 
         static void UpdateFinalizer(object __instance, bool __state)
@@ -652,9 +775,10 @@ namespace TS2MP.Plugin
             s.ExitContext(u != null && s._eng.TryGetValue(u.GetInstanceID(), out e) ? e.E : null);
         }
 
-        bool EnterContext(NerEntity n, Eng e)
+        bool EnterContext(NerEntity n, Eng e, byte actor)
         {
-            if (e.Actor == W.Me) return true;   // this PC's player: the original context
+            if (actor == W.Me || actor == 0) return true;   // this PC's player: the original context
+            if (NerContext.Depth > 0) return false;           // one remote context at a time (the saved originals are single)
             var avatar = W.Players.AvatarTransform; var gm = W.World.GameManagerObject; var ps = gm != null ? _gmPS(gm) : null;
             if (avatar == null || ps == null || n == null || n.Native == null) return false;
             _rv = W.Players.Teammate();
@@ -667,16 +791,16 @@ namespace TS2MP.Plugin
             {   // isOnPossesion / isOnPossesionRange are written only by OnPossesion triggers for the local player; the engaged
                 // player's own PC reports them with every perception action, PlayerScript.isInvisible likewise
                 _savPoss = _aiPoss(n.Native); _savPossRange = _aiPossRange(n.Native); _savInvis = _psInvis(ps);
-                _aiSetPoss(n.Native, NerPerception.Has(e.Perception, NerPerception.OnPossession)); _aiSetPossRange(n.Native, NerPerception.Has(e.Perception, NerPerception.InPossessionRange)); _psSetInvis(ps, NerPerception.Has(e.Perception, NerPerception.Invisible));
+                _aiSetPoss(n.Native, NerPerception.Has(e.Perc[actor], NerPerception.OnPossession)); _aiSetPossRange(n.Native, NerPerception.Has(e.Perc[actor], NerPerception.InPossessionRange)); _psSetInvis(ps, NerPerception.Has(e.Perc[actor], NerPerception.Invisible));
             }
-            _ctxDepth++; _ctxActor = e.Actor; _ctxKey = n.Key; _ctxRuns++;
+            NerContext.Depth++; NerContext.Actor = actor; NerContext.Key = n.Key; NerContext.Avatar = avatar; _ctxRuns++;
             return true;
         }
 
         void ExitContext(NerEntity n)
         {
-            if (_ctxDepth == 0) return;
-            _ctxDepth--;
+            if (NerContext.Depth == 0) return;
+            NerContext.Depth--; if (NerContext.Depth == 0) NerContext.Avatar = null;
             var ps = _ctxPs; var gm = _ctxGm;
             if (ps != null)
             {
@@ -698,37 +822,56 @@ namespace TS2MP.Plugin
 
         static bool ConsPolice(int __0, object __1)
         {
-            if (_ctxDepth > 0) { Queue(NerConsequenceKind.PoliceCall, __0); return false; }
+            if (NerContext.Depth > 0) { Queue(NerConsequenceKind.PoliceCall, __0); return false; }
             if (_routing) return true;
             // an observed NPC never calls the police on this PC (its simulator decides; the call arrives as a consequence)
             if (NerWorld.IsObserved(__1)) { _refused++; return false; }
-            // AI.<Delayed_Police_Call> resumes outside AI.Update: an NPC engaged with the teammate calls on the teammate's PC
-            var s = _inst; Eng e;
-            if (s == null || !s.EngagedRemote(__1, out e)) return true;
-            s.W.SendConsequence(e.E.Key, NerConsequenceKind.PoliceCall, e.Actor, __0);
+            // W11.2 (D6): outside the remote context the call belongs to the player it was started for - a resumed
+            // AI.<Delayed_Police_Call> (captured when the coroutine was created) or a replayed hearing / knockout of the other
+            // player (_cause); 0.38.1 routed to whoever was engaged at RESUME time
+            var s = _inst; if (s == null) return true;
+            byte actor = CallActor();
+            if (actor == 0 || actor == s.W.Me) return true;
+            var c = __1 as Component; NerEntity e;
+            if (c == null || !s._byIid.TryGetValue(c.GetInstanceID(), out e) || !e.Alive || !s.W.TeammateHere)
+            {
+                s._delayDropped++;
+                s.W.Log.Info("NPCACTOR PoliceCall(" + __0 + ") of '" + (c != null ? c.name : "?") + "' for P" + actor + " dropped (that player is not in this region any more; never charged to this PC's player)");
+                return false;
+            }
+            s.W.SendConsequence(e.Key, NerConsequenceKind.PoliceCall, actor, __0);
             s._delayedRouted++;
-            s.W.Log.Info("NPCACTOR delayed PoliceCall(" + __0 + ") of '" + e.E.Native.name + "' routed to P" + e.Actor + " (engaged player; coroutine outside the remote context)");
+            s.W.Log.Info("NPCACTOR " + (_resumeActor != 0 ? "delayed " : "") + "PoliceCall(" + __0 + ") of '" + c.name + "' routed to P" + actor + " (the player it was started for)");
             return false;
         }
 
-        bool EngagedRemote(object ai, out Eng e)
-        {
-            e = null; var u = ai as UnityEngine.Object;
-            return u != null && _eng.TryGetValue(u.GetInstanceID(), out e) && e.E != null && e.E.Alive && e.Actor != W.Me;
-        }
+        static byte CallActor() { return NerCallAttribution.AtCall(_resumeActor, _applying ? _cause : (byte)0); }
 
         // PursuitGuard: a call this PC routes to the teammate is not a local call (not counted against the local repeat gate).
-        internal static bool RoutesCall(object ai) { var s = _inst; Eng e; return s != null && _ctxDepth == 0 && !_routing && s.EngagedRemote(ai, out e); }
-        static bool ConsTaze(int __1) { if (_ctxDepth == 0) return true; Queue(NerConsequenceKind.Tazed, __1); return false; }
-        static bool ConsSpotted() { if (_ctxDepth == 0) return true; Queue(NerConsequenceKind.Spotted, 0); return false; }
-        static bool ConsDetection() { if (_ctxDepth == 0) return true; Queue(NerConsequenceKind.Detection, 0); return false; }
-        static bool CtxSkip() { return _ctxDepth == 0; }   // the engaged player's own Police_Manager handles location / house calls
+        internal static bool RoutesCall(object ai) { var s = _inst; if (s == null || NerContext.Depth > 0 || _routing) return false; byte a = CallActor(); return a != 0 && a != s.W.Me; }
+
+        // D6: the player a delayed police call belongs to = the remote context's target / the replayed action's sender at creation
+        static void DelayCreated(object __result)
+        {
+            var s = _inst; if (s == null || __result == null) return;
+            byte a = NerCallAttribution.AtCreation(NerContext.Depth > 0, NerContext.Actor, _applying ? _cause : (byte)0);
+            if (a == 0 || a == s.W.Me) return;   // this PC's player: the original call path
+            if (s._delay.Count > 256) s._delay.Clear();
+            s._delay[__result] = a; s._delayCaptured++;
+        }
+        static void DelayResume(object __instance) { var s = _inst; byte a; _resumeActor = s != null && s._delay.TryGetValue(__instance, out a) ? a : (byte)0; }
+        static void DelayStep(object __instance, bool __result) { _resumeActor = 0; var s = _inst; if (!__result && s != null) s._delay.Remove(__instance); }
+        static void DelayEnd() { _resumeActor = 0; }
+        static bool ConsTaze(int __1) { if (NerContext.Depth == 0) return true; Queue(NerConsequenceKind.Tazed, __1); return false; }
+        static bool ConsSpotted() { if (NerContext.Depth == 0) return true; Queue(NerConsequenceKind.Spotted, 0); return false; }
+        static bool ConsDetection() { if (NerContext.Depth == 0) return true; Queue(NerConsequenceKind.Detection, 0); return false; }
+        static bool CtxSkip() { return NerContext.Depth == 0; }   // the engaged player's own Police_Manager handles location / house calls
 
         static void Queue(NerConsequenceKind k, int arg)
         {
             var s = _inst; if (s == null) return;
-            foreach (var c in s._cons) if (c.Kind == k && c.Key == _ctxKey) return;   // once per update
-            s._cons.Add(new Cons { Key = _ctxKey, Kind = k, Target = _ctxActor, Arg = arg }); s._consQueued++;
+            foreach (var c in s._cons) if (c.Kind == k && c.Key == NerContext.Key) return;   // once per update
+            s._cons.Add(new Cons { Key = NerContext.Key, Kind = k, Target = NerContext.Actor, Arg = arg }); s._consQueued++;
         }
 
         void Flush()
@@ -766,26 +909,21 @@ namespace TS2MP.Plugin
             finally { _routing = false; }
         }
 
-        // ---- simulator: engagement upkeep (2 Hz) ----
-        void ActorPoll(double now)
+        // ---- simulator: target upkeep (10 Hz): availability / distances, expiry, switches, release ----
+        public const double TargetPollSeconds = 0.1;
+        void TargetPoll(double now)
         {
             if (now < _nextActorPoll) return;
-            _nextActorPoll = now + NerEngagement.PollSeconds;
-            var tv = W.Players.Teammate();
-            bool gone = !tv.Connected || !tv.HasData || tv.Down || W.Players.AvatarTransform == null || !W.TeammateHere;
+            _nextActorPoll = now + TargetPollSeconds;
+            Players();
             _engDrop.Clear();
             foreach (var kv in _eng)
             {
-                var e = kv.Value;
-                if (e.E == null || !e.E.Alive || !e.E.Local) { _engDrop.Add(kv.Key); continue; }
-                bool calm = !Busy(e.E.Native);
-                if (!calm) e.CalmSince = -1; else if (e.CalmSince < 0) e.CalmSince = now;
-                bool actorGone = e.Actor != W.Me && gone;
-                if (NerEngagement.Release(calm, calm ? now - e.CalmSince : 0, actorGone))
-                {
-                    _engDrop.Add(kv.Key); _released++;
-                    if (e.Actor != W.Me) W.Log.Info("NPCACTOR '" + e.E.Native.name + "' released from P" + e.Actor + (actorGone ? " (player gone / down / left the region)" : " (calm " + NerEngagement.CalmRelease + " s)"));
-                }
+                var g = kv.Value;
+                if (g.E == null || !g.E.Alive || !g.E.Local) { _engDrop.Add(kv.Key); continue; }
+                byte prev = g.Actor, sel = Select(g, now);
+                if (sel != prev) Switched(g, prev, sel, prev != 0 && !g.T.Available(prev) ? "P" + prev + " gone / down / left the region" : "threat expired or higher threat", true);
+                if (sel == 0 && !g.T.Any(now)) { _engDrop.Add(kv.Key); _released++; }
             }
             foreach (var k in _engDrop) _eng.Remove(k);
         }
@@ -811,7 +949,7 @@ namespace TS2MP.Plugin
             get
             {
                 return "registered " + _registered + " updateSkipped " + _skipped + " refused " + _refused + " (" + Features + ") actions sent " + _actionsSent + " applied " + _actionsApplied + " ignored " + _actionsIgnored
-                    + " engaged " + _eng.Count + " (" + _engaged + " / released " + _released + ") ctxRuns " + _ctxRuns + " consequences queued " + _consQueued + " applied " + _consApplied + " delayedRouted " + _delayedRouted + " localSensorIgnored " + _localIgnored
+                    + " targets " + _eng.Count + " (engaged " + _engaged + " / switches " + _switches + " / released " + _released + " / recordedOnly " + _recorded + " / reapplied " + _retriggers + " / lostGone " + _lostGone + ") ctxRuns " + _ctxRuns + " psRedirects " + NerContext.Redirects + " consequences queued " + _consQueued + " applied " + _consApplied + " callsRouted " + _delayedRouted + " delayedCaptured " + _delayCaptured + " callsDropped " + _delayDropped + " ownSensorRecordedOnly " + _localIgnored
                     + " takeovers " + _takeovers + " failed " + _takeoverFailed + " snaps " + _snaps + " crossfades " + _crossfades + " pulses ray " + _pulsesRay + " hear " + _pulsesHear + " failed " + _pulseFailed + " indicatorWrites " + _exclWrites + " knockdownFrozen " + _knockFrozen
                     + " marks sent " + _marksSent + " applied " + _marksApplied + " | agentGate coroutine " + _coroutineGates + " frame " + _regates + " visibility evals " + _lodEvals + " writes " + _visWrites + " simulatorLodForTeammate " + _lodForMate;
             }
@@ -820,7 +958,7 @@ namespace TS2MP.Plugin
         public override void Dispose()
         {
             if (ReferenceEquals(_inst, this)) _inst = null;
-            _eng.Clear(); _byIid.Clear();
+            _eng.Clear(); _byIid.Clear(); _delay.Clear(); NerContext.Depth = 0; NerContext.Avatar = null;
             if (_h != null) { _h.UnpatchSelf(); _h = null; }
             TranspileOk = false;
         }

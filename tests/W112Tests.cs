@@ -25,6 +25,10 @@ static class W112Tests
         Run("02 routine discovery join replay: 0.38.1 bucket rule silenced the first routine of a bucket (negative control); LivePass presents every routine after the first synced pass", LivePassRule);
         Run("03 discovery latency: stages measured separately, end-to-end one-way estimate vs the 100 ms target, unmeasured stages ignored", Latency);
         Run("04 shared NPC marking: original AI.SpotNPC IL (spotted / hard mode / vehicle gate, highlight) + Marked consequence round trip; 0.38.1 codec rejected kind 8 (negative control)", Marking);
+        Run("05 dynamic targets: P1 noise -> NPC investigates -> P2 seen = reacts to P2 (0.38.1 Busy / exclusive engagement ignored P2: negative control); both trespassing; switch both ways; attack; hidden / down / left targets", Targets);
+        Run("06 no oscillation: two players circling an NPC at crossing distances for 30 s switch at most on the 1.25 x / 1.5 s dwell rule; authority independence (selection is symmetric in the player slots)", NoOscillation);
+        Run("07 remote context PS.transform: every `ldfld AI::PS ; callvirt get_transform` site (IL) - 8 in the context methods redirected, OnEnable binding untouched", PsTransformSites);
+        Run("08 delayed police call attribution: Delayed_Police_Call IL (iterator, StartPoliceChase IL_0087, 5 callers); captured at creation (0.38.1 resolved at resume time: negative control)", DelayedAttribution);
         Console.WriteLine(_failed == 0 ? "W11.2 TESTS PASSED (" + _passed + ")" : "W11.2 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         return _failed == 0 ? 0 : 1;
     }
@@ -128,5 +132,154 @@ static class W112Tests
         // out of range still rejected
         var w2 = new NetDataWriter(); var bad = c; bad.Kind = (NerConsequenceKind)(NerConsequence.NerConsequenceMax + 1); bad.Write(w2);
         var r2 = new NetDataReader(w2.CopyData()); r2.GetByte(); Expect(!NerConsequence.TryRead(r2, out d), "kind above the max rejected");
+    }
+
+    // ---- 05 ----
+    // the simulator's handling of one perception stimulus (NerResidents.OnAction / SimulatorAllows): record, select, run the
+    // original callback only for the selected target
+    static bool Stimulus(NerTargets t, byte p, NerActionKind k, bool illegal, double now, bool busy)
+    {
+        if (k == NerActionKind.Seen) t.Seen(p, illegal, now); else if (k == NerActionKind.Lost) t.Lost(p, now);
+        else if (k == NerActionKind.InHear) t.InHear(p); else if (k == NerActionKind.OutHear) t.OutHear(p);
+        return t.Select(now, busy) == p;
+    }
+    static NerTargets Npc(float d1, float d2) { var t = new NerTargets(); t.SetDistance(1, d1); t.SetDistance(2, d2); return t; }
+
+    static void Targets()
+    {
+        // (a) prompt example: P1 makes a noise (position-based HeardSoundAction: the NPC investigates, checkItOut = busy, no sight
+        // record), then P2 walks into its view
+        var t = Npc(12, 5); double now = 100;
+        Expect(t.Select(now, true) == 0, "a noise alone selects nobody (the original investigation runs)");
+        Expect(Stimulus(t, 2, NerActionKind.Seen, false, now + 1, true), "P2 seen while the NPC investigates P1's noise -> P2's Player_Is_Seen runs in P2's context");
+        bool had = false, busy = true;   // 0.38.1 OnAction: !had && Busy(o) -> ignored
+        Expect(!had && busy && !NerEngagement.Applies(1, 2), "NEGATIVE CONTROL 0.38.1: a remote Seen on a busy NPC was ignored; an NPC engaged with P1 never applied P2's actions");
+        Expect(NerEngagement.LocalSensorIgnored(2, 1), "NEGATIVE CONTROL 0.38.1: engaged with P2, the simulating PC's own player was ignored (host log: localSensorIgnored 43)");
+
+        // (b) both trespassing: first seen is kept; the clearly closer one takes over after the dwell
+        t = Npc(6, 3); now = 200;
+        Expect(Stimulus(t, 1, NerActionKind.Seen, true, now, false), "P1 seen (trespassing) -> target");
+        Expect(!Stimulus(t, 2, NerActionKind.Seen, true, now + 0.5, true), "P2 seen at half the distance within the dwell: recorded, no switch yet");
+        Expect(t.Select(now + 1.6, true) == 2, "after the 1.5 s dwell the clearly closer trespasser (score 2 x >= 1.25 x) becomes the target");
+
+        // (c) switching both ways: higher class at once, back when it expires
+        t = Npc(4, 8); now = 300;
+        Expect(Stimulus(t, 1, NerActionKind.Seen, false, now, false), "P1 seen -> target");
+        Expect(Stimulus(t, 2, NerActionKind.Seen, true, now + 0.2, true), "P2 seen trespassing (higher class) -> immediate switch to P2");
+        Expect(t.Threat(2, now + 0.2) == NerThreat.SeenIllegal && t.Threat(1, now + 0.2) == NerThreat.Seen, "classes");
+        Expect(Stimulus(t, 2, NerActionKind.Lost, false, now + 1, true), "P2 lost: the original Player_Lost runs for P2 (still the target)");
+        Expect(t.Select(now + 3.0, true) == 2, "P2 remembered 2.5 s after Lost (original search)");
+        Expect(t.Select(now + 3.6, true) == 1, "memory expired -> back to P1 who is still in sight");
+        Expect(t.Switches == 2, "two switches, no extra: " + t.Switches);
+
+        // (d) attack
+        t = Npc(3, 9); now = 400;
+        Stimulus(t, 1, NerActionKind.Seen, true, now, false);
+        t.Attacked(2, now + 1);
+        Expect(t.Select(now + 1, true) == 2 && t.Threat(2, now + 1) == NerThreat.Attack, "attacked by P2 -> P2 is the highest threat at once");
+        Expect(t.Select(now + 10.5, true) == 2 && t.Select(now + 11.1, true) == 1, "attack memory 10 s, then the trespasser in sight again");
+
+        // (e) hidden: the hiding player's own PC runs the original sensor and forwards Player_Lost
+        t = Npc(5, 2); now = 500;
+        Stimulus(t, 2, NerActionKind.Seen, false, now, false); t.InHear(1);
+        Expect(t.Select(now, true) == 2, "P2 seen");
+        Stimulus(t, 2, NerActionKind.Lost, false, now + 1, true);
+        Expect(t.Select(now + 3.6, true) == 1 && t.Threat(1, now + 3.6) == NerThreat.InHear, "P2 hid (Lost) -> after the search memory P1 in hearing range");
+
+        // (f) down / left the region / disconnected: unavailable at once
+        t = Npc(5, 2); now = 600;
+        Stimulus(t, 2, NerActionKind.Seen, true, now, false); Stimulus(t, 1, NerActionKind.Seen, false, now, true);
+        Expect(t.Target == 2, "P2 (trespassing) target");
+        t.SetAvailable(2, false);
+        Expect(t.Select(now + 0.1, true) == 1, "P2 down / gone -> P1 immediately (no dwell)");
+        t.SetAvailable(1, false);
+        Expect(t.Select(now + 0.2, true) == 0, "nobody available -> no target (original single-player context)");
+        t.SetAvailable(1, true); t.SetAvailable(2, true);
+
+        // (g) calm release vs busy keep
+        t = Npc(5, 9); now = 700;
+        Stimulus(t, 1, NerActionKind.Seen, false, now, false); Stimulus(t, 1, NerActionKind.Lost, false, now + 1, true);
+        Expect(t.Select(now + 4, true) == 1, "no threat left but the NPC is still busy (escape / calling) -> target kept");
+        Expect(t.Select(now + 4.1, false) == 0 && !t.Any(now + 4.1), "calm and no threat -> released");
+        // (h) takeover: the previous simulator's target continues (remembered, Force)
+        t = new NerTargets(); t.Seen(2, false, now); t.Lost(2, now); t.Force(2, now);
+        Expect(t.Select(now + 1, true) == 2, "takeover keeps the target");
+    }
+
+    // ---- 06 ----
+    static void NoOscillation()
+    {
+        double now = 0; var t = new NerTargets(); t.Seen(1, false, 0); t.Seen(2, false, 0);
+        int naive = 0, lastNaive = 0; long before;
+        // distances cross every 0.5 s, ratio up to 1.2 (similar distances)
+        for (int i = 0; i < 300; i++)
+        {
+            now = i * 0.1; float a = 5f + 0.45f * (float)Math.Sin(now * Math.PI * 2), b = 5f - 0.45f * (float)Math.Sin(now * Math.PI * 2);
+            t.SetDistance(1, a); t.SetDistance(2, b); t.Select(now, true);
+            int n = a < b ? 1 : 2; if (lastNaive != 0 && n != lastNaive) naive++; lastNaive = n;
+        }
+        Info("similar distances 30 s: switches " + t.Switches + ", nearest-player rule " + naive);
+        Expect(t.Switches == 0 && naive >= 50, "no switch while the distances stay within 1.25 x");
+        before = t.Switches;
+        for (int i = 300; i < 600; i++)
+        {
+            now = i * 0.1; float s = (float)Math.Sin(now * Math.PI); float a = 5f * (1f + 0.6f * s), b = 5f * (1f - 0.6f * s);
+            t.SetDistance(1, a); t.SetDistance(2, b); t.Select(now, true);
+        }
+        long sw = t.Switches - before;
+        Info("clearly alternating distances (1 Hz, 4 x): switches " + sw + " in 30 s");
+        Expect(sw > 0 && sw <= 30 / NerTargets.Dwell, "switches bounded by the dwell");
+        // symmetry / authority independence: the same stimuli with the slots exchanged give the exchanged target
+        var x = Npc(6, 3); var y = Npc(3, 6);
+        x.Seen(1, true, 0); y.Seen(2, true, 0); x.Seen(2, true, 0.5); y.Seen(1, true, 0.5);
+        for (double q = 0; q < 5; q += 0.1) { byte tx = x.Select(q, true), ty = y.Select(q, true); Expect(tx == 0 && ty == 0 || tx == 3 - ty, "mirrored selection at " + q); }
+        Expect(x.Target == 2 && y.Target == 1, "closer player selected in both orders");
+    }
+
+    // ---- 07 ----
+    static void PsTransformSites()
+    {
+        var ai = Types()["AI"]; var per = new Dictionary<string, int>(); int total = 0;
+        foreach (var m in ai.Methods)
+        {
+            if (!m.HasBody) continue; var b = m.Body.Instructions;
+            for (int i = 1; i < b.Count; i++)
+                if (IsCall(b[i], "get_transform") && b[i].OpCode == OpCodes.Callvirt && b[i - 1].OpCode == OpCodes.Ldfld && IsField(b[i - 1], "PS") && ((FieldReference)b[i - 1].Operand).DeclaringType.Name == "AI")
+                { int n; per.TryGetValue(m.Name, out n); per[m.Name] = n + 1; total++; }
+        }
+        Info("AI PS.transform sites: " + string.Join(", ", per.Select(kv => kv.Key + " " + kv.Value).ToArray()));
+        Expect(total == 9, "9 sites in AI (1.27c)");
+        int u, h, e, o; per.TryGetValue("Update", out u); per.TryGetValue("HeardSound", out h); per.TryGetValue("EscapeHomeAndCallCops", out e); per.TryGetValue("OnEnable", out o);
+        Expect(u == 6 && h == 1 && e == 1 && o == 1, "Update 6 / HeardSound 1 / EscapeHomeAndCallCops 1 (redirected, = NerContext.Patch count 8) + OnEnable 1 (binding, not patched)");
+        var up = Body("AI", "Update");
+        foreach (var off in new[] { 0x1050, 0x108e, 0x12da, 0x14df, 0x27cf, 0x2a73 })
+        { int k = At(up, off); Expect(k > 0 && IsCall(up[k], "get_transform") && IsField(up[k - 1], "PS"), "AI.Update IL_" + off.ToString("x4") + " PS.transform"); }
+        Expect(IsField(up[At(up, 0x14df) + 2], "heardPos") || up.Skip(At(up, 0x14df)).Take(3).Any(i => IsField(i, "heardPos")), "IL_14df feeds heardPos (the target's position)");
+        Expect(IsCall(up[At(up, 0x27cf) + 2], "RotateTowardsCaught") && IsCall(up[At(up, 0x2a73) + 2], "RotateTowardsCaught"), "IL_27cf / IL_2a73 RotateTowardsCaught(target)");
+        Expect(ai.Fields.Any(f => f.Name == "player" && f.FieldType.Name == "GameObject"), "AI.player GameObject (swapped in the context)");
+    }
+
+    // ---- 08 ----
+    static void DelayedAttribution()
+    {
+        var d = Body("AI", "Delayed_Police_Call");
+        Expect(d.Any(i => i.OpCode == OpCodes.Newobj) && d.Any(i => IsField(i, "<>4__this")) && d.Any(i => IsField(i, "delay")), "Delayed_Police_Call creates the iterator (this + delay): the postfix sees the enumerator at creation");
+        var mv = Body(Nested("AI", "<Delayed_Police_Call>"), "MoveNext");
+        int k = At(mv, 0x0087);
+        Expect(k > 0 && IsCall(mv[k], "StartPoliceChase") && IsField(mv[At(mv, 0x007b)], "PS"), "MoveNext IL_0087 PS.StartPoliceChase (the call made at resume time, outside AI.Update)");
+        var callers = new HashSet<string>();
+        foreach (var m in Types()["AI"].Methods) if (m.HasBody && m.Body.Instructions.Any(i => IsCall(i, "Delayed_Police_Call"))) callers.Add(m.Name);
+        Info("callers: " + string.Join(", ", callers.ToArray()));
+        Expect(new[] { "SurpriseMotherfucka", "Discover_Breakin", "HeardSoundAction", "BrokenWindowCallCops", "Update" }.All(callers.Contains), "the 5 original callers");
+        // rule
+        Expect(NerCallAttribution.AtCreation(true, 2, 0) == 2, "created in P2's remote context -> P2");
+        Expect(NerCallAttribution.AtCreation(false, 0, 2) == 2, "created by P2's replayed hearing / knockout -> P2");
+        Expect(NerCallAttribution.AtCreation(false, 0, 0) == 0, "created by this PC's player -> original call path");
+        // scenario: P2's noise starts the delayed call (HeardSoundAction IL_015b), by the time it resumes the NPC targets P1
+        byte captured = NerCallAttribution.AtCreation(false, 0, 2);
+        byte targetAtResume = 1;
+        Expect(NerCallAttribution.AtCall(captured, 0) == 2, "W11.2: the call stars P2 (who caused it)");
+        Expect(NerCallAttribution.AtResume0381(targetAtResume) == 1, "NEGATIVE CONTROL 0.38.1: the call starred whoever was engaged at resume time (P1)");
+        Expect(NerCallAttribution.AtCall(0, 0) == 0, "no capture, no replay -> this PC's player (original)");
     }
 }

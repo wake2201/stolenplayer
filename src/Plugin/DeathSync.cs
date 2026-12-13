@@ -322,6 +322,7 @@ namespace TS2MP.Plugin
             LifeSync.OnLocalDeath(reason, _epLoc);   // W9: one penalty transaction per episode (never on caught-screen choice / respawn)
             // W10: the caught player's pursuit incident ends NOW (officers / cars / helicopter / pending spawns of that incident)
             var pol = NerPolice.Instance; if (pol != null) { try { pol.OnCaught(reason, !DeathRules.IsDeath(reason)); } catch (Exception ex) { _log.Warn("POLICE arrest cleanup failed (" + ex.Message + "): the respawn ends the pursuit") ; } }
+            var nw = NerWorld.Instance; if (nw != null) { try { nw.Enc.LifeEnded(DeathRules.Kind(reason) + " GotCaught(" + reason + ") episode #" + _ep.Id); } catch (Exception ex) { _log.Warn("ENCOUNTER life end failed (" + ex.Message + ")"); } }   // W11.3 (G1): after the pursuit ended with its own generation
             var ps = _gmPS(gm);
             RememberPresentation(gm, ps);
             TravelHooks.LastLoadReason = "caught (GotCaught " + reason + ")";

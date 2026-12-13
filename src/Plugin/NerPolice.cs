@@ -193,6 +193,7 @@ namespace TS2MP.Plugin
             var ps = PsOf(pm); if (ps == null || !_psChase(ps)) return;
             if (_active) { Poll(pm); return; }
             _pm = pm; _arrestPending = false; _active = true; _pursuitNo++;
+            W.Enc.PursuitOpened("original Activate_Chase, pursuit #" + _pursuitNo);   // W11.3 (G1)
             _carIds.Clear(); _cars.Clear(); _helis.Clear();
             var pre = new List<int>();
             var cops = _pmCops(pm) as IList;

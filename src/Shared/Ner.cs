@@ -198,13 +198,14 @@ namespace TS2MP.Shared
     public struct NerConsequence
     {
         public int Region; public ulong Key; public NerConsequenceKind Kind; public byte Target; public int Arg;
-        public const int Size = 4 + 1 + 4 + 1 + 1 + 4;
+        public ushort Life, Pursuit;   // W11.3: the target's encounter as the deciding PC knew it (EncounterRules.Accept on the target's PC)
+        public const int Size = 4 + 1 + 4 + 1 + 1 + 4 + 2 + 2;
         public const byte NerConsequenceMax = 11;
-        public void Write(NetDataWriter w) { w.Put((byte)MsgType.NerConsequence); w.Put(Region); w.Put((byte)NerKinds.KindOf(Key)); w.Put(NerKinds.IdOf(Key)); w.Put((byte)Kind); w.Put(Target); w.Put(Arg); }
+        public void Write(NetDataWriter w) { w.Put((byte)MsgType.NerConsequence); w.Put(Region); w.Put((byte)NerKinds.KindOf(Key)); w.Put(NerKinds.IdOf(Key)); w.Put((byte)Kind); w.Put(Target); w.Put(Arg); w.Put(Life); w.Put(Pursuit); }
         public static bool TryRead(NetDataReader r, out NerConsequence c)
         {
             c = default(NerConsequence); if (r.AvailableBytes < Size) return false;
-            c.Region = r.GetInt(); byte kind = r.GetByte(); uint id = r.GetUInt(); c.Key = NerKinds.Key((NerKind)kind, id); byte k = r.GetByte(); c.Kind = (NerConsequenceKind)k; c.Target = r.GetByte(); c.Arg = r.GetInt();
+            c.Region = r.GetInt(); byte kind = r.GetByte(); uint id = r.GetUInt(); c.Key = NerKinds.Key((NerKind)kind, id); byte k = r.GetByte(); c.Kind = (NerConsequenceKind)k; c.Target = r.GetByte(); c.Arg = r.GetInt(); c.Life = r.GetUShort(); c.Pursuit = r.GetUShort();
             return NerKinds.Valid(kind) && k >= 1 && k <= NerConsequenceMax && c.Target >= 1 && c.Target <= 7;
         }
     }

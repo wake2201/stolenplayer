@@ -63,23 +63,49 @@ namespace TS2MP.Plugin
         }
 
         // ---- player-side calls inside a context -> consequences for the target's PC ----
-        struct Cons { public ulong Key; public NerConsequenceKind Kind; public byte Target; public int Arg; }
+        struct Cons { public ulong Key; public NerConsequenceKind Kind; public byte Target; public int Arg; public ushort Life; public UnityEngine.Object Npc; }
         static readonly List<Cons> _cons = new List<Cons>(4);
+        internal static long OwnerRouted, OwnerStale, LocalDeferred;
 
-        internal static void Queue(NerConsequenceKind k, int arg)
+        // W11.3: stamped with the target's life at the moment the original decided (G1)
+        internal static void Queue(NerConsequenceKind k, int arg) { var w = NerWorld.Instance; QueueFor(k, arg, Actor, w != null ? w.Enc.LifeOf(Actor) : (ushort)0, _npc); }
+
+        internal static void QueueFor(NerConsequenceKind k, int arg, byte target, ushort life, object npc)
         {
             foreach (var c in _cons) if (c.Kind == k && c.Key == Key) return;   // once per context run
-            _cons.Add(new Cons { Key = Key, Kind = k, Target = Actor, Arg = arg }); Queued++;
+            _cons.Add(new Cons { Key = Key, Kind = k, Target = target, Arg = arg, Life = life, Npc = npc as UnityEngine.Object }); Queued++;
         }
 
+        // W11.3 (G3, E3): a police call made inside the remote context belongs to the NPC's encounter owner (the offender), not to the
+        // context target; an owner whose life ended gets nothing; this PC's own player is called after the context is left (the
+        // PlayerScript inputs are the teammate's while inside).
+        internal static Func<ulong, byte, ushort, KeyValuePair<byte, ushort>> CallOwner;
+        internal static bool QueueCall(int stars, object npc)
+        {
+            var w = NerWorld.Instance; byte target = Actor; ushort life = w != null ? w.Enc.LifeOf(Actor) : (ushort)0;
+            if (CallOwner != null) { var o = CallOwner(Key, Actor, life); if (o.Key != Actor) OwnerRouted++; target = o.Key; life = o.Value; }
+            if (target == 0) { OwnerStale++; if (w != null) w.Log.Info("WANTED call " + stars + " star(s) of " + NerKinds.Name(Key) + " inside P" + Actor + "'s context rejected: the NPC's alarm belongs to an ended encounter (stale owner)"); return false; }
+            QueueFor(NerConsequenceKind.PoliceCall, stars, target, life, npc ?? _npc);
+            return false;
+        }
+
+        static MethodInfo _localStart;
         internal static void Flush(NerWorld w)
         {
             if (Depth > 0) return;   // the outermost exit sends
             foreach (var c in _cons)
             {
-                w.SendConsequence(c.Key, c.Kind, c.Target, c.Arg); Flushed++;
+                if (c.Target == w.Me)
+                {   // the encounter owner is this PC's player: the original call, now outside the context (PursuitGuard decides)
+                    if (c.Kind != NerConsequenceKind.PoliceCall || c.Npc == null) continue;
+                    if (c.Life != w.Enc.LifeOf(w.Me)) { OwnerStale++; continue; }
+                    try { if (_localStart == null) { var ai = AccessTools.TypeByName("AI"); _localStart = AccessTools.Method(AccessTools.TypeByName("PlayerScript"), "StartPoliceChase", new[] { typeof(int), ai }); } var ps = LocalPs(w); if (ps != null && _localStart != null) { _localStart.Invoke(ps, new object[] { c.Arg, c.Npc }); LocalDeferred++; } }
+                    catch (Exception ex) { w.Log.Warn("WANTED deferred local call failed (" + ex.Message + ")"); }
+                    continue;
+                }
+                w.SendConsequence(c.Key, c.Kind, c.Target, c.Arg, c.Life); Flushed++;
                 if (c.Kind == NerConsequenceKind.PoliceCall || c.Kind == NerConsequenceKind.Tazed || c.Kind == NerConsequenceKind.CarCompromised)
-                    w.Log.Info("NPCACTOR " + c.Kind + "(" + c.Arg + ") of " + NerKinds.Name(c.Key) + " routed to P" + c.Target + " (its target; the original call runs on that PC)");
+                    w.Log.Info("NPCACTOR " + c.Kind + "(" + c.Arg + ") of " + NerKinds.Name(c.Key) + " routed to P" + c.Target + " (" + (c.Kind == NerConsequenceKind.PoliceCall ? "the encounter owner, life " + c.Life : "its target") + "; the original call runs on that PC)");
             }
             _cons.Clear();
         }
@@ -108,7 +134,7 @@ namespace TS2MP.Plugin
             if (detection != null) h.Patch(detection, new HarmonyMethod(AccessTools.Method(typeof(NerContext), "DetectionPrefix")));
             _installed = true;
         }
-        static bool StartPrefix(int __0) { if (Depth == 0) return true; Queue(NerConsequenceKind.PoliceCall, __0); return false; }
+        static bool StartPrefix(int __0, object __1) { if (Depth == 0) return true; return QueueCall(__0, __1); }
         static bool TazePrefix(int __1) { if (Depth == 0) return true; Queue(NerConsequenceKind.Tazed, __1); return false; }
         static bool SpottedPrefix() { if (Depth == 0) return true; Queue(NerConsequenceKind.Spotted, 0); return false; }
         static bool DetectionPrefix() { if (Depth == 0) return true; Queue(NerConsequenceKind.Detection, 0); return false; }

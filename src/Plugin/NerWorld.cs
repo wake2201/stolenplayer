@@ -87,6 +87,7 @@ namespace TS2MP.Plugin
             for (int i = 0; i < _pl.Length; i++) _pl[i] = new NerPlayer { FrozenSince = -1 };
             for (int i = 0; i < _clock.Length; i++) _clock[i] = new NerClock();
             Instance = this;
+            Enc = new NerEncounters(this);   // W11.3 (G1): before the adapters (they subscribe to its events)
             try { _mark = new MarkDiag(log, world); } catch (Exception ex) { log.Error("MARK init failed", ex); _mark = null; }
             try { NerHits.Install(log); } catch (Exception ex) { log.Error("NER hit replay scope failed (a replayed ragdoll may repeat the hitter's police call here)", ex); }
             Add(() => new NerResidents());
@@ -132,6 +133,7 @@ namespace TS2MP.Plugin
         {
             double now = Now;
             if (_mark != null) { try { _mark.Update(); } catch (Exception ex) { _log.Error("MARK update exception (diagnostics off)", ex); _mark = null; } }
+            try { Enc.Update(now); } catch (Exception ex) { _log.Warn("ENCOUNTER update failed (" + ex.Message + ")"); }
             bool conn = _node.IsConnected;
             if (conn != _wasConnected)
             {
@@ -538,11 +540,12 @@ namespace TS2MP.Plugin
         // ---- network ----
         void OnMessage(NetPeer peer, byte type, NetPacketReader r)
         {
-            if (type < (byte)MsgType.NerLease || type > (byte)MsgType.NerRelease) return;
+            if (type < (byte)MsgType.NerLease || type > (byte)MsgType.Encounter) return;
             try
             {
                 switch ((MsgType)type)
                 {
+                    case MsgType.Encounter: { EncounterState s; if (!EncounterCodec.TryRead(r, out s)) { _malformed++; return; } Enc.OnMessage(s); return; }
                     case MsgType.NerLease: { NerLease l; if (!NerLease.TryRead(r, out l)) { _malformed++; return; } _leaseMsgs++; if (!_host) ApplyLease(l); return; }
                     case MsgType.NerRelease: { NerRelease x; if (!NerRelease.TryRead(r, out x)) { _malformed++; return; } NerLease g; if (_host && _book.OnRelease(x, Now, out g)) HostCommit(g, "released by P" + x.Slot); return; }
                     case MsgType.NerResync: { NerResync x; if (!NerResync.TryRead(r, out x)) { _malformed++; return; } OnResync(x); return; }
@@ -717,22 +720,40 @@ namespace TS2MP.Plugin
             finally { _replaying = false; }
         }
 
-        internal void SendConsequence(ulong key, NerConsequenceKind kind, byte target, int arg)
+        // W11.3 (G1): stamped with the target's encounter as this PC knows it now (life 0 = use the current one); an NPC alarm passes
+        // the life its encounter was opened in, so a decision about an ended encounter is refused by the target.
+        internal void SendConsequence(ulong key, NerConsequenceKind kind, byte target, int arg, ushort life = 0)
         {
             if (!Live || target == 0 || target == Me) return;
-            _w.Reset(); new NerConsequence { Region = _region, Key = key, Kind = kind, Target = target, Arg = arg }.Write(_w);
+            var t = Enc.Of(target);
+            _w.Reset(); new NerConsequence { Region = _region, Key = key, Kind = kind, Target = target, Arg = arg, Life = life != 0 ? life : t.Life, Pursuit = t.Pursuit }.Write(_w);
             if (_node.TrySend(_w, DeliveryMethod.ReliableOrdered, SessionNode.ChannelEntity)) _consSent++;
         }
+
+        internal bool Connected { get { return _node.IsConnected; } }
+        internal bool SendReliable(Action<NetDataWriter> write) { _scratch.Reset(); write(_scratch); return _node.TrySend(_scratch, DeliveryMethod.ReliableOrdered, SessionNode.ChannelEntity); }
+        internal NerEncounters Enc { get; private set; }
+        long _consRejected; string _consRejectedWhy = "-";
+        static bool _applyingCons; internal static bool ApplyingConsequence { get { return _applyingCons; } }
 
         void OnConsequence(NerConsequence c)
         {
             _consRecv++;
             if (c.Target != Me) return;
             NerAdapter a; if (!_byKind.TryGetValue(NerKinds.KindOf(c.Key), out a)) return;
-            _replaying = true;
+            // W11.3 (G1): validated against this PC's own encounter BEFORE the original player method runs (0.38.2 ran every one)
+            var v = EncounterRules.Accept(c.Kind, c.Life, c.Pursuit, Enc.Own, DeathSync.LocalDown);
+            if (v != ConsequenceVerdict.Accept)
+            {
+                _consRejected++; _consRejectedWhy = c.Kind + " " + v;
+                if (_consRejected <= 20 || _consRejected % 25 == 0)
+                    _log.Info("WANTED consequence " + c.Kind + "(" + c.Arg + ") of " + NerKinds.Name(c.Key) + " for P" + Me + " rejected: " + v + " (stamp life " + c.Life + " pursuit " + c.Pursuit + ", own " + Enc.Own + "; " + _consRejected + " rejected so far)");
+                return;
+            }
+            _replaying = true; _applyingCons = true;
             try { a.OnConsequence(c); }
             catch (Exception ex) { _log.Warn("NER consequence " + c.Kind + " failed: " + ex.Message); }
-            finally { _replaying = false; }
+            finally { _replaying = false; _applyingCons = false; }
         }
 
         // Runs an original method on behalf of the other PC (actions / replays): player-side gates may check Replaying.
@@ -744,6 +765,7 @@ namespace TS2MP.Plugin
             try
             {
                 _log.Info("SYNC_DIAG " + Stats);
+                _log.Info("SYNC_DIAG NER " + Enc.Stats + " | consequences rejected " + _consRejected + " (" + _consRejectedWhy + ")");
                 foreach (var a in _adapters) _log.Info("SYNC_DIAG NER " + a.Name + " " + a.Stats);
                 if (_mark != null) _log.Info("SYNC_DIAG " + _mark.Stats);
                 SelfTest("periodic");

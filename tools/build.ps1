@@ -96,6 +96,7 @@ $suites = @(
     @('TS2MP.W93Tests', 'W93Tests.cs', 'W9.3 complete vehicle state: snapshot audio block + lights, revving sends, observer mirror on original EVP sources, one-shot events (codec, dedup, expiry, limiter, capture + replay glue), ImpactDeformable deformation book with genuine-reset generations'),
     @('TS2MP.W111Tests', 'W111Tests.cs', 'W11.1 NER stabilization + unified pursuits: observed-resident navigation gate + original visibility (LOD / at work), simulator LOD for both players, fleet identity, baseline binding, vehicle presentation error, unified police pursuits (0.38.0 failures as negative controls, original IL via Mono.Cecil)'),
     @('TS2MP.W112Tests', 'W112Tests.cs', 'W11.2 dynamic NPC targeting, instant events + pursuit continuity: routines UI refresh / join replay / latency, shared NPC marking (0.38.1 failures as negative controls, original IL via Mono.Cecil)'),
+    @('TS2MP.W113Tests', 'W113Tests.cs', 'W11.3 wanted state, police targeting + respawn integrity: encounter / pursuit generations, consequence stamps, police eligibility, NPC encounter owners, escalation memory (0.38.2 failures as negative controls, original IL via Mono.Cecil)'),
     @('TS2MP.W11Tests', 'W11Tests.cs', 'W11 native entity replication over REAL LiteNetLib: region lease (0.37.6 flapping reproduced), revoke / release / grant handshake without dual simulators, engagement across takeover, late-join baseline + buffered ordered events, MTU-bounded state stream, gaps / overflow -> resync, interpolation, rates, codecs, cost (original IL via Mono.Cecil)'),
     @('TS2MP.W106Tests', 'W106Tests.cs', 'W10.6 kept parts after the W11 rewrite: merged-pursuit attribution (EndBorrowed wipe reproduced), police call gate, versions'),
     @('TS2MP.W105Tests', 'W105Tests.cs', 'W10.5 kept parts after the W11 rewrite: passenger wanted HUD (holder vehicle level), versions'),
@@ -111,7 +112,7 @@ $suites = @(
     @('TS2MP.W9Tests', 'W9Tests.cs', 'W9 hearts + shared bank: exactly-once death penalty (5 % / 10 %), sequential regeneration on eligible time, hideout refill, durable ledger + bank journal replay, bank host transactions, exactly-once XP, progression record, stale police rule, heart HUD, glue')
 )
 foreach ($s in $suites) {
-    $cecil = if ($s[0] -eq 'TS2MP.W932Tests' -or $s[0] -eq 'TS2MP.W933Tests' -or $s[0] -eq 'TS2MP.W934Tests' -or $s[0] -eq 'TS2MP.W10Tests' -or $s[0] -eq 'TS2MP.W104Tests' -or $s[0] -eq 'TS2MP.W105Tests' -or $s[0] -eq 'TS2MP.W106Tests' -or $s[0] -eq 'TS2MP.W11Tests' -or $s[0] -eq 'TS2MP.W111Tests' -or $s[0] -eq 'TS2MP.W112Tests') { @("/r:$core\Mono.Cecil.dll") } else { @() }   # W9.3.2: original IL facts
+    $cecil = if ($s[0] -eq 'TS2MP.W932Tests' -or $s[0] -eq 'TS2MP.W933Tests' -or $s[0] -eq 'TS2MP.W934Tests' -or $s[0] -eq 'TS2MP.W10Tests' -or $s[0] -eq 'TS2MP.W104Tests' -or $s[0] -eq 'TS2MP.W105Tests' -or $s[0] -eq 'TS2MP.W106Tests' -or $s[0] -eq 'TS2MP.W11Tests' -or $s[0] -eq 'TS2MP.W111Tests' -or $s[0] -eq 'TS2MP.W112Tests' -or $s[0] -eq 'TS2MP.W113Tests') { @("/r:$core\Mono.Cecil.dll") } else { @() }   # W9.3.2: original IL facts
     Invoke-Csc "$($s[0]).exe" (@('/target:exe', "/out:$outTests\$($s[0]).exe", "/r:$lnl") + $cecil + $shared + @("$RepoRoot\tests\$($s[1])"))
 }
 Copy-Item $lnl $outTests -Force

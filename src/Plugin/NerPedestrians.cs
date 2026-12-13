@@ -12,8 +12,8 @@
 //   whose car / crowbar / trigger hit the pedestrian (that player's own police consequence); the other PC replays the same
 //   method inside the NerHits scope (player-side calls skipped). Owner hit -> Ragdoll + Despawn events; observer hit -> Ragdoll
 //   action to the owner, which replays it and emits the events (the hitter's PC already has its ragdoll: the event is a no-op there).
-// INCOMPLETE (IL evidence above): a pedestrian perceives only the simulating PC's player - its perception reads that PC's own
-//   PlayerScript transform, which cannot be swapped for the other player's without moving the real player.
+// W11.2: a pedestrian perceives both players (NerActors + NerContext: observed copies forward IsSeen / IsNotSeen, the simulator
+//   runs SidewalkAI for the selected target with PS.transform redirected to the target's avatar; 0.38.1: simulating PC only).
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -69,12 +69,17 @@ namespace TS2MP.Plugin
             {
                 var upd = AccessTools.Method(sw, "Update", Type.EmptyTypes);
                 if (upd == null) throw new Exception("SidewalkAI.Update not found");
-                _h.Patch(upd, new HarmonyMethod(AccessTools.Method(typeof(NerPedestrians), "UpdatePrefix")));
+                _h.Patch(upd, new HarmonyMethod(AccessTools.Method(typeof(NerPedestrians), "UpdatePrefix")), finalizer: new HarmonyMethod(AccessTools.Method(typeof(NerPedestrians), "UpdateFinalizer")));
                 var skip = new HarmonyMethod(AccessTools.Method(typeof(NerPedestrians), "DecisionPrefix"));
                 foreach (var m in Refused) foreach (var mi in AccessTools.GetDeclaredMethods(sw)) if (mi.Name == m && mi.ReturnType == typeof(void)) _h.Patch(mi, skip);
                 _ragdoll = AccessTools.Method(sw, "ActivateRagdoll", new[] { typeof(Transform) });
                 if (_ragdoll == null) throw new Exception("SidewalkAI.ActivateRagdoll(Transform) not found");
                 _h.Patch(_ragdoll, new HarmonyMethod(AccessTools.Method(typeof(NerPedestrians), "RagdollPrefix")), new HarmonyMethod(AccessTools.Method(typeof(NerPedestrians), "RagdollPostfix")));
+                _psSites = NerContext.Patch(_h, sw, "Update"); NerContext.InstallPlayerCalls(_h);
+                var seen = Fast.Call0(sw, "IsSeen"); var lost = Fast.Call0(sw, "IsNotSeen");
+                if (seen != null && lost != null)
+                    _binding = new NerActors.Binding { Name = "pedestrian", Seen = seen, Lost = lost, SeenNames = new[] { "IsSeen" }, LostNames = new[] { "IsNotSeen" },
+                        Busy = o => _sees(o) || _esc(o) || _call(o) || _chasing(o) || _surprised(o) };
                 _inst = this;
             }
             catch { _h.UnpatchSelf(); _h = null; throw; }
@@ -82,8 +87,37 @@ namespace TS2MP.Plugin
 
         // An observed pedestrian, or the driver of an observed traffic car (NerTraffic): the original decision code does not run here.
         static bool Gated(object o) { return NerWorld.IsObserved(o) || NerTraffic.DriverObserved(o); }
-        static bool UpdatePrefix(object __instance) { if (!Gated(__instance)) return true; _skipped++; return false; }
-        static bool DecisionPrefix(object __instance) { if (!Gated(__instance)) return true; _refused++; return false; }
+        // W11.2 (T1 / T2): perception of both players (NerActors) - observed copies forward their sensor callbacks, the simulator
+        // records both players and runs SidewalkAI for the selected target (remote context: PS.transform reads of Update IL_0035 /
+        // IL_0829 / IL_108a / IL_118a / IL_1301 -> the avatar, PS.illegal / is_in_vehicle / isPoliceChase / recognized / isInside
+        // from the target, StartPoliceChase / GetTazed / isSeenByNPC / wasSeenIllegal -> consequences on the target's PC)
+        NerActors.Binding _binding; NerActors _actors; static int _psSites;
+        NerActors Act() { if (_actors == null && _binding != null && W != null) _actors = new NerActors(W, _binding); return _actors; }
+        NerEntity Entity(object o) { var c = o as Component; NerEntity e; return c != null && _byIid.TryGetValue(c.GetInstanceID(), out e) ? e : null; }
+
+        static bool UpdatePrefix(object __instance, ref bool __state)
+        {
+            __state = false;
+            if (Gated(__instance)) { _skipped++; return false; }
+            var s = _inst; if (s == null || s._actors == null || NerContext.Depth > 0) return true;
+            var e = s.Entity(__instance); if (e != null && e.Local) __state = s._actors.UpdateEnter(e);
+            return true;
+        }
+        static void UpdateFinalizer(bool __state) { if (!__state) return; var s = _inst; if (s != null && s._actors != null) s._actors.UpdateExit(); }
+
+        static bool DecisionPrefix(object __instance, MethodBase __originalMethod)
+        {
+            var s = _inst; string m = __originalMethod.Name;
+            if (Gated(__instance))
+            {
+                _refused++;
+                if (s != null && s.Act() != null && NerWorld.IsObserved(__instance)) { try { s.Act().Forward(s.Entity(__instance), m); } catch { } }
+                return false;
+            }
+            if (s == null || s.Act() == null || s.W.Role != NerRole.Owner) return true;
+            if (m != "IsSeen" && m != "IsNotSeen") return true;   // other decision entry points: the original (for the current context)
+            var e = s.Entity(__instance); return e == null || s.Act().OwnCallback(e, m);
+        }
 
         // ---- scan / registry ----
         public override void Scan(int region, double now)
@@ -248,6 +282,7 @@ namespace TS2MP.Plugin
         // Observer hit an observed pedestrian: the simulator replays the original method (player-side calls skipped).
         public override void OnAction(NerEntity e, NerAction a)
         {
+            if (NerAction.Perception(a.Kind)) { if (Act() != null && e.Alive) Act().OnAction(e, a); return; }   // W11.2: the other player perceived by this pedestrian
             if (a.Kind != NerActionKind.Ragdoll || !e.Alive) return;
             if (_once(e.Native)) { _ragdollStale++; return; }
             var fwd = new Vector3(a.X, a.Y, a.Z);
@@ -272,20 +307,25 @@ namespace TS2MP.Plugin
             _ragdollReplayed++;
         }
 
-        public override void Frame(double now, float dt) { if (_gone.Count > 256) _gone.Clear(); }
+        public override void Frame(double now, float dt) { if (_gone.Count > 256) _gone.Clear(); if (Act() != null && W.Role == NerRole.Owner) Act().Poll(now); }
+
+        // W11.2: a player-side call this pedestrian made for this PC's player on the simulating PC (StartPoliceChase(stars, null) like
+        // ActivateRagdoll IL_0088 / Update IL_073a, IL_09d4, IL_0df0; GetTazed IL_10e2; isSeenByNPC / wasSeenIllegal)
+        public override void OnConsequence(NerConsequence c) { NerEntity e; if (W.TryEntity(c.Key, out e)) NerContext.ApplyConsequence(W, c, e, null); }
 
         public override string Stats
         {
             get
             {
                 return "pedestrians " + _byIid.Count + " (registered " + _registered + ", drivers skipped " + _cars + ") updatesSkipped " + _skipped + " refused " + _refused + " snaps " + _snaps + " markers " + _marks
-                    + " ragdolls local " + _ragdollLocal + " sent " + _ragdollSent + " replayed " + _ragdollReplayed + " stale " + _ragdollStale + " takeovers " + _takeovers + (_markOk ? "" : " (marker members missing)");
+                    + " ragdolls local " + _ragdollLocal + " sent " + _ragdollSent + " replayed " + _ragdollReplayed + " stale " + _ragdollStale + " takeovers " + _takeovers + (_markOk ? "" : " (marker members missing)") + " | perception psTransformSites " + _psSites + " " + (Act() != null ? Act().Stats : "off");
             }
         }
 
         public override void Dispose()
         {
             if (ReferenceEquals(_inst, this)) _inst = null;
+            if (_actors != null) _actors.Clear();
             if (_h != null) { _h.UnpatchSelf(); _h = null; }
         }
     }

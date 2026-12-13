@@ -16,8 +16,8 @@
 //   IL_0000..IL_00a2 there (onceRagdoll, Instantiate(ragdoll), AddForce(hitter.forward * 400) per rigidbody, Destroy) plus, for a
 //   hit by THIS PC, its own consequence IL_00c2 (this PC's Police_Manager.PolicemanKilled) and a Ragdoll action to the owner, which
 //   replays the original method inside the NerHits scope (its car drives away, its lists drop the officer, PolicemanKilled skipped).
-// Pursuit targets: an officer chases / tazes only its own PC's player (original). A player is pursued, attacked and arrested by the
-//   police of its own pursuit; the other PC sees those officers. Shared vehicle pursuits stay with WantedShare / PursuitTracker.
+// Pursuit targets (W11.2): officers / police cars perceive and target both players (NerActors, see InstallPerception); a
+//   pursued player ranks above an innocent one; player-side calls (GetTazed, CarCompromised ...) run on the target's PC.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -86,11 +86,83 @@ namespace TS2MP.Plugin
                     }
             _h.Patch(AccessTools.Method(copT, "OnEnable", Type.EmptyTypes), postfix: new HarmonyMethod(AccessTools.Method(typeof(NerPolice), "CopEnablePostfix")));
             _h.Patch(_copRagdollM, new HarmonyMethod(AccessTools.Method(typeof(NerPolice), "CopRagdollPrefix")), new HarmonyMethod(AccessTools.Method(typeof(NerPolice), "CopRagdollPostfix")));
+            InstallPerception(copT, carT);
             _repOk = true;
         }
 
+        // W11.2 (T1 / T2 / D4): officers and police cars perceive and target both players (NerActors). An observed copy's sensor
+        // callbacks (Player_Is_Seen / Player_Lost / Player_In_Hear_Range / Player_Out_Hear_Range, CopCar.PlayerIsSeen / PlayerLost)
+        // are this PC's player perceived: forwarded to the owning PC (0.38.1 refused them). The owner records both players, runs
+        // the callbacks for the selected target and PolicemanAI.Update / CopCar.Update in the target's context (player = avatar,
+        // PS.transform: PolicemanAI.Update IL_0b54 / IL_0b93 / IL_0f66, CopCar.Update IL_035e / IL_03ed, GetClosestLeavePoint IL_000e;
+        // GetTazed IL_1139 / PlaySpotted / isSeenByNPC / CarCompromised -> consequences on the target's PC). A pursued player ranks
+        // above an innocent one, so the units of either pursuit chase, taze and ram the pursued players.
+        NerActors.Binding _copB, _carB; NerActors _copA, _carA; int _psSitesCop, _psSitesCar;
+        static readonly string[] CopChaseNames = { "Player_Is_SeenChase", "Player_LostChase" };
+
+        void InstallPerception(Type copT, Type carT)
+        {
+            Func<object, GameObject> cp = Fast.Getter<GameObject>(copT, "player"), kp = Fast.Getter<GameObject>(carT, "player");
+            Action<object, GameObject> cps = Fast.Setter<GameObject>(copT, "player"), kps = Fast.Setter<GameObject>(carT, "player");
+            Func<object, bool> carSees = Fast.Getter<bool>(carT, "sees_player"), carRam = Fast.Getter<bool>(carT, "driveAtPlayer");
+            var seen = Fast.Call0(copT, "Player_Is_Seen"); var lost = Fast.Call0(copT, "Player_Lost"); var inH = Fast.Call0(copT, "Player_In_Hear_Range"); var outH = Fast.Call0(copT, "Player_Out_Hear_Range");
+            var cSeen = Fast.Call0(carT, "PlayerIsSeen"); var cLost = Fast.Call0(carT, "PlayerLost");
+            if (cp == null || cps == null || seen == null || lost == null || inH == null || outH == null || kp == null || kps == null || cSeen == null || cLost == null || carSees == null || carRam == null)
+            { _repError = "NER police perception members incomplete: units perceive only their own PC's player"; return; }
+            _copB = new NerActors.Binding { Name = "officer", GetPlayer = cp, SetPlayer = cps, Busy = o => _copChase(o) || _copSees(o), Police = true, Seen = seen, Lost = lost, InHear = inH, OutHear = outH,
+                SeenNames = new[] { "Player_Is_Seen" }, LostNames = new[] { "Player_Lost" }, InHearNames = new[] { "Player_In_Hear_Range" }, OutHearNames = new[] { "Player_Out_Hear_Range" } };
+            _carB = new NerActors.Binding { Name = "police car", GetPlayer = kp, SetPlayer = kps, Busy = o => carSees(o) || carRam(o), Police = true, Seen = cSeen, Lost = cLost,
+                SeenNames = new[] { "PlayerIsSeen" }, LostNames = new[] { "PlayerLost" } };
+            _psSitesCop = NerContext.Patch(_h, copT, "Update"); _psSitesCar = NerContext.Patch(_h, carT, "Update", "GetClosestLeavePoint");
+            var pre = new HarmonyMethod(AccessTools.Method(typeof(NerPolice), "CtxUpdatePrefix")); var fin = new HarmonyMethod(AccessTools.Method(typeof(NerPolice), "CtxUpdateFinalizer"));
+            _h.Patch(AccessTools.Method(copT, "Update", Type.EmptyTypes), pre, finalizer: fin);
+            _h.Patch(AccessTools.Method(carT, "Update", Type.EmptyTypes), pre, finalizer: fin);
+            NerContext.InstallPlayerCalls(_h);
+        }
+
+        NerActors ActorsOf(NerKind k)
+        {
+            if (W == null) return null;
+            if (k == NerKind.Officer) { if (_copA == null && _copB != null) _copA = new NerActors(W, _copB); return _copA; }
+            if (k == NerKind.PoliceCar) { if (_carA == null && _carB != null) _carA = new NerActors(W, _carB); return _carA; }
+            return null;
+        }
+
+        NerEntity PoliceOf(object o) { var c = o as Component; NerEntity e; return c != null && _police.TryGetValue(c.GetInstanceID(), out e) ? e : null; }
+
+        static void CtxUpdatePrefix(object __instance, ref bool __state)
+        {
+            __state = false; var p = Instance; if (p == null || NerContext.Depth > 0 || NerWorld.IsObserved(__instance)) return;
+            var e = p.PoliceOf(__instance); if (e == null || !e.Local) return;
+            var a = p.ActorsOf(e.Kind); if (a != null) __state = a.UpdateEnter(e);
+        }
+        static void CtxUpdateFinalizer(bool __state) { if (__state) NerContext.Exit(NerWorld.Instance); }
+
+        // gate of an observed unit / own perception callbacks of an owned unit
+        bool Perception(object o, string m, bool observed)
+        {
+            bool chase = Array.IndexOf(CopChaseNames, m) >= 0;
+            var e = PoliceOf(o); if (e == null) return !observed;
+            var a = ActorsOf(e.Kind); if (a == null) return !observed;
+            if (observed) { if (!chase) a.Forward(e, m); return false; }
+            if (!chase && a.KindOf(m) == null) return true;
+            return a.OwnCallback(e, m);
+        }
+
+        void PerceptionPoll(double now) { if (_copA != null) _copA.Poll(now); if (_carA != null) _carA.Poll(now); }
+
+        public override void OnConsequence(NerConsequence c) { NerEntity e; if (W.TryEntity(c.Key, out e)) NerContext.ApplyConsequence(W, c, e, null); }
+
+        string PerceptionStats { get { return " | perception psTransformSites officer " + _psSitesCop + " car " + _psSitesCar + " officers " + (_copA != null ? _copA.Stats : "-") + " cars " + (_carA != null ? _carA.Stats : "-"); } }
+
         // An entity of the other PC's pursuit: none of its original decision code runs here.
-        static bool GatePrefix(object __instance) { if (!NerWorld.IsObserved(__instance)) return true; _gated++; return false; }
+        static bool GatePrefix(object __instance, MethodBase __originalMethod)
+        {
+            var p = Instance; bool observed = NerWorld.IsObserved(__instance);
+            if (observed) _gated++;
+            if (p == null || p._copB == null) return !observed;
+            try { return p.Perception(__instance, __originalMethod.Name, observed); } catch { return !observed; }
+        }
         static bool GateEnumPrefix(object __instance, ref IEnumerator __result) { if (!NerWorld.IsObserved(__instance)) return true; _gated++; __result = Empty(); return false; }
         static IEnumerator Empty() { yield break; }
 
@@ -320,6 +392,11 @@ namespace TS2MP.Plugin
 
         public override void OnAction(NerEntity e, NerAction a)
         {
+            if (NerAction.Perception(a.Kind)) { var pa = ActorsOf(e.Kind); if (pa != null && e.Alive) pa.OnAction(e, a); return; }   // W11.2: the other player perceived by this unit
+            RagdollAction(e, a);
+        }
+        void RagdollAction(NerEntity e, NerAction a)
+        {
             if (a.Kind != NerActionKind.Ragdoll || e.Kind != NerKind.Officer || !e.Alive || _copOnce(e.Native)) return;
             var fwd = new Vector3(a.X, a.Y, a.Z); var native = e.Native; var proxy = NerHits.Proxy(e.T.position, fwd);
             NerHits.Run(W, () => _copRagdollM.Invoke(native, new object[] { proxy }));   // original: its car drives away, lists drop it; PolicemanKilled skipped
@@ -345,7 +422,7 @@ namespace TS2MP.Plugin
         void DisposeReplication()
         {
             foreach (var e in _remote.ToArray()) { try { if (e.Go != null) UnityEngine.Object.Destroy(e.Go); } catch { } }
-            _remote.Clear(); _police.Clear();
+            _remote.Clear(); _police.Clear(); if (_copA != null) _copA.Clear(); if (_carA != null) _carA.Clear();
             if (_holder != null) { UnityEngine.Object.Destroy(_holder); _holder = null; }
         }
 
@@ -354,7 +431,7 @@ namespace TS2MP.Plugin
             get
             {
                 return LifeStats + " | replication own " + _ownRegistered + " remote shown " + _remoteSpawned + " (now " + _remote.Count + ") missing " + _remoteMissing + " despawned " + _remoteDespawned + " leftCleared " + _leftCleared
-                    + " gatedCalls " + _gated + " ragdolls own " + _ragLocal + " sent " + _ragSent + " replayed " + _ragReplayed + " bridged " + _ragBridged + " raycastOff " + _raycastOff + " untagged " + _untagged + (_repOk ? "" : " (replication OFF)");
+                    + " gatedCalls " + _gated + " ragdolls own " + _ragLocal + " sent " + _ragSent + " replayed " + _ragReplayed + " bridged " + _ragBridged + " raycastOff " + _raycastOff + " untagged " + _untagged + (_repOk ? "" : " (replication OFF)") + PerceptionStats;
             }
         }
     }

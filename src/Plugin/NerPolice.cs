@@ -316,6 +316,7 @@ namespace TS2MP.Plugin
         public override void Frame(double now, float dt)
         {
             if (_repError != null) { W.Log.Warn(_repError); _repError = null; }
+            PerceptionPoll(now);
             if (!_lifeOk) return;
             var pm = LocalPm();
             if (!ReferenceEquals(pm, _pm) && (_active || _arrestPending || _pm != null))

@@ -1,17 +1,20 @@
 // W11.2 (T2) remote context shared by the NER adapters whose original AI binds ONE PlayerScript (residents / dogs / guards: AI;
-// phase 4: SidewalkAI, PolicemanAI, CopCar). While the simulating PC runs an original method of an NPC for the OTHER player (the
-// NPC's selected target, NerTargets), the adapter swaps the player inputs (AI.player = the teammate's avatar, PlayerScript
-// perception bools from the teammate's snapshot) and queues player-side calls as NerConsequences. 0.38.1 left the reads
-// `ldfld X::PS ; callvirt Component::get_transform` untouched - the original measured / looked at / remembered the position of
-// the simulating PC's own player inside the remote context (AI.Update IL_1050 / IL_108e playerAbove, IL_12da ray_look_at.ToLook,
-// IL_14df heardPos, IL_27cf / IL_2a73 RotateTowardsCaught; HeardSound IL_00d5; EscapeHomeAndCallCops IL_00cf). The transpiler
-// replaces exactly that call with PsTransform(PS): inside a context the teammate's avatar transform, outside identical to the
-// original (ps.transform).
+// pedestrians: SidewalkAI; officers: PolicemanAI; police cars: CopCar). While the simulating PC runs an original method of an NPC
+// for the OTHER player (the NPC's selected target, NerTargets), the player inputs are swapped (the NPC's `player` GameObject = the
+// teammate's avatar, PlayerScript perception bools from the teammate's snapshot / the perceiving PC's flags) and player-side calls
+// are queued as NerConsequences for the target's PC, which runs the original method on its own PlayerScript.
+// PS.transform: 0.38.1 left the reads `ldfld X::PS ; callvirt Component::get_transform` untouched - the original measured / looked
+// at / remembered the position of the simulating PC's own player inside the remote context (AI.Update IL_1050 / IL_108e
+// playerAbove, IL_12da ray_look_at.ToLook, IL_14df heardPos, IL_27cf / IL_2a73 RotateTowardsCaught; HeardSound IL_00d5;
+// EscapeHomeAndCallCops IL_00cf; SidewalkAI.Update 5, PolicemanAI.Update 3, CopCar.Update 2 + GetClosestLeavePoint 1). The
+// transpiler replaces exactly that call with PsTransform(PS): inside a context the teammate's avatar transform, outside identical
+// to the original (ps.transform).
 using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
 using HarmonyLib;
+using TS2MP.Shared;
 using UnityEngine;
 
 namespace TS2MP.Plugin
@@ -22,7 +25,7 @@ namespace TS2MP.Plugin
         internal static byte Actor;          // that target's player slot
         internal static ulong Key;           // the NER entity
         internal static Transform Avatar;    // the target's avatar on this PC
-        internal static long Redirects;
+        internal static long Redirects, Queued, Flushed, Applied, CallsSuppressed;
         static int _sites;
 
         internal static Transform PsTransform(Component ps)
@@ -46,17 +49,198 @@ namespace TS2MP.Plugin
             return list;
         }
 
-        // Patches the named methods of t; returns the number of PS.transform reads redirected (IL-verified counts are logged).
+        // Patches the named methods of t (first declared overload); returns the number of PS.transform reads redirected.
         internal static int Patch(Harmony h, Type t, params string[] methods)
         {
             int before = _sites;
             var tr = new HarmonyMethod(AccessTools.Method(typeof(NerContext), "PsTranspiler"));
             foreach (var n in methods)
             {
-                var mi = AccessTools.Method(t, n, Type.EmptyTypes);
+                MethodInfo mi = null; foreach (var d in AccessTools.GetDeclaredMethods(t)) if (d.Name == n) { mi = d; break; }
                 if (mi != null) h.Patch(mi, transpiler: tr);
             }
             return _sites - before;
+        }
+
+        // ---- player-side calls inside a context -> consequences for the target's PC ----
+        struct Cons { public ulong Key; public NerConsequenceKind Kind; public byte Target; public int Arg; }
+        static readonly List<Cons> _cons = new List<Cons>(4);
+
+        internal static void Queue(NerConsequenceKind k, int arg)
+        {
+            foreach (var c in _cons) if (c.Kind == k && c.Key == Key) return;   // once per context run
+            _cons.Add(new Cons { Key = Key, Kind = k, Target = Actor, Arg = arg }); Queued++;
+        }
+
+        internal static void Flush(NerWorld w)
+        {
+            if (Depth > 0) return;   // the outermost exit sends
+            foreach (var c in _cons)
+            {
+                w.SendConsequence(c.Key, c.Kind, c.Target, c.Arg); Flushed++;
+                if (c.Kind == NerConsequenceKind.PoliceCall || c.Kind == NerConsequenceKind.Tazed || c.Kind == NerConsequenceKind.CarCompromised)
+                    w.Log.Info("NPCACTOR " + c.Kind + "(" + c.Arg + ") of " + NerKinds.Name(c.Key) + " routed to P" + c.Target + " (its target; the original call runs on that PC)");
+            }
+            _cons.Clear();
+        }
+
+        // PlayerScript calls without a resident-specific rule (the resident adapter keeps its own StartPoliceChase / GetTazed /
+        // PlaySpotted / Detection prefixes, which queue here too)
+        static bool _installed; static MethodInfo _carComp, _carUncomp;
+        // own Harmony id: the prefixes stay while any adapter uses the context (no-ops at Depth 0)
+        static Harmony _own;
+        internal static void InstallPlayerCalls(Harmony unused)
+        {
+            if (_installed) return;
+            var ps = AccessTools.TypeByName("PlayerScript"); if (ps == null) return;
+            var h = _own = new Harmony("com.ts2mp.multiplayer.w112context");
+            _carComp = AccessTools.Method(ps, "CarCompromised", Type.EmptyTypes); _carUncomp = AccessTools.Method(ps, "CarUncompromised", Type.EmptyTypes);
+            if (_carComp != null) h.Patch(_carComp, new HarmonyMethod(AccessTools.Method(typeof(NerContext), "CarCompPrefix")));
+            if (_carUncomp != null) h.Patch(_carUncomp, new HarmonyMethod(AccessTools.Method(typeof(NerContext), "CarUncompPrefix")));
+            // the same rule as the resident adapter's prefixes (deduplicated per context run when both are installed)
+            var ai = AccessTools.TypeByName("AI");
+            var start = ai != null ? AccessTools.Method(ps, "StartPoliceChase", new[] { typeof(int), ai }) : null;
+            var taze = AccessTools.Method(ps, "GetTazed", new[] { typeof(Transform), typeof(int) });
+            var spotted = AccessTools.Method(ps, "PlaySpotted", Type.EmptyTypes); var detection = AccessTools.Method(ps, "Detection", Type.EmptyTypes);
+            if (start != null) h.Patch(start, new HarmonyMethod(AccessTools.Method(typeof(NerContext), "StartPrefix")));
+            if (taze != null) h.Patch(taze, new HarmonyMethod(AccessTools.Method(typeof(NerContext), "TazePrefix")));
+            if (spotted != null) h.Patch(spotted, new HarmonyMethod(AccessTools.Method(typeof(NerContext), "SpottedPrefix")));
+            if (detection != null) h.Patch(detection, new HarmonyMethod(AccessTools.Method(typeof(NerContext), "DetectionPrefix")));
+            _installed = true;
+        }
+        static bool StartPrefix(int __0) { if (Depth == 0) return true; Queue(NerConsequenceKind.PoliceCall, __0); return false; }
+        static bool TazePrefix(int __1) { if (Depth == 0) return true; Queue(NerConsequenceKind.Tazed, __1); return false; }
+        static bool SpottedPrefix() { if (Depth == 0) return true; Queue(NerConsequenceKind.Spotted, 0); return false; }
+        static bool DetectionPrefix() { if (Depth == 0) return true; Queue(NerConsequenceKind.Detection, 0); return false; }
+        static bool CarCompPrefix() { if (Depth == 0) return true; Queue(NerConsequenceKind.CarCompromised, 0); return false; }
+        static bool CarUncompPrefix() { if (Depth == 0) return true; Queue(NerConsequenceKind.CarUncompromised, 0); return false; }
+
+        // ---- PlayerScript perception inputs swapped for the duration of one original call ----
+        enum Src : byte { InVehicle, Hiding, Moving, Invisible, Illegal, Pursued, Recognized, Inside, Clear }
+        static readonly string[] PsNames = { "is_in_vehicle", "isHiding", "isMoving", "isInvisible", "illegal", "isPoliceChase", "recognized", "isInside", "isSeenByNPC", "wasSeenIllegal", "isActivelyFollowedByCops", "isHitByLight" };
+        static readonly Src[] PsSrc = { Src.InVehicle, Src.Hiding, Src.Moving, Src.Invisible, Src.Illegal, Src.Pursued, Src.Recognized, Src.Inside, Src.Clear, Src.Clear, Src.Clear, Src.Clear };
+        const int SeenIdx = 8, IllegalSeenIdx = 9;
+        static Func<object, bool>[] _get; static Action<object, bool>[] _set; static Func<object, bool> _gmStealth; static Action<object, bool> _gmSetStealth; static Func<object, object> _gmPS;
+        static bool _psResolved;
+
+        static void Resolve()
+        {
+            if (_psResolved) return; _psResolved = true;
+            var ps = AccessTools.TypeByName("PlayerScript"); var gm = AccessTools.TypeByName("GameManager");
+            _get = new Func<object, bool>[PsNames.Length]; _set = new Action<object, bool>[PsNames.Length];
+            if (ps == null || gm == null) return;
+            for (int i = 0; i < PsNames.Length; i++) { _get[i] = Fast.Getter<bool>(ps, PsNames[i]); _set[i] = Fast.Setter<bool>(ps, PsNames[i]); }
+            _gmStealth = Fast.Getter<bool>(gm, "was_seen_stealth"); _gmSetStealth = Fast.Setter<bool>(gm, "was_seen_stealth"); _gmPS = Fast.Getter<object>(gm, "PS");
+        }
+
+        internal static object LocalPs(NerWorld w) { Resolve(); var gm = w.World.GameManagerObject; return gm != null && _gmPS != null ? _gmPS(gm) : null; }
+
+        // Perception flags of THIS PC's player for an action / record (NerPerception bits)
+        internal static byte LocalFlags(NerWorld w)
+        {
+            Resolve(); var ps = LocalPs(w); if (ps == null) return 0;
+            byte f = 0;
+            try
+            {
+                if (_get[3] != null && _get[3](ps)) f |= NerPerception.Invisible;
+                if (_get[4] != null && _get[4](ps)) f |= NerPerception.Illegal;
+                if (_get[6] != null && _get[6](ps)) f |= NerPerception.Recognized;
+                if (_get[7] != null && _get[7](ps)) f |= NerPerception.Inside;
+            }
+            catch { }
+            return f;
+        }
+        internal static bool LocalPursued(NerWorld w) { Resolve(); var ps = LocalPs(w); try { return ps != null && _get[5] != null && _get[5](ps); } catch { return false; } }
+
+        // one saved frame (contexts do not nest: Enter refuses while Depth > 0)
+        static readonly bool[] _sav = new bool[PsNames.Length]; static bool _savStealth; static object _ps, _gm, _npc; static GameObject _savPlayer; static Action<object, GameObject> _setPlayer;
+
+        // Enter the remote context for an NPC: false = not possible (no avatar / PlayerScript, already inside a context).
+        internal static bool Enter(NerWorld w, NerEntity e, byte actor, byte flags, Func<object, GameObject> getPlayer, Action<object, GameObject> setPlayer)
+        {
+            if (Depth > 0 || e == null || e.Native == null) return false;
+            Resolve();
+            var avatar = w.Players.AvatarTransform; var gm = w.World.GameManagerObject; var ps = LocalPs(w);
+            if (avatar == null || ps == null || gm == null) return false;
+            var tv = w.Players.Teammate();
+            for (int i = 0; i < PsNames.Length; i++)
+            {
+                if (_get[i] == null || _set[i] == null) continue;
+                _sav[i] = _get[i](ps);
+                bool v;
+                switch (PsSrc[i])
+                {
+                    case Src.InVehicle: v = tv.InVehicle; break;
+                    case Src.Hiding: v = tv.Hiding; break;
+                    case Src.Moving: v = tv.Speed > 0.2f; break;
+                    case Src.Invisible: v = NerPerception.Has(flags, NerPerception.Invisible); break;
+                    case Src.Illegal: v = NerPerception.Has(flags, NerPerception.Illegal); break;
+                    case Src.Pursued: v = tv.Pursued; break;
+                    case Src.Recognized: v = NerPerception.Has(flags, NerPerception.Recognized); break;
+                    case Src.Inside: v = NerPerception.Has(flags, NerPerception.Inside); break;
+                    default: v = false; break;
+                }
+                _set[i](ps, v);
+            }
+            if (_gmStealth != null && _gmSetStealth != null) { _savStealth = _gmStealth(gm); _gmSetStealth(gm, false); }
+            _ps = ps; _gm = gm; _npc = e.Native; _setPlayer = null;
+            if (getPlayer != null && setPlayer != null) { _savPlayer = getPlayer(e.Native); setPlayer(e.Native, avatar.gameObject); _setPlayer = setPlayer; }
+            Depth++; Actor = actor; Key = e.Key; Avatar = avatar;
+            return true;
+        }
+
+        internal static void Exit(NerWorld w)
+        {
+            if (Depth == 0) return;
+            Depth--;
+            var ps = _ps; var gm = _gm;
+            if (ps != null)
+            {
+                if (_get[SeenIdx] != null && _get[SeenIdx](ps)) Queue(NerConsequenceKind.SeenByNpc, 0);
+                if (_get[IllegalSeenIdx] != null && _get[IllegalSeenIdx](ps)) Queue(NerConsequenceKind.SeenIllegal, 0);
+                if (gm != null && _gmStealth != null && _gmStealth(gm)) Queue(NerConsequenceKind.StealthSeen, 0);
+                for (int i = 0; i < PsNames.Length; i++) if (_set[i] != null) _set[i](ps, _sav[i]);
+                if (gm != null && _gmSetStealth != null) _gmSetStealth(gm, _savStealth);
+            }
+            if (_setPlayer != null && _npc != null) { try { _setPlayer(_npc, _savPlayer); } catch { } }
+            _ps = null; _gm = null; _npc = null; _savPlayer = null; _setPlayer = null;
+            if (Depth == 0) Avatar = null;
+            Flush(w);
+        }
+
+        // ---- the target's PC: the original player-side call with this PC's copy of the NPC ----
+        static MethodInfo _start, _taze, _spotted, _detection; static bool _callsResolved;
+        internal static bool ApplyConsequence(NerWorld w, NerConsequence c, NerEntity e, object startArg)
+        {
+            Resolve();
+            if (!_callsResolved)
+            {
+                _callsResolved = true; var psT = AccessTools.TypeByName("PlayerScript"); var ai = AccessTools.TypeByName("AI");
+                if (psT != null)
+                {
+                    _start = ai != null ? AccessTools.Method(psT, "StartPoliceChase", new[] { typeof(int), ai }) : null; _taze = AccessTools.Method(psT, "GetTazed", new[] { typeof(Transform), typeof(int) });
+                    _spotted = AccessTools.Method(psT, "PlaySpotted", Type.EmptyTypes); _detection = AccessTools.Method(psT, "Detection", Type.EmptyTypes);
+                    if (_carComp == null) _carComp = AccessTools.Method(psT, "CarCompromised", Type.EmptyTypes); if (_carUncomp == null) _carUncomp = AccessTools.Method(psT, "CarUncompromised", Type.EmptyTypes);
+                }
+            }
+            var ps = LocalPs(w); var gm = w.World.GameManagerObject; if (ps == null || e == null || !e.Alive) return false;
+            switch (c.Kind)
+            {
+                case NerConsequenceKind.PoliceCall: if (_start == null) return false; _start.Invoke(ps, new object[] { c.Arg, startArg }); break;
+                case NerConsequenceKind.Tazed: if (_taze == null) return false; _taze.Invoke(ps, new object[] { e.T, c.Arg }); break;
+                case NerConsequenceKind.Spotted: if (_spotted == null) return false; _spotted.Invoke(ps, null); break;
+                case NerConsequenceKind.Detection: if (_detection == null) return false; _detection.Invoke(ps, null); break;
+                case NerConsequenceKind.SeenByNpc: if (_set[SeenIdx] == null) return false; _set[SeenIdx](ps, true); break;
+                case NerConsequenceKind.SeenIllegal: if (_set[IllegalSeenIdx] == null) return false; _set[IllegalSeenIdx](ps, true); break;
+                case NerConsequenceKind.StealthSeen: if (_gmSetStealth == null || gm == null) return false; _gmSetStealth(gm, true); break;
+                case NerConsequenceKind.CarCompromised: if (_carComp == null) return false; _carComp.Invoke(ps, null); break;
+                case NerConsequenceKind.CarUncompromised: if (_carUncomp == null) return false; _carUncomp.Invoke(ps, null); break;
+                default: return false;
+            }
+            Applied++;
+            if (c.Kind == NerConsequenceKind.PoliceCall || c.Kind == NerConsequenceKind.Tazed || c.Kind == NerConsequenceKind.CarCompromised)
+                w.Log.Info("NPCACTOR " + c.Kind + "(" + c.Arg + ") by '" + e.Native.name + "' on this PC's player (decided by its simulating PC)");
+            return true;
         }
     }
 }

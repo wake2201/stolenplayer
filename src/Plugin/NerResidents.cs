@@ -64,8 +64,6 @@ namespace TS2MP.Plugin
         readonly Dictionary<int, Eng> _eng = new Dictionary<int, Eng>();
         readonly Dictionary<long, double> _evAt = new Dictionary<long, double>();
         readonly List<int> _engDrop = new List<int>(4);
-        struct Cons { public ulong Key; public NerConsequenceKind Kind; public byte Target; public int Arg; }
-        readonly List<Cons> _cons = new List<Cons>(4);
         // original members
         Func<object, bool> _esc, _sees, _calling, _asleep, _sitting, _check, _isDog; Func<object, float> _peace; Func<object, object> _agent; Func<object, Animation> _anim;
         Action<object, bool> _setEsc, _setSees, _setCalling, _setAsleep, _setCheck; Action<object, float> _setPeace;
@@ -867,22 +865,9 @@ namespace TS2MP.Plugin
         static bool ConsDetection() { if (NerContext.Depth == 0) return true; Queue(NerConsequenceKind.Detection, 0); return false; }
         static bool CtxSkip() { return NerContext.Depth == 0; }   // the engaged player's own Police_Manager handles location / house calls
 
-        static void Queue(NerConsequenceKind k, int arg)
-        {
-            var s = _inst; if (s == null) return;
-            foreach (var c in s._cons) if (c.Kind == k && c.Key == NerContext.Key) return;   // once per update
-            s._cons.Add(new Cons { Key = NerContext.Key, Kind = k, Target = NerContext.Actor, Arg = arg }); s._consQueued++;
-        }
+        static void Queue(NerConsequenceKind k, int arg) { var s = _inst; if (s != null) s._consQueued++; NerContext.Queue(k, arg); }   // shared queue: any context (resident / pedestrian / police)
+        void Flush() { NerContext.Flush(W); }
 
-        void Flush()
-        {
-            foreach (var c in _cons)
-            {
-                W.SendConsequence(c.Key, c.Kind, c.Target, c.Arg);
-                if (c.Kind == NerConsequenceKind.PoliceCall || c.Kind == NerConsequenceKind.Tazed) W.Log.Info("NPCACTOR " + c.Kind + "(" + c.Arg + ") of " + NerKinds.Name(c.Key) + " routed to P" + c.Target + " (engaged player; the original call runs on that PC)");
-            }
-            _cons.Clear();
-        }
 
         // ---- engaged player's PC: the original player-side call with this PC's copy of the NPC ----
         public override void OnConsequence(NerConsequence c)

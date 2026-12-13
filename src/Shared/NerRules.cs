@@ -154,6 +154,8 @@ namespace TS2MP.Shared
         // Gate inputs of the original Player_Is_Seen (AI IL_003a..IL_006d) on the perceiving PC: AI.isOnPossesion / isOnPossesionRange
         // (written only by OnPossesion triggers for THAT PC's player) and PlayerScript.isInvisible. Carried in NerAction.Flags.
         public const byte OnPossession = 1, InPossessionRange = 2, Invisible = 4;
+        // W11.2: further inputs of the perceiving PC's PlayerScript read by SidewalkAI / PolicemanAI / CopCar (illegal, recognized, isInside)
+        public const byte Illegal = 8, Recognized = 16, Inside = 32;
         public static byte Pack(bool onPossession, bool inRange, bool invisible) { return (byte)((onPossession ? OnPossession : 0) | (inRange ? InPossessionRange : 0) | (invisible ? Invisible : 0)); }
         public static bool Has(byte flags, byte f) { return (flags & f) != 0; }
 

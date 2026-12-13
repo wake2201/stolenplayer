@@ -29,6 +29,8 @@ static class W112Tests
         Run("06 no oscillation: two players circling an NPC at crossing distances for 30 s switch at most on the 1.25 x / 1.5 s dwell rule; authority independence (selection is symmetric in the player slots)", NoOscillation);
         Run("07 remote context PS.transform: every `ldfld AI::PS ; callvirt get_transform` site (IL) - 8 in the context methods redirected, OnEnable binding untouched", PsTransformSites);
         Run("08 delayed police call attribution: Delayed_Police_Call IL (iterator, StartPoliceChase IL_0087, 5 callers); captured at creation (0.38.1 resolved at resume time: negative control)", DelayedAttribution);
+        Run("09 pedestrians / officers / police cars: original bindings (D4: OnEnable / Awake bind one PlayerScript), self-pulsing sensors whose callbacks the observer forwards, perception callback IL, PS.transform sites redirected (SidewalkAI 5, PolicemanAI 3, CopCar 3), player-side calls -> consequences", OtherKindsIl);
+        Run("10 police targets: a pursued player outranks an innocent one (units of either pursuit chase / taze the pursued players; 0.38.1: only the own PC's player - negative control); CarCompromised / CarUncompromised consequences; perception flag bits", PoliceTargets);
         Console.WriteLine(_failed == 0 ? "W11.2 TESTS PASSED (" + _passed + ")" : "W11.2 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         return _failed == 0 ? 0 : 1;
     }
@@ -281,5 +283,80 @@ static class W112Tests
         Expect(NerCallAttribution.AtCall(captured, 0) == 2, "W11.2: the call stars P2 (who caused it)");
         Expect(NerCallAttribution.AtResume0381(targetAtResume) == 1, "NEGATIVE CONTROL 0.38.1: the call starred whoever was engaged at resume time (P1)");
         Expect(NerCallAttribution.AtCall(0, 0) == 0, "no capture, no replay -> this PC's player (original)");
+    }
+
+    // ---- 09 ----
+    static int PsSites(string type, string method)
+    {
+        int n = 0; var t = Types()[type];
+        foreach (var m in t.Methods.Where(x => x.Name == method && x.HasBody))
+        {
+            var b = m.Body.Instructions;
+            for (int i = 1; i < b.Count; i++) if (b[i].OpCode == OpCodes.Callvirt && IsCall(b[i], "get_transform") && b[i - 1].OpCode == OpCodes.Ldfld && IsField(b[i - 1], "PS")) n++;
+        }
+        return n;
+    }
+    static int Calls(string type, string callee) { return Types()[type].Methods.Where(m => m.HasBody).Sum(m => m.Body.Instructions.Count(i => IsCall(i, callee))); }
+
+    static void OtherKindsIl()
+    {
+        // D4: each binds ONE PlayerScript (FindGameObjectWithTag "Player")
+        foreach (var tm in new[] { new[] { "SidewalkAI", "OnEnable" }, new[] { "PolicemanAI", "OnEnable" }, new[] { "CopCar", "Awake" } })
+        {
+            var b = Body(tm[0], tm[1]);
+            Expect(b.Any(i => IsCall(i, "FindGameObjectWithTag")) && b.Any(i => i.OpCode == OpCodes.Stfld && IsField(i, "PS")), tm[0] + "." + tm[1] + " binds this PC's PlayerScript");
+        }
+        // sensors: callbacks come from self-pulsing sensors (no manual Pulse except PolicemanAI tracker / chase sensors)
+        Expect(Calls("SidewalkAI", "Pulse") == 0 && Calls("CopCar", "Pulse") == 0, "SidewalkAI / CopCar never pulse manually: their sensor callbacks also fire on the observer's copy");
+        var pu = Body("PolicemanAI", "Update");
+        Expect(Calls("PolicemanAI", "Pulse") == 2 && IsField(pu[At(pu, 0x03cb)], "trackerSensor") && IsField(pu[At(pu, 0x05ef)], "sensorChase"), "PolicemanAI pulses only trackerSensor IL_03d0 / sensorChase IL_05f4 (inside Update: refused in a remote context - about this PC's player)");
+        // perception callbacks
+        var s = Body("SidewalkAI", "IsSeen"); Expect(s.Any(i => i.OpCode == OpCodes.Stfld && IsField(i, "sees_player")), "SidewalkAI.IsSeen -> sees_player");
+        var c = Body("CopCar", "PlayerIsSeen"); Expect(c.Any(i => IsField(i, "sees_player")) && c.Any(i => i.OpCode == OpCodes.Stfld && IsField(i, "isSeenByNPC")), "CopCar.PlayerIsSeen -> sees_player + PS.isSeenByNPC (consequence SeenByNpc)");
+        var p = Body("PolicemanAI", "Player_Is_Seen");
+        Expect(p.Any(i => IsField(i, "isInvisible")) && p.Any(i => IsField(i, "playerAbove")) && p.Any(i => i.OpCode == OpCodes.Stfld && IsField(i, "isSeenByNPC")), "PolicemanAI.Player_Is_Seen reads PS.isInvisible (swapped from the target's flags) / playerAbove (PS.transform redirect) and writes PS.isSeenByNPC");
+        Expect(Body("PolicemanAI", "Player_LostChase").Count == 1, "Player_LostChase is empty (ret)");
+        // PS.transform sites
+        int sw = PsSites("SidewalkAI", "Update"), cu = PsSites("PolicemanAI", "Update"), ku = PsSites("CopCar", "Update"), kl = PsSites("CopCar", "GetClosestLeavePoint");
+        Info("PS.transform sites: SidewalkAI.Update " + sw + ", PolicemanAI.Update " + cu + ", CopCar.Update " + ku + " + GetClosestLeavePoint " + kl);
+        Expect(sw == 5 && cu == 3 && ku == 2 && kl == 1, "redirected site counts (logged by the adapters as psTransformSites)");
+        // player fields swapped in the context
+        foreach (var t in new[] { "PolicemanAI", "CopCar" }) Expect(Types()[t].Fields.Any(f => f.Name == "player" && f.FieldType.Name == "GameObject"), t + ".player GameObject");
+        Expect(!Types()["SidewalkAI"].Fields.Any(f => f.Name == "player"), "SidewalkAI has no player GameObject (PS.transform only)");
+        var ps = Types()["PlayerScript"];
+        foreach (var n in new[] { "is_in_vehicle", "isHiding", "isMoving", "isInvisible", "illegal", "isPoliceChase", "recognized", "isInside", "isSeenByNPC", "wasSeenIllegal", "isActivelyFollowedByCops", "isHitByLight" })
+            Expect(ps.Fields.Any(f => f.Name == n && f.FieldType.FullName == "System.Boolean"), "PlayerScript." + n + " bool (NerContext swap)");
+        // player-side calls made by these NPCs
+        Expect(IsCall(pu[At(pu, 0x1139)], "GetTazed"), "PolicemanAI.Update IL_1139 PS.GetTazed (-> Tazed consequence on the target's PC = original arrest there)");
+        Expect(Calls("SidewalkAI", "StartPoliceChase") == 4 && Calls("SidewalkAI", "GetTazed") == 1, "SidewalkAI StartPoliceChase x4 / GetTazed x1 (-> consequences)");
+        Expect(Calls("CopCar", "CarCompromised") == 1 && Calls("CopCar", "CarUncompromised") == 1, "CopCar CarCompromised / CarUncompromised (-> consequences)");
+    }
+
+    // ---- 10 ----
+    static void PoliceTargets()
+    {
+        // officer of P1's pursuit: P2 innocent near, P1 pursued farther: the pursued player is the target (Police: illegal = pursued)
+        var t = Npc(20, 4); double now = 10;
+        Expect(Stimulus(t, 2, NerActionKind.Seen, false, now, false), "innocent P2 seen first");
+        Expect(Stimulus(t, 1, NerActionKind.Seen, true, now + 0.3, true), "pursued P1 seen -> immediate switch (SeenIllegal > Seen), no dwell");
+        t.SetDistance(1, 40); Expect(t.Select(now + 5, true) == 1, "the innocent player never takes over from the pursued one");
+        // both pursued (shared vehicle pursuit / both wanted): the closer one after the dwell, the unit keeps chasing after a loss
+        t = Npc(10, 25); now = 20;
+        Stimulus(t, 1, NerActionKind.Seen, true, now, false); Stimulus(t, 2, NerActionKind.Seen, true, now, true);
+        Expect(t.Target == 1, "closer pursued player");
+        Stimulus(t, 1, NerActionKind.Lost, false, now + 1, true);
+        Expect(t.Select(now + 3.6, true) == 2, "P1 escaped sight -> the unit goes for P2 (both of the same pursuit class)");
+        Expect(NerEngagement.Target(0, 1) == 1, "NEGATIVE CONTROL 0.38.1: a unit's player-side call (GetTazed) always hit the simulating PC's own player");
+        // consequence codec
+        foreach (var k in new[] { NerConsequenceKind.CarCompromised, NerConsequenceKind.CarUncompromised })
+        {
+            var c = new NerConsequence { Region = 1, Key = NerKinds.Key(NerKind.PoliceCar, (1u << 24) | 7), Kind = k, Target = 1, Arg = 0 };
+            var w = new NetDataWriter(); c.Write(w); var r = new NetDataReader(w.CopyData()); r.GetByte(); NerConsequence d;
+            Expect(NerConsequence.TryRead(r, out d) && d.Kind == k, k + " round trip");
+        }
+        Expect(NerConsequence.NerConsequenceMax == 10, "max kind 10");
+        // flag bits distinct
+        var bits = new[] { NerPerception.OnPossession, NerPerception.InPossessionRange, NerPerception.Invisible, NerPerception.Illegal, NerPerception.Recognized, NerPerception.Inside };
+        int or = 0; foreach (var b in bits) { Expect((or & b) == 0, "bit " + b + " unique"); or |= b; }
     }
 }

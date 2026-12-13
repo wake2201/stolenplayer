@@ -45,6 +45,65 @@ namespace TS2MP.Plugin
             _log.Info("VEHICLE " + CarName(lc.Id) + " handover: continues the previous holder's momentum (gen " + s.Gen + " -> " + gen + ", sample " + (age * 1000).ToString("0") + " ms old, speed " + lc.Rb.velocity.magnitude.ToString("0.0") + " m/s)");
         }
 
+        // ---------------------------------------------------------------- caught-in-car drag (slow-motion root cause)
+        // CarController.Update IL_0981..IL_09a7: while engine_running && PS.caughtUp && PS.is_in_vehicle, the original calls
+        // PauseCar() (IL: thisRigid.drag = 3) on every running car, each frame. Nothing in 1.27c sets the drag back (the only
+        // other Rigidbody.set_drag writer is the unused VehicleController.Update): single player always leaves the caught /
+        // tazed / gassed state through GameManager.LoadCheckpoint -> scene reload, which recreates the car with its prefab drag
+        // (GameManager.LoadWait IL_0039 calls PauseCar right before that reload). The multiplayer respawn (DeathSync) restores
+        // the player in place WITHOUT a reload, so the car kept drag 3 and drove "in slow motion" after re-entry; a car observed
+        // here carried the value through a handover (ExitObserved restores kinematic / interpolation, not drag).
+        // Bridge: the prefix records each body's drag before its first PauseCar; once this PC's player is no longer caughtUp and
+        // the game runs (the in-place equivalent of the reload) the recorded drag is restored exactly once.
+        static Harmony _pauseHarmony; static VehicleSync _pauseOwner;
+        static Func<object, Rigidbody> _ccRigid;
+        readonly Dictionary<Rigidbody, float> _pausedDrag = new Dictionary<Rigidbody, float>();
+        long _pauseNoted, _pauseUndone;
+
+        void InstallPauseHook()
+        {
+            _pauseOwner = this;
+            if (_pauseHarmony != null) return;
+            try
+            {
+                var ct = AccessTools.TypeByName("CarController");
+                var m = ct != null ? AccessTools.Method(ct, "PauseCar", Type.EmptyTypes) : null;
+                _ccRigid = ct != null ? Fast.Getter<Rigidbody>(ct, "thisRigid") : null;
+                if (m == null || _ccRigid == null) { _log.Warn("VEHICLE CarController.PauseCar / thisRigid not found: drag 3 after an in-place respawn is not undone"); return; }
+                _pauseHarmony = new Harmony("com.ts2mp.multiplayer.w114pausecar");
+                _pauseHarmony.Patch(m, prefix: new HarmonyMethod(AccessTools.Method(typeof(VehicleSync), "PauseCarPrefix")));
+            }
+            catch (Exception ex) { _log.Warn("VEHICLE PauseCar hook failed: " + ex.Message); }
+        }
+
+        static void PauseCarPrefix(object __instance)
+        {
+            var o = _pauseOwner; if (o == null) return;
+            try
+            {
+                var rb = _ccRigid(__instance);
+                if (rb == null || o._pausedDrag.ContainsKey(rb)) return;
+                o._pausedDrag[rb] = rb.drag; o._pauseNoted++;
+                o._log.Info("VEHICLE PauseCar on " + rb.name + " (player caught / tazed / gassed in a car): drag " + rb.drag.ToString("0.###") + " -> 3 recorded for the in-place respawn");
+            }
+            catch { }
+        }
+
+        // Update: restore once the local player left the caught state (no scene reload happened in between).
+        void UndoPauseCar(object ps)
+        {
+            if (_pausedDrag.Count == 0 || ps == null || _psCaught == null || _psCaught(ps) || Time.timeScale <= 0f || DeathSync.LocalDown) return;
+            foreach (var kv in _pausedDrag)
+            {
+                if (kv.Key == null) continue;   // destroyed by a real checkpoint reload: the prefab value is back already
+                float was = kv.Key.drag; kv.Key.drag = kv.Value; _pauseUndone++;
+                _log.Info("VEHICLE " + kv.Key.name + " drag " + was.ToString("0.###") + " -> " + kv.Value.ToString("0.###") + " restored after the in-place respawn (CarController.PauseCar has no inverse in 1.27c)");
+            }
+            _pausedDrag.Clear();
+        }
+
+        void DisposePauseHook() { if (ReferenceEquals(_pauseOwner, this)) _pauseOwner = null; _pausedDrag.Clear(); }
+
         // ---------------------------------------------------------------- drive diagnostics
         sealed class DriveDiag
         {

@@ -257,6 +257,7 @@ namespace TS2MP.Plugin
             DroneRecovery.PassengerRiding = () => _ride != null;   // W9.1 (WP6): original in-vehicle drone refusal for a multiplayer passenger
             if (_host && world.Host != null) { world.Host.LivePark = LivePark; world.Host.Shop = this; }
             InstallLegsHook();
+            InstallPauseHook();   // W11.4: undo CarController.PauseCar drag after an in-place respawn (slow-motion root cause)
             if (_ok) InstallStateHooks();   // W9.3
             _log.Info("VEHICLE_INIT role=" + node.Role + " api=" + (_ok ? "ok" : "MISSING") + " travelHooks=" + (_hooks ? TravelHooks.Patched + " methods" : "off")
                 + " carFields=" + string.Join(",", _vmCars.Select(k => k.Key).ToArray()) + " travelMenuKey=" + _cfg.TravelMenuKey
@@ -467,6 +468,7 @@ namespace TS2MP.Plugin
             bool footRan = false;
             if (_take != null && !_take.Granted && now - _take.At > TakeTimeout) EndTake("the host did not answer", true);
             BuyFrame(now);
+            if (_pausedDrag.Count > 0 && gm != null && _gmPS != null) UndoPauseCar(_gmPS(gm));
             if (gm != null && _local.Count > 0 && region != Regions.None)
             {
                 var ps = _gmPS(gm);
@@ -3490,6 +3492,7 @@ namespace TS2MP.Plugin
         public void Dispose()
         {
             if (ReferenceEquals(_legsOwner, this)) _legsOwner = null;   // the postfix becomes a no-op (vanilla legs)
+            DisposePauseHook();
             UninstallStateHooks();   // W9.3: original audio / lights / one-shots again purely local
             DroneRecovery.PassengerRiding = null;
             if (ReferenceEquals(Current, this)) Current = null;

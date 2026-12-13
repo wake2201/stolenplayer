@@ -20,6 +20,7 @@ static partial class W114Tests
         Run("P2.05 passenger exit: 0.38.3 replay (car stopped, no normal spot x9) -> recovery from the 2nd attempt; moving valid car stays; broken replica (no ground below / stream stale / holder gone / destroyed) -> recovery even while it reported motion; joint journey stays; candidate ring seat side first; production validates ground, capsule and line of sight", PassengerRecovery);
         Run("P2.06 production: holder streams generation + original velocity, receiver filters by the view's generation, handover uses HandoverExit, observed police bodies kinematic + MovePosition in the physics step (self-test), drive diagnostics compare against the baseline (timeScale, fixedDeltaTime, kinematic, wheel colliders, EVP limits)", VehicleProductionScan);
         Run("P2.07 original IL behind the diagnostics: EVP.VehicleController inputs / limits / m_paused / m_referenceBody exist; the only timeScale writers outside menus are EVP.SceneTools (slowTime hotkey) and PlayerTimeEffector (also fixedDeltaTime); CarUpgrades / RefreshDrift are the original drive-force / friction writers", DriveIl);
+        Run("P2.08 slow motion after re-entry - root cause: CarController.Update calls PauseCar (drag 3) while the player is caught / tazed / gassed in a running car and 1.27c has no inverse (single player reloads the checkpoint); the in-place multiplayer respawn kept drag 3. Bridge restores the recorded drag once the caught state ended", PauseCarDrag);
     }
 
     static VehicleSnapshot Snap(ushort id, uint seq, uint ms, float x, float vx, uint gen)
@@ -177,5 +178,32 @@ static partial class W114Tests
         var st = Body("EVP.SceneTools", "Update");
         Expect(st.Any(i => IsField(i, "slowTime")) && st.Any(i => IsCall(i, "set_timeScale")) && st.Any(i => IsField(i, "hotkeyTime")), "EVP.SceneTools slowTime hotkey writes timeScale");
         Expect(Body("CarUpgrades", "RefreshUpgradesOnCar").Any(i => IsField(i, "maxDriveForce")) && Body("CarController", "RefreshDrift").Any(i => IsField(i, "tireFriction")), "original drive force / friction writers");
+    }
+    // P2.08 slow motion after re-entry: root cause in the original IL + the bridge (0.38.4-QA kept drag 3 = negative control)
+    static void PauseCarDrag()
+    {
+        var pc = Body("CarController", "PauseCar");
+        Expect(pc.Any(i => i.OpCode == OpCodes.Ldc_R4 && (float)i.Operand == 3f) && pc.Any(i => IsCall(i, "set_drag")), "PauseCar: thisRigid.drag = 3");
+        var writers = new List<string>();
+        foreach (var t in Types().Values) foreach (var m in t.Methods) { if (!m.HasBody) continue; foreach (var i in m.Body.Instructions) if (IsCall(i, "set_drag") && i.Operand is Mono.Cecil.MethodReference && ((Mono.Cecil.MethodReference)i.Operand).DeclaringType.Name == "Rigidbody") writers.Add(t.FullName + "." + m.Name); }
+        writers.Sort();
+        // every Rigidbody.drag writer of 1.27c; none but PauseCar touches a CarController body: unused legacy VehicleController, traffic AI cars,
+        // pedestrians, dead bodies, grabbed props (GrabIt), RayFire fragments, the standard-asset FPS controller (not the player)
+        var expected = new[] { "CarController.PauseCar", "DeadBody.Start", "Lightbug.GrabIt.GrabIt.Reset", "Lightbug.GrabIt.GrabIt.Set", "RayFire.RFPhysic.SetDrag", "SidewalkAI.Update",
+            "TurnTheGameOn.SimpleTrafficSystem.AITrafficController.FixedUpdate", "TurnTheGameOn.SimpleTrafficSystem.AITrafficController.FixedUpdate",
+            "UnityStandardAssets.Characters.FirstPerson.RigidbodyFirstPersonController.FixedUpdate", "UnityStandardAssets.Characters.FirstPerson.RigidbodyFirstPersonController.FixedUpdate", "UnityStandardAssets.Characters.FirstPerson.RigidbodyFirstPersonController.FixedUpdate",
+            "VehicleController.Update" }.OrderBy(x => x, StringComparer.Ordinal).ToArray();
+        writers.Sort(StringComparer.Ordinal);
+        Expect(writers.SequenceEqual(expected), "no original inverse of PauseCar (Rigidbody.drag writers: " + string.Join(", ", writers.ToArray()) + ")");
+        var up = Body("CarController", "Update"); int k = up.FindIndex(i => IsCall(i, "PauseCar"));
+        Expect(k > 6 && up.Skip(k - 12).Take(12).Any(i => IsField(i, "caughtUp")) && up.Skip(k - 12).Take(12).Any(i => IsField(i, "is_in_vehicle")) && up.Skip(k - 14).Take(14).Any(i => IsField(i, "engine_running")), "called while engine_running && caughtUp && is_in_vehicle");
+        Expect(Types()["GameManager"].NestedTypes.Any(n => n.Name.StartsWith("<LoadWait>") && n.Methods.Any(m => m.HasBody && m.Body.Instructions.Any(i => IsCall(i, "PauseCar")))), "single player: PauseCar right before the checkpoint reload");
+        var s = Src("Plugin", "VehicleSync.Authority.cs");
+        var pre = Method(s, "static void PauseCarPrefix(object __instance)");
+        Expect(pre.Contains("ContainsKey(rb)) return;") && pre.Contains("_pausedDrag[rb] = rb.drag"), "prefix records the drag BEFORE the first pause only");
+        var undo = Method(s, "void UndoPauseCar(object ps)");
+        Expect(undo.Contains("_psCaught(ps)") && undo.Contains("Time.timeScale <= 0f") && undo.Contains("DeathSync.LocalDown") && undo.Contains("kv.Key.drag = kv.Value") && undo.Contains("_pausedDrag.Clear()"), "restored once, only after the caught state ended");
+        var v = Src("Plugin", "VehicleSync.cs");
+        Expect(v.Contains("InstallPauseHook();") && v.Contains("UndoPauseCar(_gmPS(gm))") && v.Contains("DisposePauseHook();"), "wired");
     }
 }

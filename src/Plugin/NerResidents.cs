@@ -32,7 +32,7 @@ using UnityEngine;
 
 namespace TS2MP.Plugin
 {
-    internal sealed class NerResidents : NerAdapter
+    internal sealed partial class NerResidents : NerAdapter
     {
         static NerResidents _inst;
         internal static bool TranspileOk;
@@ -135,7 +135,7 @@ namespace TS2MP.Plugin
                 int n = 0;
                 foreach (var m in Refused) foreach (var mi in AccessTools.GetDeclaredMethods(ai)) if (mi.Name == m && mi.ReturnType == typeof(void)) { _h.Patch(mi, skip); n++; }
                 InstallActors(ai, ps, gm, upd); InstallObserver(ai, ps, gm);
-                InstallVisibility(ai, ps, upd);
+                InstallVisibility(ai, ps, upd); InstallSpray(ai, ps);
                 InstallMarking(ai);
                 _inst = this;
             }
@@ -297,7 +297,7 @@ namespace TS2MP.Plugin
             return NerVisibility.LodDistance(own, mate, true);
         }
 
-        string Features { get { return "decision " + _decOk + " actors " + _actorsOk + " observerSensors " + _obsOk + " indicator " + _exclOk + " collapse " + (_aiCollapse != null) + " visibility " + _visOk + " lodBoth " + _lodOk + " coroutineGate " + (_startThis != null && _changeThis != null) + " psTransformSites " + _psSites + " delayedAttribution " + _delayOk; } }
+        string Features { get { return "decision " + _decOk + " actors " + _actorsOk + " observerSensors " + _obsOk + " indicator " + _exclOk + " collapse " + (_aiCollapse != null) + " visibility " + _visOk + " lodBoth " + _lodOk + " coroutineGate " + (_startThis != null && _changeThis != null) + " psTransformSites " + _psSites + " delayedAttribution " + _delayOk + " spray " + _sprayOk; } }
 
         // ---- transpiler: observed AI -> original presentation block only ----
         static bool SkipToPresentation(object ai) { if (!NerWorld.IsObserved(ai)) return false; _skipped++; return true; }
@@ -887,6 +887,7 @@ namespace TS2MP.Plugin
                     case NerConsequenceKind.SeenIllegal: _psSetIllegal(ps, true); break;
                     case NerConsequenceKind.StealthSeen: _gmSetStealth(gm, true); break;
                     case NerConsequenceKind.Marked: ApplyMark(e); break;
+                    case NerConsequenceKind.Sprayed: ApplySpray(e, ps, c.Arg); break;
                 }
                 _consApplied++;
                 if (c.Kind == NerConsequenceKind.PoliceCall || c.Kind == NerConsequenceKind.Tazed) W.Log.Info("NPCACTOR " + c.Kind + "(" + c.Arg + ") by '" + e.Native.name + "' on this PC's player (decided by the region's simulator)");
@@ -936,7 +937,7 @@ namespace TS2MP.Plugin
                 return "registered " + _registered + " updateSkipped " + _skipped + " refused " + _refused + " (" + Features + ") actions sent " + _actionsSent + " applied " + _actionsApplied + " ignored " + _actionsIgnored
                     + " targets " + _eng.Count + " (engaged " + _engaged + " / switches " + _switches + " / released " + _released + " / recordedOnly " + _recorded + " / reapplied " + _retriggers + " / lostGone " + _lostGone + ") ctxRuns " + _ctxRuns + " psRedirects " + NerContext.Redirects + " consequences queued " + _consQueued + " applied " + _consApplied + " callsRouted " + _delayedRouted + " delayedCaptured " + _delayCaptured + " callsDropped " + _delayDropped + " ownSensorRecordedOnly " + _localIgnored
                     + " takeovers " + _takeovers + " failed " + _takeoverFailed + " snaps " + _snaps + " crossfades " + _crossfades + " pulses ray " + _pulsesRay + " hear " + _pulsesHear + " failed " + _pulseFailed + " indicatorWrites " + _exclWrites + " knockdownFrozen " + _knockFrozen
-                    + " marks sent " + _marksSent + " applied " + _marksApplied + " | agentGate coroutine " + _coroutineGates + " frame " + _regates + " visibility evals " + _lodEvals + " writes " + _visWrites + " simulatorLodForTeammate " + _lodForMate;
+                    + " marks sent " + _marksSent + " applied " + _marksApplied + " | agentGate coroutine " + _coroutineGates + " frame " + _regates + " visibility evals " + _lodEvals + " writes " + _visWrites + " simulatorLodForTeammate " + _lodForMate + SprayStats;
             }
         }
 

@@ -33,6 +33,8 @@ static class W112Tests
         Run("10 police targets: a pursued player outranks an innocent one (units of either pursuit chase / taze the pursued players; 0.38.1: only the own PC's player - negative control); CarCompromised / CarUncompromised consequences; perception flag bits", PoliceTargets);
         Run("11 partial arrest, survivor liability: merged survivor whose level came from the arrested teammate keeps it at the split (0.38.1 UnifiedPursuit: Leave = the survivor's units left, negative control); handover rule (teammate present / fresh / pursued / not down / units > 0); both arrested = no handover; state packing", PartialArrest);
         Run("12 handover IL: original GotCaught freezes the arrested PC (timeScale 0), SpawnDelayPolice d__46 accounting (Policeman, spawned_cars.Add, spawnedCopsAmount + 1) the adoption mirrors, CopCar.Awake / PolicemanAI.OnEnable binding (spawned_policemen.Add IL_0134), CopCar.OnEnable = StartCheckOut (restart, not run), DriveAway / One_Police_Less / End_Chase budget, carried state fields exist", HandoverIl);
+        Run("13 traffic model identity (D7): SpawnTrafficVehicles rolls each fleet prefab with Random.Range over AITrafficController.trafficPrefabs (IL_002a) and the spawn point (IL_009a) per PC; the seed is a function of the route path only (same on both PCs, distinct per route); 0.38.1 unseeded rolls differ (negative control, System.Random stand-in)", FleetIdentity);
+        Run("14 pepper spray: original PepperSpray.Update sprays FindGameObjectWithTag(Player) only, AI.Update instantiates the particle; teammate body vs the sensor ray (hit / miss / behind / out of range / above); 0.38.1 never hit the collider-less avatar (negative control); Sprayed consequence codec", PepperSprayRules);
         Console.WriteLine(_failed == 0 ? "W11.2 TESTS PASSED (" + _passed + ")" : "W11.2 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         return _failed == 0 ? 0 : 1;
     }
@@ -356,7 +358,7 @@ static class W112Tests
             var w = new NetDataWriter(); c.Write(w); var r = new NetDataReader(w.CopyData()); r.GetByte(); NerConsequence d;
             Expect(NerConsequence.TryRead(r, out d) && d.Kind == k, k + " round trip");
         }
-        Expect(NerConsequence.NerConsequenceMax == 10, "max kind 10");
+        Expect(NerConsequence.NerConsequenceMax == 11, "max kind 11 (W11.2: + Sprayed)");
         // flag bits distinct
         var bits = new[] { NerPerception.OnPossession, NerPerception.InPossessionRange, NerPerception.Invisible, NerPerception.Illegal, NerPerception.Recognized, NerPerception.Inside };
         int or = 0; foreach (var b in bits) { Expect((or & b) == 0, "bit " + b + " unique"); or |= b; }
@@ -442,5 +444,56 @@ static class W112Tests
             Expect(cop.Fields.Any(x => x.Name == fld), "PolicemanAI." + fld);
         Expect(!cop.Methods.Any(m => m.Name == "Awake" || m.Name == "Start"), "PolicemanAI has no Awake / Start (OnEnable is its whole initialisation)");
         Expect(!car.Methods.Any(m => m.Name == "Start"), "CopCar has no Start");
+    }
+
+    // ---- 13 ----
+    static void FleetIdentity()
+    {
+        var b = Body("TurnTheGameOn.SimpleTrafficSystem.AITrafficWaypointRoute", "SpawnTrafficVehicles");
+        int r1 = At(b, 0x002a), r2 = At(b, 0x009a);
+        Expect(r1 >= 0 && IsCall(b[r1], "Range") && b.Take(r1).Any(i => IsField(i, "trafficPrefabs")), "IL_002a Random.Range over trafficPrefabs.Length (the per-PC model roll)");
+        Expect(r2 >= 0 && IsCall(b[r2], "Range"), "IL_009a Random.Range spawn point");
+        Expect(b.Count(i => IsCall(i, "Range")) >= 2, "only Random.Range consumes the generator in the method");
+        // seed: function of the route path hash only
+        uint routeA = 0x12345678u, routeB = 0x12345679u;
+        Expect(NerTrafficRules.FleetSeed(routeA) == NerTrafficRules.FleetSeed(routeA), "same route -> same seed on both PCs");
+        Expect(NerTrafficRules.FleetSeed(routeA) != NerTrafficRules.FleetSeed(routeB), "neighbouring routes -> different seeds");
+        var seen = new HashSet<int>(); for (uint h = 0; h < 2000; h++) seen.Add(NerTrafficRules.FleetSeed(h * 2654435761u));
+        Expect(seen.Count > 1990, "seeds spread (" + seen.Count + "/2000)");
+        // model of each fleet car given the seed (System.Random as the stand-in generator): equal on two PCs; unseeded differs
+        Func<int, int[]> roll = seed => { var g = new System.Random(seed); var m = new int[4]; for (int i = 0; i < 4; i++) m[i] = g.Next(0, 9); return m; };
+        var p1 = roll(NerTrafficRules.FleetSeed(routeA)); var p2 = roll(NerTrafficRules.FleetSeed(routeA));
+        Expect(p1.SequenceEqual(p2), "seeded: both PCs pick the same 4 models");
+        int differ = 0; for (int t = 0; t < 50; t++) if (!roll(1000 + t).SequenceEqual(roll(5000 + t))) differ++;
+        Expect(differ > 40, "NEGATIVE CONTROL 0.38.1: independent per-PC rolls give different fleets (" + differ + "/50)");
+    }
+
+    // ---- 14 ----
+    static void PepperSprayRules()
+    {
+        var u = Body("PepperSpray", "Update");
+        int g = At(u, 0x0057);
+        Expect(g >= 0 && IsCall(u[g], "GotSprayed") && u.Take(g).Any(i => i.OpCode == OpCodes.Ldstr && (string)i.Operand == "Player") && u.Take(g).Any(i => IsCall(i, "FindGameObjectWithTag")), "PepperSpray.Update IL_0057: FindGameObjectWithTag(Player).GotSprayed - this PC's player only");
+        Expect(u.Any(i => IsField(i, "working")) && u.Any(i => IsCall(i, "get_DetectedObjects")), "gated by working + the RaySensor's detections");
+        var ctor = Types()["PepperSpray"].Methods.First(m => m.IsConstructor && !m.IsStatic).Body.Instructions;
+        Expect(ctor.Any(i => i.OpCode == OpCodes.Ldc_I4_1) && ctor.Any(i => IsField(i, "working")), ".ctor arms it (working = true): a shown copy is disarmed after Instantiate");
+        var a = Body("AI", "Update"); int inst = At(a, 0x29f0);
+        Expect(inst >= 0 && IsCall(a[inst], "Instantiate") && a.Take(inst).Skip(inst - 8).Any(i => IsField(i, "pepperSprayParticle")) && a.Take(inst).Any(i => IsField(i, "spawnPepperSprayPos")), "AI.Update IL_29f0 Instantiate(pepperSprayParticle, spawnPepperSprayPos)");
+        var rs = Types()["SensorToolkit.RaySensor"]; foreach (var fld in new[] { "Length", "Radius", "Direction", "WorldSpace" }) Expect(rs.Fields.Any(x => x.Name == fld), "RaySensor." + fld);
+        Expect(Types()["PlayerScript"].Methods.Any(m => m.Name == "GotSprayed" && m.Parameters.Count == 0), "PlayerScript.GotSprayed()");
+        // geometry: spray from (0,1.5,0) along +z, 3 m, radius 0.3
+        Expect(NerSpray.Hits(0, 1.5f, 0, 0, 0, 1, 3f, 0.3f, 0, 0, 2f), "teammate 2 m ahead: hit");
+        Expect(NerSpray.Hits(0, 1.5f, 0, 0, 0, 2, 3f, 0.3f, 0.5f, 0, 1f), "0.5 m to the side (within radius + body), direction not normalised: hit");
+        Expect(!NerSpray.Hits(0, 1.5f, 0, 0, 0, 1, 3f, 0.3f, 1.5f, 0, 1f), "1.5 m to the side: miss");
+        Expect(!NerSpray.Hits(0, 1.5f, 0, 0, 0, 1, 3f, 0.3f, 0, 0, -1.5f), "behind: miss");
+        Expect(!NerSpray.Hits(0, 1.5f, 0, 0, 0, 1, 3f, 0.3f, 0, 0, 4.5f), "beyond the length: miss");
+        Expect(!NerSpray.Hits(0, 1.5f, 0, 0, 0, 1, 3f, 0.3f, 0, 2.5f, 1f), "standing above (feet 1 m over the ray): miss");
+        Expect(!NerSpray.Hits(0, 1.5f, 0, 0, 0, 0, 3f, 0.3f, 0, 0, 1f), "zero direction: no hit");
+        Expect(!NerSpray.Hits0381(), "NEGATIVE CONTROL 0.38.1: the collider-less avatar was never detected");
+        // codec
+        var c = new NerConsequence { Region = 2, Key = NerKinds.Key(NerKind.Resident, 9), Kind = NerConsequenceKind.Sprayed, Target = 1, Arg = 1 };
+        var w = new NetDataWriter(); c.Write(w); var r = new NetDataReader(w.CopyData()); r.GetByte(); NerConsequence d;
+        Expect(NerConsequence.TryRead(r, out d) && d.Kind == NerConsequenceKind.Sprayed && d.Arg == 1, "Sprayed round trip");
+        Expect((byte)NerConsequenceKind.Sprayed > 10, "NEGATIVE CONTROL: the phase-4 codec (max 10) dropped kind 11");
     }
 }

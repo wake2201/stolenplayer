@@ -329,6 +329,8 @@ namespace TS2MP.Plugin
             if (TeammateHere) SendBaseline(NerBaselineHeader.ReasonGrant);
         }
 
+        internal bool TryRecord(ulong key, out NerRecord rec) { NerEntry en; if (_rx.TryGet(key, out en)) { rec = en.Rec; return true; } rec = default(NerRecord); return false; }
+
         bool TakeOverOne(NerEntity e)
         {
             NerEntry en; if (!_rx.TryGet(e.Key, out en)) return false;

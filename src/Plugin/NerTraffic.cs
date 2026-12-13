@@ -88,6 +88,9 @@ namespace TS2MP.Plugin
                     var tt = AccessTools.TypeByName(tm[0]); var mm = tt != null ? AccessTools.Method(tt, tm[1], Type.EmptyTypes) : null;
                     if (mm != null) _h.Patch(mm, spawnPx);
                 }
+                var fleet = AccessTools.Method(_routeT, "SpawnTrafficVehicles", Type.EmptyTypes);   // W11.2 (D7): the same route car is the same model on both PCs
+                if (fleet != null) _h.Patch(fleet, new HarmonyMethod(AccessTools.Method(typeof(NerTraffic), "FleetPrefix")), finalizer: new HarmonyMethod(AccessTools.Method(typeof(NerTraffic), "FleetFinalizer")));
+                else throw new Exception("AITrafficWaypointRoute.SpawnTrafficVehicles not found");
                 _h.Patch(_enableCar, postfix: new HarmonyMethod(AccessTools.Method(typeof(NerTraffic), "EnablePostfix")));
                 _h.Patch(_moveToPool, new HarmonyMethod(AccessTools.Method(typeof(NerTraffic), "PoolPrefix")));
                 var cc = AccessTools.TypeByName("CarController");
@@ -235,6 +238,24 @@ namespace TS2MP.Plugin
             _mine.Remove(e);
         }
 
+
+        // ---- W11.2 (D7) fleet model identity ----
+        // AITrafficWaypointRoute.SpawnTrafficVehicles IL_001d..IL_004d picks each fleet car's prefab with Random.Range(0,
+        // AITrafficController.trafficPrefabs.Length) (and IL_009a its spawn point): independently on each PC, so the same route car
+        // (same fleet id) could be another model with another collider on the other PC. The original method now runs with Unity's
+        // random generator seeded from the route's scene path (NerPaths.Hash, identical on both PCs; NerTrafficRules.FleetSeed), so
+        // both PCs pick the same prefabs and spawn points from their identical prefab arrays in the original code; the global
+        // random state is restored afterwards (nothing else in the game changes its sequence). Installed only with a session
+        // (NerWorld exists): single player keeps the original randomness.
+        static long _fleetSeeded; long _modelMismatch; readonly HashSet<ulong> _mismatchKeys = new HashSet<ulong>();
+        static void FleetPrefix(object __instance, out UnityEngine.Random.State __state)
+        {
+            __state = UnityEngine.Random.state;
+            var c = __instance as Component; if (c == null) return;
+            UnityEngine.Random.InitState(NerTrafficRules.FleetSeed(NerPaths.Hash(c.transform)));
+            _fleetSeeded++;
+        }
+        static void FleetFinalizer(UnityEngine.Random.State __state) { UnityEngine.Random.state = __state; }
         static X Xof(NerEntity e) { return e.Ext as X; }
         public override uint Variant(NerEntity e) { var x = Xof(e); return x != null ? x.Variant : 0u; }
 
@@ -350,6 +371,7 @@ namespace TS2MP.Plugin
             var x = Xof(e); if (x == null) return;
             if (x.Lights != null) { bool on = (s.Aux & NerTrafficBits.AuxLights) != 0; if (x.Lights.activeSelf != on) x.Lights.SetActive(on); }
             if (!first) return;
+            NerRecord rec; if (!x.Pooled && W.TryRecord(e.Key, out rec) && rec.Variant != 0 && rec.Variant != x.Variant && _mismatchKeys.Add(e.Key)) { _modelMismatch++; W.Log.Warn("NER traffic: fleet car " + e + " is model " + x.Variant.ToString("X4") + " here but " + rec.Variant.ToString("X4") + " on the simulating PC (route spawned before the seeded roll; pose and collisions follow the simulator)"); }
             var pos = new Vector3(s.X, s.Y, s.Z); var rot = Rot(s);
             e.T.SetPositionAndRotation(pos, rot); if (x.Rb != null) { x.Rb.position = pos; x.Rb.rotation = rot; }
             x.P = pos; x.R = rot; x.HasTarget = true;
@@ -450,7 +472,7 @@ namespace TS2MP.Plugin
         {
             get
             {
-                return "traffic " + _mine.Count + " car(s) (" + (_pooled ? "pooled controller" : "route fleet") + "; fleet " + _fleet + " pooled " + _pooledCars + ") drivers gated " + _drivers.Count + " gates " + _gated + " released " + _released
+                return "traffic " + _mine.Count + " car(s) (" + (_pooled ? "pooled controller" : "route fleet") + "; fleet " + _fleet + " pooled " + _pooledCars + ", fleet rolls seeded " + _fleetSeeded + ", model mismatches " + _modelMismatch + ") drivers gated " + _drivers.Count + " gates " + _gated + " released " + _released
                     + " spawnsSkipped " + _spawnsSkipped + " poolRefused " + _poolRefused + " fromPool " + _spawnedFromPool + " poolMissing " + _poolMissing + " despawned " + _despawned + " strays " + _strays
                     + " takeovers " + _takeovers + " routed " + _routed + " impulses sent " + _impulsesSent + " applied " + _impulsesApplied;
             }

@@ -193,13 +193,13 @@ namespace TS2MP.Shared
     }
 
     // ---- consequences (owner -> the engaged player's PC): original PlayerScript methods run there ----
-    public enum NerConsequenceKind : byte { PoliceCall = 1, Tazed = 2, Spotted = 3, Detection = 4, SeenByNpc = 5, SeenIllegal = 6, StealthSeen = 7, Marked = 8, CarCompromised = 9, CarUncompromised = 10 }   // W11.2: Marked = the teammate spotted (highlighted) this NPC; CarCompromised / CarUncompromised = a police car recognised / lost the target player's car (PlayerScript methods)
+    public enum NerConsequenceKind : byte { PoliceCall = 1, Tazed = 2, Spotted = 3, Detection = 4, SeenByNpc = 5, SeenIllegal = 6, StealthSeen = 7, Marked = 8, CarCompromised = 9, CarUncompromised = 10, Sprayed = 11 }   // W11.2: Marked = the teammate spotted (highlighted) this NPC; CarCompromised / CarUncompromised = a police car recognised / lost the target player's car (PlayerScript methods); Sprayed = a resident's pepper spray (Arg 0 = shown, 1 = hit: original PlayerScript.GotSprayed)
 
     public struct NerConsequence
     {
         public int Region; public ulong Key; public NerConsequenceKind Kind; public byte Target; public int Arg;
         public const int Size = 4 + 1 + 4 + 1 + 1 + 4;
-        public const byte NerConsequenceMax = 10;
+        public const byte NerConsequenceMax = 11;
         public void Write(NetDataWriter w) { w.Put((byte)MsgType.NerConsequence); w.Put(Region); w.Put((byte)NerKinds.KindOf(Key)); w.Put(NerKinds.IdOf(Key)); w.Put((byte)Kind); w.Put(Target); w.Put(Arg); }
         public static bool TryRead(NetDataReader r, out NerConsequence c)
         {

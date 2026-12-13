@@ -79,6 +79,9 @@ namespace TS2MP.Shared
 
     public static class NerTrafficRules
     {
+        // W11.2 (D7): seed of the original fleet roll (Random.Range per car, SpawnTrafficVehicles IL_002a) - a function of the
+        // route's scene path only, so both PCs roll the same prefab / spawn point sequence for the same route.
+        public static int FleetSeed(uint routePathHash) { unchecked { uint h = routePathHash ^ 0x9E3779B9u; h ^= h >> 16; h *= 0x85EBCA6Bu; h ^= h >> 13; return (int)h; } }
         // Route fleet identity (AITrafficWaypointRoute.SpawnTrafficVehicles instantiates spawnTrafficVehicles[] in array order and
         // registers them in that order): route path hash + rank of the car among that route's cars by assignedIndex. The top bit
         // keeps these ids out of the dynamic id space (owner slot 1 / 2 in the top byte, NerKinds.DynamicId).
@@ -149,6 +152,31 @@ namespace TS2MP.Shared
     }
 
     // ---- two-player perception of a resident (W10.6 R4, unchanged IL facts) ----
+    // W11.2: a resident's pepper spray (AI.Update IL_29ba..IL_29f0 instantiates pepperSprayParticle; PepperSpray.Update IL_002f..
+    // IL_0057: while working (1 s) any object its RaySensor detects sprays FindGameObjectWithTag("Player") = this PC's player only).
+    // The remote avatar has no collider (RemoteAvatar), so on the simulator the original sensor can never detect the teammate
+    // (Hits0381 = negative control). The simulator tests the teammate's body (vertical capsule at the avatar's feet) against the
+    // spray's original sensor ray (origin, Direction, Length, Radius).
+    public static class NerSpray
+    {
+        public const float BodyRadius = 0.35f, BodyHeight = 1.8f, OwnerRange = 1.5f;
+        public static bool Hits0381() { return false; }
+        public static bool Hits(float ox, float oy, float oz, float dx, float dy, float dz, float length, float radius, float fx, float fy, float fz)
+        {
+            float n = (float)Math.Sqrt(dx * dx + dy * dy + dz * dz); if (n < 1e-5f || length <= 0f) return false;
+            dx /= n; dy /= n; dz /= n;
+            float reach = radius + BodyRadius, best = float.MaxValue;
+            for (int i = 0; i <= 6; i++)
+            {
+                float px = fx, py = fy + BodyHeight * i / 6f, pz = fz;
+                float t = (px - ox) * dx + (py - oy) * dy + (pz - oz) * dz; if (t < 0f) t = 0f; else if (t > length) t = length;
+                float qx = ox + dx * t - px, qy = oy + dy * t - py, qz = oz + dz * t - pz;
+                float d = qx * qx + qy * qy + qz * qz; if (d < best) best = d;
+            }
+            return best <= reach * reach;
+        }
+    }
+
     public static class NerPerception
     {
         // Gate inputs of the original Player_Is_Seen (AI IL_003a..IL_006d) on the perceiving PC: AI.isOnPossesion / isOnPossesionRange

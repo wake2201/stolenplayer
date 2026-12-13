@@ -151,6 +151,31 @@ Setup: both instances need plugin **0.3.1** (older builds are refused with `Prot
 
 Known/expected: shared calendar, rent and bank interest advance only from the host's clock (see PROGRESS "Known limitations"). Send back both `plugin.log` files and the times you noted in rows 6, 10, 12, 14.
 
+## 84. W11.4 checklist — police init, vehicle authority, encounter sources, gamertag (development build 0.38.4 PARTIAL, `build\plugin\TS2MP.Plugin.dll` on BOTH PCs, protocol 62)
+No release ZIP (phases 3 / 4 / 5 not implemented). Copy the same `TS2MP.Plugin.dll` into `BepInEx\plugins` on both PCs (0.38.3 cannot
+join: protocol 62). §83 / §82 / §81 / §80 stay open. Send both `LogOutput.log` + `plugin.log` after the run.
+Evidence lines: `NER adapter police READY …` / `NER adapter … FAILED at …` (+ stack), `SELFTEST … police NOT READY …`, `VEHICLE_DRIVE …`,
+`VEHICLE_DRIVE_ANOMALY …`, `… StaleAuthority …`, `handover … momentum` / `at rest`, `passenger exit … recovery spot`, `WANTED encounter of …
+(from the simulating PC …)`, `WANTED consequence Tazed … rejected` (must not appear for a resident taser on an innocent player),
+`LABELS name tag camera: '<name>'` / `LABELS name tag hidden …`, `SYNC_DIAG … alarms sent … recv … imported …`.
+
+| # | Steps | Expected (screen + log evidence) | Result |
+|---|---|---|---|
+| 1 | Start host + client, load the world | Both logs: `NER adapter police READY`; no `police replication not installed`; SELFTEST shows no police NOT READY line | NOT TESTED |
+| 2 | P1 gets a pursuit near P2 | Officers, police cars and the helicopter of P1's PC visible and moving on P2's PC (and reverse) | NOT TESTED |
+| 3 | P1 drives the Ranger at speed, P2 watches beside the road | Smooth car on P2's PC (no stepping / lag at turns); `VEHICLE_GROUND … role=observer` clearance close to the driver's | NOT TESTED |
+| 4 | Driver handover while moving (P1 exits at speed / P2 takes over as in §82) | No stop: the car keeps its speed on the new holder (`handover … momentum`), no jump; no `StaleAuthority` flood | NOT TESTED |
+| 5 | Ram a police car / traffic car / the other player's car | One impact (no double push, no launch), damage once; police car reacts on both PCs | NOT TESTED |
+| 6 | Drive 5 min (both PCs, both roles) | No slow motion; if it happens note the time: `VEHICLE_DRIVE_ANOMALY` line names the cause | NOT TESTED |
+| 7 | Passenger exits next to a wall, in a narrow street and after the driver disconnects | Passenger lands on the ground beside the car (`recovery spot` when the normal spot fails), never inside geometry / under the map | NOT TESTED |
+| 8 | A resident / guard tases or sprays P2 while P2 has NO pursuit | Taser / spray lands on P2 (0.38.3 rejected it: `NotPursued`) | NOT TESTED |
+| 9 | Resident raises an alarm about P1 (calls twice), then the region simulator changes (P1 leaves, P2 stays) | `WANTED encounter … (from the simulating PC)` on the new simulator; its next call has the escalated star level, owned by P1 | NOT TESTED |
+| 10 | Name tag: walk, lockpick, security panel, window, safe, drone, car | Exactly ONE tag over the teammate's head; it stays on the head during the minigames / drone; hidden in a full-screen safe view | NOT TESTED |
+| 11 | Regression §83 rows 1–9 + NER movement / traffic / visibility / discoveries | Unchanged from 0.38.3 | NOT TESTED |
+| 12 | Performance: 5 min city drive with a pursuit | FPS both PCs vs 0.38.3; vehicle stream ≈ 55 B × 20 Hz while moving | NOT TESTED |
+Not in this build (do not test): stolen / parked / mission car sharing, security panels / switches / garage doors / safes, sleep gas,
+NPC equipment, Player-2 car / drone upgrades and shares.
+
 ## 83. W11.3 checklist — wanted state, police targeting, respawn integrity (release `TS2-Multiplayer-0.38.3.zip` on BOTH PCs, protocol 61)
 Same ZIP on both PCs (0.38.2 cannot join: protocol 61). §82 / §81 / §80 stay open. Send both `LogOutput.log` + `plugin.log` after the run.
 Evidence lines: `ENCOUNTER P<n> life a -> b` / `pursuit n opened`, `ENCOUNTER teammate …`, `WANTED encounter of '<npc>' owned by P<n> life …`,

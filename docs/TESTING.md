@@ -151,6 +151,35 @@ Setup: both instances need plugin **0.3.1** (older builds are refused with `Prot
 
 Known/expected: shared calendar, rent and bank interest advance only from the host's clock (see PROGRESS "Known limitations"). Send back both `plugin.log` files and the times you noted in rows 6, 10, 12, 14.
 
+## 85. W11.4 continued checklist — world objects, sleep gas, armed residents, shop host transactions, slow-motion fix (QA release `TS2-Multiplayer-0.38.4-QA2.zip` on BOTH PCs, protocol 63; intermediate, W11.4 not finished)
+Same ZIP on both PCs, extracted into the game folder (sha256 `eac96091c980cc7b3eac6f2f25cc335a8e504576caee55a26e24311c28a48412`). 0.38.4-QA (protocol 62) cannot join.
+§84 rows 1–12 stay open and are run in the SAME session (vehicle foundation acceptance gates phase 3). Send both `LogOutput.log` +
+`plugin.log` after the run. Evidence lines: `INTERACT …` (ready line, `panel …`, `safe …`, `region …`), `GAS …` (ready line, `local
+sleeping gas …`, `teammate released sleeping gas …`, `stale`), `SHOP host transactions ready …`, `SHOP P2 …` / `SHOP applied …`,
+`VEHICLE PauseCar on …` + `VEHICLE <car> drag 3 -> … restored after the in-place respawn`, `VEHICLE_DRIVE_ANOMALY …` (must NOT name
+`rigidbody mass / drag changed` after a respawn), `SELFTEST …`.
+
+| # | Steps | Expected (screen + log evidence) | Result |
+|---|---|---|---|
+| 1 | Start host + client, load a world | Both logs: `INTERACT shared security panels …`, `GAS teammate sleeping gas shared …`, `SHOP host transactions ready …`; no `NOT READY` | NOT TESTED |
+| 2 | P1 opens a security panel; P2 tries the same panel | P2's minigame closes at once (original Close_Minigame); P1 continues; detached cables count on the host (`INTERACT panel …`) | NOT TESTED |
+| 3 | P1 finishes the panel; P2 looks at it | Panel off on BOTH PCs (alarm / cameras disabled for both); P2 gets no mission / story step | NOT TESTED |
+| 4 | P1 flips a light switch, kills a fuse box, opens a garage with its switch | Same light / power / garage door state on P2's PC; a resident restoring the fuse turns it back on for both | NOT TESTED |
+| 5 | P1 cracks a safe with the stethoscope; P2 tries the same safe meanwhile; then both loot it | P2 refused while P1 cracks (`INTERACT safe cracking refused …`); after unlock the safe is OPEN on both PCs; each item can be taken once (W4.2 loot) | NOT TESTED |
+| 6 | Re-enter the region after a day change | Panels / safes follow the new region epoch (re-armed / closed as the original world) | NOT TESTED |
+| 7 | P1 releases sleeping gas near a resident simulated on P2's PC | P2 sees P1's gas particle + the original fog clouds; the resident falls asleep; a gas detector raises its alarm | NOT TESTED |
+| 8 | Both players stand in the gas: P1 with gas mask / respirator, P2 without | Only P2 collapses (CollapseFromGas on P2's own PC); P1 unaffected; P2's respawn as §83 | NOT TESTED |
+| 9 | Provoke a resident who picks up a bat | The bat is visible in the resident's hand on BOTH PCs (not only on the simulating PC) | NOT TESTED |
+| 10 | P2 (client) buys an engine upgrade at Whiplist, then traction / brakes / a paint colour | Shared cash drops ONCE on both PCs; the level / colour is the same on both PCs (`SHOP P2 …` on the host, `SHOP applied …` on P1's car view); a double click charges once | NOT TESTED |
+| 11 | P2 buys a tool upgrade (UpgradeIt) and a drone upgrade; P1 checks the same shop | Same level on both PCs, charged once; buttons show the next price on both | NOT TESTED |
+| 12 | P2 buys shares, P1 checks the stock page; P2 sells some | Same company value on both PCs (host market); holding the same; cash +/- once; selling more than held refused | NOT TESTED |
+| 13 | P2 restores a destroyed drone at DroneTech | Charged once from the shared cash; the drone item appears in P2's inventory | NOT TESTED |
+| 14 | P2 tries a purchase with too little shared cash | Nothing bought, nothing charged (original "no money" behaviour) | NOT TESTED |
+| 15 | Slow motion: P1 gets tazed / caught / gassed while sitting in the running Ranger; respawn; re-enter and drive | Car drives at normal speed; log `VEHICLE PauseCar on …` then `drag 3 -> … restored after the in-place respawn`; no drag anomaly | NOT TESTED |
+| 16 | Performance: 5 min with gas released + shop page open | FPS both PCs vs 0.38.4-QA; gas stream ≈ 5 Hz × 30 B while released, nothing when closed | NOT TESTED |
+Not in this build (do not test): stolen / parked / mission car sharing and the stolen-car lifecycle (phase 3), mass-correct ramming
+between the two players' cars.
+
 ## 84. W11.4 checklist — police init, vehicle authority, encounter sources, gamertag (QA release `TS2-Multiplayer-0.38.4-QA.zip` on BOTH PCs, protocol 62; intermediate, W11.4 not finished)
 Same ZIP on both PCs, extracted into the game folder (sha256 `6bcba3d0abf3f77548bb6b333e57ac6294d877ea07b1f1c124f5c7996b4c3c60`; phases 3 / 4 / 5 not implemented; 0.38.3 cannot
 join: protocol 62). §83 / §82 / §81 / §80 stay open. Send both `LogOutput.log` + `plugin.log` after the run.

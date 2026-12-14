@@ -1,7 +1,7 @@
 # AGENTS.md — Thief Simulator 2 Multiplayer
 
 ## Purpose and precedence
-This file defines the shared engineering rules for this repository. It is especially relevant when OpenAI Codex is asked to work on the project. Claude Code has additional instructions in `CLAUDE.md`. Read `docs/PROJECT_PLAN.md` for scope, milestone gates, and open decisions.
+This file defines the shared engineering rules for this repository. **Codex is the primary C# / Unity implementer and project coordinator** under the user's direction. This assignment supersedes older role assignments in `CLAUDE.md` and `docs/PROJECT_PLAN.md` only. Retain `CLAUDE.md` for compatibility. Read `docs/PROJECT_PLAN.md` for scope, milestone gates, and open decisions.
 
 If a task conflicts with these rules or lacks necessary evidence, stop and explain the conflict. Never invent game APIs, verified results, file paths, or successful tests.
 
@@ -35,40 +35,44 @@ Favor original game systems and animation/assets rather than recreations. Do not
 **4. No mod text in the gameplay UI (permanent, user preference 2026-11-11).** The game must feel unmodified. The mod never shows its own notices, toasts, popups, status overlays or debug labels in game (no "Multiplayer: ...", seat/handoff/travel/authority status, implementation-stage hints). Routine multiplayer feedback goes to the BepInEx log only. An invalid or refused interaction does nothing, like the original game; the game's own UI, its original prompts and its original warning texts (e.g. `cant_fast_travel` where the game itself would refuse) stay untouched. Never perform an unsafe operation to avoid an error. A critical unrecoverable failure is logged and handled safely (e.g. fail-closed quit for save protection), never by corrupting data. Diagnostics overlays exist only behind an explicit config switch that is off by default (`Debug.ShowOverlay`). **Exception (N1.2, requested by the user, 2026-11-12):** the multiplayer menu that the player opens with F8 (`src/Plugin/MultiplayerMenu.cs`; Host/Join, connection status and errors in German) — drawn only while the player has it open, never as an unsolicited notice. **Exception (W9 WP6, requested in the W9 milestone prompt, 2026-12-07):** the small heart HUD (`src/Plugin/HeartHud.cs`, config `UI.ShowHearts`, default on): two heart icons beside the original minimap, the next death's bank percentage (`-5%` / `-10%`), a thin regeneration bar and, only with `UI.ShowRegenTime`, the remaining time `mm:ss`; hidden whenever the original minimap is hidden (menus, loading, caught screen, pause). No other text. The W7.2 name tag above the other player (`UI.ShowPlayerNames`, drawn from `Plugin.cs`) stays as approved. Enforced by `tests/InteractionTests.cs` case 15 (source scan: own IMGUI drawing only in `MultiplayerMenu*.cs`, the opt-in overlay / name tag in `Plugin.cs` and the percentage / time labels of `HeartHud.cs`).
 
 ## Responsibility and editing discipline
-- **Claude Code is the primary implementer and project coordinator.**
-- **Codex is an optional, independent specialist** for bounded review, diagnosis, or a specifically delegated coding task. Do not invoke it automatically or after every change. Good uses: one focused read-only review after a high-risk implementation (moving-vehicle collision, seat/handoff races, travel transactions, persistence, complex hooks), with named files, constraints and questions. Claude evaluates its findings critically and implements accepted changes itself, sequentially. No review loops without new evidence.
-- Only **one AI may edit project files at a time**. Never have Claude and Codex edit concurrently; complete, report, and hand off explicitly.
-- For Codex review requests: default to **read-only review** with concrete findings, severity, affected files/lines, evidence, and minimal proposed fixes. Never rewrite code during review unless explicitly authorized.
-- Do not initiate background Codex jobs unless the user explicitly authorizes them. Wait for completion before any overlapping edits.
+- Codex owns investigation, design, implementation, verification, documentation and handoff within the approved scope. Start with the current prompt, local Git status, recent commits and the active execution plan. Preserve existing work.
+- Only **one AI may edit project files at a time**. Complete, report and hand off explicitly. No parallel development agents. Subagents, background jobs and external AI reviews require explicit user authorization. Wait for completion before overlapping work.
+- For review requests, default to **read-only review**. Report concrete findings by severity with affected files/lines, evidence and minimal proposed fixes. Never rewrite code during review unless explicitly authorized. Scope independent reviews to named files, constraints and questions. Codex evaluates findings and implements accepted changes sequentially. No automatic reviews or review loops without new evidence.
 - The user/architect approves each new milestone. **One milestone = one implementation prompt = one final report.** Do not start the next milestone without approval.
 - **Consolidated milestones (since W7):** a prompt may authorize several work packages at once. Then implement them sequentially without stopping between packages, one descriptive local commit per package, one consolidated release and one final report with one consolidated two-PC QA checklist. Never push; status after offline success is READY FOR MANUAL QA.
 - **Phased consolidated milestones (since W9.2):** first write `docs/milestones/<milestone>_EXECUTION_PLAN.md` (baseline audit, architecture, phases in dependency order with acceptance criteria, risks, blockers, phase log). Run every phase as Investigate → Design → Implement → Test → Review → local commit + plan update, then continue directly with the next phase (no pause, no QA request between phases). Finish with a separate integration phase (cross-system review, final full test run on the final tree), one release and one report. Status words: PLANNED / IN PROGRESS / IMPLEMENTED / AUTOMATED TESTS PASSED / RUNTIME VERIFIED / READY FOR TWO-PC QA / BLOCKED / INCOMPLETE; RUNTIME VERIFIED only with real game evidence. Stop early only for save-corruption or destructive-change risk.
 
 ## Evidence-first development
 - Identify the **actual installed game build**, runtime (Mono/IL2CPP), assembly versions, mod loader, save paths, and compatibility before designing hooks. Earlier internet examples are not proof of compatibility.
-- Prefer targeted inspection of existing code/assemblies to repetitive full-project scans. Create or refresh `docs/CODEBASE_MAP.md` during M0; consult it on later tasks and inspect only relevant files or methods unless there is a documented reason to broaden the search.
+- Use `docs/CODEBASE_MAP.md` to locate relevant files and methods. Check the current code and original signatures before editing. Bound searches and decompilation to the implicated systems unless there is a documented reason to broaden inspection.
+- Before changing a working system, classify it using rule 3 and record the file, method, evidence and behaviour to preserve. Document the original IL each multiplayer bridge mirrors. If a design assumption fails, record the blocker and evidence and propose a justified alternative for approval.
 - Distinguish **verified**, **hypothesis**, **unknown**, and **blocked** in technical notes.
 - Do not hardcode game class or method names before verifying them.
-- Use stable object/event identities, clear authority ownership, and replay-safe/idempotent events when implementing networking.
+- Use host-authoritative shared state, stable object/event identities, clear simulation ownership and reliable, replay-safe/idempotent gameplay events over LiteNetLib.
+- Follow the M4.1A region vehicle rule in `docs/PROJECT_PLAN.md`. Two globally unique permanent player cars, at most one per region, inventory follows the car. First host-committed reservation wins, with host priority only on exact ties.
+- Keep observed cars solid on the original kinematic objects with EVP paused, original colliders, triggers, doors and seats intact, and host-committed doors (`vdoor`). Preserve W9.3 damage offsets across handovers and reset their generation only on genuine travel resets.
 - Keep implementation minimal: no speculative architecture, invented gameplay substitutes, unnecessary dependencies, or giant refactors.
 
 ## Safety, launch, and persistence
+- Players host or join through F8 in the main menu. Keep `TS2-Multiplayer-Launcher.exe` for local two-instance development tests. Unresolved save loss or file contention risks block release.
 - The launcher must invoke the legitimate installed game normally. No DRM/Steam bypasses, account impersonation, credential storage, or automated Steam sign-in.
 - “Automatic login” means **automatic host/client connection to our own multiplayer session**, not login to a platform account.
 - The user reports that two game instances can already be started manually. Preserve that mechanism until its behavior is verified.
 - Do not alter real save files or run potentially destructive multi-instance tests until backup, save-path discovery, and collision risks are addressed. If save isolation is not proven, block risky in-game testing and document it.
 - Preserve user files and changes; inspect before editing; do not delete or overwrite without authorization.
 
+## Documentation discipline
+- Read `docs/PROGRESS.md` and `docs/TESTING.md` by relevant heading. Update only affected entries and the active phase log. Add documents beyond required plans only for a concrete need.
+- Change `docs/PROJECT_PLAN.md` only for approved roadmap or gate decisions. Correct stale `docs/CODEBASE_MAP.md` entries incrementally with verified paths, methods and evidence.
+- Record concise status, evidence and blockers in `docs/PROGRESS.md`. Keep reproducible two-PC steps, expected logs and actual outcomes in `docs/TESTING.md`.
+
 ## Verification and reporting
 - Builds, static checks, isolated unit tests, and log analysis are encouraged. **They do not replace manual in-game testing** by the user on two instances.
 - Never mark an in-game test PASS without actual user results or corresponding game-session evidence. Keep untested cases as `NOT TESTED`.
 - Prefer concise, structured, per-instance diagnostics; do not emit noisy per-frame logs by default.
-- Finish every requested milestone with: changed files, evidence/build commands and results, actual manual tests vs. pending tests, known risks/blockers, and the smallest proposed next step.
+- Run applicable builds and checks. Finish each milestone with a compact report covering status, changed files, commands and actual results, performance evidence, a two-PC checklist with PASS / FAIL / NOT TESTED outcomes, outstanding manual QA, risks or blockers and one proposed next step. Stop for user testing and approval.
 
-## Codex-specific operating mode
-Unless an explicitly approved task says otherwise:
-1. Start from the current requested scope and existing documentation, not from a full repository reread.
-2. Review **only changed or implicated files** and relevant game integration points.
-3. Report actionable defects first, ordered by severity; do not write generic praise or perform unsolicited refactors.
-4. Do not install tools, invoke other agents, or modify code as part of a read-only review.
-5. Keep token use proportional to the task and end once the bounded objective is satisfied.
+## Task discipline
+- Keep token use proportional. Summarize bounded command output and avoid duplicate reports or unsolicited refactors.
+- Prefer direct inspection for gameplay and networking. Use additional skills or plugins only when clearly relevant and available.
+- During read-only reviews, inspect only changed or implicated files and relevant integration points. Do not install tools, invoke other agents or modify code.

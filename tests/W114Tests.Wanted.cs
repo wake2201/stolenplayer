@@ -10,7 +10,7 @@ static partial class W114Tests
 {
     static void Phase6()
     {
-        Run("P6.01 taser source: resident / dog / pedestrian taser bound to the LIFE only (accepted without a pursuit, stale life / caught screen still rejected); police taser keeps the pursuit rule; 0.38.3 replay (Resident Tazed, P2 innocent) rejected NotPursued (negative control)", TaserSource);
+        Run("P6.01 taser source: resident / dog / pedestrian taser bound to the LIFE only (accepted without a pursuit, stale life / caught screen still rejected); remote police taser always refused; 0.38.3 replay (Resident Tazed, P2 innocent) rejected NotPursued (negative control)", TaserSource);
         Run("P6.02 NpcAlarm codec (46): round trip, bounded size, malformed (truncated / police kind / owner without life / stars out of range / too many entries) rejected", AlarmCodec);
         Run("P6.03 handover: simulator A's owner + per player-life escalation memory exported, B imports it under the SAME stable id (never lowered), calm clears; instance-id keyed 0.38.3 memory restarted at 1 star on B (negative control)", AlarmHandover);
         Run("P6.04 production: NerWorld validates with the consequence source, routes NpcAlarm, flushes WantedGate each frame; WantedGate keys owner + stars by NerResidents.KeyOf, observers never calm a simulated NPC themselves; protocol MsgType 46", WantedProductionScan);
@@ -30,9 +30,9 @@ static partial class W114Tests
         Expect(EncounterRules.Accept(NerKind.Resident, NerConsequenceKind.Tazed, 0, 0, innocent, false) == ConsequenceVerdict.NoStamp, "unstamped rejected");
         foreach (var k in new[] { NerKind.Officer, NerKind.PoliceCar, NerKind.Helicopter })
         {
-            Expect(EncounterRules.Accept(k, NerConsequenceKind.Tazed, 5, 3, innocent, false) == ConsequenceVerdict.NotPursued, k + ": innocent never tased");
-            Expect(EncounterRules.Accept(k, NerConsequenceKind.Tazed, 5, 2, pursued, false) == ConsequenceVerdict.StalePursuit, k + ": earlier pursuit rejected");
-            Expect(EncounterRules.Accept(k, NerConsequenceKind.Tazed, 5, 3, pursued, false) == ConsequenceVerdict.Accept, k + ": current pursuit accepted");
+            Expect(EncounterRules.Accept(k, NerConsequenceKind.Tazed, 5, 3, innocent, false) == ConsequenceVerdict.RemotePolice, k + ": innocent never tased");
+            Expect(EncounterRules.Accept(k, NerConsequenceKind.Tazed, 5, 2, pursued, false) == ConsequenceVerdict.RemotePolice, k + ": earlier pursuit rejected");
+            Expect(EncounterRules.Accept(k, NerConsequenceKind.Tazed, 5, 3, pursued, false) == ConsequenceVerdict.RemotePolice, k + ": simultaneous pursuit cannot authorize remote attacks");
         }
         Expect(EncounterRules.Accept(NerKind.Resident, NerConsequenceKind.PoliceCall, 5, 0, innocent, false) == ConsequenceVerdict.Accept
             && EncounterRules.Accept(NerKind.Resident, NerConsequenceKind.Sprayed, 4, 0, innocent, false) == ConsequenceVerdict.StaleLife, "other kinds unchanged");

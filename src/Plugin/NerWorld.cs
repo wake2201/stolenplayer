@@ -213,7 +213,7 @@ namespace TS2MP.Plugin
                 if (e.Observed) SetObserved(e, false);
                 if (e.Remote && e.Alive) { try { e.A.Despawn(e); } catch { } }
             }
-            _ents.Clear(); _list.Clear(); _observedIds.Clear(); _rx.Clear();
+            _ents.Clear(); _list.Clear(); _observedIds.Clear(); _rx.Clear(); _policeLeft = false;
             for (int i = 0; i < _in.Length; i++) { _in[i] = null; _clock[i].Reset(); _lastAsk[i] = 0; }
             _role = NerRole.Free; _simOwner = 0; _leaseEpoch = 0;
             _region = region; _nextScan = now + 1.0; _nextBaseline = now + PeriodicBaselineSeconds;
@@ -271,21 +271,6 @@ namespace TS2MP.Plugin
             return e;
         }
 
-        // W11.2 (P1) police handover. ReleaseTo: this PC's own dynamic entity is simulated by `owner` from now on (this PC shows it,
-        // like a RegisterRemote copy; it is not streamed here any more). Adopt: the other PC's dynamic entity is simulated HERE from
-        // now on (streamed by this PC; the caller announces it with a Spawn record so the old owner's book follows the new owner).
-        internal void ReleaseTo(NerEntity e, byte owner)
-        {
-            if (e == null || !e.Local || NerKinds.Regional(e.Kind)) return;
-            e.Local = false; e.Remote = true; e.Owner = owner; e.Sent = false;
-            SetObserved(e, true);
-        }
-        internal void Adopt(NerEntity e, ushort life)
-        {
-            if (e == null || e.Local || NerKinds.Regional(e.Kind)) return;
-            e.Remote = false; e.Local = true; e.Life = life == 0 ? (ushort)1 : life; e.Sent = false;
-            SetObserved(e, false);
-        }
 
         internal void Unregister(NerEntity e)
         {
@@ -549,10 +534,20 @@ namespace TS2MP.Plugin
         static string ReasonName(byte r) { switch (r) { case 1: return "join"; case 2: return "request"; case 3: return "grant"; case 4: return "release"; case 5: return "periodic"; default: return "r" + r; } }
 
         // ---- observer: requests ----
+        // QA2 client lines 2138/2155: removing only the prefabs left the departed
+        // peer's pursuit records in the receive book. Leave regional records alone.
+        bool _policeLeft;
+        internal void PoliceLeft()
+        {
+            _rx.RemoveOwner(Other, NerKinds.Police, _removed);
+            _policeLeft = true;
+        }
+
         void AskIfNeeded(double now)
         {
             if (!Live || !TeammateHere) return;
             byte o = Other; var inb = _in[o];
+            if (_policeLeft) { _policeLeft = false; Ask(o, NerResync.ReasonJoin, now, true); return; }
             if (inb == null || !inb.Live || inb.NeedsResync) Ask(o, inb == null || !inb.Live ? NerResync.ReasonJoin : NerResync.ReasonGap, now, false);
         }
 
@@ -624,6 +619,9 @@ namespace TS2MP.Plugin
                 for (int i = _complete.Count - 1; i >= 0; i--) if (NerKinds.Regional(_complete[i].State.Kind)) { _complete.RemoveAt(i); dropped++; }
             _recordsDropped += dropped;
             double now = Now;
+            if (!TeammateHere)
+                for (int i = _complete.Count - 1; i >= 0; i--)
+                    if (NerKinds.Police(_complete[i].State.Kind)) { _complete.RemoveAt(i); _policeLeft = true; }
             _rx.ApplyBaseline(h.Owner, _complete, now, _removed, _upserted);
             // W11.1 (B5): the first baseline can arrive before this PC scanned the region (0.38.0: 107 records, 0 bound); scan first so
             // the records bind to the natives now instead of on the next scan.
@@ -688,6 +686,7 @@ namespace TS2MP.Plugin
             switch (ev.Kind)
             {
                 case NerEventKind.Spawn:
+                    if (NerKinds.Police(ev.Record.State.Kind) && !TeammateHere) { _policeLeft = true; return; }
                     if (_role == NerRole.Owner && NerKinds.Regional(NerKinds.KindOf(ev.Key))) return;
                     if (_rx.ApplySpawn(ev.Owner, ev.Record, Now) != NerApply.Applied || !_rx.TryGet(ev.Key, out en)) return;
                     e = Ensure(ev.Key, en, ev.Owner); if (e != null && e.Alive) ApplyRecord(e, en, true);
@@ -775,7 +774,7 @@ namespace TS2MP.Plugin
             if (c.Target != Me) return;
             NerAdapter a; if (!_byKind.TryGetValue(NerKinds.KindOf(c.Key), out a)) return;
             // W11.3 (G1): validated against this PC's own encounter BEFORE the original player method runs (0.38.2 ran every one)
-            var v = EncounterRules.Accept(NerKinds.KindOf(c.Key), c.Kind, c.Life, c.Pursuit, Enc.Own, DeathSync.LocalDown);   // W11.4: source-aware (resident / guard taser bound to the life, police taser to the pursuit)
+            var v = EncounterRules.Accept(NerKinds.KindOf(c.Key), c.Kind, c.Life, c.Pursuit, Enc.Own, DeathSync.LocalDown);   // QA3: civilian consequences remain life-bound, remote police effects are refused
             if (v != ConsequenceVerdict.Accept)
             {
                 _consRejected++; _consRejectedWhy = c.Kind + " " + v;
@@ -908,8 +907,6 @@ namespace TS2MP.Plugin
                 var shown = problems.Count > 12 ? problems.GetRange(0, 12) : problems;
                 _log.Warn(head + " | " + problems.Count + " problem(s) by kind: " + Summary(problems) + " | first: " + string.Join("; ", shown.ToArray()) + (problems.Count > 12 ? "; ..." : ""));
             }
-            var w = WantedShare.Instance; bool ok;
-            if (w != null) { string s = w.SelfTest(out ok); pass &= ok; s = "SELFTEST " + (ok ? "PASS " : "FAIL ") + trigger + " | " + s; if (ok) _log.Info(s); else _log.Warn(s); }
             return pass;
         }
 

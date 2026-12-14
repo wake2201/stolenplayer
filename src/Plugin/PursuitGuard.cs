@@ -129,7 +129,6 @@ namespace TS2MP.Plugin
 
         static bool TazePrefix(Transform __0)
         {
-            var pol = NerPolice.Instance; if (pol != null && pol.RefuseTaser(__0)) return false;   // W11.3 (G2): police never tase a player without an active pursuit
             var g = _inst; if (g == null || g._stale.Count == 0 || __0 == null) return true;
             var cop = g._copT != null ? __0.GetComponent(g._copT) : null;
             if (cop == null || !g._stale.ContainsKey(cop.GetInstanceID())) return true;
@@ -268,7 +267,7 @@ namespace TS2MP.Plugin
             if (now == __state && name != "Activate_Chase" && name != "PolicemanKilled") return;
             g._changes++;
             var w = NerWorld.Instance; byte me = WantedGate.Me; var e = w != null ? w.Enc.Own : default(EncounterState);
-            string reason = WantedGate.Reason ?? (name == "PolicemanKilled" ? "officer down (PolicemanKilledResponse: 3 stars after 1 s)" : name == "One_Police_Less" ? "officer removed" : WantedShare.Applying ? "shared vehicle level" : "original pursuit logic");
+            string reason = WantedGate.Reason ?? (name == "PolicemanKilled" ? "officer down (PolicemanKilledResponse: 3 stars after 1 s)" : name == "One_Police_Less" ? "officer removed" : "original pursuit logic");
             g._log.Info(WantedDiag.Line(me, __state, now, "Police_Manager." + name, WantedGate.Reason != null ? "call" : "-", reason, NerWorld.ApplyingConsequence ? WantedOrigin.Replicated : WantedOrigin.Original, e.Life, e.Pursuit));
         }
 

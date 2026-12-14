@@ -20,7 +20,7 @@ namespace TS2MP.Shared
     [Flags]
     // PassengerPending (M4.3): the passenger seat is reserved for an entry in progress (host timeout). Tpp (M4.3): the driver
     // uses the original third-person vehicle camera (CarController.Set_TPP), followed by the passenger's camera MODE.
-    public enum VehicleFlags : byte { None = 0, Unlocked = 1, Reserved = 2, EngineOn = 4, PassengerPending = 8, Tpp = 16 }
+    public enum VehicleFlags : byte { None = 0, Unlocked = 1, Reserved = 2, EngineOn = 4, PassengerPending = 8, Tpp = 16, ReleaseRider = 32 }
 
     // Registry value (9 bytes, M4.2). Region = the car's one authoritative region (the destination while Reserved).
     // Holder = the instance whose game has the physical car spawned and simulates it (0 = parked with nobody in its
@@ -38,6 +38,7 @@ namespace TS2MP.Shared
 
         public bool Unlocked { get { return (Flags & VehicleFlags.Unlocked) != 0; } }
         public bool Reserved { get { return (Flags & VehicleFlags.Reserved) != 0; } }
+        public bool ReleaseRider { get { return (Flags & VehicleFlags.ReleaseRider) != 0; } }
         public bool PassengerPending { get { return (Flags & VehicleFlags.PassengerPending) != 0; } }
         public bool Tpp { get { return (Flags & VehicleFlags.Tpp) != 0; } }
         public bool Active { get { return Holder != 0; } }
@@ -49,7 +50,7 @@ namespace TS2MP.Shared
             r = default(VehicleRecord);
             if (b == null || b.Length != WireSize) return false;
             r.Kind = b[0]; r.Flags = (VehicleFlags)b[1]; r.Region = BitConverter.ToInt32(b, 2); r.Driver = b[6]; r.Passenger = b[7]; r.Holder = b[8];
-            return ((byte)r.Flags & 0xE0) == 0 && r.Driver <= 2 && r.Passenger <= 2 && r.Holder <= 2 && (r.Driver == 0 || r.Driver != r.Passenger)
+            return ((byte)r.Flags & 0xC0) == 0 && r.Driver <= 2 && r.Passenger <= 2 && r.Holder <= 2 && (r.Driver == 0 || r.Driver != r.Passenger)
                 && (r.Region == Regions.None || Regions.IsKnown(r.Region));
         }
 
@@ -123,6 +124,7 @@ namespace TS2MP.Shared
 
         bool Put(ushort id, VehicleRecord r, List<StateEntry> outbox)
         {
+            if (r.Passenger == 0) r.Flags &= ~VehicleFlags.ReleaseRider;
             VehicleRecord cur; bool had = TryGet(id, out cur);
             if (r.Holder != 0 && (!had || cur.Holder != r.Holder))
             {
@@ -186,6 +188,20 @@ namespace TS2MP.Shared
         // PassengerPending, bounded timeout) -> confirmation once the passenger is seated; leaving / disconnect / region
         // change / timeout frees the seat. Conditions: unlocked, same fleet region, not travelling, a driver (the other
         // player) sits in the car, seat free, requester has no other seat, car stopped, no handoff in progress.
+        // QA3. The host samples current personal pursuits at each transaction boundary.
+        // ReleaseRider remains committed until the passenger acknowledges a validated exit.
+        public Func<bool> BothClear;
+        public bool MayShare(VehicleRecord r) { return !r.ReleaseRider && (BothClear == null || BothClear()); }
+
+        public bool CheckOccupancy(ushort id, List<StateEntry> outbox)
+        {
+            VehicleRecord r;
+            if (!TryGet(id, out r) || r.Passenger == 0 || r.ReleaseRider || MayShare(r)) return false;
+            if (r.PassengerPending) return ReleasePassenger(id, r.Passenger, outbox) == ProposalCode.Accepted;
+            r.Flags |= VehicleFlags.ReleaseRider;
+            return Put(id, r, outbox);
+        }
+
         public const double PassengerEntrySeconds = 10.0;
         readonly Dictionary<ushort, double> _rideDeadline = new Dictionary<ushort, double>();
 
@@ -205,6 +221,7 @@ namespace TS2MP.Shared
             if (DrivenBy(slot) != VehicleIds.None || RiddenBy(slot) != VehicleIds.None) { why = "requester already has a seat"; return ProposalCode.Busy; }
             if (TakeLocked(id, slot, now)) { why = "handoff in progress"; return ProposalCode.Busy; }
             if (!stopped) { why = "car is moving"; return ProposalCode.Busy; }
+            if (!MayShare(r)) { why = "pursuit or release pending"; return ProposalCode.Busy; }
             r.Passenger = slot; r.Flags |= VehicleFlags.PassengerPending;
             _rideDeadline[id] = now + PassengerEntrySeconds;
             return Put(id, r, outbox) ? ProposalCode.Accepted : ProposalCode.Unchanged;
@@ -215,6 +232,7 @@ namespace TS2MP.Shared
             VehicleRecord r;
             if (!TryGet(id, out r)) return ProposalCode.Invalid;
             if (r.Passenger != slot) return ProposalCode.NotAuthorized;      // expired / never reserved: the client exits
+            if (!MayShare(r) || (r.PassengerPending && r.Driver == 0 && !r.Reserved)) return ProposalCode.NotAuthorized;
             _rideDeadline.Remove(id);
             if (!r.PassengerPending) return ProposalCode.Unchanged;
             r.Flags &= ~VehicleFlags.PassengerPending;
@@ -286,6 +304,7 @@ namespace TS2MP.Shared
             if (r.Driver != 0 || r.Passenger == slot) return ProposalCode.Busy;
             if (r.Holder != slot || r.Region != slotRegion) return ProposalCode.NotAuthorized;   // no driver handoff in M4.2
             if (DrivenBy(slot) != VehicleIds.None) return ProposalCode.Busy;
+            if (r.Passenger != 0 && !MayShare(r)) return ProposalCode.Busy;
             r.Driver = slot;
             KeyValuePair<byte, double> lk;
             if (_takeLock.TryGetValue(id, out lk) && lk.Key == slot) _takeLock.Remove(id);
@@ -312,6 +331,7 @@ namespace TS2MP.Shared
             if (other != VehicleIds.None && other != id) { why = "requester drives car #" + other; return ProposalCode.Busy; }
             KeyValuePair<byte, double> lk;
             if (_takeLock.TryGetValue(id, out lk) && lk.Key != slot && now < lk.Value) { why = "handoff to P" + lk.Key + " in progress"; return ProposalCode.Busy; }
+            if (r.Passenger != 0 && !MayShare(r)) { why = "waiting for passenger exit"; return ProposalCode.Busy; }
             if (r.Holder == slot) { why = "already simulated by the requester"; return ProposalCode.Unchanged; }
             if (!settled) { why = "vehicle still moving / driven"; return ProposalCode.Busy; }
             if (!commit) return ProposalCode.Accepted;
@@ -465,7 +485,7 @@ namespace TS2MP.Shared
     }
 
     [Flags]
-    public enum VehicleStateFlags : byte { None = 0, EngineOn = 1, Driven = 2, Moving = 4, Tpp = 8, HasAudio = 16, LightsOn = 32 }   // Moving: protocol 8 (M4.2.2); Tpp: protocol 10 (M4.3); HasAudio / LightsOn: protocol 47 (W9.3)
+    public enum VehicleStateFlags : byte { None = 0, EngineOn = 1, Driven = 2, Moving = 4, Tpp = 8, HasAudio = 16, LightsOn = 32, StoppedForExit = 64 }   // Moving: protocol 8 (M4.2.2); Tpp: protocol 10 (M4.3); HasAudio / LightsOn: protocol 47 (W9.3)
 
     // Movement snapshot of one vehicle from its holder. 38 bytes incl. message type (M4.2: + fuel, centi-units).
     public struct VehicleSnapshot
@@ -528,7 +548,7 @@ namespace TS2MP.Shared
             float n = x * x + y * y + z * z + w * w;
             if (n < 0.9f || n > 1.1f) return false;
             s.Rot = new Quat(x, y, z, w).Normalized();
-            if (s.Id == VehicleIds.None || ((byte)s.Flags & 0xC0) != 0 || !Regions.IsKnown(s.Region) || s.Fuel > TravelRules.MaxFuel) return false;
+            if (s.Id == VehicleIds.None || ((byte)s.Flags & 0x80) != 0 || !Regions.IsKnown(s.Region) || s.Fuel > TravelRules.MaxFuel) return false;
             return Finite(s.Pos.X) && Finite(s.Pos.Y) && Finite(s.Pos.Z)
                 && Math.Abs(s.Pos.X) <= SnapshotValidation.MaxCoordinate && Math.Abs(s.Pos.Y) <= SnapshotValidation.MaxCoordinate && Math.Abs(s.Pos.Z) <= SnapshotValidation.MaxCoordinate;
         }

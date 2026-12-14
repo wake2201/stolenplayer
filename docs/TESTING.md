@@ -151,9 +151,31 @@ Setup: both instances need plugin **0.3.1** (older builds are refused with `Prot
 
 Known/expected: shared calendar, rent and bank interest advance only from the host's clock (see PROGRESS "Known limitations"). Send back both `plugin.log` files and the times you noted in rows 6, 10, 12, 14.
 
+## 86. W11.4 QA3 — independent police and shared vehicle acceptance
+
+Use `TS2-Multiplayer-0.38.4-QA3.zip` (protocol 64, SHA256 `529988f88fe1f8e2011ed57ee8add6d18a4fa1363510146b0489d4cc2dc97a18`) on both PCs with isolated test profiles. QA2 peers cannot join. Start in a stable shared region. Save both BepInEx LogOutput.log and plugin.log files with timestamps, player roles and any discrepancies. All QA3 cases remain NOT TESTED in game.
+
+| # | Two-PC procedure | Expected result |
+|---|---|---|
+| 1 | Load the same area, run SELFTEST, then let P1 alone trigger a pursuit beside innocent P2. Reverse roles. | Both logs show NER adapter police READY, lifecycle and replication on. Native units follow only the offender. No borrowed stars, remote attack, arrest or car recognition on the other player. |
+| 2 | Trigger separate pursuits at different levels. Compare officers, cars and helicopters where spawned, movement, animation, lights, sirens, native map icons and ragdolls. | Both PCs see both groups with distinct owner ids. Original icon visibility rules apply. Each player's reinforcements, helicopter and star changes are independent. |
+| 3 | P1 escapes while P2 stays wanted. Repeat with P1 arrested, respawn, then offend again. Swap roles. | Only that pursuit ends. No transferred units, duplicate credit, late spawns or stale arrest. P2 retains its own pursuit. |
+| 4 | Leave the area while the teammate stays, then return. Test a resident detecting the other PC's player and making a delayed call. | Departed police and records disappear, no missing police in SELFTEST, current units return via baseline. Civilian call reaches the offender only. Record separate Hillville lease failures. |
+| 5 | In each driver role try both clear, driver wanted, passenger wanted and both wanted. Try changing status during the seat request. Try a wanted driver entering a free car and one with an existing passenger. | Only clear pairs share. A wanted solo driver can enter. A remaining passenger must get out first. No star transfer, stale grant or duplicate seat. |
+| 6 | In a shared car trigger a pursuit for driver then passenger on separate runs. Hold throttle, test on a slope and beside a wall. Block exits, then clear space. | Holder logs PASSENGER controlled stop, host requests safe release. No moving ejection. Rider exits only on validated ground, remains seated if no safe spot, and regains control. Driver resumes after release. |
+| 7 | Clear pursuits and repeat ordinary passenger travel, joint regional travel, voluntary exit and re-entry. Compare five minutes of city driving on both PCs with QA2. | Normal seats, camera, inputs and travel. Record FPS, GC, traffic and any repeated stop or police messages. |
+
 ## 85. W11.4 continued checklist — world objects, sleep gas, armed residents, shop host transactions, slow-motion fix (QA release `TS2-Multiplayer-0.38.4-QA2.zip` on BOTH PCs, protocol 63; intermediate, W11.4 not finished)
+
+### QA2 two-PC outcome — FAIL (2026-12-14, supersedes the pending status in §§84–85)
+
+Protocol 63 Hillville logs supplied under alternate names in logs/ (P1 LogOutput329.log, PID 1944, SHA256 4aae4675… matches Downloads, P2 LogOutput29.log, PID 17076, c81fd6d8… matches BepInEx). Requested names LogOutput(20261214-001508).log / LogOutput(20261214-001503).log were absent. QA2 initialization logged READY on both PCs (P1 107, P2 117), with observed cars and officers on P1 1429/1448 and P2 1186/1211. Client lines 1217 and 2117 show arrests handing P1 a total of three officers and three cars. Host diagnostics show six adopted units. This behaviour is explicitly superseded. Hillville FAIL (§84 regression): client 1245–48 grant epoch 2 then stale revoke epoch 1, empty baseline 12, host 1521/1537 and client 1270 report 107 unmatched natives. Both logs contain seven identity failures each. Client 1060 also reports traffic pose deviations of 2.2 and 2.1 m. Client 2138 removed P1's police after departure but SELFTEST 2155 and 2210 still listed three missing police records and two then three disabled resident agents. Client 2195 reported Shadowhawk drag 3 before restoration. Post-respawn speed is unconfirmed.
+Hillville interaction binding FAIL (P1 1278 and P2 1043, zero shared interactables despite both installing 14 hooks). User-reported open defects include laptop garage hacking, mailbox camera placement and respawn interaction cleanup. Hook readiness alone does not establish interaction success. Unconfirmed rows below retain their original checklist marks, no inferred passes. Stolen and parked vehicles remain out of build.
+
+### Historical QA2 procedure (superseded by §86)
+
 Same ZIP on both PCs, extracted into the game folder (sha256 `eac96091c980cc7b3eac6f2f25cc335a8e504576caee55a26e24311c28a48412`). 0.38.4-QA (protocol 62) cannot join.
-§84 rows 1–12 stay open and are run in the SAME session (vehicle foundation acceptance gates phase 3). Send both `LogOutput.log` +
+QA2 originally combined §84 rows 1–12 in the same session. Vehicle foundation acceptance still gates phase 3. Capture both `LogOutput.log` +
 `plugin.log` after the run. Evidence lines: `INTERACT …` (ready line, `panel …`, `safe …`, `region …`), `GAS …` (ready line, `local
 sleeping gas …`, `teammate released sleeping gas …`, `stale`), `SHOP host transactions ready …`, `SHOP P2 …` / `SHOP applied …`,
 `VEHICLE PauseCar on …` + `VEHICLE <car> drag 3 -> … restored after the in-place respawn`, `VEHICLE_DRIVE_ANOMALY …` (must NOT name
@@ -200,7 +222,7 @@ Evidence lines: `NER adapter police READY …` / `NER adapter … FAILED at …`
 | 8 | A resident / guard tases or sprays P2 while P2 has NO pursuit | Taser / spray lands on P2 (0.38.3 rejected it: `NotPursued`) | NOT TESTED |
 | 9 | Resident raises an alarm about P1 (calls twice), then the region simulator changes (P1 leaves, P2 stays) | `WANTED encounter … (from the simulating PC)` on the new simulator; its next call has the escalated star level, owned by P1 | NOT TESTED |
 | 10 | Name tag: walk, lockpick, security panel, window, safe, drone, car | Exactly ONE tag over the teammate's head; it stays on the head during the minigames / drone; hidden in a full-screen safe view | NOT TESTED |
-| 11 | Regression §83 rows 1–9 + NER movement / traffic / visibility / discoveries | Unchanged from 0.38.3 | NOT TESTED |
+| 11 | Regression §83 rows 1–9 + NER movement / traffic / visibility / discoveries | Unchanged from 0.38.3 | FAIL on QA2 — Hillville identity, traffic pose and missing police records (§85) |
 | 12 | Performance: 5 min city drive with a pursuit | FPS both PCs vs 0.38.3; vehicle stream ≈ 55 B × 20 Hz while moving | NOT TESTED |
 Not in this build (do not test): stolen / parked / mission car sharing, security panels / switches / garage doors / safes, sleep gas,
 NPC equipment, Player-2 car / drone upgrades and shares.

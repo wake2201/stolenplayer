@@ -140,7 +140,7 @@ static partial class W10Tests
         var off = Method("CodenameAI", "CallOffPolice");
         Expect(Loads(off, "isPoliceChase") && off.Body.Instructions.Any(i => i.OpCode == OpCodes.Ldstr && (string)i.Operand == "Policeman") && Calls(off, "PolicemanAI", "SendBackToCar") && Calls(off, "CopCar", "DriveAway"), "call-off works on the hirer's PC (local isPoliceChase, original officers / cars by tag)");
         Expect(Loads(Method("CodenameAI", "CallOffPolice"), "actionsLeft"), "costs an associate action");
-        Expect(Src("Plugin", "NerPolice.Replication.cs").Contains("ObserverOnly(go, p);") && Src("Plugin", "NerPolice.Handover.cs").Contains("if (tr.CompareTag(\"Policeman\") || tr.CompareTag(\"PoliceCar\")) { p.Tags.Add(new KeyValuePair<Transform, string>(tr, tr.tag)); tr.tag = \"Untagged\";"), "observed police (W11 NER) are never found by CallOffPolice's FindGameObjectWithTag (this PC's own officer / car is); W11.2: the tags are remembered (restored only when this PC adopts the unit)");
+        Expect(Src("Plugin", "NerPolice.Replication.cs").Contains("ObserverOnly(go);") && Src("Plugin", "NerPolice.Replication.cs").Contains("if (tr.CompareTag(\"Policeman\") || tr.CompareTag(\"PoliceCar\")) { tr.tag = \"Untagged\";"), "observed police (W11 NER) are never found by CallOffPolice's FindGameObjectWithTag (this PC's own officer / car is)");
         Expect(Between(Src("Plugin", "NerPolice.cs"), "static void EndPostfix(", "static void CoroutinePostfix(").Contains("EndLocal(IncidentState.Escaped, false"), "the call-off's original End_Chase ends the hirer's incident as an escape (nothing removed by the mod)");
     }
 }
@@ -167,7 +167,7 @@ static partial class W10Tests
 
     static void Versions()
     {
-        Expect(ProtocolInfo.ProtocolVersion == 63 && ProtocolInfo.ModVersion == "0.38.4", "protocol 60 / mod 0.38.2 (W10.5)");
+        Expect(ProtocolInfo.ProtocolVersion == 64 && ProtocolInfo.ModVersion == "0.38.4", "protocol 60 / mod 0.38.2 (W10.5)");
         var vals = Enum.GetValues(typeof(MsgType)).Cast<byte>().ToList();
         Expect(vals.Count == vals.Distinct().Count() && !vals.Any(v => v >= 24 && v <= 36), "message types unique, W10.x 24..36 retired (W11)");
         var b = File.ReadAllText(Path.Combine(Root(), "tools", "build.ps1"));

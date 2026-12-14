@@ -40,7 +40,7 @@ static class W92Tests
         Run("21 jail: a new arrest re-imprisons unless the teammate is still inside the shared cell (escape progress kept)", JailReimprison);
         Run("22 jail: P2 hardcore confiscation in the host record (v4 only when non-empty, v3 unchanged, fits the value limit), snapshot keys", JailConfiscation);
         // phase 7 wanted
-        Run("23 wanted: highest level only for a committed shared seat in this region, never lowered, down / other car / stale ignored", WantedShared);
+        Run("23 wanted state requires fresh same-scene data", WantedShared);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9.2 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         else Console.WriteLine("W9.2 TESTS PASSED (" + _passed + ")");
@@ -370,15 +370,9 @@ static class W92Tests
 
     static void WantedShared()
     {
-        var r = new VehicleRecord { Region = 99, Driver = 1, Passenger = 2, Holder = 1 };
-        Expect(WantedRules.SharedSeat(r, 1, 99) && WantedRules.SharedSeat(r, 2, 99), "driver + passenger share");
-        Expect(!WantedRules.SharedSeat(r, 1, 97), "other region");
-        r.Passenger = 0; Expect(!WantedRules.SharedSeat(r, 1, 99), "teammate not seated (exited) -> no share");
-        Expect(WantedRules.RaiseTo(true, true, true, false, 1, 3, 5) == 3 && WantedRules.RaiseTo(true, true, true, false, 3, 1, 5) == 0, "highest wins, never lowered");
-        Expect(WantedRules.RaiseTo(true, true, true, true, 0, 3, 5) == 0 && WantedRules.RaiseTo(false, true, true, false, 0, 3, 5) == 0, "down teammate / other car ignored");
         var ps = Src("Plugin", "PlayerSync.cs");
-        Expect(ps.Contains("return _node.IsConnected && _remotePresent && Now - _lastRecvAt <= 3.0 && _remoteSceneHash == _sceneHash;"), "teammate level only from a fresh same-scene snapshot (no stale restore)");
-        Expect(Src("Plugin", "WantedShare.cs").Contains("DeathSync.LocalDown"), "no raise while this player is down / respawning");
+        Expect(ps.Contains("return _node.IsConnected && _remotePresent && Now - _lastRecvAt <= 3.0 && _remoteSceneHash == _sceneHash"), "teammate level only from a fresh same-scene snapshot (no stale restore)");
+        Expect(ps.Contains("!_remoteDown && SeatSafety.Clear(_remoteStars, _remoteChase)"), "personal wanted + down state");
     }
     static string Root()
     {

@@ -25,8 +25,12 @@ static partial class W114Tests
         _managed = args.Length > 0 ? args[0] : null;
         Run("P1.01 adapter lifecycle: 0.38.3 order (hooks in the constructor, attach afterwards) throws the NRE of the run (negative control); construct -> attach -> initialize starts; initialize failure is rolled back (dispose ran, stage Failed) and reported", Lifecycle);
         Run("P1.02 readiness: a required part OFF / an install error fails (no degraded pass); all parts on = ready; 0.38.3 had no readiness (SELFTEST passed with replication OFF)", ReadinessRules);
-        Run("P1.03 production police install: constructor never touches W and installs no replication; Initialize after Attach on its own Harmony id; every partial install throws; rollback unpatches + unsubscribes; Dispose disposes it; SELFTEST asks readiness; NerWorld starts every adapter through AdapterLifecycle", PoliceInstallSource);
-        Run("P1.04 original members of the police replication / perception / eligibility / handover install exist in Assembly-CSharp 1.27c with the accessor types (Setter needs the exact field type)", PoliceMembersIl);
+        Run("P1.03 production police install: constructor never touches W and installs no replication; Initialize after Attach on its own Harmony id; every partial install throws; rollback unpatches; Dispose disposes it; SELFTEST asks readiness; NerWorld starts every adapter through AdapterLifecycle", PoliceInstallSource);
+        Run("P1.04 original members of the police replication and lifecycle install exist in Assembly-CSharp 1.27c with the accessor types (Setter needs the exact field type)", PoliceMembersIl);
+        Run("QA3.04 police leave and rejoin without stale records", PoliceDeparture);
+        Run("QA3.01 independent simultaneous pursuit entities and repeated arrests", IndependentPolice);
+        Run("QA3.02 host proposal matrix and confirmation races", WantedSeats);
+        Run("QA3.03 stop, validated exit and driver claim after release", WantedStop);
         Phase2();
         Phase4();
         Phase5();
@@ -149,13 +153,13 @@ static partial class W114Tests
 
     static void ReadinessRules()
     {
-        var all = new Readiness("police").Require("lifecycle", true).Require("replication", true).Require("perception", true).Require("eligibility", true).Require("handover", true);
+        var all = new Readiness("police").Require("lifecycle", true).Require("replication", true);
         var p = new List<string>(); all.Problems(p);
         Expect(all.Ready && p.Count == 0, "all parts on = ready");
-        var off = new Readiness("police").Require("lifecycle", true).Require("replication", false).Require("perception", false).Require("eligibility", false).Require("handover", false);
+        var off = new Readiness("police").Require("lifecycle", true).Require("replication", false);
         off.Error = "NullReferenceException: Object reference not set to an instance of an object";
         p.Clear(); off.Problems(p);
-        Expect(!off.Ready && p.Count == 4 && p.All(x => x.Contains("NullReferenceException")), "the 0.38.3 state must yield one problem per missing part with the error");
+        Expect(!off.Ready && p.Count == 1 && p.All(x => x.Contains("NullReferenceException")), "the 0.38.3 state must yield one problem per missing part with the error");
         var err = new Readiness("police").Require("replication", true); err.Error = "late failure"; p.Clear(); err.Problems(p);
         Expect(!err.Ready && p.Count == 1, "an install error with all parts on still fails");
         var none = new Readiness("x"); p.Clear(); none.Problems(p);
@@ -165,25 +169,21 @@ static partial class W114Tests
 
     static void PoliceInstallSource()
     {
-        string pol = Src("Plugin", "NerPolice.cs"), rep = Src("Plugin", "NerPolice.Replication.cs"), hand = Src("Plugin", "NerPolice.Handover.cs"), world = Src("Plugin", "NerWorld.cs"), core = Src("Plugin", "NerCore.cs");
+        string pol = Src("Plugin", "NerPolice.cs"), rep = Src("Plugin", "NerPolice.Replication.cs"), world = Src("Plugin", "NerWorld.cs"), core = Src("Plugin", "NerCore.cs");
         string ctor = Method(pol, "public NerPolice()");
         Expect(!ctor.Contains("InstallReplication") && !Regex.IsMatch(ctor, @"\bW\."), "the constructor must not install replication or touch W (0.38.3 root cause)");
         string init = Method(pol, "public override void Initialize()");
         Expect(init.Contains("W == null") && init.Contains("new Harmony(\"com.ts2mp.multiplayer.w11police.replication\")") && init.Contains("InstallReplication(") && init.Contains("RollbackReplication()") && init.Contains("W.Log.Error("), "Initialize: attach check, own Harmony id, rollback and error with stack");
         string rb = Method(pol, "void RollbackReplication()");
-        Expect(rb.Contains("_hr.UnpatchSelf()") && rb.Contains("RemoteLifeEnded -= _lifeEndedSub") && rb.Contains("_repOk = false"), "rollback unpatches, unsubscribes and resets");
+        Expect(rb.Contains("_hr.UnpatchSelf()") && !pol.Contains("RemoteLifeEnded") && rb.Contains("_repOk = false"), "rollback unpatches and resets without remote subscriptions");
         string disp = Method(pol, "public override void Dispose()");
-        Expect(disp.Contains("RollbackReplication()"), "Dispose releases the replication hooks and the subscription");
+        Expect(disp.Contains("RollbackReplication()"), "Dispose releases the replication hooks");
         string ready = Method(pol, "public override Readiness Ready()");
-        foreach (var part in new[] { "\"replication\"", "\"perception\"", "\"eligibility\"", "\"handover\"" }) Expect(ready.Contains(part), "readiness part " + part);
+        foreach (var part in new[] { "\"lifecycle\"", "\"replication\"" }) Expect(ready.Contains(part), "readiness part " + part);
         string inst = Method(rep, "void InstallReplication(");
         Expect(!Regex.IsMatch(inst, @"\b_h\.Patch\(") && Regex.Matches(inst, @"_hr\.Patch\(").Count >= 4, "every replication patch on the replication Harmony id");
-        string perc = Method(rep, "void InstallPerception(");
-        Expect(!perc.Contains("return; }") && perc.Contains("throw new Exception(\"original police perception members incomplete") && !Regex.IsMatch(perc, @"\b_h\b"), "perception: missing members fail the install, patches on _hr");
-        string elig = Method(rep, "void InstallEligibility(");
-        Expect(elig.Contains("throw new Exception(\"original police eligibility members incomplete") && elig.Contains("W.Enc.RemoteLifeEnded += _lifeEndedSub") && !elig.Contains("RemoteLifeEnded += p =>"), "eligibility: missing members fail, subscription kept for disposal");
-        Expect(Method(hand, "void InstallHandover(").Contains("if (!_handOk) throw"), "handover: missing members fail the install");
-        Expect(inst.Contains("_psSitesCop <= 0 || _psSitesCar <= 0) throw"), "context sites required");
+        Expect(inst.Contains("throw new Exception") && inst.Contains("_repOk = true") && !rep.Contains("InstallPerception") && !rep.Contains("Adopt("), "no remote decision or adoption hooks");
+        Expect(rep.Contains("ObserverOnly(go)") && rep.Contains("b.enabled = false; _raycastOff++") && rep.Contains("return !observed;"), "observer raycast and AI disabled");
         Expect(Regex.Matches(world, @"Add\(""(residents|pedestrians|traffic|police)"", \(\) => new Ner\w+\(\)\)").Count == 4 && world.Contains("AdapterLifecycle.Start(make, a => a.Attach(this), a => a.Initialize(), a => a.Dispose())"), "NerWorld starts every adapter through the lifecycle");
         Expect(Method(world, "internal bool SelfTest(").Contains("ReadinessProblems(problems)"), "SELFTEST asks every adapter's readiness");
         Expect(core.Contains("public virtual void Initialize()") && core.Contains("public virtual Readiness Ready()"), "adapter lifecycle stages");
@@ -199,13 +199,13 @@ static partial class W114Tests
     {
         var owners = new Dictionary<string, string> { { "copT", "PolicemanAI" }, { "carT", "CopCar" }, { "pmT", "Police_Manager" }, { "heliT", "HelicopterAI" }, { "miniT", "bl_MiniMapItem" }, { "invT", "Inventory" }, { "psT", "PlayerScript" }, { "gmT", "GameManager" } };
         var missing = new List<string>(); int n = 0;
-        foreach (var f in new[] { "NerPolice.cs", "NerPolice.Replication.cs", "NerPolice.Handover.cs" }) n += VerifyMembers(Src("Plugin", f), owners, missing);
-        // the handover bit tables (resolved in a loop)
+        foreach (var f in new[] { "NerPolice.cs", "NerPolice.Replication.cs" }) n += VerifyMembers(Src("Plugin", f), owners, missing);
+        // native decision fields retained as IL regression checks
         foreach (var b in new[] { "sirensWorking", "drivingToScene", "drivingAway", "driveAtPlayer", "policeManSpawn", "doorOpened", "sees_player", "enteredPossesion", "siren1" }) { n++; var f = FindField(Types()["CopCar"], b); if (f == null || f.FieldType.FullName != "System.Boolean") missing.Add("CopCar." + b + " bool"); }
         foreach (var b in new[] { "chase", "sees_player", "caught", "backToCar", "idling", "checkOutLocation", "seesPlayerChase" }) { n++; var f = FindField(Types()["PolicemanAI"], b); if (f == null || f.FieldType.FullName != "System.Boolean") missing.Add("PolicemanAI." + b + " bool"); }
         Expect(missing.Count == 0, "missing / mistyped original members: " + string.Join(", ", missing.ToArray()));
         Expect(n >= 60, "expected the complete member set, checked " + n);
-        // the readiness requires PS.transform context sites (NerContext.PsTranspiler: ldfld PS; callvirt get_transform)
+        // native PS.transform sites remain local (NerContext.PsTranspiler: ldfld PS; callvirt get_transform)
         Func<string, string, int> sites = (t, m) => { var b = Body(t, m); int c = 0; for (int i = 1; i < b.Count; i++) if (b[i].OpCode == OpCodes.Callvirt && IsCall(b[i], "get_transform") && b[i - 1].OpCode == OpCodes.Ldfld && IsField(b[i - 1], "PS")) c++; return c; };
         int cop = sites("PolicemanAI", "Update"), car = sites("CopCar", "Update") + sites("CopCar", "GetClosestLeavePoint");
         Expect(cop > 0 && car > 0, "PS.transform sites: PolicemanAI.Update " + cop + ", CopCar " + car);

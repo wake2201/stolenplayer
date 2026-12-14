@@ -25,7 +25,7 @@ static class W111Tests
         Run("03 simulator LOD covers the teammate (IL_0e9c is the only disableDist read; an NPC next to the teammate no longer freezes on the simulator)", SimulatorLod);
         Run("04 traffic fleet identity: ids unique per controller even when two routes share the masked route key; order-independent (B4)", FleetIds);
         Run("05 vehicle precision: 25 m/s car on a 40 m curve 80 m from the observer (4 Hz tier), 20 ms +- 15 ms transit - presented vs real pose at the SAME owner time (0.38.0 fixed delay + distance tier = negative control)", VehiclePrecision);
-        Run("06 unified pursuits: 0.38.0 PursuitTracker re-raises every original decrement (B7) and suppresses = destroys the passenger units (B8); UnifiedPursuit keeps units, +1 car only, no waves on decrements / seat flaps, split / arrest / escape / helicopter budget", Pursuits);
+        Run("06 native police departure and star writers", Pursuits);
         Console.WriteLine(_failed == 0 ? "W11.1 TESTS PASSED (" + _passed + ")" : "W11.1 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         return _failed == 0 ? 0 : 1;
     }
@@ -240,64 +240,5 @@ static class W111Tests
         Expect(Body("Police_Manager", "AddNewStar").Any(i => IsCall(i, "SpawnNewPoliceCar")), "AddNewStar -> SpawnNewPoliceCar");
         Expect(Types()["Police_Manager"].Fields.Any(x => x.Name == "spawnedHeli") && Types()["CopCar"].Fields.Any(x => x.Name == "drivingAway"), "gate fields spawnedHeli / drivingAway");
 
-        int lv;
-        // B7 negative control: holder of a merged pursuit (personal 0, teammate 2). Every DriveAway (cur 2 -> 1) is raised again.
-        var old = new PursuitTracker(); int oldRaises = 0, cur = 0;
-        for (int i = 0; i < 40; i++)
-        {
-            bool chasing = cur > 0;
-            var a = old.Step(true, true, chasing, cur, 2, true, false, 5, out lv);
-            if (a == PursuitAction.Raise) { oldRaises++; cur = lv; }
-            else if (i % 8 == 7 && cur > 0) cur--;   // a police car drives away (original decrement)
-        }
-        Info("0.38.0 holder: " + oldRaises + " raises in 40 steps (each one an AddNewStar / Activate_Chase wave)");
-        Expect(oldRaises >= 4, "negative control B7: the 0.38.0 tracker re-raises the original decrements (waves, HUD 1 <-> 2)");
-        // B8 negative control: the other occupant with its own running pursuit is told to Suppress (-> EndWithoutCredit -> RemoveEntities)
-        var pas = new PursuitTracker(); pas.Step(false, false, true, 1, 0, true, false, 5, out lv);
-        Expect(pas.Step(true, false, true, 1, 0, true, false, 5, out lv) == PursuitAction.Suppress, "negative control B8: 0.38.0 suppresses (destroys) the passenger's own units on merge");
-
-        // W11.1: P1 has 1 star (1 car), P2 has none; they share a car
-        var p1 = new UnifiedPursuit(); var p2 = new UnifiedPursuit();
-        p1.Step(false, true, 1, 0, true, false, 5, out lv); p2.Step(false, false, 0, 1, true, false, 5, out lv);
-        var a1 = p1.Step(true, true, 1, p2.Personal, true, false, 5, out lv);
-        var a2 = p2.Step(true, false, 0, p1.Personal, true, false, 5, out lv);
-        Expect(a1 == UnifiedAction.None && a2 == UnifiedAction.Activate && lv == 1, "merge: P1 keeps its officer (no action), P2 opens 1 star = one more car");
-        Expect(p1.Personal == 1 && p2.Personal == 0, "personal levels stay independent");
-        int c1 = 1, c2 = 1, actions = 0;
-        for (int i = 0; i < 60; i++)
-        {
-            if (i == 10) c2 = 0;   // P2's car drives away: One_Police_Less 1 -> 0 -> End_Chase (P2 escaped its own pursuit)
-            if (i == 20) c1 = 0;   // P1 escaped
-            bool sh = !(i >= 30 && i < 32);   // a seat update: shared false for 2 steps
-            if (p1.Step(sh, c1 > 0, c1, p2.Personal, true, false, 5, out lv) != UnifiedAction.None) actions++;
-            if (p2.Step(sh, c2 > 0, c2, p1.Personal, true, false, 5, out lv) != UnifiedAction.None) actions++;
-        }
-        Expect(actions == 0, "no wave: decrements, escapes and a 0.5 s seat gap cause no action");
-        // new crime of P1 inside the car (original raise 1 -> 2 on P1): P2 below the effective level -> exactly one AddNewStar
-        var q1 = new UnifiedPursuit(); var q2 = new UnifiedPursuit();
-        q1.Step(true, true, 1, 0, true, false, 5, out lv); q2.Step(true, true, 1, 1, true, false, 5, out lv);
-        q1.Step(true, true, 2, q2.Personal, true, false, 5, out lv);
-        Expect(q1.Personal == 2, "own original raise while merged is personal");
-        Expect(q2.Step(true, true, 1, q1.Personal, true, false, 5, out lv) == UnifiedAction.AddStar && lv == 2, "teammate: one AddNewStar (the missing car)");
-        Expect(q2.Step(true, true, 2, q1.Personal, true, false, 5, out lv) == UnifiedAction.None && q2.Personal == 1, "no repeat; P2's personal stays 1");
-        // P2's added car drives away (2 -> 1): not re-raised
-        Expect(q2.Step(true, true, 1, q1.Personal, true, false, 5, out lv) == UnifiedAction.None, "original decrement not re-raised");
-        // driver change / holder change: no input exists for it (the tracker never sees the holder)
-        // separation: q2 personal 1 at 2 stars -> one car sent away; an innocent PC (personal 0) -> leave without credit
-        var i2 = new UnifiedPursuit(); i2.Step(true, false, 0, 2, true, false, 5, out lv);   // innocent: opened at 2 (Activate)
-        var q = UnifiedAction.None; for (int k = 0; k < UnifiedPursuit.SplitSteps; k++) q = i2.Step(false, true, 2, 2, true, false, 5, out lv);
-        Expect(q == UnifiedAction.Leave, "innocent PC after the split: the borrowed pursuit leaves (no destroy, no credit)");
-        var g = new UnifiedPursuit(); g.Step(false, true, 1, 0, true, false, 5, out lv); g.Step(true, true, 1, 2, true, false, 5, out lv);
-        g.Step(true, true, 2, 2, true, false, 5, out lv);   // raised to 2 (borrowed: AddStar done), now at 2
-        UnifiedAction sa = UnifiedAction.None; for (int k = 0; k < UnifiedPursuit.SplitSteps; k++) { sa = g.Step(false, true, 2, 2, true, false, 5, out lv); if (sa != UnifiedAction.None) break; }
-        Expect(sa == UnifiedAction.Shed && lv == 1 && g.Personal == 1, "split above the personal level: 1 extra car sent away (original DriveAway)");
-        // arrest of this player while merged: personal 0, no re-raise although the teammate still has 2
-        var ar = new UnifiedPursuit(); ar.Step(true, true, 2, 2, true, false, 5, out lv);
-        Expect(ar.Step(true, false, 0, 2, true, false, 5, out lv) == UnifiedAction.None && ar.Personal == 0, "arrest / escape ends only this pursuit");
-        // helicopter budget
-        Expect(UnifiedPursuit.HeliGate(true, false, true, false) == true, "merged, teammate's helicopter present: gate held");
-        Expect(UnifiedPursuit.HeliGate(true, true, true, false) == null, "own helicopter: original field untouched");
-        Expect(UnifiedPursuit.HeliGate(false, false, true, true) == false, "after the split: gate released");
-        Expect(UnifiedPursuit.HeliGate(false, false, false, false) == null, "not merged: untouched");
     }
 }

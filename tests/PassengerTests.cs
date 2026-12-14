@@ -346,9 +346,11 @@ static class PassengerTests
         var r = new VehicleRecord { Kind = 0, Region = Madison, Driver = 1, Passenger = 2, Holder = 1, Flags = VehicleFlags.Unlocked | VehicleFlags.PassengerPending | VehicleFlags.Tpp | VehicleFlags.EngineOn };
         VehicleRecord p;
         Expect(VehicleRecord.TryParse(r.ToBytes(), out p) && p.PassengerPending && p.Tpp && p.Passenger == 2, "record round trip with the new flags");
-        var b = r.ToBytes(); b[1] = 0x20;
+        var b = r.ToBytes(); b[1] = 0x21;
+        Expect(VehicleRecord.TryParse(b, out p) && p.ReleaseRider && p.Unlocked, "committed release round trip");
+        b[1] = 0x40;
         Expect(!VehicleRecord.TryParse(b, out p), "unknown record flag bits rejected");
-        Expect(ProtocolInfo.ProtocolVersion == 63 && ProtocolInfo.ModVersion == "0.38.4", "protocol 32 / mod 0.21.1");
+        Expect(ProtocolInfo.ProtocolVersion == 64 && ProtocolInfo.ModVersion == "0.38.4", "protocol 32 / mod 0.21.1");
         Expect(WorldKeys.VehicleRide == "vehicleRide", "key");
     }
 

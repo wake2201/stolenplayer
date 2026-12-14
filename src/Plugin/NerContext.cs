@@ -1,12 +1,12 @@
 // W11.2 (T2) remote context shared by the NER adapters whose original AI binds ONE PlayerScript (residents / dogs / guards: AI;
-// pedestrians: SidewalkAI; officers: PolicemanAI; police cars: CopCar). While the simulating PC runs an original method of an NPC
+// pedestrians: SidewalkAI). While the simulating PC runs an original method of an NPC
 // for the OTHER player (the NPC's selected target, NerTargets), the player inputs are swapped (the NPC's `player` GameObject = the
 // teammate's avatar, PlayerScript perception bools from the teammate's snapshot / the perceiving PC's flags) and player-side calls
 // are queued as NerConsequences for the target's PC, which runs the original method on its own PlayerScript.
 // PS.transform: 0.38.1 left the reads `ldfld X::PS ; callvirt Component::get_transform` untouched - the original measured / looked
 // at / remembered the position of the simulating PC's own player inside the remote context (AI.Update IL_1050 / IL_108e
 // playerAbove, IL_12da ray_look_at.ToLook, IL_14df heardPos, IL_27cf / IL_2a73 RotateTowardsCaught; HeardSound IL_00d5;
-// EscapeHomeAndCallCops IL_00cf; SidewalkAI.Update 5, PolicemanAI.Update 3, CopCar.Update 2 + GetClosestLeavePoint 1). The
+// EscapeHomeAndCallCops IL_00cf; SidewalkAI.Update 5). The
 // transpiler replaces exactly that call with PsTransform(PS): inside a context the teammate's avatar transform, outside identical
 // to the original (ps.transform).
 using System;
@@ -25,7 +25,7 @@ namespace TS2MP.Plugin
         internal static byte Actor;          // that target's player slot
         internal static ulong Key;           // the NER entity
         internal static Transform Avatar;    // the target's avatar on this PC
-        internal static long Redirects, Queued, Flushed, Applied, CallsSuppressed;
+        internal static long Redirects, Queued, Flushed, Applied;
         static int _sites;
 
         internal static Transform PsTransform(Component ps)
@@ -110,7 +110,7 @@ namespace TS2MP.Plugin
                     continue;
                 }
                 w.SendConsequence(c.Key, c.Kind, c.Target, c.Arg, c.Life); Flushed++;
-                if (c.Kind == NerConsequenceKind.PoliceCall || c.Kind == NerConsequenceKind.Tazed || c.Kind == NerConsequenceKind.CarCompromised)
+                if (c.Kind == NerConsequenceKind.PoliceCall || c.Kind == NerConsequenceKind.Tazed)
                     w.Log.Info("NPCACTOR " + c.Kind + "(" + c.Arg + ") of " + NerKinds.Name(c.Key) + " routed to P" + c.Target + " (" + (c.Kind == NerConsequenceKind.PoliceCall ? "the encounter owner, life " + c.Life : "its target") + "; the original call runs on that PC)");
             }
             _cons.Clear();
@@ -118,7 +118,7 @@ namespace TS2MP.Plugin
 
         // PlayerScript calls without a resident-specific rule (the resident adapter keeps its own StartPoliceChase / GetTazed /
         // PlaySpotted / Detection prefixes, which queue here too)
-        static bool _installed; static MethodInfo _carComp, _carUncomp;
+        static bool _installed;
         // own Harmony id: the prefixes stay while any adapter uses the context (no-ops at Depth 0)
         static Harmony _own;
         internal static void InstallPlayerCalls(Harmony unused)
@@ -126,9 +126,6 @@ namespace TS2MP.Plugin
             if (_installed) return;
             var ps = AccessTools.TypeByName("PlayerScript"); if (ps == null) return;
             var h = _own = new Harmony("com.ts2mp.multiplayer.w112context");
-            _carComp = AccessTools.Method(ps, "CarCompromised", Type.EmptyTypes); _carUncomp = AccessTools.Method(ps, "CarUncompromised", Type.EmptyTypes);
-            if (_carComp != null) h.Patch(_carComp, new HarmonyMethod(AccessTools.Method(typeof(NerContext), "CarCompPrefix")));
-            if (_carUncomp != null) h.Patch(_carUncomp, new HarmonyMethod(AccessTools.Method(typeof(NerContext), "CarUncompPrefix")));
             // the same rule as the resident adapter's prefixes (deduplicated per context run when both are installed)
             var ai = AccessTools.TypeByName("AI");
             var start = ai != null ? AccessTools.Method(ps, "StartPoliceChase", new[] { typeof(int), ai }) : null;
@@ -144,8 +141,6 @@ namespace TS2MP.Plugin
         static bool TazePrefix(int __1) { if (Depth == 0) return true; Queue(NerConsequenceKind.Tazed, __1); return false; }
         static bool SpottedPrefix() { if (Depth == 0) return true; Queue(NerConsequenceKind.Spotted, 0); return false; }
         static bool DetectionPrefix() { if (Depth == 0) return true; Queue(NerConsequenceKind.Detection, 0); return false; }
-        static bool CarCompPrefix() { if (Depth == 0) return true; Queue(NerConsequenceKind.CarCompromised, 0); return false; }
-        static bool CarUncompPrefix() { if (Depth == 0) return true; Queue(NerConsequenceKind.CarUncompromised, 0); return false; }
 
         // ---- PlayerScript perception inputs swapped for the duration of one original call ----
         enum Src : byte { InVehicle, Hiding, Moving, Invisible, Illegal, Pursued, Recognized, Inside, Clear }
@@ -252,7 +247,6 @@ namespace TS2MP.Plugin
                 {
                     _start = ai != null ? AccessTools.Method(psT, "StartPoliceChase", new[] { typeof(int), ai }) : null; _taze = AccessTools.Method(psT, "GetTazed", new[] { typeof(Transform), typeof(int) });
                     _spotted = AccessTools.Method(psT, "PlaySpotted", Type.EmptyTypes); _detection = AccessTools.Method(psT, "Detection", Type.EmptyTypes);
-                    if (_carComp == null) _carComp = AccessTools.Method(psT, "CarCompromised", Type.EmptyTypes); if (_carUncomp == null) _carUncomp = AccessTools.Method(psT, "CarUncompromised", Type.EmptyTypes);
                 }
             }
             var ps = LocalPs(w); var gm = w.World.GameManagerObject; if (ps == null || e == null || !e.Alive) return false;
@@ -265,12 +259,10 @@ namespace TS2MP.Plugin
                 case NerConsequenceKind.SeenByNpc: if (_set[SeenIdx] == null) return false; _set[SeenIdx](ps, true); break;
                 case NerConsequenceKind.SeenIllegal: if (_set[IllegalSeenIdx] == null) return false; _set[IllegalSeenIdx](ps, true); break;
                 case NerConsequenceKind.StealthSeen: if (_gmSetStealth == null || gm == null) return false; _gmSetStealth(gm, true); break;
-                case NerConsequenceKind.CarCompromised: if (_carComp == null) return false; _carComp.Invoke(ps, null); break;
-                case NerConsequenceKind.CarUncompromised: if (_carUncomp == null) return false; _carUncomp.Invoke(ps, null); break;
                 default: return false;
             }
             Applied++;
-            if (c.Kind == NerConsequenceKind.PoliceCall || c.Kind == NerConsequenceKind.Tazed || c.Kind == NerConsequenceKind.CarCompromised)
+            if (c.Kind == NerConsequenceKind.PoliceCall || c.Kind == NerConsequenceKind.Tazed)
                 w.Log.Info("NPCACTOR " + c.Kind + "(" + c.Arg + ") by '" + e.Native.name + "' on this PC's player (decided by its simulating PC)");
             return true;
         }

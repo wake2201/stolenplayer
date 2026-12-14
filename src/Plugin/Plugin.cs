@@ -238,7 +238,6 @@ namespace TS2MP.Plugin
         DeathSync _death;        // W6C.1 multiplayer death / arrest: Respawn instead of the checkpoint reload
         PersonalSaveSync _personal;   // W7.2 personal checkpoints / rollback, session pause menu (no save, quit to menu)
         DamageSync _damage;      // W9 (WP13.2) vehicle damage by original impact replay
-        WantedShare _wanted;     // W9.1 (WP13) shared vehicle wanted level
         SharedXpSync _xpShare;   // W9.1 (WP3) shared cooperative XP rewards
         ProgressionSync _progress;   // W9.2 (WP1) shared skill purchases
         CatSync _cat;            // W9 (WP12) one hideout cat (owner simulates, observer presents)
@@ -397,7 +396,6 @@ namespace TS2MP.Plugin
             try { _cat = new CatSync(log, _world, node.Role == Role.Host); if (!_cat.Ready) { _cat.Dispose(); _cat = null; } } catch (Exception ex) { log.Error("CAT init failed (cat stays local)", ex); _cat = null; }
             try { _lootMarkers = new LootMarkers(log); if (!_lootMarkers.Ready) { _lootMarkers.Dispose(); _lootMarkers = null; } } catch (Exception ex) { log.Error("MARKER init failed (loot diamonds unmanaged)", ex); _lootMarkers = null; }
             try { if (_vehicles != null) { _damage = new DamageSync(node, log, _world, _vehicles); if (!_damage.Ready) { _damage.Dispose(); _damage = null; } } } catch (Exception ex) { log.Error("VDAMAGE init failed (damage stays local)", ex); _damage = null; }
-            try { if (_vehicles != null && _sync != null) { _wanted = new WantedShare(log, _world, _sync, _vehicles); if (!_wanted.Ready) { _wanted.Dispose(); _wanted = null; } } } catch (Exception ex) { log.Error("WANTED init failed (wanted levels stay individual)", ex); _wanted = null; }
             try { _xpShare = new SharedXpSync(node, log, _world); if (!_xpShare.Ready) { _xpShare.Dispose(); _xpShare = null; } } catch (Exception ex) { log.Error("XP init failed (XP stays personal)", ex); _xpShare = null; }
             try { _progress = new ProgressionSync(node, log, _world); if (!_progress.Ready) { _progress.Dispose(); _progress = null; } } catch (Exception ex) { log.Error("PROGRESS init failed (shared skill purchases disabled)", ex); _progress = null; }
             try { _wallet = new WalletSync(node, log, _world); }
@@ -469,7 +467,7 @@ namespace TS2MP.Plugin
         void DisposeSystems()
         {
             Release(ref _doors, "WOBJ"); Release(ref _campaign, "CAMPAIGN"); Release(ref _cargo, "CARGO"); Release(ref _heavy, "HEAVY"); Release(ref _loot, "WLOOT"); Release(ref _mirror, "MIRROR");
-            Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _lootMarkers, "MARKER"); Release(ref _throw, "THROW"); Release(ref _ner, "NER"); Release(ref _camSweep, "CAMSWEEP"); Release(ref _damage, "VDAMAGE"); Release(ref _wanted, "WANTED"); Release(ref _progress, "PROGRESS"); Release(ref _xpShare, "XP"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _interact, "INTERACT"); Release(ref _gas, "GAS"); Release(ref _shop, "SHOP"); Release(ref _story, "STORY"); Release(ref _missions, "MISSION"); Release(ref _knowledge, "KNOW"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
+            Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _lootMarkers, "MARKER"); Release(ref _throw, "THROW"); Release(ref _ner, "NER"); Release(ref _camSweep, "CAMSWEEP"); Release(ref _damage, "VDAMAGE"); Release(ref _progress, "PROGRESS"); Release(ref _xpShare, "XP"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _interact, "INTERACT"); Release(ref _gas, "GAS"); Release(ref _shop, "SHOP"); Release(ref _story, "STORY"); Release(ref _missions, "MISSION"); Release(ref _knowledge, "KNOW"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
             Release(ref _vehicles, "VEHICLE"); Release(ref _world, "WORLD"); Release(ref _sync, "SYNC");
         }
 
@@ -548,7 +546,6 @@ namespace TS2MP.Plugin
             if (_camSweep != null) _log.Info("PERF " + _camSweep.Stats);
             if (_ner != null) _log.Info("PERF " + _ner.Stats);
             if (_damage != null) _log.Info("PERF " + _damage.Stats);
-            if (_wanted != null) _log.Info("PERF " + _wanted.Stats);
             if (_xpShare != null) _log.Info("PERF " + _xpShare.Stats);
             if (_progress != null) _log.Info("PERF " + _progress.Stats);
             if (_labels != null) _log.Info("PERF " + _labels.Stats);
@@ -626,11 +623,6 @@ namespace TS2MP.Plugin
             {
                 try { _damage.Update(); }
                 catch (Exception ex) { _log.Error("VDAMAGE update exception (damage back to local)", ex); _damage.Dispose(); _damage = null; }
-            }
-            if (_wanted != null && _world != null)   // W9.3.2: W9.1 had replaced the damage guard here, so WantedShare.Update never ran
-            {
-                try { _wanted.Update(); }
-                catch (Exception ex) { _log.Error("WANTED update exception (wanted levels back to individual)", ex); _wanted.Dispose(); _wanted = null; }
             }
             if (_cat != null && _world != null)
             {

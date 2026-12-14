@@ -105,7 +105,7 @@ namespace TS2MP.Plugin
             public ushort Id; public byte Kind; public string Field; public Component Car; public GameObject Go; public Transform T; public Rigidbody Rb; public bool Unlocked;
             public readonly VehicleSendPolicy Policy = new VehicleSendPolicy();
             public readonly ParkPolicy Park = new ParkPolicy();
-            public bool Mine, LastEngine, IsProxy, ExitRequested, FuelLoaded; public byte LastDriver;
+            public bool Mine, LastEngine, IsProxy, ExitRequested, FuelLoaded; public byte LastDriver; public uint DriverClaim; public bool RetryAfterExit;
             public RigidbodyConstraints SavedConstraints; public float Fuel = -1f;
             // Presentation on the ORIGINAL object (IsProxy = presented, not simulated here): AwayProxy = frozen hideout travel
             // access point; Observed (ParkedOther / RemoteVisual, M5.0) = kinematic, follows the holder's snapshots.
@@ -151,9 +151,11 @@ namespace TS2MP.Plugin
         // Observer-side movement memory of one remote car (from accepted snapshots).
         sealed class RemoteMotion
         {
+            public bool ExitStopped;
             public double LastActive = -100, LastMoved = -100; Vec3 _last; bool _has;
             public void Note(VehicleSnapshot s, double now)
             {
+                ExitStopped = (s.Flags & VehicleStateFlags.StoppedForExit) != 0;
                 bool moved = (_has && Vec3.Distance(s.Pos, _last) > 0.05f) || (s.Flags & VehicleStateFlags.Moving) != 0;
                 if (moved || (s.Flags & VehicleStateFlags.Driven) != 0) LastActive = now;
                 if (moved) LastMoved = now;
@@ -161,7 +163,7 @@ namespace TS2MP.Plugin
             }
             public bool Settled(double now) { return now - LastActive >= 1.0; }
             public bool Stopped(double now) { return now - LastMoved >= 1.0; }   // M4.3: a driver may sit inside
-            public void Clear() { LastActive = -100; LastMoved = -100; _has = false; }
+            public void Clear() { LastActive = -100; LastMoved = -100; _has = false; ExitStopped = false; }
         }
         readonly List<LocalCar> _local = new List<LocalCar>();
         UnityEngine.Object _boundGm; double _nextBind;
@@ -255,8 +257,9 @@ namespace TS2MP.Plugin
             world.ProposalResultHook = OnProposalResult;
             SleepPresenter.PassengerSeated = () => _ride != null && _ride.Stage == RideStage.Seated;   // M4.3.3 sleep presentation context
             DroneRecovery.PassengerRiding = () => _ride != null;   // W9.1 (WP6): original in-vehicle drone refusal for a multiplayer passenger
-            if (_host && world.Host != null) { world.Host.LivePark = LivePark; world.Host.Shop = this; }
+            if (_host && world.Host != null) { world.Host.LivePark = LivePark; world.Host.Shop = this; world.Host.Fleet.BothClear = BothClear; }
             InstallLegsHook();
+            InstallSeatBrake();
             InstallPauseHook();   // W11.4: undo CarController.PauseCar drag after an in-place respawn (slow-motion root cause)
             if (_ok) InstallStateHooks();   // W9.3
             _log.Info("VEHICLE_INIT role=" + node.Role + " api=" + (_ok ? "ok" : "MISSING") + " travelHooks=" + (_hooks ? TravelHooks.Patched + " methods" : "off")
@@ -469,6 +472,7 @@ namespace TS2MP.Plugin
             if (_take != null && !_take.Granted && now - _take.At > TakeTimeout) EndTake("the host did not answer", true);
             BuyFrame(now);
             if (_pausedDrag.Count > 0 && gm != null && _gmPS != null) UndoPauseCar(_gmPS(gm));
+            if (gm == null || _local.Count == 0 || region == Regions.None || !_gmLoaded(gm)) { _stopCar = null; _braking = null; }
             if (gm != null && _local.Count > 0 && region != Regions.None)
             {
                 var ps = _gmPS(gm);
@@ -479,6 +483,7 @@ namespace TS2MP.Plugin
                     SignFrame(gm, region, now);
                     t2 = Stopwatch.GetTimestamp();
                     FuelFrame(ps);
+                    SeatSafetyFrame();
                     if (_take != null && _take.Granted) EnterFrame(now, ps);
                     if (_ride != null && _jStage != JStage.Departing) { long r0 = Stopwatch.GetTimestamp(); RideFrame(now, ps, region); _rideTicksFrame = Stopwatch.GetTimestamp() - r0; }
                     long tr0 = Stopwatch.GetTimestamp();
@@ -644,13 +649,6 @@ namespace TS2MP.Plugin
 
         bool Rec(ushort id, out VehicleRecord r) { return _view.TryGet(id, out r); }
 
-        // W9.1 (WP13): this player and the teammate sit in the same car (committed driver + passenger, this region)
-        internal bool SharesCarWithTeammate(out ushort id)
-        {
-            id = 0;
-            for (int i = 0; i < _local.Count; i++) { VehicleRecord r; if (Rec(_local[i].Id, out r) && WantedRules.SharedSeat(r, _me, _world.LocalRegion)) { id = _local[i].Id; return true; } }
-            return false;
-        }
         // W9 (WP13.2) DamageSync: the cars bound in this scene (original objects), whether this PC simulates them (holder) and
         // their committed holder.
         internal int CarCount { get { return _local.Count; } }
@@ -885,7 +883,11 @@ namespace TS2MP.Plugin
             if (!_host && _ride != null && id == _ride.ConfirmId)
             {
                 _ride.ConfirmId = 0;
-                if (code == ProposalCode.NotAuthorized || code == ProposalCode.Invalid) ForceExitRide("the host no longer holds the seat for this player (" + code + ")", true);
+                if (code != ProposalCode.Accepted && code != ProposalCode.Unchanged)
+                {
+                    if (_ride.Stage == RideStage.Seated) _ride.MustExit = true;
+                    else { ReleaseSeat(_ride.Id); EndRide("host refused seat confirmation"); }
+                }
                 return true;
             }
             ushort dvid;
@@ -903,6 +905,9 @@ namespace TS2MP.Plugin
             }
             if (_ownIds.Remove(id))
             {
+                if (code == ProposalCode.Busy)
+                    foreach (var lc in _local)
+                        if (lc.DriverClaim == id && lc.LastDriver == _me) { lc.DriverClaim = 0; lc.RetryAfterExit = true; break; }
                 if (code != ProposalCode.Accepted && code != ProposalCode.Unchanged) _log.Warn("VEHICLE proposal #" + id + " -> " + code);
                 return true;
             }
@@ -1411,6 +1416,16 @@ namespace TS2MP.Plugin
             LocalCar lc = null;
             foreach (var l in _local) if (ReferenceEquals(l.Car, car)) lc = l;
             if (lc == null) return true;                                   // stolen / NPC / mission cars: original behaviour
+            EnsureView();
+            VehicleRecord seat;
+            if (!Rec(lc.Id, out seat)) return false;
+            if (seat.Passenger != 0 && (seat.ReleaseRider || !BothClear()))
+            {
+                // Keep the original interaction pending only while the driver remains eligible and nearby.
+                if (_enterVehicle != null && seat.Driver == 0 && seat.Passenger != _me && lc.Mine && !lc.IsProxy && _take == null && _ride == null && EntryAllowed("driver"))
+                    _take = new Take { Id = lc.Id, Car = lc, Granted = true, At = Now };
+                return false;
+            }
             if (_enterResume != null && ReferenceEquals(_enterResume, lc)) { _enterResume = null; return true; }   // our continuation
             if (!lc.IsProxy) return true;                                  // simulated here (lease claimed by StreamFrame) or not presented yet: original
             var pres = lc.Pres;
@@ -1483,7 +1498,11 @@ namespace TS2MP.Plugin
         void EnterFrame(double now, UnityEngine.Object ps)
         {
             var t = _take; var lc = t.Car;
-            if (now - t.At > 3.0) { EndTake("entry not possible after the grant (car simulated here, seat stays free)", false); return; }
+            VehicleRecord current;
+            if (!Rec(t.Id, out current) || current.Reserved || current.Region != _world.LocalRegion || current.Driver != 0) { EndTake("seat changed", false); return; }
+            if (now - t.At > 6.0) { EndTake("entry not possible after the grant (car simulated here, seat stays free)", false); return; }
+            if (current.Passenger != 0 && (current.ReleaseRider || !BothClear())) return;
+            if (current.Holder != _me) return;
             if (ps == null || lc.Car == null || !lc.Mine || !lc.Active || lc.IsProxy) return;   // wait for the registry delta / reconcile
             var psc = ps as Component;
             string busy;
@@ -1915,7 +1934,7 @@ namespace TS2MP.Plugin
         // opens, unparent, CarExitRot, camera clip GetOutCar, controls back after 0.6 s). Never set: current_vehicle,
         // is_in_vehicle, is_sitting_inside, controls, engine, lease or simulation authority.
         enum RideStage { Requested, Granted, Seated, Exiting }
-        sealed class Ride { public ushort Id; public LocalCar Car; public uint ProposalId, ConfirmId; public double At; public RideStage Stage; public Transform Seat; public bool Tpp, DoorsClosed, ViaDoor, KeptInteract; public int ExitFails; }
+        sealed class Ride { public ushort Id; public LocalCar Car; public uint ProposalId, ConfirmId; public double At; public RideStage Stage; public Transform Seat; public bool Tpp, DoorsClosed, ViaDoor, KeptInteract; public int ExitFails; public bool MustExit; public double NextExit; }
         Ride _ride;
         public const double RideGrantSeconds = 4.0, RideExitSeconds = 0.6;
         long _rideRequests, _rideGranted, _rideDenied, _rideSeated, _rideExits, _rideForced, _camSwitches;
@@ -2005,6 +2024,8 @@ namespace TS2MP.Plugin
                     if (_jStage == JStage.Waiting && ps != null && region == _trip.Dest) JointFreeze(ps);
                     return;
                 case JointStep.Seat:
+                    if (_players != null && !_players.RemoteFresh && !timedOut) return;
+                    if (!BothClear()) { JointRecover(now, ps, region, "occupants not clear", true, true); return; }
                     JointSeat(now, ps, lc);
                     return;
                 case JointStep.Recover:
@@ -2067,6 +2088,15 @@ namespace TS2MP.Plugin
             EnterSeat(t, ps);
             if (_ride == t && t.Stage == RideStage.Seated)
             {
+                // Joint travel retains the confirmed seat. Acknowledge arrival to JointDesk.
+                if (_host)
+                {
+                    string why;
+                    var result = _world.Host.Ride(_me, t.Id, 2, _world.Clock, out why);
+                    _world.FlushOutbox();
+                    if (result != ProposalCode.Unchanged && result != ProposalCode.Accepted) t.MustExit = true;
+                }
+                else t.ConfirmId = SendRide(t.Id, 2);
                 _jSeated++;
                 if (readyIn > _jReadyMax) _jReadyMax = readyIn;
                 _log.Info("JOINT trip#" + _jId + " passenger re-seated in " + CarName(lc.Id) + " " + readyIn.ToString("0.0") + " s after arrival (car simulated by P" + _trip.Driver + ", camera mode follows the driver)");
@@ -2109,7 +2139,7 @@ namespace TS2MP.Plugin
         void RequestRide(LocalCar lc, VehicleRecord r, bool viaDoor)
         {
             if (_ride != null || _take != null) return;                     // one request at a time
-            if (!EntryAllowed("passenger")) return;
+            if (!BothClear() || r.ReleaseRider || !EntryAllowed("passenger")) return;
             if (!PassengerApi) { Quiet("Multiplayer: passenger seat unavailable"); return; }
             if (!lc.HasPassengerRoot || !lc.PassengerSeat.Valid) { Quiet("Multiplayer: this car has no passenger seat"); return; }
             _rideRequests++;
@@ -2179,6 +2209,7 @@ namespace TS2MP.Plugin
                     VehicleRecord r;
                     if (now - t.At > RideGrantSeconds) { ReleaseSeat(t.Id); EndRide("entry not possible after the grant (seat released)"); return; }
                     if (!Rec(t.Id, out r) || r.Passenger != _me) return;                      // registry delta not applied yet
+                    if (!BothClear() || r.ReleaseRider || r.Driver == 0) { ReleaseSeat(t.Id); EndRide("seat no longer eligible"); return; }
                     var lc = t.Car;
                     if (lc.Car == null || !lc.Observed || !lc.Active || psc == null) return;
                     string busy;
@@ -2186,6 +2217,20 @@ namespace TS2MP.Plugin
                     if (Vector3.Distance(psc.transform.position, lc.T.position) > 6f) { ReleaseSeat(t.Id); EndRide("player walked away"); return; }
                     // M4.3.2a: no door is animated for a proximity entry (the original game has no human rear-passenger entry
                     // animation; the companion simply takes associateSitPos). The seating transition is the original seat lerp.
+                    // Confirm before disabling movement or parenting the player. Re-read the host delta on the client.
+                    if (r.PassengerPending)
+                    {
+                        if (_host)
+                        {
+                            string why;
+                            var result = _world.Host.Ride(_me, t.Id, 2, _world.Clock, out why);
+                            _world.FlushOutbox();
+                            if (result != ProposalCode.Accepted && result != ProposalCode.Unchanged) { ReleaseSeat(t.Id); EndRide("confirmation refused"); }
+                        }
+                        else if (t.ConfirmId == 0) t.ConfirmId = SendRide(t.Id, 2);
+                        return;
+                    }
+                    if (t.ConfirmId != 0 || !lc.Remote.Stopped(now) || now - lc.FollowRecv > 3.0) return;
                     EnterSeat(t, ps);
                     return;
                 }
@@ -2203,6 +2248,15 @@ namespace TS2MP.Plugin
                     bool wantTpp = r.Tpp && r.Driver != 0;
                     if (wantTpp != t.Tpp && !ui && !SleepPresenter.Observing) SetPassengerCamera(t, ps, wantTpp);   // never while the original storage/pause UI owns the camera
                     SelfBody(t, t.Tpp);
+                    if (r.ReleaseRider || t.MustExit || (!JointHolds(t.Id) && !BothClear()))
+                    {
+                        if (r.ReleaseRider && now >= t.NextExit && SeatSafety.CanRelease(t.Car.Remote.ExitStopped && t.Car.Remote.Stopped(now), t.Car.FollowRecv >= 0 && now - t.Car.FollowRecv < 2.0, JointHolds(t.Id), ui))
+                        {
+                            t.NextExit = now + (t.ExitFails > 3 ? 3.0 : 0.5);
+                            TryExitRide(t, ps);
+                        }
+                        return;
+                    }
                     SeatInteraction(now, t, ps, ui);
                     return;
                 }
@@ -2242,8 +2296,6 @@ namespace TS2MP.Plugin
             t.Seat = seat; t.Stage = RideStage.Seated; t.At = Now; t.DoorsClosed = false; t.Tpp = false;
             if (_players != null) _players.LocalSeated = true;
             _rideSeated++;
-            if (_host) { string why; var c = _world.Host.Ride(_me, t.Id, 2, _world.Clock, out why); _world.FlushOutbox(); if (c == ProposalCode.NotAuthorized) { ForceExitRide("seat expired before entry", true); return; } }
-            else t.ConfirmId = SendRide(t.Id, 2);
             _log.Info("PASSENGER entered " + CarName(t.Id) + " (seat " + lc.PassengerRootPos + ", car simulated by P" + _other + "): no driving authority");
         }
 
@@ -2894,6 +2946,16 @@ namespace TS2MP.Plugin
                 byte driver = ReferenceEquals(cur, lc.Car) && _sitting(lc.Car) ? _me : (byte)0;
                 bool driverChanged = driver != lc.LastDriver;
                 if (driverChanged) DriverChange(lc, driver, region);
+                else if (driver != 0 && lc.RetryAfterExit)
+                {
+                    // A pursuit began between native entry and the host claim. Retry once after release.
+                    VehicleRecord seat;
+                    if (Rec(lc.Id, out seat) && seat.Passenger == 0 && seat.Holder == driver && seat.Driver == 0 && !seat.Reserved)
+                    {
+                        lc.RetryAfterExit = false;
+                        DriverChange(lc, driver, region, true);
+                    }
+                }
                 DriveFrame(lc, driver != 0, driverChanged, now);   // W11.4 drive-state diagnostics (driver change + every 10 s)
                 var p = lc.T.position; var r = lc.T.rotation;
                 var pos = new Vec3(p.x, p.y, p.z); var rot = new Quat(r.x, r.y, r.z, r.w);
@@ -2902,6 +2964,7 @@ namespace TS2MP.Plugin
                 bool tpp = driver != 0 && DriverTpp(lc);
                 var audio = ReadAudio(lc);   // W9.3: what the original VehicleAudio computed this frame
                 var flags = (engine ? VehicleStateFlags.EngineOn : VehicleStateFlags.None) | (driver != 0 ? VehicleStateFlags.Driven : VehicleStateFlags.None)
+                    | (ReferenceEquals(lc, _stopCar) && lc.Rb != null && !moving && speed < 0.1f ? VehicleStateFlags.StoppedForExit : VehicleStateFlags.None)
                     | (moving ? VehicleStateFlags.Moving : VehicleStateFlags.None) | (tpp ? VehicleStateFlags.Tpp : VehicleStateFlags.None)
                     | (audio.Mask != 0 ? VehicleStateFlags.HasAudio : VehicleStateFlags.None) | (ReadLights(lc) ? VehicleStateFlags.LightsOn : VehicleStateFlags.None);
                 float fuel = lc.Fuel >= 0 ? Math.Min(lc.Fuel, TravelRules.MaxFuel) : 0f;
@@ -2928,20 +2991,24 @@ namespace TS2MP.Plugin
             }
         }
 
-        void DriverChange(LocalCar lc, byte driver, int region)
+        void DriverChange(LocalCar lc, byte driver, int region, bool retry = false)
         {
             lc.LastDriver = driver;
+            lc.DriverClaim = 0;
+            lc.RetryAfterExit = false;
             if (_host)
             {
                 var fleet = _world.Host.Fleet;
                 var code = driver != 0 ? fleet.Claim(lc.Id, driver, region, _world.Host.Outbox) : fleet.Release(lc.Id, _me, _world.Host.Outbox);
                 if (code == ProposalCode.Accepted) _commits++;
+                else if (!retry && code == ProposalCode.Busy && driver != 0) lc.RetryAfterExit = true;
                 _log.Info("VEHICLE " + CarName(lc.Id) + (driver != 0 ? " driver lease P" + _me + " -> " : " driver released -> ") + code);
                 return;
             }
             if (!_node.IsConnected || !_world.Synced) return;
             var e = new StateEntry { Scope = StateScope.Session, ScopeArg = lc.Id, Key = WorldKeys.VehicleClaim, Value = new[] { driver != 0 ? (byte)1 : (byte)0 } };
             uint id = _world.SendProposal(e);
+            if (!retry && driver != 0) lc.DriverClaim = id;
             _ownIds.Add(id);
             _log.Info("VEHICLE " + CarName(lc.Id) + (driver != 0 ? " driver lease requested #" : " driver release sent #") + id);
         }
@@ -3492,6 +3559,8 @@ namespace TS2MP.Plugin
         public void Dispose()
         {
             if (ReferenceEquals(_legsOwner, this)) _legsOwner = null;   // the postfix becomes a no-op (vanilla legs)
+            if (_host && _world.Host != null) _world.Host.Fleet.BothClear = null;
+            if (_seatHook != null) _seatHook.UnpatchSelf();
             DisposePauseHook();
             UninstallStateHooks();   // W9.3: original audio / lights / one-shots again purely local
             DroneRecovery.PassengerRiding = null;

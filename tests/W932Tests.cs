@@ -22,8 +22,8 @@ static class W932Tests
         Run("01 original IL: SitCar entry branch has no isPoliceChase check; isPoliceChase gates the shop branch", OriginalEntryIl);
         Run("02 entry rules: pursuit never blocks; in vehicle / caught / down block; cooldown after a post-grant cancel", EntryRulesCase);
         Run("03 entry glue: no pursuit check after the grant (passenger + driver), local pre-check before every request, seat released + cooldown on cancel", EntryGlue);
-        Run("04 wanted rules: highest level of the occupants, never added, never lowered, only same car / region / scene, caught teammate ignored", WantedRulesCase);
-        Run("05 wanted glue: WantedShare.Update is dispatched every frame (W9.1 regression), damage keeps its own guard, WANTED_STATS logged", WantedGlue);
+        Run("04 personal stars codec", WantedRulesCase);
+        Run("05 independent pursuit and damage dispatch", WantedGlue);
         Run("06 original IL: Pickupable.<Start> spawns an unparented DiamondMarker clone (heavy only parented); only <PickingItem> and DestroyMarker destroy spawned_marker", OriginalLootMarkerIl);
         Run("07 marker glue: every mod-side Pickupable destroy runs the original DestroyMarker first; orphan audit only for destroyed items, bounded, wired + logged", MarkerGlue);
         Run("08 item motion codec: 39 B, round trip, NaN / id 0 / zero quaternion / bad kind / bad flag / wrong length refused", MotionCodec);
@@ -105,18 +105,6 @@ static class W932Tests
     // ------------------------------------------------------------------ 2 shared wanted level
     static void WantedRulesCase()
     {
-        Expect(WantedRules.RaiseTo(true, true, true, false, 0, 2, 5) == 2, "P1 two stars, P2 zero: P2 raised to two");
-        Expect(WantedRules.RaiseTo(true, true, true, false, 1, 3, 5) == 3, "P2 three, P1 one: P1 raised to three (not four)");
-        Expect(WantedRules.RaiseTo(true, true, true, false, 3, 1, 5) == 0, "the higher occupant is never lowered");
-        Expect(WantedRules.RaiseTo(true, true, true, false, 2, 2, 5) == 0, "equal levels: nothing (no recursive activation)");
-        Expect(WantedRules.RaiseTo(false, true, true, false, 0, 3, 5) == 0, "different cars / on foot: no exchange");
-        Expect(WantedRules.RaiseTo(true, false, true, false, 0, 3, 5) == 0 && WantedRules.RaiseTo(true, true, false, false, 0, 3, 5) == 0, "other region / scene: no exchange");
-        Expect(WantedRules.RaiseTo(true, true, true, true, 0, 3, 5) == 0, "caught teammate ignored");
-        Expect(WantedRules.RaiseTo(true, true, true, false, 0, 3, 2) == 2, "capped at the original StarsPolice length");
-        var r = new VehicleRecord { Driver = 1, Passenger = 2, Region = 99 };
-        Expect(WantedRules.SharedSeat(r, 1, 99) && WantedRules.SharedSeat(r, 2, 99), "driver + passenger of one committed record share");
-        Expect(!WantedRules.SharedSeat(r, 1, 97), "other local region: no share");
-        Expect(!WantedRules.SharedSeat(new VehicleRecord { Driver = 1, Passenger = 0, Region = 99 }, 1, 99), "alone in the car: no share");
         var pc = new PlayerSnapshot { Slot = 2, Stars = 3 };
         var w = new NetDataWriter(); PlayerStateCodec.Write(w, pc);
         PlayerSnapshot back; var rd = new NetDataReader(w.CopyData()); rd.GetByte();
@@ -126,16 +114,9 @@ static class W932Tests
     static void WantedGlue()
     {
         var p = Src("Plugin", "Plugin.cs");
-        int wi = p.IndexOf("if (_wanted != null && _world != null)", StringComparison.Ordinal);
-        Expect(wi > 0, "wanted dispatch present");
-        var block = p.Substring(wi, 260);
-        Expect(block.Contains("_wanted.Update()") && !block.Contains("_damage.Update()"), "the wanted guard dispatches WantedShare.Update");
+        Expect(!p.Contains("_wanted.Update()"), "no pursuit rewriting");
         int di = p.IndexOf("if (_damage != null && _world != null)", StringComparison.Ordinal);
         Expect(di > 0 && p.Substring(di, 200).Contains("_damage.Update()"), "damage keeps its own guard");
-        Expect(p.Contains("_log.Info(\"PERF \" + _wanted.Stats)"), "WANTED_STATS in the periodic PERF lines");
-        var ws = Src("Plugin", "WantedShare.cs");
-        // W10.4: the W9.1 RaiseTo of the passenger PC caused the duplicate vehicle pursuit; superseded by PursuitTracker (W104 09)
-        Expect(ws.Contains("_uni.Step(") && ws.Contains("_cooldown = now + 2.0"), "raise through the pure rule (W11.1 UnifiedPursuit, superseding the W10.4 PursuitTracker), 2 s cooldown");
     }
 
     // ------------------------------------------------------------------ 3 loot diamonds
@@ -457,7 +438,7 @@ static class W932Tests
     // ------------------------------------------------------------------ 8 integration
     static void VersionAndPackaging()
     {
-        Expect(ProtocolInfo.ModVersion == "0.38.4" && ProtocolInfo.ProtocolVersion == 63, "mod 0.36.2 / protocol 48 (new messages 21-23)");
+        Expect(ProtocolInfo.ModVersion == "0.38.4" && ProtocolInfo.ProtocolVersion == 64, "mod 0.36.2 / protocol 48 (new messages 21-23)");
         var pk = File.ReadAllText(Path.Combine(Root(), "tools", "package.ps1"));
         // QA packaging (0.38.4-QA): optional -Label for an intermediate release name; same refusal rules
         Expect(pk.Contains("param([switch]$Release, [string]$OutDir, [string]$Label)") && pk.Contains("Join-Path $BuildDir 'test-release'") && pk.Contains("RELEASE REFUSED") && pk.Contains("exit 3"), "test builds to build\test-release, -Release refuses existing artifacts");

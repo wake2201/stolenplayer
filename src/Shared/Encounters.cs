@@ -41,17 +41,6 @@ namespace TS2MP.Shared
         public static bool Newer(ushort a, ushort b) { return a != b && (ushort)(a - b) < 0x8000; }
         public static ushort Next(ushort g) { g++; return g == 0 ? (ushort)1 : g; }   // 0 = "never" / unknown
 
-        // G2: may a police unit actively pursue / ram / tase / arrest this player? Only a player with an active pursuit, and not one
-        // whose earlier encounter this unit already served (bound = Key(life, pursuit) when the unit first engaged that player,
-        // 0 = never engaged). Original police never establish an offence themselves (no PolicemanAI / CopCar caller of
-        // StartPoliceChase): a new offence opens a pursuit first. Perception (sight / hearing) is recorded regardless.
-        public static bool PoliceEligible(bool available, bool active, uint current, uint bound)
-        {
-            return available && active && (bound == 0 || bound == current);
-        }
-        public static uint Key(ushort life, ushort pursuit) { return ((uint)life << 16) | pursuit; }
-        // 0.38.2 negative control (NerActors.Select): every present player that is not down was a candidate
-        public static bool PoliceCandidate0382(bool available) { return available; }
 
         // G1: the target PC validates a consequence against its own current encounter before running the original player method.
         public static ConsequenceVerdict Accept(NerConsequenceKind k, ushort stampLife, ushort stampPursuit, EncounterState cur, bool down)
@@ -68,24 +57,23 @@ namespace TS2MP.Shared
             return ConsequenceVerdict.Accept;
         }
 
-        // W11.4 (phase 6): the taser rule depends on WHO tased. Police (officer / police car / helicopter) only tase a pursued player
-        // inside the stamped pursuit (rule above). A resident / guard tases or sprays in its own encounter (AI.Update attack branch,
+        // QA3: police consequences never cross peers. A resident or guard acts in its own encounter,
         // no pursuit required: the original single player runs it while isPoliceChase is false) - bound to the player's LIFE only,
         // which the common checks above already validated. 0.38.3 applied the pursuit rule to every source: client 19:10:37
         // "consequence Tazed(6) of Resident:748B6F3C for P2 rejected: NotPursued".
         public static ConsequenceVerdict Accept(NerKind source, NerConsequenceKind k, ushort stampLife, ushort stampPursuit, EncounterState cur, bool down)
         {
-            if (k == NerConsequenceKind.Tazed && !PoliceSource(source))
+            if (NerKinds.Police(source) || k == NerConsequenceKind.CarCompromised || k == NerConsequenceKind.CarUncompromised) return ConsequenceVerdict.RemotePolice;
+            if (k == NerConsequenceKind.Tazed)
                 return Accept(NerConsequenceKind.Spotted, stampLife, stampPursuit, cur, down);   // the life / caught-screen checks only
             return Accept(k, stampLife, stampPursuit, cur, down);
         }
-        public static bool PoliceSource(NerKind k) { return k == NerKind.Officer || k == NerKind.PoliceCar || k == NerKind.Helicopter; }
 
         // 0.38.2 negative control: every consequence ran (no stamp existed)
         public static ConsequenceVerdict Accept0382() { return ConsequenceVerdict.Accept; }
     }
 
-    public enum ConsequenceVerdict : byte { Accept, NoStamp, StaleLife, StalePursuit, NotPursued, Down }
+    public enum ConsequenceVerdict : byte { Accept, NoStamp, StaleLife, StalePursuit, NotPursued, Down, RemotePolice }
 
     // Per-slot book of the encounters this PC knows (own = written locally, the teammate's = from its Encounter messages).
     public sealed class EncounterBook

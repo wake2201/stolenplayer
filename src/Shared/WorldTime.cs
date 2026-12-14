@@ -821,6 +821,7 @@ namespace TS2MP.Shared
             var d = Fleet.DrivenBy(slot);
             VehicleRecord r;
             if (d == VehicleIds.None || !Fleet.TryGet(d, out r) || r.Passenger == 0) return null;   // solo travel: unchanged M4.2 rules
+            if (!Fleet.MayShare(r)) return "passenger must exit before travel";
             if (r.PassengerPending) return "passenger still getting in";
             if (req.Car != d) return "request names car#" + req.Car + " but P" + slot + " drives car#" + d;
             int origin = RegionOfSlot(slot);

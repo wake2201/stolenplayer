@@ -29,7 +29,7 @@ static class W91Tests
         Run("16 observer engine audio: original audio object activated; damage: ImpactDeformable pipeline diagnostics (W9.3)", VehicleAudioDamage);
         Run("17 jail: player cell door + lock shared (census path ids), associate local, arrest re-imprisons, P2 beside the spawn", JailCell);
         Run("18 heart HUD above the minimap (not inside / below), above the wanted stars when they overlap, left at the top edge", HeartLayout);
-        Run("19 shared vehicle wanted level: highest of the occupants, never added / lowered, same car + region only, 2 wire bits", Wanted);
+        Run("19 personal wanted level and seat eligibility, 2 wire bits", Wanted);
         Run("13 versions: current mod 0.36.1, protocol 47 (W9.1 shipped 0.34.1 / 45), release timestamps per version (BepInEx cache)", Versions);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9.1 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
@@ -274,34 +274,20 @@ static class W91Tests
 
     static void Wanted()
     {
-        // Example A / B: the lower occupant is raised to the higher level, never added
-        Expect(WantedRules.RaiseTo(true, true, true, false, 0, 2, 3) == 2, "A: P2 0 -> 2 in P1's car");
-        Expect(WantedRules.RaiseTo(true, true, true, false, 0, 3, 3) == 3, "B: P1 0 -> 3 when P2 enters");
-        Expect(WantedRules.RaiseTo(true, true, true, false, 1, 2, 3) == 2, "C: new level in the car follows (highest, 1 -> 2, not 3)");
-        Expect(WantedRules.RaiseTo(true, true, true, false, 2, 2, 3) == 0 && WantedRules.RaiseTo(true, true, true, false, 3, 1, 3) == 0, "equal / lower: nothing (no loop, never lowered)");
-        Expect(WantedRules.RaiseTo(true, true, true, false, 0, 3, 2) == 2, "capped at the original maximum");
-        Expect(WantedRules.RaiseTo(false, true, true, false, 0, 3, 3) == 0, "near the car / another car: nothing");
-        Expect(WantedRules.RaiseTo(true, false, true, false, 0, 3, 3) == 0 && WantedRules.RaiseTo(true, true, false, false, 0, 3, 3) == 0, "other region / scene: nothing");
-        Expect(WantedRules.RaiseTo(true, true, true, true, 0, 3, 3) == 0, "caught teammate: nothing");
-        var r = new VehicleRecord { Driver = 1, Passenger = 2, Holder = 1, Region = 0 };
-        Expect(WantedRules.SharedSeat(r, 1, 0) && WantedRules.SharedSeat(r, 2, 0), "both occupants (driver / passenger roles)");
-        Expect(!WantedRules.SharedSeat(r, 2, Regions.None) && !WantedRules.SharedSeat(new VehicleRecord { Driver = 1, Holder = 1, Region = 0 }, 1, 0), "no passenger / other region: not shared");
+        Expect(!SeatSafety.Clear(3, false) && !SeatSafety.Clear(0, true), "stars or active pursuit block shared seating");
         // wire: life byte bits 5-6, no extra bytes, cat / life bits untouched
         var s = new PlayerSnapshot { Slot = 2, Seq = 7, Pos = new Vec3(1, 2, 3), Life = LifeFlags.Down, Cat = false, Stars = 3, Lean = -5 };
         var w = new LiteNetLib.Utils.NetDataWriter(); PlayerStateCodec.Write(w, s);
         Expect(w.Length == PlayerStateCodec.WireSize, "wire size unchanged " + w.Length);
         var rd = new LiteNetLib.Utils.NetDataReader(w.CopyData()); rd.GetByte(); PlayerSnapshot b;
         Expect(PlayerStateCodec.TryRead(rd, out b) && b.Stars == 3 && b.Life == LifeFlags.Down && !b.Cat && b.Lean == -5, "stars round trip");
-        var g = Src("Plugin", "WantedShare.cs");
-        Expect(g.Contains("_activate.Invoke(pm, new object[] { level, null, false })") && g.Contains("_addStar.Invoke(pm, null)"), "original Activate_Chase / AddNewStar (real police; W11.1 UnifiedPursuit levels)");
-        Expect(Src("Plugin", "PlayerSync.cs").Contains("s.Stars = WantedShare.LocalStars;"), "own level reported");
-        Expect(Src("Plugin", "Plugin.cs").Contains("_wanted = new WantedShare(log, _world, _sync, _vehicles)"), "built with the session systems");
+        Expect(Src("Plugin", "PlayerSync.cs").Contains("ner.Enc.Own.Stars"), "only personal stars on wire");
     }
 
 
     static void Versions()
     {
-        Expect(ProtocolInfo.ModVersion == "0.38.4" && ProtocolInfo.ProtocolVersion == 63, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
+        Expect(ProtocolInfo.ModVersion == "0.38.4" && ProtocolInfo.ProtocolVersion == 64, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
         var p = File.ReadAllText(Path.Combine(Root(), "tools", "package.ps1"));
         Expect(p.Contains("VersionStamp"), "ZIP entry timestamps derived from the version (BepInEx chainloader cache keys on the DLL write time)");
     }

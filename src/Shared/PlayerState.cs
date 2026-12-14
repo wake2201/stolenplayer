@@ -99,7 +99,7 @@ namespace TS2MP.Shared
         // (hideout simulation owner). CatAnim bits = CatRules; CatEvents = meow counter (low nibble) + petting counter (high).
         public bool Cat; public Vec3 CatPos; public float CatYaw; public byte CatAnim, CatEvents;
         // W9.1 (WP13): the sender's own original wanted level (Police_Manager.current_stars while PlayerScript.isPoliceChase,
-        // 0..3) in life byte bits 5-6 (no extra bytes on the wire). WantedRules decides the shared-vehicle inheritance.
+        // 0..3) in life byte bits 5-6 (no extra bytes on the wire). Personal level only, used to guard shared seats.
         public byte Stars;
 
         public bool Has(MoveFlags f) { return (Flags & f) != 0; }

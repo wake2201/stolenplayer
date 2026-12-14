@@ -27,9 +27,9 @@ static class W113Tests
         Run("04 escalation memory: 0.38.2 one field per NPC reached 3 stars across lives / players (negative control); per NPC, player and life; refused calls do not escalate; new life starts at 1; original 1 -> 2 -> 3 kept inside one encounter", EscalationMemory);
         Run("05 NPC encounter owner: P1 alarm + P1 arrest + target switch to innocent P2 -> delayed call rejected (0.38.2 charged P2: negative control); new offence after respawn works; reversed roles; calm; E4 stale 3-star calls; one decision for every origin; no timer", EncounterOwner);
         Run("06 replicated / duplicate calls: repeat gate on replicated calls, higher level and later calls kept, 0.38.2 Replaying bypass removed", ReplayGate);
-        Run("07 police eligibility: P1 pursued / P2 innocent -> no chase of P2 when P1 is down (0.38.2 selected P2: negative control); reversed roles; both pursued switch; encounter binding; production selection, own sensors, Update guard, taser refusal", PoliceEligibility);
+        Run("07 police cannot target a remote player", PoliceEligibility);
         Run("08 officer / police car IL: Player_Is_Seen / Update taser / CopCar ram + CarCompromised have no wanted check, police never start a pursuit themselves, AllBoolsFalse / SendBackToCar return path; production disengage", OfficerIl);
-        Run("09 respawn lifecycle: arrest + respawn beside police (no stale taser), new offence after respawn, repeated arrests / escapes, late taser consequences, handover survivor kept / arrested excluded, teammate life end releases units", RespawnLifecycle);
+        Run("09 respawn lifecycle: repeated local arrest and escape without police transfer", RespawnLifecycle);
         Console.WriteLine(_failed == 0 ? "W11.3 TESTS PASSED (" + _passed + ")" : "W11.3 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         return _failed == 0 ? 0 : 1;
     }
@@ -101,7 +101,7 @@ static class W113Tests
         var c = new NerConsequence { Region = 2, Key = NerKinds.Key(NerKind.Resident, 9), Kind = NerConsequenceKind.PoliceCall, Target = 2, Arg = 2, Life = 4, Pursuit = 3 };
         var w = new NetDataWriter(); c.Write(w); Expect(w.Length == 1 + NerConsequence.Size && NerConsequence.Size == 19, "consequence size 19 (+ life / pursuit u16)");
         var r = Reader(w); r.GetByte(); NerConsequence d; Expect(NerConsequence.TryRead(r, out d) && d.Life == 4 && d.Pursuit == 3 && d.Arg == 2, "stamps round trip");
-        Expect(ProtocolInfo.ProtocolVersion == 63 && ProtocolInfo.ModVersion == "0.38.4", "protocol 61 / 0.38.3");
+        Expect(ProtocolInfo.ProtocolVersion == 64 && ProtocolInfo.ModVersion == "0.38.4", "protocol 61 / 0.38.3");
 
         var own = new EncounterState { Slot = 2, Life = 5, Pursuit = 3, Active = true, Stars = 1 };
         // E3 / E5: P2 was innocent - a PoliceCall decided for P1's ended alarm reaches P2 with P2's life? the owner is P1, so it is
@@ -234,51 +234,14 @@ static class W113Tests
     }
 
     // ---- 07 ----
-    // NerActors.Select for police: candidate = present / not down AND eligible (W11.3) vs present / not down (0.38.2)
-    static byte PoliceSelect(NerTargets t, bool p1Ok, bool p1Eligible, bool p2Ok, bool p2Eligible, bool w113, double now)
-    {
-        t.SetAvailable(1, w113 ? p1Ok && p1Eligible : EncounterRules.PoliceCandidate0382(p1Ok)); t.SetDistance(1, 10f);
-        t.SetAvailable(2, w113 ? p2Ok && p2Eligible : EncounterRules.PoliceCandidate0382(p2Ok)); t.SetDistance(2, 8f);
-        return t.Select(now, true);
-    }
     static void PoliceEligibility()
     {
-        uint k11 = EncounterRules.Key(1, 1), k21 = EncounterRules.Key(2, 1), k22 = EncounterRules.Key(2, 2);
-        Expect(EncounterRules.PoliceEligible(true, true, k11, 0) && EncounterRules.PoliceEligible(true, true, k11, k11), "pursued player: eligible (never engaged / same encounter)");
-        Expect(!EncounterRules.PoliceEligible(true, false, k11, 0), "E1: a player without an active pursuit is never a police target");
-        Expect(!EncounterRules.PoliceEligible(false, true, k11, 0), "down / gone / arrest pending");
-        Expect(!EncounterRules.PoliceEligible(true, true, k21, k11) && !EncounterRules.PoliceEligible(true, true, k22, k21), "a unit never serves a later encounter (respawned / re-pursued player)");
-        Expect(!EncounterRules.PoliceEligible(true, true, k22, uint.MaxValue), "handover: the arrested owner is excluded for good");
-        // E1 replay (host log 'police car target P1 -> P2 (P1 gone / down; threat SeenIllegal / Seen)'): P1 pursued, P2 innocent
-        double now = 100;
-        foreach (bool w113 in new[] { false, true })
-        {
-            var t = new NerTargets();
-            t.Seen(1, true, now); t.Seen(2, false, now);   // both in sight; P1 illegal (pursued)
-            byte a = PoliceSelect(t, true, true, true, false, w113, now);
-            Expect(a == 1, "pursued P1 selected (" + (w113 ? "W11.3" : "0.38.2") + ")");
-            byte b = PoliceSelect(t, false, true, true, false, w113, now + 0.1);   // P1 arrested / down
-            if (w113) Expect(b == 0, "W11.3: P1 down -> no target (innocent P2 not chased)");
-            else Expect(b == 2, "NEGATIVE CONTROL 0.38.2: P1 down -> innocent P2 became the target");
-        }
-        // reversed roles / authority: the rule is symmetric in the slots
-        var r = new NerTargets(); r.Seen(1, false, now); r.Seen(2, true, now);
-        Expect(PoliceSelect(r, true, false, true, true, true, now) == 2 && PoliceSelect(r, true, false, false, true, true, now + 0.1) == 0, "reversed: P2 pursued / P1 innocent");
-        // both pursued: dynamic targeting between pursued players (and the shared car = both pursued by WantedShare)
-        var d = new NerTargets(); d.Seen(1, true, now); d.Seen(2, true, now);
-        byte s1 = PoliceSelect(d, true, true, true, true, true, now);
-        byte s2 = PoliceSelect(d, true, true, false, true, true, now + 2.0);
-        Expect(s1 != 0 && s2 == 1, "both pursued: units switch to the other pursued player when one is down (" + s1 + " -> " + s2 + ")");
-        var a2 = Src("Plugin", "NerActors.cs");
-        Expect(a2.Contains("bool ownOk = _ownOk && Eligible(g.E.Iid, me), mateOk = _mateOk && Eligible(g.E.Iid, other);"), "production: police candidates = eligible players");
-        Expect(a2.Contains("if (B.Police && (k.Value == NerActionKind.Seen || k.Value == NerActionKind.InHear) && !OwnEligible(e.Iid)) { _ineligibleRefused++; return false; }"), "own sensor sight / hearing of an ineligible own player recorded only");
-        Expect(a2.Contains("method.IndexOf(\"Seen\", StringComparison.Ordinal) >= 0 && !OwnEligible(e.Iid)"), "officer chase sensor (Player_Is_SeenChase) refused for an ineligible own player");
-        Expect(a2.Contains("if (!B.Police) return true;"), "pedestrians unchanged (eligibility is police-only)");
-        var rep = Src("Plugin", "NerPolice.Replication.cs");
-        Expect(rep.Contains("if (!__state) a.GuardOwn(e);"), "officer / car Update outside a context guarded for an ineligible own player");
-        Expect(Src("Plugin", "PursuitGuard.cs").Contains("if (pol != null && pol.RefuseTaser(__0)) return false;"), "GetTazed by police on a non-pursued player refused");
+        foreach (bool active in new[] { false, true })
+        foreach (var k in new[] { NerKind.Officer, NerKind.PoliceCar, NerKind.Helicopter })
+        foreach (NerConsequenceKind c in Enum.GetValues(typeof(NerConsequenceKind)))
+            Expect(EncounterRules.Accept(k, c, 2, 1, new EncounterState { Life = 2, Pursuit = 1, Active = active }, false)
+                == ConsequenceVerdict.RemotePolice, "no remote police effects even during simultaneous pursuits");
     }
-
     // ---- 08 ----
     static void OfficerIl()
     {
@@ -297,39 +260,21 @@ static class W113Tests
         foreach (var t in new[] { "PolicemanAI", "CopCar" })
             Expect(!Types()[t].Methods.Where(m => m.HasBody).Any(m => m.Body.Instructions.Any(i => IsCall(i, "StartPoliceChase"))), t + " never calls StartPoliceChase: police only serve pursuits opened by an offence");
         var rep = Src("Plugin", "NerPolice.Replication.cs");
-        Expect(rep.Contains("_copSetSeesChase(o, false); _copSetTry(o, false); if (_copShot(o)) ReleaseTaser(o);") && rep.Contains("if (none && _copSendBack != null && !OwnChase()) _copSendBack(o);"), "production officer disengage: chase / taser released, original SendBackToCar");
-        Expect(rep.Contains("_carLost(o); _carSetRam(o, false);"), "production car disengage: original PlayerLost, no ram");
+        Expect(rep.Contains("return !observed;") && !rep.Contains("NerActors") && !rep.Contains("NerContext.Patch"), "local AI unmodified, observed decisions suppressed");
     }
 
     // ---- 09 ----
     static void RespawnLifecycle()
     {
-        // unit bound on its first engagement; the bound encounter ends with the arrest
-        uint bound = EncounterRules.Key(1, 1);
-        Func<ushort, ushort, bool, bool> elig = (life, pursuit, active) => EncounterRules.PoliceEligible(true, active, EncounterRules.Key(life, pursuit), bound);
-        Expect(elig(1, 1, true), "pursuit 1 of life 1: chase / taser allowed");
-        Expect(!elig(2, 1, false), "arrested + respawned beside police (life 2, no pursuit): no stale taser / chase (E2)");
-        Expect(!elig(2, 2, true), "new offence after respawn opens pursuit 2: this returning unit stays out (fresh units of the new pursuit serve it)");
-        Expect(EncounterRules.PoliceEligible(true, true, EncounterRules.Key(2, 2), 0), "a fresh unit (new pursuit) is eligible: the new offence gets the original response");
         // repeated arrests / escapes
         var own = new EncounterState { Slot = 1, Life = 1, Pursuit = 0 };
         for (int n = 0; n < 5; n++)
         {
-            own.Pursuit = EncounterRules.Next(own.Pursuit); own.Active = true; uint b = EncounterRules.Key(own.Life, own.Pursuit);
-            Expect(EncounterRules.PoliceEligible(true, own.Active, EncounterRules.Key(own.Life, own.Pursuit), b), "cycle " + n + ": own pursuit served");
+            own.Pursuit = EncounterRules.Next(own.Pursuit); own.Active = true; ushort life = own.Life;
             if (n % 2 == 0) { own.Life = EncounterRules.Next(own.Life); own.Active = false; }   // arrest
             else own.Active = false;                                                             // escape
-            Expect(!EncounterRules.PoliceEligible(true, own.Active, EncounterRules.Key(own.Life, own.Pursuit), b), "cycle " + n + ": after " + (n % 2 == 0 ? "arrest" : "escape") + " no unit of it acts");
-            Expect(EncounterRules.Accept(NerConsequenceKind.Tazed, (ushort)(b >> 16), (ushort)b, own, false) != ConsequenceVerdict.Accept, "cycle " + n + ": a late taser consequence is rejected");
+            Expect(EncounterRules.Accept(NerKind.Officer, NerConsequenceKind.Tazed, life, own.Pursuit, own, false) == ConsequenceVerdict.RemotePolice, "no remote attack after arrest or escape");
         }
-        // handover: survivor P2 kept, arrested P1 excluded; P2's own units untouched by P1's life end
-        uint[] unit = new uint[8]; unit[1] = uint.MaxValue;   // NerActors.Exclude at adoption
-        Expect(EncounterRules.PoliceEligible(true, true, EncounterRules.Key(1, 3), unit[2]), "handover: survivor P2 targeted by the adopted unit");
-        Expect(!EncounterRules.PoliceEligible(true, true, EncounterRules.Key(5, 9), unit[1]), "handover: the arrested P1 is never re-acquired by the adopted unit");
-        var h = Src("Plugin", "NerPolice.Handover.cs");
-        Expect(h.Contains("acts.Exclude(e.Iid, ev.Owner);"), "production: adoption excludes the arrested owner");
-        var a = Src("Plugin", "NerActors.cs");
-        Expect(a.Contains("internal void LifeEnded(byte p)") && Src("Plugin", "NerPolice.Replication.cs").Contains("_lifeEndedSub = p => { if (_copA != null) _copA.LifeEnded(p); if (_carA != null) _carA.LifeEnded(p); };") && Src("Plugin", "NerPolice.Replication.cs").Contains("W.Enc.RemoteLifeEnded += _lifeEndedSub"), "the teammate's life end releases every unit simulated here at once (no wait for the poll)");
-        Expect(a.Contains("if (B.Disengage != null) { try { B.Disengage(g.E.Native, sel == 0);"), "switch away from an ineligible target disengages it (own or teammate)");
+        Expect(Src("Plugin","NerPolice.cs").Contains("RemoveEntities(_pm, out o, out c, out h)") && !Src("Plugin","NerPolice.cs").Contains("HandOver("), "local arrest removes only own pursuit");
     }
 }

@@ -100,6 +100,8 @@ Binding requirements. Items outside the current milestone are recorded, **not** 
 
 ## Milestones and gates
 
+**W11.4 QA3 decision (user-approved, 2026-12-14).** Each PC runs the original police AI against its local player. Police replication is visual and physical observation in the same loaded region. Civilian perception and attributed calls stay shared. This supersedes shared stars, passenger wanted HUD, pursuit merging, cross-player police targeting, unit transfer and shared reinforcement or helicopter limits. Only two players with zero stars and no pursuit can share a car. Solo wanted driving remains allowed. See the [W11.4 plan](milestones/W11.4_EXECUTION_PLAN.md) for controlled stop and release requirements.
+
 | ID | Target | Exit gate / human evidence |
 |---|---|---|
 | **M0** | **Read-only game/repository reconnaissance and architecture discovery**. Identify installed game executable/runtime, modding approach, save risks, existing launch method, and relevant assemblies. Create verified `CODEBASE_MAP.md`, `PROGRESS.md`, and initial `TESTING.md`. **No game mod/launcher feature implementation yet.** | Technical report distinguishing verified facts, unknowns, risks, and feasible M1 design. User approves M1. |

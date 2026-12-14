@@ -96,7 +96,9 @@ static class W93Tests
         var padPlain = new byte[plain.Length + 1]; Array.Copy(plain, padPlain, plain.Length);
         Expect(!Read(padPlain, out r), "bytes after a snapshot without HasAudio refused");
         var bad = (byte[])plain.Clone(); bad[1 + 2 + 4 + 4 + 4 + 12 + 8] |= 0x40;
-        Expect(!Read(bad, out r), "unknown flag bit 0x40 refused");
+        Expect(Read(bad, out r) && (r.Flags & VehicleStateFlags.StoppedForExit) != 0, "QA3 simulator stop bit accepted");
+        bad[1 + 2 + 4 + 4 + 4 + 12 + 8] |= 0x80;
+        Expect(!Read(bad, out r), "unknown flag bit 0x80 refused");
         var lie = (byte[])b.Clone(); lie[VehicleSnapshot.WireSize] = 0xFF;   // mask claims 8 roles, 3 present (W11.4: the audio block follows the 55 B base)
         Expect(!Read(lie, out r), "mask / length mismatch refused");
         var ok = Bytes(Snap(VehicleStateFlags.HasAudio, default(VehicleAudioState)));

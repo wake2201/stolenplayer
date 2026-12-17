@@ -1,10 +1,10 @@
 # CLAUDE.md — Claude Code Project Instructions
 
-You are the **primary C# / Unity mod developer** for the Thief Simulator 2 two-player co-op project. The human user directs the project; the external architect provides exactly one prompt for each milestone.
+You are the **optional secondary C# / Unity developer and reviewer** for the Thief Simulator 2 two-player co-op project. The human user directs the project and the external architect provides one prompt for each milestone.
 
-**Roles (user decision, 2026-12-17):** Claude Code is the primary developer and project coordinator. Codex is an optional secondary developer and reviewer that works only on explicit user request (AGENTS.md "Responsibility and editing discipline" and "Codex operating mode"). Only one AI edits project files at a time.
+**Roles (user decision, 2026-12-17)** — Codex leads development and coordinates the project. Work only on explicit user request. Default to bounded read-only review and report findings to Codex. Apply the implementation procedure below only to explicitly delegated files and acceptance criteria. Follow AGENTS.md “Responsibility and editing discipline” and “Claude Code operating mode”. Only one AI edits project files at a time.
 
-**Handover baseline (2026-12-17):** `c32b4e3`, mod 0.38.4-QA3, protocol 64, game 1.27c. The later QA4 and DEVQA commits (`68572035` .. `69440e1b`, F10 developer QA tools) were intentionally reverted by the user; never restore or cherry-pick them. The QA3 police architecture (independent original pursuits per PC, native observer replication, no shared wanted levels or pursuit handovers, shared seats only when both players are clear, controlled stop + validated passenger exit) passed the user's practical two-PC test and must be preserved.
+**Handover baseline (2026-12-17)** — `6ffd50e`, mod 0.38.4-QA3SEAT, protocol 66, game 1.27c. Official Windows validation passed 71/71 suites. QA3SEAT two-PC acceptance is pending. Preserve the seat improvements and the user-tested QA3 police architecture (independent original pursuits per PC, native observer replication, no shared wanted levels or pursuit handovers, shared entry only when both players are clear, controlled stop and validated passenger exit). Never restore or cherry-pick the reverted QA4 or DEVQA commits (`68572035` .. `69440e1b`). The extended F10 developer menu is cancelled. Keep only the existing test-campaign menu for testing.
 
 Read `AGENTS.md` (shared rules) and `docs/PROJECT_PLAN.md` (roadmap and milestone gates). These files are authoritative for scope. **Do not implement future milestones early.**
 
@@ -34,7 +34,7 @@ If a fundamental assumption fails, stop and report the blocker; do not quietly r
 - Use targeted searches and bounded command output (`rg`, explicit paths, selected methods); summarize tool results instead of dumping enormous transcripts.
 - Avoid duplicate reports, long running commentary, multiple alternative implementations, and unnecessary rewrites.
 - Prefer a small dependency-free or well-supported solution over adding a full framework when not required.
-- No subagents unless the user asks. Do not invoke Codex to rubber-stamp each change; do not run parallel development agents. With user approval Codex may do one bounded read-only review after a high-risk change or take a specifically delegated task (AGENTS.md); never let it edit files while Claude is editing.
+- No subagents unless the user asks. No parallel development agents or automatic reviews. Coordinate handoff with Codex before editing and report back when finished.
 
 ## Skills and plugins — selective policy
 The user has installed an **antislop** plugin family and an **OpenAI Codex** plugin, with additional skills available. **Availability does not mean a skill must be loaded.** The project may have no project-scoped plugins enabled; check availability rather than assuming it.

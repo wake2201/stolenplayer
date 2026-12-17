@@ -158,6 +158,11 @@ namespace TS2MP.Plugin
         }
 
         // ---- scan / registry ----
+        public override void LeaveRegion()
+        {
+            _byIid.Clear(); _drivers.Clear(); _mine.Clear(); _byBody.Clear(); _wpsBuilt = false; _wps.Clear(); _rank.Clear();
+        }
+
         public override void Scan(int region, double now)
         {
             var ctrl = Ctrl(); if (ctrl == null) return;
@@ -213,7 +218,11 @@ namespace TS2MP.Plugin
             }
             _byIid[car.GetInstanceID()] = e; if (x.Rb != null) _byBody[x.Rb.gameObject.GetInstanceID()] = e;
             if (!_mine.Contains(e)) _mine.Add(e);
-            if (e.Observed) Gate(e, x, true);
+            if (e.Observed)
+            {
+                Gate(e, x, true);
+                if (e.HasState) Apply(e, e.Rx, default(NerDecision), true);
+            }
             _registered++;
         }
 

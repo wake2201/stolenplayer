@@ -55,6 +55,7 @@ namespace TS2MP.Plugin
         // This PC becomes the simulator: continue from the previous simulator's record (decision state, flags, engagement, pose).
         public virtual void TakeOver(NerEntity e, NerRecord rec) { }
         // Observer: record / state of the owner on this native (first = snap: baseline, spawn, first state).
+        public virtual void LeaveRegion() { }
         public abstract void Apply(NerEntity e, NerState s, NerDecision d, bool first);
         // Observer: per-frame presentation at the interpolated pose.
         public abstract void Present(NerEntity e, Vector3 pos, float yawDeg, float dt);

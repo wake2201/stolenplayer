@@ -40,6 +40,9 @@ namespace TS2MP.Plugin
         readonly Dictionary<NerKind, NerAdapter> _byKind = new Dictionary<NerKind, NerAdapter>();
         MarkDiag _mark;
         // lease
+        NerRelease _localRelease;
+        ushort _finalEpoch;
+        readonly HashSet<ulong> _handover = new HashSet<ulong>();
         readonly NerLeaseBook _book = new NerLeaseBook();
         readonly Dictionary<int, NerLease> _leases = new Dictionary<int, NerLease>();
         readonly NerPlayer[] _pl = new NerPlayer[8];
@@ -170,7 +173,13 @@ namespace TS2MP.Plugin
             {
                 _wasConnected = conn;
                 if (conn) { if (_host) BroadcastAllLeases(); }
-                else { _leases.Clear(); _book.Clear(); }
+                else
+                {
+                    _leases.Clear(); _book.Clear(); _localRelease = default(NerRelease);
+                    _finalEpoch = 0; _handover.Clear();
+                    Array.Clear(_in, 0, _in.Length);
+                    foreach (var clock in _clock) if (clock != null) clock.Reset();
+                }
             }
             if (_host && now >= _nextLease) { _nextLease = now + LeaseSeconds; HostLeaseTick(now); }
             int region = _world.LocalRegion;
@@ -213,10 +222,12 @@ namespace TS2MP.Plugin
                 if (e.Observed) SetObserved(e, false);
                 if (e.Remote && e.Alive) { try { e.A.Despawn(e); } catch { } }
             }
+            foreach (var a in _adapters) a.LeaveRegion();
+            _finalEpoch = 0; _handover.Clear();
             _ents.Clear(); _list.Clear(); _observedIds.Clear(); _rx.Clear(); _policeLeft = false;
             for (int i = 0; i < _in.Length; i++) { _in[i] = null; _clock[i].Reset(); _lastAsk[i] = 0; }
             _role = NerRole.Free; _simOwner = 0; _leaseEpoch = 0;
-            _region = region; _nextScan = now + 1.0; _nextBaseline = now + PeriodicBaselineSeconds;
+            _region = region; _nextScan = now; _nextBaseline = now + PeriodicBaselineSeconds;
         }
 
         void Scan(double now)
@@ -242,8 +253,9 @@ namespace TS2MP.Plugin
                     if (_collisionKeys.Add(key)) _log.Warn("NER id collision " + kind + " " + id.ToString("X8") + ": " + NameOf(e.Native) + " already holds it, " + NameOf(native) + " skipped (" + a.Name + ")");
                     return null;
                 }
-                if (!e.Alive) Bind(e, native);
-                return e;
+                if (e.Alive) return e;
+                _observedIds.Remove(e.Iid);
+                _ents.Remove(key); _list.Remove(e); // rebuild agent/animation/body bindings for a reloaded native
             }
             e = new NerEntity { Key = key, Kind = kind, A = a };
             Bind(e, native);
@@ -310,7 +322,19 @@ namespace TS2MP.Plugin
             {
                 epoch = l.Epoch;
                 if (l.Holds(Me)) want = NerRole.Owner;
+                // A revocation keeps both PCs gated until a complete release.
                 else { want = NerRole.Observer; owner = l.Owner == Me ? (byte)0 : l.Owner; }   // revoking from this PC: gated, waiting for the grant
+            }
+            if (Live && want == NerRole.Free) want = NerRole.Observer;
+            if (want == NerRole.Owner && _finalEpoch != 0)
+            {
+                foreach (var key in _handover)
+                {
+                    NerEntity entity;
+                    if (!_ents.TryGetValue(key, out entity) || !entity.Alive || !entity.HasState)
+                    { want = NerRole.Observer; break; }
+                }
+                if (want == NerRole.Owner) { _finalEpoch = 0; _handover.Clear(); }
             }
             if (want == _role && owner == _simOwner && epoch == _leaseEpoch) return;
             var was = _role; byte wasOwner = _simOwner;
@@ -338,13 +362,13 @@ namespace TS2MP.Plugin
             foreach (var e in _list)
             {
                 if (!NerKinds.Regional(e.Kind) || !e.Alive) continue;
-                if (e.Observed) { if (TakeOverOne(e)) took++; else fresh++; SetObserved(e, false); }
+                if (e.Observed) {  if (TakeOverOne(e)) took++; else fresh++; SetObserved(e, false); }
                 e.Local = true; e.Sent = false;
             }
             _rx.RemoveOwner(Other, k => NerKinds.Regional(k), _removed);
             _takeovers++;
             _log.Info("NER " + Regions.Name(_region) + ": this PC SIMULATES the region (epoch " + _leaseEpoch + "): " + took + " native(s) continue from the previous simulator's records (decision state, flags, engagement, pose), " + fresh + " without a record");
-            if (TeammateHere) SendBaseline(NerBaselineHeader.ReasonGrant);
+            if (TeammateHere && _nextScan > now && SendBaselineFor(_region, NerBaselineHeader.ReasonGrant, false)) _nextBaseline = now + PeriodicBaselineSeconds;
         }
 
         internal bool TryRecord(ulong key, out NerRecord rec) { NerEntry en; if (_rx.TryGet(key, out en)) { rec = en.Rec; return true; } rec = default(NerRecord); return false; }
@@ -370,6 +394,11 @@ namespace TS2MP.Plugin
                 if (re != null && RegionObjectRecord.TryParse(re.Value, out rr) && rr.Active) present = (byte)(rr.Members & ~rr.Away);
                 NerLease l;
                 if (_book.Tick(region, present, _pl, now, out l)) HostCommit(l, "present " + Convert.ToString(present, 2));
+                if (_localRelease.Slot != 0 && _localRelease.Region == region)
+                {
+                    if (_book.OnRelease(_localRelease, now, out l)) HostCommit(l, "released locally");
+                    _localRelease = default(NerRelease);
+                }
             }
         }
 
@@ -388,8 +417,8 @@ namespace TS2MP.Plugin
         {
             _leaseChanges++;
             _log.Info("NER_LEASE " + l + " (" + why + ")");
-            ApplyLease(l);
             if (_node.IsConnected) { _w.Reset(); l.Write(_w); _node.TrySend(_w, DeliveryMethod.ReliableOrdered, SessionNode.ChannelEntity); }
+            ApplyLease(l);
         }
 
         void BroadcastAllLeases()
@@ -402,7 +431,14 @@ namespace TS2MP.Plugin
         void ApplyLease(NerLease l)
         {
             NerLease old; bool had = _leases.TryGetValue(l.Region, out old);
+            if (!NerTransfer.Advance(old, l)) return;
             _leases[l.Region] = l;
+            if (l.Region == _region && old.Epoch != l.Epoch)
+            {
+                _in[Other] = null;
+                _clock[Other].Reset();
+                _nextBaseline = Now;
+            }
             if (!_host) _log.Info("NER_LEASE " + l + " (from the host)");
             if (l.Phase == NerLeasePhase.Revoking && l.Owner == Me && had && old.Holds(Me)) Release(l);
         }
@@ -413,15 +449,15 @@ namespace TS2MP.Plugin
             uint seq = Outbound(l.Region).Seq;
             if (here)
             {
-                // stop simulating at once: gate every regional native, then hand the complete state to the next holder
+                // Capture the original agent and body BEFORE gating changes them, on this same main-thread call.
+                if (!SendBaselineFor(l.Region, NerBaselineHeader.ReasonRelease, true)) return;
                 foreach (var e in _list) if (NerKinds.Regional(e.Kind) && e.Alive) { e.Local = false; if (!e.Observed) SetObserved(e, true); }
                 _role = NerRole.Observer; _simOwner = 0; _leaseEpoch = l.Epoch;
-                SendBaselineFor(l.Region, NerBaselineHeader.ReasonRelease, true);
             }
             _releases++;
             var rel = new NerRelease { Region = l.Region, Epoch = l.Epoch, Slot = Me, BaselineSeq = seq };
             _log.Info("NER " + Regions.Name(l.Region) + ": lease revoked for P" + l.Next + " - this PC stopped simulating" + (here ? ", final baseline sent" : "") + ", release (event seq " + seq + ")");
-            if (_host) { NerLease g; if (_book.OnRelease(rel, Now, out g)) HostCommit(g, "released by P" + Me); }
+            if (_host) _localRelease = rel;
             else if (_node.IsConnected) { _w.Reset(); rel.Write(_w); _node.TrySend(_w, DeliveryMethod.ReliableOrdered, SessionNode.ChannelEntity); }
         }
 
@@ -462,7 +498,7 @@ namespace TS2MP.Plugin
                 if (parts < 0) { _refusedParts++; foreach (var e in _list) e.Sent = false; }
                 else { _statePartsSent += parts; _statesSent += _states.Count; _stateBytes += (long)parts * largest; if (largest > _largest) _largest = largest; _refusedParts += refused; if (refused > 0) foreach (var e in _list) e.Sent = false; }
             }
-            if (now >= _nextBaseline) { _nextBaseline = now + PeriodicBaselineSeconds; SendBaseline(NerBaselineHeader.ReasonPeriodic); }
+            if (now >= _nextBaseline) _nextBaseline = now + (SendBaselineFor(_region, NerBaselineHeader.ReasonPeriodic, false) ? PeriodicBaselineSeconds : 1.0);
             _lastTickMs = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
         }
 
@@ -503,19 +539,29 @@ namespace TS2MP.Plugin
 
         // Complete record set of THIS PC for `region` (regional entities only while it holds the lease, or in the final release
         // baseline; its own dynamic entities always). Parts of <= 40 records on the ordered entity channel.
-        void SendBaselineFor(int region, byte reason, bool includeRegional)
+        bool SendBaselineFor(int region, byte reason, bool includeRegional)
         {
-            if (!_node.IsConnected) return;
+            if (!_node.IsConnected || region != _region || _leaseEpoch == 0) return false;
+            NerLease grant;
+            if (!_leases.TryGetValue(region, out grant) || grant.Epoch != _leaseEpoch) return false;
+            if (!includeRegional && (grant.Phase != NerLeasePhase.Granted || grant.Holds(Me) != (_role == NerRole.Owner))) return false;
+            if ((includeRegional || grant.Holds(Me)) && (WorldCensus.Instance == null || WorldCensus.Instance.Objects(region) == null)) return false;
             _recs.Clear();
             if (region == _region)
             {
                 bool regional = includeRegional || _role == NerRole.Owner;
                 foreach (var e in _list)
                 {
-                    if (!e.Alive || (e.Remote && !e.Local)) continue;   // a pooled car taken over from the other PC is this PC's now
+                    if (!e.Alive || (e.Remote && !e.Local && !includeRegional)) continue;   // a pooled car taken over from the other PC is this PC's now
                     bool reg = NerKinds.Regional(e.Kind);
                     if (reg ? !regional : !e.Local) continue;
-                    try { _recs.Add(RecordOf(e)); } catch (Exception ex) { _log.Warn("NER record of " + e + " failed: " + ex.Message); }
+                    try
+                    {
+                        var rec = RecordOf(e);
+                        if (rec.State.Key != e.Key) return false;
+                        _recs.Add(rec);
+                    }
+                    catch (Exception ex) { _log.Warn("NER record of " + e + " failed: " + ex.Message); return false; }
                 }
             }
             var o = Outbound(region); uint id = o.NextBaselineId();
@@ -525,10 +571,11 @@ namespace TS2MP.Plugin
                 int from = p * NerBaselineHeader.MaxRecords, n = Math.Min(NerBaselineHeader.MaxRecords, _recs.Count - from);
                 var h = new NerBaselineHeader { Region = region, Owner = Me, Epoch = _leaseEpoch, Id = id, EventSeq = o.Seq, Part = (ushort)p, Parts = (ushort)parts, Count = (ushort)n, Reason = reason };
                 _w.Reset(); h.Write(_w); for (int i = 0; i < n; i++) _recs[from + i].Write(_w);
-                _node.TrySend(_w, DeliveryMethod.ReliableOrdered, SessionNode.ChannelEntity);
+                if (!_node.TrySend(_w, DeliveryMethod.ReliableOrdered, SessionNode.ChannelEntity)) return false;
             }
             _baselinesSent++;
             if (reason != NerBaselineHeader.ReasonPeriodic || _baselinesSent <= 3) _log.Info("NER baseline " + id + " of " + Regions.Name(region) + " sent (" + ReasonName(reason) + "): " + _recs.Count + " record(s) in " + parts + " part(s), event seq " + o.Seq);
+            return true;
         }
 
         static string ReasonName(byte r) { switch (r) { case 1: return "join"; case 2: return "request"; case 3: return "grant"; case 4: return "release"; case 5: return "periodic"; default: return "r" + r; } }
@@ -574,7 +621,7 @@ namespace TS2MP.Plugin
                     case MsgType.Encounter: { EncounterState s; if (!EncounterCodec.TryRead(r, out s)) { _malformed++; return; } Enc.OnMessage(s); return; }
                     case MsgType.NpcAlarm: { NpcAlarm a; if (!NpcAlarm.TryRead(r, out a, _alarmStars)) { _malformed++; return; } WantedGate.OnAlarm(this, a); return; }
                     case MsgType.NerLease: { NerLease l; if (!NerLease.TryRead(r, out l)) { _malformed++; return; } _leaseMsgs++; if (!_host) ApplyLease(l); return; }
-                    case MsgType.NerRelease: { NerRelease x; if (!NerRelease.TryRead(r, out x)) { _malformed++; return; } NerLease g; if (_host && _book.OnRelease(x, Now, out g)) HostCommit(g, "released by P" + x.Slot); return; }
+                    case MsgType.NerRelease: { NerRelease x; if (!NerRelease.TryRead(r, out x)) { _malformed++; return; } NerLease g; if (_host && x.Slot == Other && (x.Region != _region || _finalEpoch == x.Epoch) && _book.OnRelease(x, Now, out g)) HostCommit(g, "released by P" + x.Slot); return; }
                     case MsgType.NerResync: { NerResync x; if (!NerResync.TryRead(r, out x)) { _malformed++; return; } OnResync(x); return; }
                     case MsgType.NerBaseline: OnBaseline(r); return;
                     case MsgType.NerEvent: { NerEvent e; if (!NerEvent.TryRead(r, out e)) { _malformed++; return; } OnEvent(e); return; }
@@ -592,7 +639,7 @@ namespace TS2MP.Plugin
             _resyncServed++;
             if (_resyncServed <= 10 || _resyncServed % 50 == 0) _log.Info("NER baseline request of P" + x.Requester + " for " + Regions.Name(x.Region) + " (reason " + x.Reason + ", #" + _resyncServed + ")");
             if (x.Region == _region) SendBaseline(NerBaselineHeader.ReasonRequest);
-            else SendBaselineFor(x.Region, NerBaselineHeader.ReasonRequest, false);   // not there: an empty baseline (nothing of this PC in that region)
+            // A request for an unloaded region cannot author an empty baseline.
         }
 
         NerInbound Inbound(byte owner)
@@ -607,13 +654,30 @@ namespace TS2MP.Plugin
             NerBaselineHeader h; if (!NerBaselineHeader.TryRead(r, out h)) { _malformed++; return; }
             _rxRecs.Clear();
             for (int i = 0; i < h.Count; i++) { NerRecord rec; if (!NerRecord.TryRead(r, out rec)) { _malformed++; return; } _rxRecs.Add(rec); }
-            if (h.Region != _region || h.Owner == Me) return;
+            NerLease current;
+            bool final = h.Reason == NerBaselineHeader.ReasonRelease;
+            if (h.Region != _region || h.Owner != Other || !_leases.TryGetValue(_region, out current) || current.Epoch != h.Epoch ||
+                (final ? !NerTransfer.Matches(current, h.Epoch, h.Owner, true) : current.Phase != NerLeasePhase.Granted)) return;
+            UpdateRole(Now);
             var inb = Inbound(h.Owner); if (inb == null) return;
             if (!inb.OnBaselinePart(h, _rxRecs, _complete)) return;
             _baselinesRecv++;
             // regional records only from the lease holder (or the revoked holder's final baseline: the takeover input)
             NerLease l; bool holder = _leases.TryGetValue(_region, out l) && l.Holds(h.Owner);
-            bool accept = holder || h.Reason == NerBaselineHeader.ReasonRelease;
+            bool accept = holder || final;
+            if (accept)
+            {
+                int regional = 0;
+                foreach (var rec in _complete) if (NerKinds.Regional(rec.State.Kind)) regional++;
+                if (regional == 0)
+                    foreach (var native in _list) if (native.Alive && NerKinds.Regional(native.Kind) && !native.Remote)
+                    { _in[h.Owner] = null; Ask(h.Owner, NerResync.ReasonGap, Now, false); return; }
+                if (final)
+                {
+                    _finalEpoch = h.Epoch; _handover.Clear();
+                    foreach (var rec in _complete) if (NerKinds.Regional(rec.State.Kind)) _handover.Add(rec.State.Key);
+                }
+            }
             int dropped = 0;
             if (!accept || _role == NerRole.Owner)
                 for (int i = _complete.Count - 1; i >= 0; i--) if (NerKinds.Regional(_complete[i].State.Kind)) { _complete.RemoveAt(i); dropped++; }
@@ -625,7 +689,7 @@ namespace TS2MP.Plugin
             _rx.ApplyBaseline(h.Owner, _complete, now, _removed, _upserted);
             // W11.1 (B5): the first baseline can arrive before this PC scanned the region (0.38.0: 107 records, 0 bound); scan first so
             // the records bind to the natives now instead of on the next scan.
-            foreach (var k in _upserted) if (!_ents.ContainsKey(k)) { _nextScan = now + ScanSeconds; Scan(now); _scansBeforeBind++; break; }
+            foreach (var k in _upserted) if (!_ents.ContainsKey(k) || !_ents[k].Alive) { _nextScan = now + ScanSeconds; Scan(now); _scansBeforeBind++; break; }
             foreach (var k in _removed) { NerEntity e; if (_ents.TryGetValue(k, out e)) Forget(e); }
             int bound = 0, missing = 0;
             Array.Clear(_missingByKind, 0, _missingByKind.Length);
@@ -672,7 +736,9 @@ namespace TS2MP.Plugin
 
         void OnEvent(NerEvent ev)
         {
-            if (ev.Region != _region || ev.Owner == Me) return;
+            NerLease lease;
+            if (ev.Region != _region || ev.Owner != Other || !_leases.TryGetValue(_region, out lease) || ev.Epoch != lease.Epoch ||
+                (NerKinds.Regional(NerKinds.KindOf(ev.Key)) && !lease.Holds(ev.Owner))) return;
             var inb = Inbound(ev.Owner); if (inb == null) return;
             var res = inb.OnEvent(ev, _ready);
             if (res == NerInboundResult.Gap || res == NerInboundResult.Overflow) Ask(ev.Owner, NerResync.ReasonGap, Now, true);
@@ -710,7 +776,8 @@ namespace TS2MP.Plugin
         {
             SnapshotHeader h; float t;
             if (!NerStateCodec.TryReadHeader(r, out h, out t)) { _malformed++; return; }
-            if (h.Region != _region || h.Sender == Me) return;
+            NerLease lease;
+            if (h.Region != _region || h.Sender != Other || !_leases.TryGetValue(_region, out lease) || h.Generation != lease.Epoch || lease.Phase != NerLeasePhase.Granted) return;
             _rxStates.Clear();
             for (int i = 0; i < h.Count; i++) { NerState s; if (!NerState.TryRead(r, out s)) { _malformed++; return; } _rxStates.Add(s); }
             var inb = _in[h.Sender & 7]; if (inb == null || !inb.Live) return;   // a baseline first (states of unknown entities are worthless)
@@ -719,6 +786,7 @@ namespace TS2MP.Plugin
             foreach (var s in _rxStates)
             {
                 NerEntry en;
+                if (NerKinds.Regional(s.Kind) && !lease.Holds(h.Sender)) continue;
                 var res = _rx.ApplyState(h.Sender, s, h.Snapshot, now, out en);
                 if (res != NerApply.Applied) { _stateRefused++; continue; }
                 _statesApplied++;

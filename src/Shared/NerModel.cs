@@ -20,6 +20,36 @@ namespace TS2MP.Shared
         public double FrozenSince; // first time LifeBits Paused / Down was seen (timeScale 0 on that PC); < 0 = running
     }
 
+    public static class NerTransfer
+    {
+        public static bool Advance(NerLease old, NerLease next)
+        {
+            if (next.Epoch == 0) return false;
+            if (next.Phase == NerLeasePhase.None) { if (next.Owner != 0 || next.Next != 0) return false; }
+            else if (next.Owner < 1 || next.Owner > 2) return false;
+            else if (next.Phase == NerLeasePhase.Granted) { if (next.Next != 0) return false; }
+            else if (next.Phase != NerLeasePhase.Revoking || next.Next != 3 - next.Owner) return false;
+            if (old.Epoch == 0) return true; // reconnect snapshot
+            if (old.Region != next.Region) return false;
+            if (old.Epoch != next.Epoch) return (ushort)(next.Epoch - old.Epoch) < 32768 && next.Phase == NerLeasePhase.Granted;
+            return (next.Phase == NerLeasePhase.None && old.Phase != NerLeasePhase.None)
+                || (next.Phase == NerLeasePhase.Revoking && old.Holds(next.Owner));
+        }
+
+        public static bool Matches(NerLease lease, ushort epoch, byte sender, bool final)
+        {
+            return epoch != 0 && epoch == lease.Epoch && sender == lease.Owner &&
+                lease.Phase == (final ? NerLeasePhase.Revoking : NerLeasePhase.Granted);
+        }
+
+        public const ushort AgentKnown = 0x40, AgentEnabled = 0x80;
+        public static ushort Navigation(bool enabled) { return (ushort)(AgentKnown | (enabled ? AgentEnabled : 0)); }
+        public static bool Restore(ushort flags, bool previous)
+        {
+            return (flags & AgentKnown) == 0 ? previous : (flags & AgentEnabled) != 0;
+        }
+    }
+
     public sealed class NerLeaseBook
     {
         public const double FrozenGraceSeconds = 5.0;   // a short pause / caught screen does not move the region (A1)
@@ -147,9 +177,11 @@ namespace TS2MP.Shared
         public bool OnBaselinePart(NerBaselineHeader h, List<NerRecord> recs, List<NerRecord> complete)
         {
             complete.Clear();
-            if (h.Region != Region || h.Owner != Owner) return false;
+            if (h.Region != Region || h.Owner != Owner || h.Parts == 0 || h.Parts > 256 || h.Part >= h.Parts || h.Id == 0 ||
+                (Baselines != 0 && (unchecked((int)(h.Id - BaselineId)) <= 0 || h.EventSeq < BaselineSeq)) ||
+                (_assembling && unchecked((int)(h.Id - _hdr.Id)) < 0)) return false;
             if (h.Part == 0) { _hdr = h; _assembling = true; _nextPart = 0; _parts.Clear(); }
-            if (!_assembling || h.Id != _hdr.Id || h.Part != _nextPart || recs.Count != h.Count) { PartErrors++; _assembling = false; NeedsResync = true; return false; }
+            if (!_assembling || h.Id != _hdr.Id || h.Epoch != _hdr.Epoch || h.EventSeq != _hdr.EventSeq || h.Reason != _hdr.Reason || h.Parts != _hdr.Parts || h.Part != _nextPart || recs.Count != h.Count) { PartErrors++; _assembling = false; NeedsResync = true; return false; }
             _parts.AddRange(recs); _nextPart++;
             if (_nextPart < h.Parts) return false;
             _assembling = false;

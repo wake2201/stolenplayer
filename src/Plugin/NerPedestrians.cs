@@ -120,6 +120,11 @@ namespace TS2MP.Plugin
         }
 
         // ---- scan / registry ----
+        public override void LeaveRegion()
+        {
+            _byIid.Clear(); _gone.Clear();
+        }
+
         public override void Scan(int region, double now)
         {
             var census = WorldCensus.Instance; if (census == null) return;
@@ -155,7 +160,7 @@ namespace TS2MP.Plugin
             bool walk = _walking(o); if (walk) f |= NerFlags.Moving;
             uint clip; ushort nt; x.Clips.Dominant(out clip, out nt);
             var p = e.T.position;
-            s = new NerState { Kind = e.Kind, Id = NerKinds.IdOf(e.Key), Flags = f, X = p.x, Y = p.y, Z = p.z, Yaw = NerInterp.PackYaw(e.T.eulerAngles.y), Clip = clip, ClipTime = nt, Peace = NerConvert.Peace(_peace(o)),
+            s = new NerState { Kind = e.Kind, Id = NerKinds.IdOf(e.Key), Flags = (ushort)(f | (x.Agent == null ? 0 : NerTransfer.Navigation(x.Agent.enabled))), X = p.x, Y = p.y, Z = p.z, Yaw = NerInterp.PackYaw(e.T.eulerAngles.y), Clip = clip, ClipTime = nt, Peace = NerConvert.Peace(_peace(o)),
                 Aux = (ushort)((walk ? NerPedestrianBits.AuxWalking : 0) | (_idling(o) ? NerPedestrianBits.AuxIdling : 0)) };
             return true;
         }
@@ -165,7 +170,7 @@ namespace TS2MP.Plugin
             var x = Xof(e); if (x == null) return;
             if (observed) { if (x.Agent != null) { x.AgentWas = x.Agent.enabled; x.Agent.enabled = false; } x.Clips.Current = 0; x.MarkKey = 0; x.MiniSeen = -1; return; }
             if (x.Agent == null) return;
-            x.Agent.enabled = x.AgentWas || x.Agent.enabled;
+            x.Agent.enabled = NerTransfer.Restore(e.HasState ? e.Rx.Flags : (ushort)0, x.AgentWas || x.Agent.enabled);
             try
             {
                 if (_teleport == null) _teleport = AccessTools.Method(x.Agent.GetType(), "Teleport", new[] { typeof(Vector3), typeof(bool) });

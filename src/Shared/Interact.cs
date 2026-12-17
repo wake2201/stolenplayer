@@ -30,7 +30,7 @@ namespace TS2MP.Shared
 
     public struct InteractEntry
     {
-        public ObjectKind Kind; public uint Hash; public byte State, Aux, Holder;
+        public ObjectKind Kind; public uint Hash; public byte State, Aux, Holder; public int Due;
         public override string ToString() { return InteractRules.Name(Kind) + " " + Hash.ToString("X8") + " state " + State + (Aux != 0 ? " aux 0x" + Aux.ToString("X2") : "") + (Holder != 0 ? " held by P" + Holder : ""); }
     }
 
@@ -44,7 +44,7 @@ namespace TS2MP.Shared
         public static readonly ObjectKind[] Kinds = { ObjectKind.SecurityPanel, ObjectKind.LightSwitch, ObjectKind.FuseBox, GarageSwitch, GarageDoor, ObjectKind.Safe, ObjectKind.MailBox };
 
         public static bool Supported(ObjectKind k) { return Array.IndexOf(Kinds, k) >= 0; }
-        public static bool Reservable(ObjectKind k) { return k == ObjectKind.SecurityPanel || k == ObjectKind.Safe; }
+        public static bool Reservable(ObjectKind k) { return k == ObjectKind.SecurityPanel || k == ObjectKind.Safe || k == ObjectKind.MailBox; }
         public static string Name(ObjectKind k)
         {
             switch (k) { case ObjectKind.SecurityPanel: return "panel"; case ObjectKind.LightSwitch: return "light"; case ObjectKind.FuseBox: return "fusebox"; case GarageSwitch: return "garage switch"; case GarageDoor: return "garage door"; case ObjectKind.Safe: return "safe"; case ObjectKind.MailBox: return "mailbox"; }
@@ -72,6 +72,8 @@ namespace TS2MP.Shared
             {
                 case InteractOp.Reserve:
                     if (!Reservable(r.Kind)) { why = "not reservable"; return ProposalCode.Invalid; }
+                    if (r.Kind == ObjectKind.MailBox && (cur.Holder != 0 && heldFor < ReservationSeconds || r.State == cur.State))
+                    { why = "mailbox already in use or changed"; return ProposalCode.Busy; }
                     if (r.Kind == ObjectKind.Safe && cur.State == SafeOpen) { why = "already open"; return ProposalCode.Stale; }
                     if (r.Kind == ObjectKind.SecurityPanel && cur.State == PanelDisarmed) { why = "already disarmed"; return ProposalCode.Stale; }
                     if (heldByOther) { why = "in use by P" + cur.Holder; return ProposalCode.Busy; }
@@ -80,13 +82,15 @@ namespace TS2MP.Shared
                     if (cur.Holder != sender) { why = "not held by P" + sender; return ProposalCode.Unchanged; }
                     return ProposalCode.Accepted;
                 case InteractOp.Progress:
-                    if (!Reservable(r.Kind) || cur.Holder != sender) { why = "progress without the reservation"; return ProposalCode.NotAuthorized; }
+                    if (r.Kind != ObjectKind.SecurityPanel || cur.Holder != sender) { why = "progress without the reservation"; return ProposalCode.NotAuthorized; }
                     return ProposalCode.Accepted;
                 case InteractOp.Set:
+                    if (r.Kind == ObjectKind.MailBox && (cur.Holder != sender || r.State == cur.State || (r.State == On ? r.Due <= 0 : r.Due != 0)))
+                    { why = "invalid camera transition"; return ProposalCode.NotAuthorized; }
                     if (Reservable(r.Kind) && heldByOther) { why = "in use by P" + cur.Holder; return ProposalCode.Busy; }
                     why = CheckTransition(r.Kind, cur.State, r.State);
                     if (why != null) return cur.State == r.State ? ProposalCode.Unchanged : ProposalCode.Stale;
-                    if (cur.State == r.State && cur.Holder == 0) { why = "same state"; return ProposalCode.Unchanged; }
+                    if (cur.State == r.State && cur.Holder == 0 && (r.Kind != GarageSwitch || (r.Aux & ~cur.Aux) == 0)) { why = "same state"; return ProposalCode.Unchanged; }
                     return ProposalCode.Accepted;
             }
             why = "unknown op"; return ProposalCode.Invalid;
@@ -100,29 +104,38 @@ namespace TS2MP.Shared
             {
                 case InteractOp.Reserve: e.Holder = sender; e.Aux = 0; break;
                 case InteractOp.Release: e.Holder = 0; break;
-                case InteractOp.Progress: e.Aux = r.Aux; break;
-                case InteractOp.Set: e.State = r.State; if (Reservable(r.Kind)) { e.Holder = 0; e.Aux = r.Aux; } break;
+                case InteractOp.Progress: e.Aux |= r.Aux; break;
+                case InteractOp.Set:
+                    e.State = r.State;
+                    if (r.Kind == GarageSwitch) e.Aux |= (byte)(r.Aux & 1); // wasHacked survives closing
+                    if (r.Kind == ObjectKind.MailBox) e.Due = r.Due;
+                    if (Reservable(r.Kind))
+                    {
+                        e.Holder = 0;
+                        if (r.Kind == ObjectKind.SecurityPanel && r.State == PanelDisarmed) e.Aux |= r.Aux;
+                        else e.Aux = r.Aux;
+                    } break;
             }
             return e;
         }
 
         public static string PageKey(ObjectKind k, int page) { return page == 0 ? "wact" + (byte)k : "wact" + (byte)k + "." + page; }
         public const string TxnKey = "wactTxn";
-        public const int MaxPages = 4;
+        public const int MaxPages = 6;
     }
 
     // Client proposal (14 B): namespace, epoch, kind, hash, op, state, aux.
     public struct InteractRequest
     {
-        public const int Bytes = 14;
-        public int Ns; public ushort Epoch; public ObjectKind Kind; public uint Hash; public InteractOp Op; public byte State, Aux;
-        public byte[] ToBytes() { var w = new NetDataWriter(); w.Put(Ns); w.Put(Epoch); w.Put((byte)Kind); w.Put(Hash); w.Put((byte)Op); w.Put(State); w.Put(Aux); return w.CopyData(); }
+        public const int Bytes = 18;
+        public int Ns; public ushort Epoch; public ObjectKind Kind; public uint Hash; public InteractOp Op; public byte State, Aux; public int Due;
+        public byte[] ToBytes() { var w = new NetDataWriter(); w.Put(Ns); w.Put(Epoch); w.Put((byte)Kind); w.Put(Hash); w.Put((byte)Op); w.Put(State); w.Put(Aux); w.Put(Due); return w.CopyData(); }
         public static bool TryParse(byte[] b, out InteractRequest r)
         {
             r = default(InteractRequest);
             if (b == null || b.Length != Bytes) return false;
             var x = new NetDataReader(b);
-            r.Ns = x.GetInt(); r.Epoch = x.GetUShort(); r.Kind = (ObjectKind)x.GetByte(); r.Hash = x.GetUInt(); r.Op = (InteractOp)x.GetByte(); r.State = x.GetByte(); r.Aux = x.GetByte();
+            r.Ns = x.GetInt(); r.Epoch = x.GetUShort(); r.Kind = (ObjectKind)x.GetByte(); r.Hash = x.GetUInt(); r.Op = (InteractOp)x.GetByte(); r.State = x.GetByte(); r.Aux = x.GetByte(); r.Due = x.GetInt();
             return InteractRules.Supported(r.Kind) && r.Op >= InteractOp.Set && r.Op <= InteractOp.Progress && r.State <= 1;
         }
         public override string ToString() { return Op + " " + InteractRules.Name(Kind) + " " + Hash.ToString("X8") + " -> " + State + (Aux != 0 ? " aux 0x" + Aux.ToString("X2") : "") + " (ns " + Ns + " epoch " + Epoch + ")"; }
@@ -131,11 +144,11 @@ namespace TS2MP.Shared
     // Committed page: version, epoch, count, entries (kind, hash, state, aux, holder).
     public static class InteractPage
     {
-        public const int Header = 4, Entry = 8, PerPage = (StateEntry.MaxValueBytes - Header) / Entry;
+        public const int Header = 4, Entry = 12, PerPage = (StateEntry.MaxValueBytes - Header) / Entry;
         public static byte[] Write(ushort epoch, List<InteractEntry> all, int from, int count)
         {
             var w = new NetDataWriter(); w.Put((byte)1); w.Put(epoch); w.Put((byte)count);
-            for (int i = from; i < from + count; i++) { var e = all[i]; w.Put((byte)e.Kind); w.Put(e.Hash); w.Put(e.State); w.Put(e.Aux); w.Put(e.Holder); }
+            for (int i = from; i < from + count; i++) { var e = all[i]; w.Put((byte)e.Kind); w.Put(e.Hash); w.Put(e.State); w.Put(e.Aux); w.Put(e.Holder); w.Put(e.Due); }
             return w.CopyData();
         }
         public static bool TryRead(byte[] b, out ushort epoch, List<InteractEntry> into)
@@ -146,7 +159,7 @@ namespace TS2MP.Shared
             if (b.Length != Header + n * Entry) return false;
             for (int i = 0; i < n; i++)
             {
-                var e = new InteractEntry { Kind = (ObjectKind)x.GetByte(), Hash = x.GetUInt(), State = x.GetByte(), Aux = x.GetByte(), Holder = x.GetByte() };
+                var e = new InteractEntry { Kind = (ObjectKind)x.GetByte(), Hash = x.GetUInt(), State = x.GetByte(), Aux = x.GetByte(), Holder = x.GetByte(), Due = x.GetInt() };
                 if (!InteractRules.ValidState(e.Kind, e.State) || e.Holder > 7) { into.Clear(); return false; }
                 into.Add(e);
             }
@@ -180,9 +193,16 @@ namespace TS2MP.Shared
         {
             ushort epoch = EpochOf(r.Ns);
             long key = K(r.Ns, r.Kind, r.Hash); Slot s;
-            if (!_e.TryGetValue(key, out s)) s = new Slot { E = new InteractEntry { Kind = r.Kind, Hash = r.Hash } };
+            bool first = !_e.TryGetValue(key, out s);
+            if (first) s = new Slot { E = new InteractEntry { Kind = r.Kind, Hash = r.Hash } };
+            if (first && r.Kind == ObjectKind.MailBox && r.Op == InteractOp.Reserve && r.Due > 0)
+            { s.E.State = InteractRules.On; s.E.Due = r.Due; }
             if (s.E.Holder != 0 && now - s.HeldAt >= InteractRules.ReservationSeconds) { s.E.Holder = 0; Expired++; }
             var code = InteractRules.Decide(r, s.E, present, sender, epoch, now - s.HeldAt, out why);
+            // There is no implicit initial light or garage state. The first observed OFF is authoritative too.
+            if (first && code == ProposalCode.Unchanged && r.Op == InteractOp.Set &&
+                (r.Kind == ObjectKind.LightSwitch || r.Kind == ObjectKind.GarageSwitch || r.Kind == ObjectKind.GarageDoor))
+            { code = ProposalCode.Accepted; why = null; }
             if (code != ProposalCode.Accepted) { Refused++; return code; }
             var before = s.E.Holder;
             s.E = InteractRules.Apply(s.E, r, sender);

@@ -5,6 +5,56 @@ using TS2MP.Shared;
 
 static partial class W114Tests
 {
+    static void WorldInteractions()
+    {
+        foreach (var edge in new[] {
+            "HackingLaptop Update HackingPuzzleEnable", "GameManagerPuzzle FinishLevel Hacking_Complete",
+            "PlayerScript Hacking_Complete Panel_Deactivate", "HackingLaptop Panel_Deactivate PanelDeactivate",
+            "SecurityPanel PanelDeactivate HackedOpen", "Garage_Switch HackedOpen OpenGarage",
+            "Garage_Switch OpenGarage SwitchOpen", "Garage_Switch OpenGarage Play", "CarGate Update set_localPosition",
+            "SecurityPanel PanelDeactivate DisableCamera", "FuseBoxSwitch PowerOff PowerOut",
+            "MailBox PlaceCamera RemoveItem", "MailBox RetrieveCamera AddItem", "MailBox RetrieveCamera DiscoverAllHabits",
+            "Security_Panel_Minigame Detach_Cable set_isKinematic", "Security_Panel_Minigame Failure StartPoliceChase",
+            "SafeCrack UnlockSafe set_enabled", "LightSwitch FlipSwitch SetActive" })
+        {
+            var p = edge.Split(' ');
+            Expect(Body(p[0], p[1]).Any(x => IsCall(x, p[2])), edge);
+        }
+        foreach (byte actor in new byte[] { 1, 2 })
+        {
+            byte other = (byte)(3 - actor);
+            var b = new InteractBook(); b.SetEpoch(99, 3); string why;
+            var panel = ObjectKind.SecurityPanel;
+            Expect(b.Handle(actor, Req(InteractOp.Reserve, panel), true, 1, out why) == ProposalCode.Accepted, "puzzle");
+            Expect(b.Handle(other, Req(InteractOp.Reserve, panel), true, 2, out why) == ProposalCode.Busy, "locked");
+            foreach (byte mask in new byte[] { 1, 8, 1 })
+                b.Handle(actor, Req(InteractOp.Progress, panel, 0, mask), true, 3, out why);
+            Expect(b.Handle(actor, Req(InteractOp.Set, panel, 1), true, 4, out why) == ProposalCode.Accepted && b.Get(99, panel, 0xA1B2C3D4).Aux == 9, "combined detached slots");
+            var gate = ObjectKind.GarageSwitch;
+            Expect(b.Handle(actor, Req(InteractOp.Set, gate, 1, 1), true, 5, out why) == ProposalCode.Accepted, "HackedOpen");
+            Expect(b.Handle(other, Req(InteractOp.Set, gate, 0), true, 6, out why) == ProposalCode.Accepted && b.Get(99, gate, 0xA1B2C3D4).Aux == 1, "close retains hack");
+            Expect(b.Handle(actor, Req(InteractOp.Set, ObjectKind.LightSwitch, 0), true, 7, out why) == ProposalCode.Accepted, "first off is a real transition");
+            foreach (byte state in new byte[] { 1, 0 })
+                Expect(b.Handle(actor, Req(InteractOp.Set, ObjectKind.FuseBox, state), true, 8, out why) == ProposalCode.Accepted, "power edge");
+            var box = ObjectKind.MailBox;
+            foreach (byte state in new byte[] { 1, 0 })
+            {
+                byte slot = state == 1 ? actor : other;
+                var r = Req(InteractOp.Reserve, box, state);
+                Expect(b.Handle(slot, r, true, 9, out why) == ProposalCode.Accepted && b.Handle((byte)(3-slot), r, true, 10, out why) == ProposalCode.Busy, "only one camera actor");
+                r.Op = InteractOp.Set; r.Due = state == 1 ? 12345 : 0;
+                InteractRequest parsed;
+                Expect(InteractRequest.TryParse(r.ToBytes(), out parsed) && parsed.Due == r.Due, "native due hour");
+                Expect(b.Handle(slot, parsed, true, 11, out why) == ProposalCode.Accepted && b.Handle(slot, parsed, true, 12, out why) != ProposalCode.Accepted, "single camera mutation");
+                var items = new List<InteractEntry>(); b.Entries(99, box, items); ushort epoch;
+                var page = InteractPage.Write(3, items, 0, 1);
+                Expect(InteractPage.TryRead(page, out epoch, items) && items[0].Due == r.Due && items[0].Holder == 0, "late join");
+            }
+        }
+        string src = Src("Plugin", "InteractSync.cs");
+        Expect(Method(src, "static bool PuzzlePre(").Contains("InteractOp.Reserve") && Method(src, "bool Apply(InteractEntry").Contains("_checkMail.Invoke") && !Method(src, "bool Apply(InteractEntry").Contains("_retrieve.Invoke"), "reservation and inventory-free replica");
+    }
+
     static void WorldTransfer()
     {
         for (byte owner = 1; owner <= 2; owner++)

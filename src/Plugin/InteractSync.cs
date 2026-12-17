@@ -16,7 +16,7 @@
 //     GarageDoor.OpenGarage / CloseGarage, SafeCrack.UnlockSafe. Timed re-arms (panel reenableTime, fuse box timeUp) run on
 //     every PC from its own original timer; the host commits the re-armed state.
 // Cost: hooks fire on interactions only; committed pages parsed only when the registry head moves; 1 Hz host re-arm poll over the
-// region's panels / fuse boxes. Network: 14 B proposal per interaction, <= 1 KB page per changed kind.
+// region's panels / fuse boxes. Network: 18 B proposal per interaction, <= 1 KB page per changed kind.
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -36,6 +36,15 @@ namespace TS2MP.Plugin
         bool _ok;
 
         // original members
+        static MethodInfo _puzzleStart, _puzzleEnd;
+        static Func<object, object> _laptop, _laptopPanel, _currentHack;
+        Component _puzzlePanel, _activeRig;
+        bool _startingPuzzle;
+        static MethodInfo _place, _retrieve, _checkMail, _setPref, _hackGarage;
+        static Func<object, int> _mailDue;
+        static Func<object, string> _mailPref;
+        static Func<object, bool> _canPlace, _hacked;
+        static Action<object, float> _panelTimer, _fuseTimer;
         static Type _panelT, _miniT, _lightT, _fuseT, _gswT, _gdoorT, _safeT, _masterT;
         static Func<object, bool> _working, _won, _complete, _advance, _fuseOff, _gswOpen, _gdoorOpen;
         static Action<object, bool> _setComplete, _setAdvance, _setGswOpen;
@@ -77,6 +86,19 @@ namespace TS2MP.Plugin
                 _gdoorOpenM = AccessTools.Method(_gdoorT, "OpenGarage"); _gdoorCloseM = AccessTools.Method(_gdoorT, "CloseGarage");
                 var isOpenM = AccessTools.Method(_gdoorT, "isGarageOpen"); if (isOpenM != null) _gdoorOpen = o => (bool)isOpenM.Invoke(o, null);
                 _unlockSafe = AccessTools.Method(_safeT, "UnlockSafe"); _crackSafe = AccessTools.Method(_safeT, "CrackSafe");
+                var player = AccessTools.TypeByName("PlayerScript");
+                _laptop = Fast.Getter<object>(player, "laptopScript");
+                _currentHack = Fast.Getter<object>(player, "current_hacked_object");
+                _laptopPanel = Fast.Getter<object>(AccessTools.TypeByName("HackingLaptop"), "panelScript");
+                _puzzleStart = AccessTools.Method(player, "HackingPuzzleEnable");
+                _puzzleEnd = AccessTools.Method(player, "HackingPuzzleDisable");
+                var mail = AccessTools.TypeByName("MailBox");
+                _place = AccessTools.Method(mail, "PlaceCamera"); _retrieve = AccessTools.Method(mail, "RetrieveCamera");
+                _checkMail = AccessTools.Method(mail, "CheckIfPlaced");
+                _setPref = AccessTools.Method(AccessTools.TypeByName("SPrefs"), "SetInt", new[] { typeof(string), typeof(int) });
+                _mailDue = Fast.Getter<int>(mail, "reqTime"); _mailPref = Fast.Getter<string>(mail, "thisPref"); _canPlace = Fast.Getter<bool>(mail, "canPlace");
+                _hackGarage = AccessTools.Method(_gswT, "HackedOpen"); _hacked = Fast.Getter<bool>(_gswT, "wasHacked");
+                _panelTimer = Fast.Setter<float>(_panelT, "reenableTime"); _fuseTimer = Fast.Setter<float>(_fuseT, "timeUp");
                 var missing = Missing();
                 if (missing != null) { _log.Error("INTERACT original members missing (" + missing + "): shared panels / switches / garages / safes disabled (they stay local)"); return; }
                 _h = new Harmony("com.ts2mp.multiplayer.w114interact");
@@ -86,7 +108,12 @@ namespace TS2MP.Plugin
                     new object[] { AccessTools.Method(_miniT, "Detach_Cable"), null, "CablePost" },
                     new object[] { AccessTools.Method(_miniT, "Failure"), null, "FailurePost" },
                     new object[] { _closeMini, "ClosePre", null },
-                    new object[] { _panelDeactivate, "PanelPre", "PanelPost" },
+                    new object[] { _panelDeactivate, "PanelGate", "PanelPost" },
+                    new object[] { _puzzleStart, "PuzzlePre", null },
+                    new object[] { _puzzleEnd, null, "PuzzleEnd" },
+                    new object[] { _place, "MailPre", null },
+                    new object[] { _retrieve, "MailPre", null },
+                    new object[] { _hackGarage, null, "HackPost" },
                     new object[] { _flip, null, "FlipPost" },
                     new object[] { _powerOff, null, "PowerOffPost" },
                     new object[] { AccessTools.Method(_gswT, "SwitchGarage"), null, "GaragePost" },
@@ -94,7 +121,7 @@ namespace TS2MP.Plugin
                     new object[] { _gdoorOpenM, null, "GarageDoorPost" },
                     new object[] { _gdoorCloseM, null, "GarageDoorPost" },
                     new object[] { _crackSafe, "CrackPre", null },
-                    new object[] { _unlockSafe, "UnlockPre", "UnlockPost" },
+                    new object[] { _unlockSafe, "UnlockPre", null },
                     new object[] { AccessTools.Method(_masterT, "StopCracking"), "StopPre", null },
                 };
                 foreach (var t in targets) if (t[0] == null) throw new Exception("original method missing (index " + Array.IndexOf(targets, t) + ")");
@@ -118,6 +145,9 @@ namespace TS2MP.Plugin
         {
             var l = new List<string>();
             if (_panelT == null || _miniT == null || _lightT == null || _fuseT == null || _gswT == null || _gdoorT == null || _safeT == null || _masterT == null) l.Add("types");
+            if (_laptop == null || _currentHack == null || _laptopPanel == null) l.Add("HackingLaptop");
+            if (_mailDue == null || _mailPref == null || _canPlace == null || _checkMail == null || _setPref == null) l.Add("MailBox");
+            if (_hacked == null || _panelTimer == null || _fuseTimer == null) l.Add("garage and timers");
             if (_working == null || _complete == null || _advance == null || _setComplete == null || _setAdvance == null) l.Add("SecurityPanel fields");
             if (_won == null || _miniPanel == null || _beginMini == null || _closeMini == null || _panelDeactivate == null) l.Add("panel minigame");
             if (_lightObj == null || _flip == null) l.Add("LightSwitch"); if (_fuseOff == null || _powerOff == null) l.Add("FuseBoxSwitch");
@@ -143,11 +173,11 @@ namespace TS2MP.Plugin
         // ================================================================ local actions
         // Host: decided at once; client: proposed (the original already ran here for instant actions; a refusal re-applies the
         // committed state). Returns false when the object is not shared (original stays local).
-        bool Local(Component c, ObjectKind k, InteractOp op, byte state, byte aux, Action ok, Action no, out bool sync)
+        bool Local(Component c, ObjectKind k, InteractOp op, byte state, byte aux, Action ok, Action no, out bool sync, int due = 0)
         {
             sync = false; InteractRequest r;
             if (!TryId(c, k, out r)) { _localOnly++; return false; }
-            r.Op = op; r.State = state; r.Aux = aux;
+            r.Op = op; r.State = state; r.Aux = aux; r.Due = due;
             if (op == InteractOp.Set) _captured++;
             if (_host)
             {
@@ -172,6 +202,8 @@ namespace TS2MP.Plugin
         {
             Pend p; if (!_pend.TryGetValue(id, out p)) return false;
             _pend.Remove(id); _pendKeys.Remove(Key(p.R.Kind, p.R.Hash));
+            if (!_ready || p.R.Ns != _region || p.R.Epoch != _epoch) return true;
+            MarkRetry();
             if (code == ProposalCode.Accepted || code == ProposalCode.Unchanged) { _accepted++; Note(p.R, "#" + id + " " + code); if (p.Ok != null) Safe(p.Ok); }
             else { _refused++; _log.Info("INTERACT " + p.R + " #" + id + " refused by the host: " + code); if (p.No != null) Safe(p.No); MarkRetry(); }
             return true;
@@ -181,6 +213,8 @@ namespace TS2MP.Plugin
 
         void OnDisconnected(string why)
         {
+            _appliedRev.Clear(); _seenHead = uint.MaxValue;
+            if (_host && _world.Host != null) { _world.Host.InteractReleaseAbsent(2, false); _world.FlushOutbox(); }
             foreach (var p in _pend.Values) if (p.No != null) Safe(p.No);
             _pend.Clear(); _pendKeys.Clear();
         }
@@ -188,12 +222,89 @@ namespace TS2MP.Plugin
         // ================================================================ hooks
         static bool Applying { get { return _applying > 0; } }
 
+        // PlayerScript.Update 5BE2 / 5C76 already checked the tag, interact key and placement prompt.
+        // Reserve before item 51 changes hands. Only the initiating PC runs PlaceCamera / RetrieveCamera.
+        static bool MailPre(object __instance, MethodBase __originalMethod)
+        {
+            var i = Instance; if (i == null || Applying) return true;
+            var c = __instance as Component; InteractRequest r;
+            if (!i.TryId(c, ObjectKind.MailBox, out r)) return !i._node.IsConnected;
+            bool place = __originalMethod.Name == "PlaceCamera";
+            if ((place && !_canPlace(c)) || i._pendKeys.Contains(Key(r.Kind, r.Hash))) return false;
+            bool sync;
+            i.Local(c, r.Kind, InteractOp.Reserve, place ? (byte)1 : (byte)0, 0,
+                () => i.MailGranted(c, place), null, out sync, _mailDue(c));
+            return false;
+        }
+
+        void MailGranted(Component c, bool place)
+        {
+            if (c == null) return;
+            bool sync; int before = _mailDue(c);
+            if (DeathSync.LocalDown || !c.gameObject.activeInHierarchy ||
+                (place ? !_canPlace(c) || before != 0 || c.tag != "MailBox" : before <= 0 || c.tag != "MailBox_Retrieve"))
+            {
+                Local(c, ObjectKind.MailBox, InteractOp.Release, 0, 0, null, null, out sync);
+                return;
+            }
+            _applying++;
+            try { (place ? _place : _retrieve).Invoke(c, null); }
+            finally { _applying--; }
+            int due = _mailDue(c);
+            Local(c, ObjectKind.MailBox, due == before ? InteractOp.Release : InteractOp.Set,
+                due > 0 ? (byte)1 : (byte)0, 0, null, null, out sync, due);
+        }
+
         // ---- security panel ----
+        // HackingLaptop.Update stores its own GameObject before asking PlayerScript to load HackingPuzzle.
+        // Leave every other original puzzle (ATM, device, etc.) alone.
+        static bool PuzzlePre(object __instance)
+        {
+            var i = Instance; if (i == null || i._startingPuzzle) return true;
+            var laptop = _laptop(__instance) as Component;
+            if (laptop == null || _currentHack(__instance) as GameObject != laptop.gameObject) return true;
+            var panel = _laptopPanel(laptop) as Component;
+            InteractRequest r;
+            if (!i.TryId(panel, ObjectKind.SecurityPanel, out r)) return !i._node.IsConnected;
+            if (i._puzzlePanel != null || i._pendKeys.Contains(Key(r.Kind, r.Hash))) return false;
+            bool sync;
+            i.Local(panel, r.Kind, InteractOp.Reserve, 0, 0, () =>
+            {
+                if (DeathSync.LocalDown || laptop == null || !laptop.gameObject.activeInHierarchy || panel == null ||
+                    _laptopPanel(laptop) as Component != panel || !_working(panel))
+                { i.CancelReservation(r); return; }
+                i._puzzlePanel = panel;
+                i._startingPuzzle = true;
+                try { _puzzleStart.Invoke(__instance, null); }
+                finally { i._startingPuzzle = false; }
+            }, null, out sync);
+            return false;
+        }
+
+        static void PuzzleEnd()
+        {
+            var i = Instance; if (i == null || i._puzzlePanel == null) return;
+            var panel = i._puzzlePanel; i._puzzlePanel = null;
+            if (_working(panel)) i.ReleasePanel(panel, "laptop puzzle closed");
+        }
+
+        void CancelReservation(InteractRequest r)
+        {
+            if (!_ready || _region != r.Ns || _epoch != r.Epoch) return;
+            r.Op = InteractOp.Release; r.State = r.Aux = 0; r.Due = 0;
+            if (_host)
+            {
+                string why; _world.Host.Interact(_me, r, Now, out why); _world.FlushOutbox();
+            }
+            else if (_node.IsConnected && _world.Synced)
+                _world.SendProposal(new StateEntry { Scope = StateScope.Session, Key = WorldKeys.InteractTxn, Value = r.ToBytes() });
+        }
+
         static object _resumeMini;
         static bool BeginPre(object __instance, object __0)
         {
             var i = Instance; if (i == null || ReferenceEquals(_resumeMini, __instance)) { _resumeMini = null; return true; }
-            var panel = __0 as Component; var mini = __instance as Component;
+            var panel = __0 as Component; var mini = __instance as Component; i._activeRig = mini;
             try
             {
                 bool sync; bool started = false;
@@ -238,6 +349,7 @@ namespace TS2MP.Plugin
         static void ClosePre(object __instance)
         {
             var i = Instance; if (i == null || _closing) return;
+            i._activeRig = null;
             bool won; try { won = _won(__instance); } catch { won = false; }
             if (!won) i.ReleasePanel(_miniPanel(__instance) as Component, "minigame closed");
         }
@@ -250,6 +362,20 @@ namespace TS2MP.Plugin
 
         struct PanelFlags { public bool Complete, Advance, Saved; }
         static PanelFlags _flags;
+        // Both the laptop and the cable rig reach PanelDeactivate. Commit before the native mission and garage writes.
+        static bool PanelGate(object __instance)
+        {
+            var i = Instance;
+            if (i != null && !Applying)
+            {
+                if (i._puzzlePanel != null && i._puzzlePanel != __instance as Component) return false;
+                bool sync;
+                if (i.Local(__instance as Component, ObjectKind.SecurityPanel, InteractOp.Set, InteractRules.PanelDisarmed, 0, null, null, out sync)) return false;
+            }
+            PanelPre(__instance);
+            return true;
+        }
+
         static void PanelPre(object __instance)
         {
             var i = Instance; _flags = default(PanelFlags);
@@ -267,8 +393,7 @@ namespace TS2MP.Plugin
         {
             var i = Instance; if (i == null) return;
             if (_flags.Saved) { _setComplete(__instance, _flags.Complete); _setAdvance(__instance, _flags.Advance); _flags = default(PanelFlags); }
-            if (Applying) return;
-            bool sync; i.Local(__instance as Component, ObjectKind.SecurityPanel, InteractOp.Set, InteractRules.PanelDisarmed, 0, null, null, out sync);
+            // A skipped original also runs the Harmony postfix. Never submit twice.
         }
 
         // ---- light switch / fuse box ----
@@ -291,12 +416,20 @@ namespace TS2MP.Plugin
             var w = WorldObjectSync.Instance; int ns = Regions.None; ushort ep = 0; byte owner = 0;
             InteractRequest r;
             if (w == null || !w.TryReadyRegion(out ns, out ep, out owner) || !i.TryId(__instance as Component, InteractRules.GarageSwitch, out r)) return true;
+            var ner = NerWorld.Instance;
+            if (ner != null && ner.Live) return ner.Role == NerRole.Owner;
             return owner == 0 || owner == i._me;   // NPC garage use belongs to the region's simulation owner (its NPCs act; observed copies do not)
         }
-        static void GaragePost(object __instance)
+        static void HackPost(object __instance)
         {
-            var i = Instance; if (i == null || Applying) return;
-            bool sync; i.Local(__instance as Component, InteractRules.GarageSwitch, InteractOp.Set, _gswOpen(__instance) ? InteractRules.On : InteractRules.Off, 0, null, null, out sync);
+            var i = Instance; if (i == null || (Applying && !i._host)) return;
+            bool sync; i.Local(__instance as Component, InteractRules.GarageSwitch, InteractOp.Set,
+                _gswOpen(__instance) ? (byte)1 : (byte)0, _hacked(__instance) ? (byte)1 : (byte)0, null, null, out sync);
+        }
+        static void GaragePost(object __instance, bool __runOriginal)
+        {
+            var i = Instance; if (i == null || Applying || !__runOriginal) return;
+            bool sync; i.Local(__instance as Component, InteractRules.GarageSwitch, InteractOp.Set, _gswOpen(__instance) ? InteractRules.On : InteractRules.Off, _hacked(__instance) ? (byte)1 : (byte)0, null, null, out sync);
         }
         static void GarageDoorPost(object __instance)
         {
@@ -327,19 +460,12 @@ namespace TS2MP.Plugin
             }
             catch (Exception ex) { i._log.Error("INTERACT safe reservation failed (original minigame)", ex); return true; }
         }
-        static InteractRequest _unlockReq; static bool _unlockShared;
-        static void UnlockPre(object __instance)
+        static bool UnlockPre(object __instance)
         {
-            var i = Instance; _unlockShared = false;
-            if (i == null || Applying) return;
-            _unlockShared = i.TryId(__instance as Component, ObjectKind.Safe, out _unlockReq);   // the original destroys the SafeCrack
-        }
-        static void UnlockPost(object __instance)
-        {
-            var i = Instance; if (i == null || Applying || !_unlockShared) return;
-            _unlockShared = false; i._captured++;
-            var r = _unlockReq; r.Op = InteractOp.Set; r.State = InteractRules.SafeOpen;
-            i.Send(r);
+            var i = Instance; if (i == null || Applying) return true;
+            bool sync;
+            // Keep the original SafeCrack and collider until the host commits. Apply invokes UnlockSafe once.
+            return !i.Local(__instance as Component, ObjectKind.Safe, InteractOp.Set, InteractRules.SafeOpen, 0, null, null, out sync);
         }
         static void StopPre(object __instance)
         {
@@ -347,20 +473,6 @@ namespace TS2MP.Plugin
             var sc = _masterSc(__instance) as Component; InteractRequest r; InteractEntry e;
             if (sc == null || !i.TryId(sc, ObjectKind.Safe, out r) || !i._committed.TryGetValue(Key(r.Kind, r.Hash), out e) || e.Holder != i._me || e.State == InteractRules.SafeOpen) return;
             bool sync; if (i.Local(sc, ObjectKind.Safe, InteractOp.Release, 0, 0, null, null, out sync)) { i._released++; i._log.Info("INTERACT safe " + r.Hash.ToString("X8") + " released (cracking stopped)"); }
-        }
-
-        // request without a live component (UnlockSafe destroyed it)
-        void Send(InteractRequest r)
-        {
-            if (_host)
-            {
-                string why = null; var wh = _world.Host; var code = wh != null ? wh.Interact(_me, r, Now, out why) : ProposalCode.Busy; if (wh == null) why = "no host book";
-                _world.FlushOutbox(); Note(r, "P1 " + code + (code != ProposalCode.Accepted ? " (" + why + ")" : ""));
-                return;
-            }
-            if (!_node.IsConnected) return;
-            uint pid = _world.SendProposal(new StateEntry { Scope = StateScope.Session, ScopeArg = 0, Key = WorldKeys.InteractTxn, Value = r.ToBytes() });
-            _pend[pid] = new Pend { R = r, At = Now }; _proposals++; _log.Info("INTERACT " + r + " proposed #" + pid);
         }
 
         // ================================================================ per frame
@@ -383,7 +495,13 @@ namespace TS2MP.Plugin
             foreach (var kv in _pend) if (now - kv.Value.At > 8) { _log.Info("INTERACT " + kv.Value.R + " #" + kv.Key + " timed out"); if (kv.Value.No != null) Safe(kv.Value.No); _pendKeys.Remove(Key(kv.Value.R.Kind, kv.Value.R.Hash)); _pend.Remove(kv.Key); break; }
             var reg = _world.Registry;
             if (reg.HeadRev != _seenHead || (_retryAt > 0 && now >= _retryAt)) { _seenHead = reg.HeadRev; _retryAt = -1; ReadAndApply(); }
-            if (_host && now >= _nextPoll) { _nextPoll = now + 1.0; HostRearm(); HostReleaseAbsent(); }
+            if (now >= _nextPoll)
+            {
+                _nextPoll = now + 1.0;
+                var ner = NerWorld.Instance;
+                if (ner == null ? _host : ner.SimulatesLocalRegion) HostRearm();
+                if (_host) HostReleaseAbsent();
+            }
             if (now >= _nextStats) { _nextStats = now + 60; _log.Info("PERF " + Stats); }
         }
 
@@ -415,7 +533,7 @@ namespace TS2MP.Plugin
                         if (known && had.Aux != x.Aux && x.Holder != 0 && x.Holder != _me) _log.Info("INTERACT panel " + x.Hash.ToString("X8") + " cables detached by P" + x.Holder + ": mask 0x" + x.Aux.ToString("X2"));
                         if (_pendKeys.Contains(key)) { _appliedRev.Remove(key); deferred++; continue; }
                         Component c; if (!_byKey.TryGetValue(key, out c) || c == null) continue;
-                        if (known && had.State == x.State && had.Aux == x.Aux && _appliedRev.ContainsKey(key)) { _appliedRev[key] = e.Rev; continue; }
+                        if (known && had.State == x.State && had.Aux == x.Aux && had.Due == x.Due && _appliedRev.ContainsKey(key)) { _appliedRev[key] = e.Rev; continue; }
                         if (!Apply(x, c)) { _appliedRev.Remove(key); deferred++; }
                         else _appliedRev[key] = e.Rev;
                     }
@@ -431,7 +549,16 @@ namespace TS2MP.Plugin
             {
                 switch (x.Kind)
                 {
+                    case ObjectKind.MailBox:
+                        if (_mailDue(c) == x.Due) return true;
+                        string pref = _mailPref(c);
+                        if (string.IsNullOrEmpty(pref)) return false;
+                        _setPref.Invoke(null, new object[] { pref, x.Due });
+                        _checkMail.Invoke(c, null);
+                        Applied(x, c, "original CheckIfPlaced, due hour " + x.Due);
+                        return true;
                     case ObjectKind.SecurityPanel:
+                        if (x.State == InteractRules.PanelArmed && !_working(c) && x.Holder == 0) _panelTimer(c, 0f);
                         if (x.State == InteractRules.PanelDisarmed && _working(c)) { _panelDeactivate.Invoke(c, null); Applied(x, c, "original PanelDeactivate (cameras / alarms / locks / lasers / garages off" + (_host ? "; host story / mission step" : "") + ")"); }
                         return true;
                     case ObjectKind.LightSwitch:
@@ -444,10 +571,12 @@ namespace TS2MP.Plugin
                         return true;
                     }
                     case ObjectKind.FuseBox:
+                        if (x.State == InteractRules.Off && _fuseOff(c)) _fuseTimer(c, 0f);
                         if (x.State == InteractRules.On && !_fuseOff(c)) { _powerOff.Invoke(c, null); Applied(x, c, "original PowerOff"); }
                         return true;
                     case InteractRules.GarageSwitch:
                     {
+                        if ((x.Aux & 1) != 0 && !_hacked(c)) _hackGarage.Invoke(c, null);
                         bool want = x.State == InteractRules.On; if (_gswOpen(c) == want) return true;
                         _setGswOpen(c, want); _gswOpenGarage.Invoke(c, new object[] { false });
                         var a = c.GetComponent<AudioSource>(); if (a != null) a.Play();
@@ -466,7 +595,7 @@ namespace TS2MP.Plugin
                 }
                 return true;
             }
-            catch (Exception ex) { _log.Error("INTERACT apply " + x + " failed", ex); return true; }
+            catch (Exception ex) { _log.Error("INTERACT apply " + x + " failed", ex); return false; }
             finally { _applying--; }
         }
 
@@ -478,6 +607,7 @@ namespace TS2MP.Plugin
             foreach (var kv in _committed)
             {
                 var x = kv.Value; Component c;
+                if (!_appliedRev.ContainsKey(kv.Key) || _pendKeys.Contains(kv.Key)) continue;
                 if (!_byKey.TryGetValue(kv.Key, out c) || c == null) continue;
                 bool sync;
                 if (x.Kind == ObjectKind.SecurityPanel && x.State == InteractRules.PanelDisarmed && _working(c)) { Local(c, x.Kind, InteractOp.Set, InteractRules.PanelArmed, 0, null, null, out sync); return; }
@@ -491,7 +621,7 @@ namespace TS2MP.Plugin
             var wh = _world.Host; if (wh == null) return;
             bool conn = _node.IsConnected;
             bool present = conn && wh.RegionOf(2) == _region;
-            if (_p2WasPresent && !present) { int n = wh.InteractReleaseAbsent(2, conn); if (n > 0) { _released += n; _world.FlushOutbox(); _log.Info("INTERACT " + n + " reservation(s) of P2 released (left the region / disconnected)"); } }
+            if (!present && _p2WasPresent) { int n = wh.InteractReleaseAbsent(2, conn); if (n > 0) { _released += n; _world.FlushOutbox(); _log.Info("INTERACT " + n + " reservation(s) of P2 released (left the region / disconnected)"); } }
             _p2WasPresent = present;
         }
 

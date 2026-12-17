@@ -13,7 +13,7 @@ static partial class W114Tests
     static void Phase4()
     {
         Run("P4.01 rules: one hacker / safe cracker at a time (Busy for the other player, Stale once disarmed / open), holder-only progress + release, expiry after the reservation window, opened safe terminal, wrong epoch / absent requester refused; 0.38.3 had no decision at all (negative control)", InteractRulesTest);
-        Run("P4.02 wire: 14 B request and 8 B page entries round-trip, malformed input refused, a full page fits StateEntry.MaxValueBytes", InteractWire);
+        Run("P4.02 wire: 18 B request and 12 B page entries round-trip, malformed input refused, a full page fits StateEntry.MaxValueBytes", InteractWire);
         Run("P4.03 host book: epoch change starts every object fresh, holder leaving the region / disconnecting releases only its reservations, pages per kind sorted by hash", InteractBookTest);
         Run("P4.04 original IL anchors (Cecil 1.27c): PlayerScript.Update starts the panel minigame / flips lights / powers off / switches garages / cracks + opens safes; SafeMaster.Success -> UnlockSafe; PanelDeactivate clears working and gates Mission_Complete / AdvanceStory on complete_mission / advance_story; Garage_Switch.SwitchGarage toggles isOpen + OpenGarage(true)", InteractIl);
         Run("P4.05 every original member InteractSync binds exists with the accessor type (readiness: init refuses and rolls back otherwise)", InteractMembers);
@@ -62,7 +62,7 @@ static partial class W114Tests
     static void InteractWire()
     {
         var r = new InteractRequest { Ns = -5, Epoch = 65000, Kind = ObjectKind.Safe, Hash = 0xFFFFFFFE, Op = InteractOp.Progress, State = 1, Aux = 0xA5 };
-        var b = r.ToBytes(); Expect(b.Length == InteractRequest.Bytes, "14 B, got " + b.Length);
+        var b = r.ToBytes(); Expect(b.Length == InteractRequest.Bytes, "18 B, got " + b.Length);
         InteractRequest x; Expect(InteractRequest.TryParse(b, out x) && x.Ns == -5 && x.Epoch == 65000 && x.Kind == ObjectKind.Safe && x.Hash == 0xFFFFFFFE && x.Op == InteractOp.Progress && x.State == 1 && x.Aux == 0xA5, "round trip");
         var bad = (byte[])b.Clone(); bad[6] = (byte)ObjectKind.Door; Expect(!InteractRequest.TryParse(bad, out x), "unsupported kind refused");
         bad = (byte[])b.Clone(); bad[11] = 9; Expect(!InteractRequest.TryParse(bad, out x), "unknown op refused");

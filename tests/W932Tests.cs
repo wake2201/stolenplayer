@@ -438,7 +438,7 @@ static class W932Tests
     // ------------------------------------------------------------------ 8 integration
     static void VersionAndPackaging()
     {
-        Expect(ProtocolInfo.ModVersion == "0.38.4" && ProtocolInfo.ProtocolVersion == 66, "mod 0.36.2 / protocol 48 (new messages 21-23)");
+        Expect(ProtocolInfo.ModVersion == "0.38.4" && ProtocolInfo.ProtocolVersion == 67, "mod 0.36.2 / protocol 48 (new messages 21-23)");
         var pk = File.ReadAllText(Path.Combine(Root(), "tools", "package.ps1"));
         // QA packaging (0.38.4-QA): optional -Label for an intermediate release name; same refusal rules
         Expect(pk.Contains("param([switch]$Release, [string]$OutDir, [string]$Label)") && pk.Contains("Join-Path $BuildDir 'test-release'") && pk.Contains("RELEASE REFUSED") && pk.Contains("exit 3"), "test builds to build\test-release, -Release refuses existing artifacts");

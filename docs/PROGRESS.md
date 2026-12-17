@@ -1,6 +1,9 @@
 # PROGRESS
 
-## W11.4 — original police restoration, 0.38.4-QA3 / protocol 64 (2026-12-15) — PARTIAL, PENDING MANUAL QA
+## W11.4 — original police restoration, 0.38.4-QA3 / protocol 64 (2026-12-15) — PARTIAL; police + shared seats PASSED the user's two-PC test (user report, 2026-12-17)
+
+- **Two-PC outcome (user report, 2026-12-17).** QA3 passed the user's practical two-PC test within the police and shared-seat scope. The only reported issue in that scope is a slightly delayed automatic passenger exit. No logs or row-level outcomes were supplied, so individual rows are not marked PASS here. Open defect: passenger exit latency after a pursuit starts during a shared ride (investigate before W11.4 continues). Outside that scope the open items below are unchanged.
+- **Repository state.** The user reset `main` to `c32b4e3` (0.38.4-QA3). The QA4 / DEVQA commits that followed (`68572035` .. `69440e1b`: host seat release + EVP braking on pursuit edges, interactable binding / garage identities / lease ordering, protocol 65, scene controller pinning, workshop catalog, jewelry guard, F10 developer QA tools) were intentionally reverted and must not be restored; any item they addressed is open again. Claude Code is primary developer again, Codex optional secondary developer / reviewer (AGENTS.md).
 
 - **QA2 FAILED on two PCs.** See TESTING §85 outcome. P2 arrests transferred units, police records survived departure, Hillville leases arrived out of order, empty baselines left 107 unbound natives, and both PCs logged zero Hillville interactables. The earlier pending entries below are historical.
 - **IMPLEMENTED BUT UNVERIFIED.** Independent original pursuits with owner-only decisions, credit, spawns and arrest cleanup. Removed star inheritance, shared HUD, merging, retargeting, budgets, transfer and remote attacks. Kept native observer replication, lamp/icon state, civilian targeting and attributed calls. Police-only receive book cleanup on departure. Host-gated shared seats require both clear, recheck at commit and use an acknowledged stop before a validated exit. Details and IL in the W11.4 plan, navigation in CODEBASE_MAP §53.

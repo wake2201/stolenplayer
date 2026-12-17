@@ -17,7 +17,7 @@ Success requires actual in-game manual tests, not only successful compilation or
 - Proposed authority model: **Host-authoritative**, subject to technical validation.
 - Original systems first: gameplay hooks, character/NPC models, animation controllers, inventory/mission/vehicle systems if compatible.
 - User manually tests every gameplay milestone. Logs, builds, static checks, and unit tests supplement—not replace—manual tests.
-- Claude Code develops; Codex is called only for a targeted task explicitly approved by the user. No simultaneous editing.
+- Claude Code is the primary developer; Codex is an optional secondary developer and reviewer, called only for a targeted review or task explicitly approved by the user (reconfirmed 2026-12-17 after the Codex-primary interval `55cd87c`..`c32b4e3`). No simultaneous editing.
 - Token efficiency is mandatory: persistent navigational code map, targeted inspection, minimal dependencies, no automatic multi-agent review loop.
 - **Permanent: original game code is preserved** (AGENTS.md "Permanent rules" §1). Runtime-only integration (BepInEx, narrowly scoped Harmony patches, original APIs/assets); no on-disk modification of game assemblies/assets without an established necessity and explicit user approval.
 - **Permanent: mod performance is mandatory** (AGENTS.md §2, "Performance (permanent)" below). Only the mod's own overhead is optimized, never the original game's code.

@@ -153,7 +153,9 @@ Known/expected: shared calendar, rent and bank interest advance only from the ho
 
 ## 86. W11.4 QA3 — independent police and shared vehicle acceptance
 
-Use `TS2-Multiplayer-0.38.4-QA3.zip` (protocol 64, SHA256 `529988f88fe1f8e2011ed57ee8add6d18a4fa1363510146b0489d4cc2dc97a18`) on both PCs with isolated test profiles. QA2 peers cannot join. Start in a stable shared region. Save both BepInEx LogOutput.log and plugin.log files with timestamps, player roles and any discrepancies. All QA3 cases remain NOT TESTED in game.
+Use `TS2-Multiplayer-0.38.4-QA3.zip` (protocol 64, SHA256 `529988f88fe1f8e2011ed57ee8add6d18a4fa1363510146b0489d4cc2dc97a18`) on both PCs with isolated test profiles. QA2 peers cannot join. Start in a stable shared region. Save both BepInEx LogOutput.log and plugin.log files with timestamps, player roles and any discrepancies.
+
+**Outcome — User report 2026-12-17 (handover to Claude Code): QA3 passed the user's practical two-PC test within the police and shared-seat scope. The only reported issue in that scope is a slightly delayed automatic passenger exit. No logs or row-level outcomes were supplied, so individual rows are not marked PASS here. Rows 1–7 below stay without per-row marks until logs or row results exist.**
 
 | # | Two-PC procedure | Expected result |
 |---|---|---|

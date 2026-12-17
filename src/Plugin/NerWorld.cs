@@ -40,7 +40,11 @@ namespace TS2MP.Plugin
         readonly Dictionary<NerKind, NerAdapter> _byKind = new Dictionary<NerKind, NerAdapter>();
         MarkDiag _mark;
         // lease
+        NerLease _retryRelease;
+        double _retryReleaseAt;
         NerRelease _localRelease;
+        WorldCensus.InteractionMap _scannedMap;
+        bool _scanComplete;
         ushort _finalEpoch;
         readonly HashSet<ulong> _handover = new HashSet<ulong>();
         readonly NerLeaseBook _book = new NerLeaseBook();
@@ -175,7 +179,7 @@ namespace TS2MP.Plugin
                 if (conn) { if (_host) BroadcastAllLeases(); }
                 else
                 {
-                    _leases.Clear(); _book.Clear(); _localRelease = default(NerRelease);
+                    _leases.Clear(); _book.Clear(); _retryRelease = default(NerLease); _localRelease = default(NerRelease);
                     _finalEpoch = 0; _handover.Clear();
                     Array.Clear(_in, 0, _in.Length);
                     foreach (var clock in _clock) if (clock != null) clock.Reset();
@@ -187,6 +191,13 @@ namespace TS2MP.Plugin
             if (_region == Regions.None) return;
             if (now >= _nextScan) { _nextScan = now + ScanSeconds; Scan(now); }
             DropDead();
+            if (_retryRelease.Owner != 0 && now >= _retryReleaseAt)
+            {
+                NerLease pending;
+                if (Live && _region == _retryRelease.Region && _leases.TryGetValue(_region, out pending) &&
+                    NerTransfer.Matches(pending, _retryRelease.Epoch, Me, true)) Release(pending);
+                else _retryRelease = default(NerLease);
+            }
             UpdateRole(now);
             if (now >= _nextAskCheck) { _nextAskCheck = now + 0.5; AskIfNeeded(now); }
             if (now >= _nextTick) { _nextTick = now + TickSeconds; Tick(now); }
@@ -216,6 +227,9 @@ namespace TS2MP.Plugin
         // ---- region / natives ----
         void ChangeRegion(int region, double now)
         {
+            if (_role == NerRole.Owner && _node.IsConnected && TeammateHere)
+                SendBaselineFor(_region, NerBaselineHeader.ReasonPeriodic, false);
+            _scannedMap = null; _scanComplete = false;
             if (_region != Regions.None) _log.Info("NER leaving " + Regions.Name(_region) + " (" + _ents.Count + " entities, role " + _role + "): natives back to the original code, records dropped");
             foreach (var e in _list)
             {
@@ -232,8 +246,10 @@ namespace TS2MP.Plugin
 
         void Scan(double now)
         {
+            _scanComplete = true;
+            _scannedMap = WorldCensus.Instance != null ? WorldCensus.Instance.Interactions(_region) : null;
             int before = _ents.Count;
-            foreach (var a in _adapters) { try { a.Scan(_region, now); } catch (Exception ex) { _log.Warn("NER " + a.Name + " scan failed: " + ex.Message); } }
+            foreach (var a in _adapters) { try { a.Scan(_region, now); } catch (Exception ex) { _scanComplete = false; _log.Warn("NER " + a.Name + " scan failed: " + ex.Message); } }
             if (_ents.Count != before) _log.Info("NER " + Regions.Name(_region) + ": " + _ents.Count + " native entities (+" + (_ents.Count - before) + ") role " + _role + (_collisions > 0 ? ", " + _collisions + " id collision(s) skipped" : ""));
         }
 
@@ -321,7 +337,7 @@ namespace TS2MP.Plugin
             if (Live && _leases.TryGetValue(_region, out l) && l.Phase != NerLeasePhase.None && l.Owner != 0)
             {
                 epoch = l.Epoch;
-                if (l.Holds(Me)) want = NerRole.Owner;
+                if (l.Holds(Me) || (_retryRelease.Region == _region && _retryRelease.Epoch == epoch && _retryRelease.Owner == Me && _role == NerRole.Owner)) want = NerRole.Owner;
                 // A revocation keeps both PCs gated until a complete release.
                 else { want = NerRole.Observer; owner = l.Owner == Me ? (byte)0 : l.Owner; }   // revoking from this PC: gated, waiting for the grant
             }
@@ -362,7 +378,7 @@ namespace TS2MP.Plugin
             foreach (var e in _list)
             {
                 if (!NerKinds.Regional(e.Kind) || !e.Alive) continue;
-                if (e.Observed) {  if (TakeOverOne(e)) took++; else fresh++; SetObserved(e, false); }
+                if (e.Observed) { if (TakeOverOne(e)) took++; else fresh++; SetObserved(e, false); }
                 e.Local = true; e.Sent = false;
             }
             _rx.RemoveOwner(Other, k => NerKinds.Regional(k), _removed);
@@ -393,7 +409,7 @@ namespace TS2MP.Plugin
                 RegionObjectRecord rr; byte present = 0;
                 if (re != null && RegionObjectRecord.TryParse(re.Value, out rr) && rr.Active) present = (byte)(rr.Members & ~rr.Away);
                 NerLease l;
-                if (_book.Tick(region, present, _pl, now, out l)) HostCommit(l, "present " + Convert.ToString(present, 2));
+                if (_book.TickConnected(region, present, _pl, now, out l)) HostCommit(l, "present " + Convert.ToString(present, 2));
                 if (_localRelease.Slot != 0 && _localRelease.Region == region)
                 {
                     if (_book.OnRelease(_localRelease, now, out l)) HostCommit(l, "released locally");
@@ -433,6 +449,7 @@ namespace TS2MP.Plugin
             NerLease old; bool had = _leases.TryGetValue(l.Region, out old);
             if (!NerTransfer.Advance(old, l)) return;
             _leases[l.Region] = l;
+            if (l.Region == _region && l.Phase == NerLeasePhase.None) { _finalEpoch = 0; _handover.Clear(); }
             if (l.Region == _region && old.Epoch != l.Epoch)
             {
                 _in[Other] = null;
@@ -450,7 +467,12 @@ namespace TS2MP.Plugin
             if (here)
             {
                 // Capture the original agent and body BEFORE gating changes them, on this same main-thread call.
-                if (!SendBaselineFor(l.Region, NerBaselineHeader.ReasonRelease, true)) return;
+                if (!SendBaselineFor(l.Region, NerBaselineHeader.ReasonRelease, true))
+                {
+                    _retryRelease = l; _retryReleaseAt = Now + 1;
+                    return;
+                }
+                _retryRelease = default(NerLease);
                 foreach (var e in _list) if (NerKinds.Regional(e.Kind) && e.Alive) { e.Local = false; if (!e.Observed) SetObserved(e, true); }
                 _role = NerRole.Observer; _simOwner = 0; _leaseEpoch = l.Epoch;
             }
@@ -545,7 +567,13 @@ namespace TS2MP.Plugin
             NerLease grant;
             if (!_leases.TryGetValue(region, out grant) || grant.Epoch != _leaseEpoch) return false;
             if (!includeRegional && (grant.Phase != NerLeasePhase.Granted || grant.Holds(Me) != (_role == NerRole.Owner))) return false;
-            if ((includeRegional || grant.Holds(Me)) && (WorldCensus.Instance == null || WorldCensus.Instance.Objects(region) == null)) return false;
+            if (includeRegional || grant.Holds(Me))
+            {
+                var census = WorldCensus.Instance;
+                if (census == null || census.Interactions(region) == null) return false;
+                if (!_scanComplete || _scannedMap != census.Interactions(region)) Scan(Now);
+                if (!_scanComplete) return false;
+            }
             _recs.Clear();
             if (region == _region)
             {
@@ -569,7 +597,7 @@ namespace TS2MP.Plugin
             for (int p = 0; p < parts; p++)
             {
                 int from = p * NerBaselineHeader.MaxRecords, n = Math.Min(NerBaselineHeader.MaxRecords, _recs.Count - from);
-                var h = new NerBaselineHeader { Region = region, Owner = Me, Epoch = _leaseEpoch, Id = id, EventSeq = o.Seq, Part = (ushort)p, Parts = (ushort)parts, Count = (ushort)n, Reason = reason };
+                var h = new NerBaselineHeader { Region = region, Owner = Me, Epoch = _leaseEpoch, Id = id, EventSeq = o.Seq, Snapshot = _snap, Part = (ushort)p, Parts = (ushort)parts, Count = (ushort)n, Reason = reason };
                 _w.Reset(); h.Write(_w); for (int i = 0; i < n; i++) _recs[from + i].Write(_w);
                 if (!_node.TrySend(_w, DeliveryMethod.ReliableOrdered, SessionNode.ChannelEntity)) return false;
             }
@@ -686,7 +714,7 @@ namespace TS2MP.Plugin
             if (!TeammateHere)
                 for (int i = _complete.Count - 1; i >= 0; i--)
                     if (NerKinds.Police(_complete[i].State.Kind)) { _complete.RemoveAt(i); _policeLeft = true; }
-            _rx.ApplyBaseline(h.Owner, _complete, now, _removed, _upserted);
+            _rx.ApplyBaseline(h.Owner, _complete, now, _removed, _upserted, h.Snapshot);
             // W11.1 (B5): the first baseline can arrive before this PC scanned the region (0.38.0: 107 records, 0 bound); scan first so
             // the records bind to the natives now instead of on the next scan.
             foreach (var k in _upserted) if (!_ents.ContainsKey(k) || !_ents[k].Alive) { _nextScan = now + ScanSeconds; Scan(now); _scansBeforeBind++; break; }

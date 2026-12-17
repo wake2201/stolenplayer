@@ -1,5 +1,5 @@
 // W11.4 phase 4: shared interactables on the ORIGINAL objects and methods (rules, wire, host book: src/Shared/Interact.cs).
-//   Capture = postfix of the original player action (never while a committed state is being applied here):
+//   Panel and safe results commit before native effects. Postfix capture for instant controls:
 //     SecurityPanel.PanelDeactivate (minigame Success + HackingLaptop.Panel_Deactivate), LightSwitch.FlipSwitch,
 //     FuseBoxSwitch.PowerOff, Garage_Switch.SwitchGarage (+ SwitchGarageNPC on the region's simulation owner only),
 //     GarageDoor.OpenGarage / CloseGarage, SafeCrack.UnlockSafe.
@@ -14,7 +14,7 @@
 //     PanelDeactivate (client replica: complete_mission / advance_story off - the host's replica runs the story / mission step once),
 //     FlipSwitch, PowerOff, Garage_Switch isOpen + OpenGarage(false) + its AudioSource (no NPC alert on the replica),
 //     GarageDoor.OpenGarage / CloseGarage, SafeCrack.UnlockSafe. Timed re-arms (panel reenableTime, fuse box timeUp) run on
-//     every PC from its own original timer; the host commits the re-armed state.
+//     every PC from its own original timer. The regional owner proposes the reset and the host commits it.
 // Cost: hooks fire on interactions only; committed pages parsed only when the registry head moves; 1 Hz host re-arm poll over the
 // region's panels / fuse boxes. Network: 18 B proposal per interaction, <= 1 KB page per changed kind.
 using System;
@@ -55,6 +55,8 @@ namespace TS2MP.Plugin
         readonly Dictionary<uint, Pend> _pend = new Dictionary<uint, Pend>();
         readonly HashSet<long> _pendKeys = new HashSet<long>();
         readonly Dictionary<long, Component> _byKey = new Dictionary<long, Component>();
+        readonly Dictionary<string, uint> _pages = new Dictionary<string, uint>();
+        readonly string[,] _pageNames = new string[32, InteractRules.MaxPages];
         readonly List<InteractEntry> _page = new List<InteractEntry>();
         readonly Dictionary<long, InteractEntry> _committed = new Dictionary<long, InteractEntry>();
         int _region = Regions.None; ushort _epoch; bool _ready; uint _seenHead = uint.MaxValue; double _retryAt = -1, _nextPoll, _nextStats;
@@ -72,6 +74,8 @@ namespace TS2MP.Plugin
             _node = node; _log = log; _world = world; _host = node.Role == Role.Host; _me = _host ? (byte)1 : (byte)2;
             try
             {
+                foreach (var k in InteractRules.Kinds)
+                    for (int p = 0; p < InteractRules.MaxPages; p++) _pageNames[(byte)k, p] = InteractRules.PageKey(k, p);
                 _panelT = AccessTools.TypeByName("SecurityPanel"); _miniT = AccessTools.TypeByName("Security_Panel_Minigame"); _lightT = AccessTools.TypeByName("LightSwitch");
                 _fuseT = AccessTools.TypeByName("FuseBoxSwitch"); _gswT = AccessTools.TypeByName("Garage_Switch"); _gdoorT = AccessTools.TypeByName("GarageDoor");
                 _safeT = AccessTools.TypeByName("SafeCrack"); _masterT = AccessTools.TypeByName("SafeMaster");
@@ -236,7 +240,7 @@ namespace TS2MP.Plugin
 
         void OnDisconnected(string why)
         {
-            _appliedRev.Clear(); _seenHead = uint.MaxValue;
+            _appliedRev.Clear(); _pages.Clear(); _seenHead = uint.MaxValue;
             if (_host && _world.Host != null) { _world.Host.InteractReleaseAbsent(2, false); _world.FlushOutbox(); }
             foreach (var p in _pend.Values) if (p.No != null) Safe(p.No);
             _pend.Clear(); _pendKeys.Clear();
@@ -509,9 +513,10 @@ namespace TS2MP.Plugin
             if (!ready) { ns = Regions.None; ep = 0; owner = 0; }
             if (ready != _ready || ns != _region || ep != _epoch)
             {
-                _ready = ready; _region = ns; _epoch = ep; _committed.Clear(); _seenHead = uint.MaxValue; _map = null; _appliedRev.Clear(); _byKey.Clear(); _mapCount = 0; _pend.Clear(); _pendKeys.Clear();
+                _ready = ready; _region = ns; _epoch = ep; _committed.Clear(); _seenHead = uint.MaxValue; _map = null; _appliedRev.Clear(); _pages.Clear(); _byKey.Clear(); _mapCount = 0; _pend.Clear(); _pendKeys.Clear();
                 if (ready) _log.Info("INTERACT region " + Regions.Name(ns) + " epoch " + ep + " shared");
             }
+            if (_host && now >= _nextPoll) { HostReleaseAbsent(); if (!ready) _nextPoll = now + 1; }
             if (!ready) return;
             var census = WorldCensus.Instance;
             var map = census == null ? null : census.Interactions(_region);
@@ -524,7 +529,6 @@ namespace TS2MP.Plugin
                 _nextPoll = now + 1.0;
                 var ner = NerWorld.Instance;
                 if (ner == null ? _host : ner.SimulatesLocalRegion) HostRearm();
-                if (_host) HostReleaseAbsent();
             }
             if (now >= _nextStats) { _nextStats = now + 60; _log.Info("PERF " + Stats); }
         }
@@ -532,7 +536,7 @@ namespace TS2MP.Plugin
         void BuildMap(WorldCensus.InteractionMap map)
         {
             _byKey.Clear(); _map = map; _mapCount = 0;
-            _appliedRev.Clear(); _seenHead = uint.MaxValue;
+            _appliedRev.Clear(); _pages.Clear(); _seenHead = uint.MaxValue;
             if (map == null) return;
             foreach (var o in map.Items) if (InteractRules.Supported(o.Kind) && o.Comp != null) { _byKey[Key(o.Kind, o.Id.Hash)] = o.Comp; _mapCount++; }
             _log.Info("INTERACT " + Regions.Name(_region) + ": " + _mapCount + " shared interactables (panels, light switches, fuse boxes, garages, safes)");
@@ -544,8 +548,10 @@ namespace TS2MP.Plugin
             foreach (var k in InteractRules.Kinds)
                 for (int p = 0; p < InteractRules.MaxPages; p++)
                 {
-                    var e = reg.Get(StateScope.Region, _region, InteractRules.PageKey(k, p)); ushort ep;
-                    if (e == null) continue;
+                    string name = _pageNames[(byte)k, p];
+                    var e = reg.Get(StateScope.Region, _region, name); ushort ep; uint previous;
+                    if (e == null || (_pages.TryGetValue(name, out previous) && previous >= e.Rev)) continue;
+                    int before = deferred;
                     if (!InteractPage.TryRead(e.Value, out ep, _page) || ep != _epoch) continue;
                     foreach (var x in _page)
                     {
@@ -561,6 +567,7 @@ namespace TS2MP.Plugin
                         if (!Apply(x, c)) { _appliedRev.Remove(key); deferred++; }
                         else _appliedRev[key] = e.Rev;
                     }
+                    if (deferred == before) _pages[name] = e.Rev;
                 }
             if (deferred > 0) { _deferred += deferred; _retryAt = Now + 1.0; }
         }
@@ -639,14 +646,17 @@ namespace TS2MP.Plugin
             }
         }
 
-        bool _p2WasPresent;
+        int _lastHostRegion = Regions.None, _lastClientRegion = Regions.None;
         void HostReleaseAbsent()
         {
             var wh = _world.Host; if (wh == null) return;
             bool conn = _node.IsConnected;
-            bool present = conn && wh.RegionOf(2) == _region;
-            if (!present && _p2WasPresent) { int n = wh.InteractReleaseAbsent(2, conn); if (n > 0) { _released += n; _world.FlushOutbox(); _log.Info("INTERACT " + n + " reservation(s) of P2 released (left the region / disconnected)"); } }
-            _p2WasPresent = present;
+            int p1 = wh.RegionOf(1), p2 = conn ? wh.RegionOf(2) : Regions.None;
+            int n = 0;
+            if (p1 != _lastHostRegion) n += wh.InteractReleaseAbsent(1, true);
+            if (p2 != _lastClientRegion) n += wh.InteractReleaseAbsent(2, conn);
+            _lastHostRegion = p1; _lastClientRegion = p2;
+            if (n != 0) { _released += n; _world.FlushOutbox(); _log.Info("INTERACT released " + n + " absent reservations"); }
         }
 
         internal string Stats { get { return "INTERACT_STATS mapped " + _mapCount + " committed " + _committed.Count + " captured " + _captured + " applied " + _applied + " deferred " + _deferred + " reserved " + _reserved + " refused " + _refused + " released " + _released + " cableProgress " + _progress + " proposals " + _proposals + " accepted " + _accepted + " localOnly " + _localOnly + (_host && _world.Host != null ? " | book " + _world.Host.InteractBook.Count + " acc " + _world.Host.InteractBook.Accepted + " ref " + _world.Host.InteractBook.Refused + " expired " + _world.Host.InteractBook.Expired : ""); } }

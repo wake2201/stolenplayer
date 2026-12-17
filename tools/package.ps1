@@ -60,6 +60,7 @@ if (Test-Path $zip) { Remove-Item $zip -Force }
 $vp = $ver.Split('.') | ForEach-Object { [int]$_ }
 $VersionStamp = [DateTimeOffset]::new(2026, 1, 1, 0, 0, 0, [TimeSpan]::Zero).AddMinutes($vp[0] * 100000 + $vp[1] * 1000 + $vp[2])
 if ($Label) { $VersionStamp = $VersionStamp.AddSeconds(30) }   # a labelled QA build never shares its stamp with the final release of the same version (BepInEx metadata cache)
+if ($Label -eq 'QA4WORLD') { $VersionStamp = $VersionStamp.AddSeconds(2) } # distinguish protocol 67 from prior 0.38.4 QA builds
 $stamp = $VersionStamp
 $all = @($files + $manifestRel) | Sort-Object -CaseSensitive
 $fs = [IO.File]::Open($zip, 'CreateNew')

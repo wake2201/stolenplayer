@@ -140,7 +140,7 @@ namespace TS2MP.Plugin
         }
         public void Play(uint clip, ushort time, bool snap)
         {
-            if (clip == Current || Anim == null || clip == 0) return;
+            if ((!snap && clip == Current) || Anim == null || clip == 0) return;
             for (int i = 0; i < _hashes.Length; i++)
                 if (_hashes[i] == clip)
                 {

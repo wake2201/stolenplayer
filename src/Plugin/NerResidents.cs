@@ -464,12 +464,16 @@ namespace TS2MP.Plugin
 
         void Crossfade(X x, uint clip, ushort time, bool snap)
         {
-            if (clip == x.Clip || x.Anim == null || clip == 0) return;
+            if ((!snap && clip == x.Clip) || x.Anim == null || clip == 0) return;
             for (int i = 0; i < x.Hashes.Length; i++)
                 if (x.Hashes[i] == clip)
                 {
                     if (snap) { x.Anim.Play(x.Names[i]); var st = x.St[i]; if (st != null) st.normalizedTime = NerConvert.ClipTime(time) % 1f; }
-                    else x.Anim.CrossFade(x.Names[i], 0.2f);
+                    else
+                    {
+                        x.Anim.CrossFade(x.Names[i], 0.2f);
+                        if (x.St[i] != null) x.St[i].normalizedTime = NerConvert.ClipTime(time) % 1f;
+                    }
                     _crossfades++; break;
                 }
             x.Clip = clip;

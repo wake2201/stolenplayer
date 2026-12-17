@@ -66,6 +66,16 @@ namespace TS2MP.Shared
 
         static bool Available(NerPlayer p, double now) { return p.Connected && !p.Loading && (p.FrozenSince < 0 || now - p.FrozenSince < FrozenGraceSeconds); }
 
+        // A live pair requires the ordered release. A timeout alone does not prove that the simulator stopped.
+        public bool TickConnected(int region, byte present, NerPlayer[] players, double now, out NerLease changed)
+        {
+            NerLease active;
+            if (TryGet(region, out active) && active.Phase == NerLeasePhase.Revoking &&
+                (present & 6) == 6 && players[1].Connected && players[2].Connected)
+            { changed = default(NerLease); return false; }
+            return Tick(region, present, players, now, out changed);
+        }
+
         // One host tick for a region. present: bit per slot (host-committed WOBJ membership, not away); players indexed by slot.
         // Returns true and the new lease when the record changed (to be broadcast).
         public bool Tick(int region, byte present, NerPlayer[] players, double now, out NerLease changed)
@@ -181,7 +191,7 @@ namespace TS2MP.Shared
                 (Baselines != 0 && (unchecked((int)(h.Id - BaselineId)) <= 0 || h.EventSeq < BaselineSeq)) ||
                 (_assembling && unchecked((int)(h.Id - _hdr.Id)) < 0)) return false;
             if (h.Part == 0) { _hdr = h; _assembling = true; _nextPart = 0; _parts.Clear(); }
-            if (!_assembling || h.Id != _hdr.Id || h.Epoch != _hdr.Epoch || h.EventSeq != _hdr.EventSeq || h.Reason != _hdr.Reason || h.Parts != _hdr.Parts || h.Part != _nextPart || recs.Count != h.Count) { PartErrors++; _assembling = false; NeedsResync = true; return false; }
+            if (!_assembling || h.Id != _hdr.Id || h.Epoch != _hdr.Epoch || h.EventSeq != _hdr.EventSeq || h.Snapshot != _hdr.Snapshot || h.Reason != _hdr.Reason || h.Parts != _hdr.Parts || h.Part != _nextPart || recs.Count != h.Count) { PartErrors++; _assembling = false; NeedsResync = true; return false; }
             _parts.AddRange(recs); _nextPart++;
             if (_nextPart < h.Parts) return false;
             _assembling = false;
@@ -268,7 +278,7 @@ namespace TS2MP.Shared
         public IEnumerable<KeyValuePair<ulong, NerEntry>> Entries { get { return _e; } }
 
         // Complete baseline of `owner`: its entities = exactly these records. removed: keys of `owner` absent from the baseline.
-        public void ApplyBaseline(byte owner, List<NerRecord> recs, double now, List<ulong> removed, List<ulong> upserted)
+        public void ApplyBaseline(byte owner, List<NerRecord> recs, double now, List<ulong> removed, List<ulong> upserted, uint? snapshot = null)
         {
             removed.Clear(); upserted.Clear(); _seen.Clear();
             foreach (var r in recs) _seen.Add(r.Key);
@@ -279,7 +289,12 @@ namespace TS2MP.Shared
             {
                 NerEntry e;
                 if (!_e.TryGetValue(r.Key, out e)) { e = new NerEntry(); _e[r.Key] = e; Spawns++; }
-                e.Rec = r; e.Owner = owner; e.HasSnap = false; e.At = now;
+                // An unreliable sample can overtake its ordered baseline. Keep the newer pose and the baseline decision.
+                var record = r;
+                if (snapshot.HasValue && e.HasSnap && e.Owner == owner && e.Rec.State.Life == r.State.Life && SnapNewer(e.Snap, snapshot.Value))
+                    record.State = e.Rec.State;
+                else { e.HasSnap = snapshot.HasValue; e.Snap = snapshot.GetValueOrDefault(); }
+                e.Rec = record; e.Owner = owner; e.At = now;
                 upserted.Add(r.Key);
             }
         }

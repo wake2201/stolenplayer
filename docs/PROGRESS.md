@@ -1,5 +1,14 @@
 # PROGRESS
 
+## W11.4 QA4WORLD — 0.38.4, protocol 67 (2026-12-17) — PARTIAL, PENDING MANUAL QA
+
+- **Seats** IMPLEMENTED BUT UNVERIFIED. Fresh holder stop history and brake until the host confirms driving, including non-Busy refusals. QA3 independent police preserved. QA3SEAT manual acceptance outstanding.
+- **NER** IMPLEMENTED BUT UNVERIFIED and HIGH-RISK. Ordered non-recursive release and epoch checks, connected timeout guard, snapshot watermark, scan/adapter rebinding, native navigation state and traffic startup pose. The former 107 unbound natives, moonwalking and frozen agents need traces from both PCs. A departing or disconnected owner may leave only the last received state. A missing final native can delay takeover indefinitely.
+- **Interaction census** IMPLEMENTED BUT UNVERIFIED in Unity. Sealed live and installed-file identities, separate legacy dispatch, host checks, census invalidation and revision tracking. Offline Hillville count 125. **Garages** IMPLEMENTED BUT UNVERIFIED. Original laptop and gate chain, retained hack flag, switch and door state. Real sound, collision, passage, reset and persistence remain untested.
+- **Security, power, light and safes** IMPLEMENTED BUT UNVERIFIED for original actions and results. INCOMPLETE for remote cable visuals outside the private rig, exact reactivation timing after split loads and all race outcomes. Instant actions can run locally before the host answers. **Mailbox** IMPLEMENTED BUT UNVERIFIED for exclusive actor, due hour, native display and retrieval. HIGH-RISK for disconnect between native item mutation and commit. No durable two-phase compensation or proof of exactly-once rewards across interruptions.
+- **Respawn** IMPLEMENTED BUT UNVERIFIED for identified controllers. INCOMPLETE for unidentified rigs and overlapping native coroutines. Check delayed exits and interrupted arrests with §88.
+- **Windows** 71/71 suites passed including original-assembly plugin compilation and the two-process join smoke test. QA ZIP TS2-Multiplayer-0.38.4-QA4WORLD.zip, SHA256 2e1d0ed31d1fefcc2194d7e7a419acc7190734149632e114abfa087f98fc2444. No deployment. See CODEBASE_MAP §55, TESTING §88 and [execution plan](milestones/W11.4_QA4WORLD_EXECUTION_PLAN.md) for evidence, costs and limits. Mandatory follow-ups in PROJECT_PLAN remain open.
+
 ## W11.4 — QA3 seat reliability and passenger exit latency, 0.38.4-QA3SEAT / protocol 66 (2026-12-17) — IMPLEMENTED, PENDING MANUAL QA (W11.4 stays PARTIAL)
 
 - **Scope (user prompt "W11.4 — QA3 Seat Reliability and Exit Latency").** Only the shared-seat path of QA3; independent native police, NER, world interactions, stolen vehicles and developer tools untouched. Classification before the change: QA3 police + seats VERIFIED by the user's practical two-PC test (2026-12-17), automatic exit slightly delayed (DEFECTIVE: latency), the other items below found by code review (HIGH-RISK, not reproduced in game).

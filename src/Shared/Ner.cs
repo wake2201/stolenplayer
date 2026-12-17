@@ -128,15 +128,15 @@ namespace TS2MP.Shared
     // ---- baseline (owner -> other PC): every entity the owner simulates in the region, in parts of <= MaxRecords ----
     public struct NerBaselineHeader
     {
-        public int Region; public byte Owner; public ushort Epoch; public uint Id; public uint EventSeq; public ushort Part, Parts, Count; public byte Reason;
-        public const int Size = 4 + 1 + 2 + 4 + 4 + 2 + 2 + 2 + 1;
-        public const int MaxRecords = 40;   // 40 x 49 B + 22 B ≈ 2 KB per reliable message (fragmented by LiteNetLib)
+        public int Region; public byte Owner; public ushort Epoch; public uint Id; public uint EventSeq, Snapshot; public ushort Part, Parts, Count; public byte Reason;
+        public const int Size = 4 + 1 + 2 + 4 + 4 + 4 + 2 + 2 + 2 + 1;
+        public const int MaxRecords = 40;   // 40 x 49 B + 26 B ≈ 2 KB per reliable message (fragmented by LiteNetLib)
         public const byte ReasonJoin = 1, ReasonRequest = 2, ReasonGrant = 3, ReasonRelease = 4, ReasonPeriodic = 5;
-        public void Write(NetDataWriter w) { w.Put((byte)MsgType.NerBaseline); w.Put(Region); w.Put(Owner); w.Put(Epoch); w.Put(Id); w.Put(EventSeq); w.Put(Part); w.Put(Parts); w.Put(Count); w.Put(Reason); }
+        public void Write(NetDataWriter w) { w.Put((byte)MsgType.NerBaseline); w.Put(Region); w.Put(Owner); w.Put(Epoch); w.Put(Id); w.Put(EventSeq); w.Put(Snapshot); w.Put(Part); w.Put(Parts); w.Put(Count); w.Put(Reason); }
         public static bool TryRead(NetDataReader r, out NerBaselineHeader h)
         {
             h = default(NerBaselineHeader); if (r.AvailableBytes < Size) return false;
-            h.Region = r.GetInt(); h.Owner = r.GetByte(); h.Epoch = r.GetUShort(); h.Id = r.GetUInt(); h.EventSeq = r.GetUInt(); h.Part = r.GetUShort(); h.Parts = r.GetUShort(); h.Count = r.GetUShort(); h.Reason = r.GetByte();
+            h.Region = r.GetInt(); h.Owner = r.GetByte(); h.Epoch = r.GetUShort(); h.Id = r.GetUInt(); h.EventSeq = r.GetUInt(); h.Snapshot = r.GetUInt(); h.Part = r.GetUShort(); h.Parts = r.GetUShort(); h.Count = r.GetUShort(); h.Reason = r.GetByte();
             return h.Owner >= 1 && h.Owner <= 7 && h.Parts >= 1 && h.Part < h.Parts && h.Count <= MaxRecords;
         }
     }

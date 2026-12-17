@@ -42,15 +42,34 @@ namespace TS2MP.Plugin
 
         bool LocalActive() { return NerContext.Depth == 0 ? NerContext.LocalPursued(W) : _own.Active; }   // inside a remote context the PlayerScript bools are the teammate's
 
-        internal bool SeatsClear()
+        // Seat reliability: this player's status from the ORIGINAL fields (Police_Manager.current_stars, PlayerScript.isPoliceChase).
+        // Unknown while the original objects are not resolved or the caught screen runs; inside a remote context the PlayerScript
+        // bools belong to the teammate, so the own book state is used.
+        internal SeatWanted LocalSeat()
         {
             Resolve();
-            if (NerContext.Depth != 0 || _psPolice == null || _pmStars == null) return false;
+            if (DeathSync.LocalDown) return SeatWanted.Unknown;
+            if (NerContext.Depth != 0) return SeatStatus.Of(true, _own.Stars, _own.Active);
+            if (_psPolice == null || _pmStars == null) return SeatWanted.Unknown;
             var ps = NerContext.LocalPs(W);
             var pm = ps != null ? _psPolice(ps) : null;
-            var other = Of(W.Other);
-            return pm != null && other.Life != 0 && SeatSafety.Clear(_pmStars(pm), LocalActive())
-                && SeatSafety.Clear(other.Stars, other.Active);
+            if (pm == null) return SeatWanted.Unknown;
+            int stars; try { stars = _pmStars(pm); } catch { return SeatWanted.Unknown; }
+            return SeatStatus.Of(true, stars, LocalActive());
+        }
+
+        // The teammate's reliable encounter report (Life 0 = nothing received since connect).
+        internal bool TeammateReport(out EncounterState s) { s = _book.Get(W.Other); return s.Life != 0; }
+
+        // Event-driven seat evaluation: raised on the original Activate_Chase (own) and on every applied teammate report.
+        // ChangedAt = Stopwatch ticks of that notification (release timing diagnostics).
+        internal event Action SeatStateChanged;
+        internal long ChangedAt { get; private set; }
+        void Notify()
+        {
+            ChangedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+            var h = SeatStateChanged; if (h == null) return;
+            try { h(); } catch (Exception ex) { W.Log.Warn("ENCOUNTER seat notification failed (" + ex.Message + ")"); }
         }
 
         int LocalStars()
@@ -65,6 +84,8 @@ namespace TS2MP.Plugin
             if (_own.Active) return;
             _own.Active = true; _own.Pursuit = EncounterRules.Next(_own.Pursuit); _own.Stars = (byte)Mathf.Clamp(LocalStars(), 0, 3); _pursuits++; _dirty = true;
             W.Log.Info("ENCOUNTER P" + W.Me + " pursuit " + _own.Pursuit + " opened (" + why + ", life " + _own.Life + ", " + _own.Stars + " star(s))");
+            Flush();    // at once (reliable): the host decides shared seats from this report
+            Notify();
         }
 
         internal void LifeEnded(string why)
@@ -84,9 +105,11 @@ namespace TS2MP.Plugin
             {
                 _nextPoll = now + PollSeconds;
                 bool active = NerContext.LocalPursued(W); byte stars = (byte)Mathf.Clamp(LocalStars(), 0, 3);
-                if (active && !_own.Active && !DeathSync.LocalDown) PursuitOpened("original pursuit flag");   // never during the caught screen (the flag clears at the respawn)
+                bool was = !SeatSafety.Clear(_own.Stars, _own.Active);
+                if (active && !_own.Active && !DeathSync.LocalDown) { PursuitOpened("original pursuit flag"); was = true; }   // never during the caught screen (the flag clears at the respawn); PursuitOpened already notified
                 else if (!active && _own.Active) { _own.Active = false; _dirty = true; }
                 if (stars != _own.Stars) { _own.Stars = stars; _dirty = true; }
+                if (was != !SeatSafety.Clear(_own.Stars, _own.Active)) { Flush(); Notify(); }   // star-only edges (no Activate_Chase) at the 4 Hz poll
             }
             if (conn && (_dirty || now >= _nextBeat)) Flush();
         }
@@ -106,6 +129,7 @@ namespace TS2MP.Plugin
             bool life, pursuit;
             if (!_book.Apply(s, out life, out pursuit)) return;
             if (life || pursuit || before.Active != s.Active) W.Log.Info("ENCOUNTER teammate " + s + (life ? " (life " + before.Life + " ended)" : "") + (pursuit ? " (pursuit " + before.Pursuit + " -> " + s.Pursuit + ")" : ""));
+            if (life || pursuit || before.Active != s.Active || before.Stars != s.Stars || before.Life == 0) Notify();
         }
 
         internal string Stats { get { return "encounters own " + Own + " | teammate " + _book.Get(W.Other) + " | sent " + _sent + " recv " + _recv + " ignored " + _book.Ignored + " lifeEnds " + _lifeEnds + " pursuitsOpened " + _pursuits; } }

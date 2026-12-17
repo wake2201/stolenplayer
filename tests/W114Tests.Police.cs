@@ -83,7 +83,7 @@ static partial class W114Tests
         {
             var w = Driving(driver); byte rider = (byte)(3 - driver);
             bool clear = SeatSafety.Clear(a & 3, a >= 4) && SeatSafety.Clear(b & 3, b >= 4);
-            w.Fleet.BothClear = () => clear;
+            w.Fleet.Occupants = () => clear ? SeatWanted.Clear : SeatWanted.Wanted;
             Expect((RideOp(w, rider, 1, 1) == ProposalCode.Accepted) == (a == 0 && b == 0), "seat matrix");
             if (!clear) continue;
             clear = false;
@@ -99,7 +99,7 @@ static partial class W114Tests
         for (byte driver = 1; driver <= 2; driver++)
         {
             var w = Driving(driver); byte rider = (byte)(3 - driver);
-            bool clear = true; w.Fleet.BothClear = () => clear;
+            bool clear = true; w.Fleet.Occupants = () => clear ? SeatWanted.Clear : SeatWanted.Wanted;
             Expect(RideOp(w, rider, 1, 1) == ProposalCode.Accepted && RideOp(w, rider, 2, 2) == ProposalCode.Accepted, "clear shared journey");
             clear = false;
             VehicleRecord r;
@@ -125,10 +125,10 @@ static partial class W114Tests
         VehicleSnapshot ack;
         Expect(VehicleSnapshot.TryRead(reader, out ack) && ack.Flags == VehicleStateFlags.StoppedForExit, "stop acknowledgement round trip");
         Expect(Method(vs,"void EnterFrame(").Contains("current.Passenger != 0 && (current.ReleaseRider || !BothClear())") &&
-            Method(vs,"void RideFrame(").Contains("!BothClear() || r.ReleaseRider || r.Driver == 0"), "revalidate before both native entry paths");
+            Method(vs,"void RideFrame(").Contains("SeatStatus.MustRelease(occ) || r.ReleaseRider || r.Driver == 0") && Method(vs,"void RideFrame(").Contains("if (!SeatStatus.MayEnter(occ)) return;"), "revalidate before both native entry paths");
         Expect(Method(vs,"void RideFrame(").Contains("TryExitRide(t, ps)") && Method(vs,"void TryExitRide(").Contains("FindRecoverySpot("), "production validated path");
-        Expect(vs.Contains("ReferenceEquals(lc, _stopCar) && lc.Rb != null && !moving && speed < 0.1f") &&
-            vs.Contains("t.Car.Remote.ExitStopped && t.Car.Remote.Stopped(now)"), "positive stop acknowledgement from simulator");
+        Expect(vs.Contains("bool holding = ReferenceEquals(lc, _stopCar) && lc.Rb != null;") && vs.Contains("(stopAck ? VehicleStateFlags.StoppedForExit") &&
+            brake.Contains("return lc.Remote.ExitStopped && lc.FollowRecv >= 0 && now - lc.FollowRecv < ExitFreshSeconds"), "positive stop acknowledgement from simulator");
         Expect(Body("EVP.VehicleController","FixedUpdate").Any(i => i.Offset == 0x43 && IsField(i,"brakeInput")), "native EVP brake input");
     }
 }

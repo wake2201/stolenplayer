@@ -31,6 +31,9 @@ static partial class W114Tests
         Run("QA3.01 independent simultaneous pursuit entities and repeated arrests", IndependentPolice);
         Run("QA3.02 host proposal matrix and confirmation races", WantedSeats);
         Run("QA3.03 stop, validated exit and driver claim after release", WantedStop);
+        Run("QA3S.01 tri-state occupants: unknown blocks new seating but never evicts, confirmed pursuit releases (host fleet, every source combination)", SeatUnknown);
+        Run("QA3S.02 holder standstill gate, stop pick, 10 Hz stop stream, release timeline (production path + EVP / Activate_Chase IL)", SeatRelease);
+        Run("QA3S.03 driver lease retried until committed, entry while the record synchronizes, voluntary exit while waiting, event-driven wanted edge", SeatPaths);
         Phase2();
         Phase4();
         Phase5();

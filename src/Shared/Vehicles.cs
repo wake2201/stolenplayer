@@ -190,13 +190,16 @@ namespace TS2MP.Shared
         // player) sits in the car, seat free, requester has no other seat, car stopped, no handoff in progress.
         // QA3. The host samples current personal pursuits at each transaction boundary.
         // ReleaseRider remains committed until the passenger acknowledges a validated exit.
-        public Func<bool> BothClear;
-        public bool MayShare(VehicleRecord r) { return !r.ReleaseRider && (BothClear == null || BothClear()); }
+        // Seat reliability: Occupants is tri-state. New shared seating needs Clear; only a CONFIRMED pursuit (Wanted) latches
+        // ReleaseRider. Unknown (no report yet, stale stream, other scene, caught screen) neither seats nor evicts.
+        public Func<SeatWanted> Occupants;
+        public SeatWanted OccupantState { get { return Occupants == null ? SeatWanted.Clear : Occupants(); } }
+        public bool MayShare(VehicleRecord r) { return !r.ReleaseRider && SeatStatus.MayEnter(OccupantState); }
 
         public bool CheckOccupancy(ushort id, List<StateEntry> outbox)
         {
             VehicleRecord r;
-            if (!TryGet(id, out r) || r.Passenger == 0 || r.ReleaseRider || MayShare(r)) return false;
+            if (!TryGet(id, out r) || r.Passenger == 0 || r.ReleaseRider || !SeatStatus.MustRelease(OccupantState)) return false;
             if (r.PassengerPending) return ReleasePassenger(id, r.Passenger, outbox) == ProposalCode.Accepted;
             r.Flags |= VehicleFlags.ReleaseRider;
             return Put(id, r, outbox);
@@ -232,9 +235,9 @@ namespace TS2MP.Shared
             VehicleRecord r;
             if (!TryGet(id, out r)) return ProposalCode.Invalid;
             if (r.Passenger != slot) return ProposalCode.NotAuthorized;      // expired / never reserved: the client exits
-            if (!MayShare(r) || (r.PassengerPending && r.Driver == 0 && !r.Reserved)) return ProposalCode.NotAuthorized;
+            if (!r.PassengerPending) return r.ReleaseRider ? ProposalCode.NotAuthorized : ProposalCode.Unchanged;   // seated: only a committed release ends it, never an unknown state
+            if (!MayShare(r) || (r.Driver == 0 && !r.Reserved)) return ProposalCode.NotAuthorized;
             _rideDeadline.Remove(id);
-            if (!r.PassengerPending) return ProposalCode.Unchanged;
             r.Flags &= ~VehicleFlags.PassengerPending;
             return Put(id, r, outbox) ? ProposalCode.Accepted : ProposalCode.Unchanged;
         }

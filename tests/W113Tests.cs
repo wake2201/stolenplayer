@@ -101,7 +101,7 @@ static class W113Tests
         var c = new NerConsequence { Region = 2, Key = NerKinds.Key(NerKind.Resident, 9), Kind = NerConsequenceKind.PoliceCall, Target = 2, Arg = 2, Life = 4, Pursuit = 3 };
         var w = new NetDataWriter(); c.Write(w); Expect(w.Length == 1 + NerConsequence.Size && NerConsequence.Size == 19, "consequence size 19 (+ life / pursuit u16)");
         var r = Reader(w); r.GetByte(); NerConsequence d; Expect(NerConsequence.TryRead(r, out d) && d.Life == 4 && d.Pursuit == 3 && d.Arg == 2, "stamps round trip");
-        Expect(ProtocolInfo.ProtocolVersion == 64 && ProtocolInfo.ModVersion == "0.38.4", "protocol 61 / 0.38.3");
+        Expect(ProtocolInfo.ProtocolVersion == 66 && ProtocolInfo.ModVersion == "0.38.4", "protocol 61 / 0.38.3");
 
         var own = new EncounterState { Slot = 2, Life = 5, Pursuit = 3, Active = true, Stars = 1 };
         // E3 / E5: P2 was innocent - a PoliceCall decided for P1's ended alarm reaches P2 with P2's life? the owner is P1, so it is

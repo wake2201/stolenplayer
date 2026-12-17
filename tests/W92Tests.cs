@@ -371,8 +371,8 @@ static class W92Tests
     static void WantedShared()
     {
         var ps = Src("Plugin", "PlayerSync.cs");
-        Expect(ps.Contains("return _node.IsConnected && _remotePresent && Now - _lastRecvAt <= 3.0 && _remoteSceneHash == _sceneHash"), "teammate level only from a fresh same-scene snapshot (no stale restore)");
-        Expect(ps.Contains("!_remoteDown && SeatSafety.Clear(_remoteStars, _remoteChase)"), "personal wanted + down state");
+        Expect(ps.Contains("bool fresh = _node.IsConnected && _remotePresent && Now - _lastRecvAt <= 3.0;") && ps.Contains("_remoteSceneHash == _sceneHash"), "teammate level only from a fresh same-scene snapshot (no stale restore)");
+        Expect(ps.Contains("SeatStatus.Remote(bookKnown, bookStars, bookActive, fresh, _remoteSceneHash == _sceneHash, _remoteStars, _remoteChase, _remoteDown)"), "personal wanted + down state (QA3SEAT: stale / down = unknown, not a pursuit)");
     }
     static string Root()
     {

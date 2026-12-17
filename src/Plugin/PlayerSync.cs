@@ -550,10 +550,12 @@ namespace TS2MP.Plugin
         }
 
         // W9.1 (WP13): the teammate's wanted level (same scene, fresh data only)
-        internal bool RemoteSeatClear()
+        // Seat reliability: the teammate's snapshot report (fresh = <= 3 s, the frequent stream); combined with the reliable encounter
+        // report in SeatStatus.Remote. A stale or missing snapshot is UNKNOWN, never a pursuit.
+        internal SeatWanted RemoteSeatState(bool bookKnown, int bookStars, bool bookActive)
         {
-            return _node.IsConnected && _remotePresent && Now - _lastRecvAt <= 3.0 && _remoteSceneHash == _sceneHash
-                && !_remoteDown && SeatSafety.Clear(_remoteStars, _remoteChase);
+            bool fresh = _node.IsConnected && _remotePresent && Now - _lastRecvAt <= 3.0;
+            return SeatStatus.Remote(bookKnown, bookStars, bookActive, fresh, _remoteSceneHash == _sceneHash, _remoteStars, _remoteChase, _remoteDown);
         }
 
         // M4.2 arrival placement: the remote player's latest feet position (same scene, fresh data only). Read-only.

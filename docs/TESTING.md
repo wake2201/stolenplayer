@@ -151,6 +151,21 @@ Setup: both instances need plugin **0.3.1** (older builds are refused with `Prot
 
 Known/expected: shared calendar, rent and bank interest advance only from the host's clock (see PROGRESS "Known limitations"). Send back both `plugin.log` files and the times you noted in rows 6, 10, 12, 14.
 
+## 87. W11.4 QA3SEAT — seat reliability and passenger exit latency (`TS2-Multiplayer-0.38.4-QA3SEAT.zip`, protocol 66)
+
+Same ZIP on BOTH PCs (QA3 = protocol 64 and the reverted QA4 / DEVQA builds = 65 are refused). Isolated test profiles as in §86. Police and everything else unchanged from QA3: §86 rows 1–4 stay the regression baseline. After the run send both `LogOutput.log` + `plugin.log`. Evidence lines: `SEATREL <car> <step> +x.x ms` (per PC, monotonic, offsets from the first step of that PC; never compare the two PCs' numbers directly), `SEATREL <car> sequence ...: <summary>`, `PASSENGER occupants A -> B`, `PASSENGER controlled stop for safe exit of <car>`, `VEHICLE <car> driver lease refused (...), retry n` / `committed after n retr(ies)`.
+Steps logged on the driver's PC: Wanted, (Latched on the host), LatchSeen, Brake, Stationary, FlagSent, SeatFreed. On the passenger's PC: Wanted, (Latched), LatchSeen, FlagSeen, ExitStart, Control.
+
+| # | Two-PC procedure (each row with P1 driving and with P2 driving) | Expected result | Outcome |
+|---|---|---|---|
+| 1 | Shared ride, car **standing still** (handbrake / parked). Driver triggers a pursuit (e.g. resident sees the driver steal). Repeat with the passenger triggering it. | Passenger gets out by the original exit without a visible wait. Passenger PC: `FlagSeen` – `LatchSeen` small, `ExitStart` within about 100–200 ms of the first step on a good connection; driver PC: `Stationary` immediately after `Brake` (car already still). | NOT TESTED |
+| 2 | Shared ride at speed (30–60 km/h), then the driver triggers a pursuit while holding throttle. Repeat on a slope and beside a wall. | Car brakes at once (`Brake` right after `Wanted` on the driver PC, before or with `LatchSeen`); passenger exits on validated ground as soon as the car stands (`Stationary` about 0.1 s after standstill). Beside the wall: mirrored side or stays seated, never inside geometry. | NOT TESTED |
+| 3 | Shared clear ride; pull the network cable of one PC for 4–5 s (or suspend the game window long enough to stall the stream), then reconnect. | `PASSENGER occupants Clear -> Unknown (new shared seating blocked, nobody removed)`; NO controlled stop, NO release, ride continues; back to `Clear` after reconnect. (QA3 evicted here.) | NOT TESTED |
+| 4 | While the release is pending (car still moving), passenger presses E. Then a ride where the host refuses a seat confirmation (e.g. pursuit starts during entry). | E exit works with the usual moving / ground checks (refused while moving, allowed when stopped); during the pending release the seat offers only the exit (no storage / medkit UI). | NOT TESTED |
+| 5 | Driver gets in right after a passenger release while the passenger is still seated (pursuit active), passenger then exits; also a driver entering a fleet car immediately after joining / travelling (record still synchronizing). | `driver lease refused ... retry n` lines, then `committed after n retr(ies)` once the seat is free; no driven car without a committed driver. Entry right after loading works like before QA3. | NOT TESTED |
+| 6 | Joint regional travel with both clear; arrive and wait for the loading of the slower PC. | Passenger re-seated (no `occupants Unknown` recovery during the load). | NOT TESTED |
+| 7 | Regression: §86 rows 1–7, five minutes of city driving. | Unchanged; vehicle stream rises to 10 Hz only while a car is held for an exit. FPS / GC as QA3. | NOT TESTED |
+
 ## 86. W11.4 QA3 — independent police and shared vehicle acceptance
 
 Use `TS2-Multiplayer-0.38.4-QA3.zip` (protocol 64, SHA256 `529988f88fe1f8e2011ed57ee8add6d18a4fa1363510146b0489d4cc2dc97a18`) on both PCs with isolated test profiles. QA2 peers cannot join. Start in a stable shared region. Save both BepInEx LogOutput.log and plugin.log files with timestamps, player roles and any discrepancies.

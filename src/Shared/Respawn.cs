@@ -53,6 +53,10 @@ namespace TS2MP.Shared
 
     public static class RespawnRules
     {
+        public static bool RepairOnFoot(bool seated, bool locked, bool hiding, bool hacking, bool down)
+        {
+            return !seated && !locked && !hiding && !hacking && !down;
+        }
         public const double MaxSnapshotAge = 1.5;     // older = loading / frozen instance (the sender sends at 20 Hz, 2 Hz when absent)
         public const float MaxVehicleSpeed = 2.5f;    // m/s: a car slower than this counts as stopped (stand next to it)
         public const float PoliceClearance = 15f;     // m from a spawned policeman / police car, first pass

@@ -31,6 +31,7 @@ static partial class W114Tests
         Run("QA3.01 independent simultaneous pursuit entities and repeated arrests", IndependentPolice);
         Run("QA3.02 host proposal matrix and confirmation races", WantedSeats);
         Run("QA3.03 stop, validated exit and driver claim after release", WantedStop);
+        Run("QA4.03 arrest interruption and native controls", WorldRespawn);
         Run("QA4.02 original laptop, garage gate and camera paths plus host arbitration for both players", WorldInteractions);
         Run("QA4.01 ordered NER release, mixed baselines and native navigation", WorldTransfer);
         Run("QA3S.01 tri-state occupants: unknown blocks new seating but never evicts, confirmed pursuit releases (host fleet, every source combination)", SeatUnknown);

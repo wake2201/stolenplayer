@@ -763,13 +763,24 @@ namespace TS2MP.Plugin
             // the player may have moved on during the round trip: only resume a still-valid original interaction
             var gm = _world.GameManagerObject; var ps = gm != null ? _gmPs(gm) as Component : null;
             bool near = ps != null && r.Comp != null && (ps.transform.position - r.Comp.transform.position).sqrMagnitude < 4.0f * 4.0f;
-            bool busy = ps != null && _psLockpicking(ps);
+            bool busy = DeathSync.LocalDown || (ps != null && _psLockpicking(ps));
             if (!near || busy || _phase != Phase.Ready) { _log.Info("WOBJ reservation " + Hex(r.Hash) + " granted but the interaction is no longer valid (" + (!near ? "moved away" : busy ? "already in a minigame" : "region changed") + "): released"); Release(key, r); return; }
             _log.Info("WOBJ reservation " + r.Kind + " " + Hex(r.Hash) + " granted: original interaction starts");
             _bypass = true;
             try { r.Resume(); }
             catch (Exception ex) { _log.Error("WOBJ resuming the original interaction failed", ex); Release(key, r); }
             finally { _bypass = false; }
+        }
+
+        internal void InterruptLocalReservations()
+        {
+            foreach (var pair in new List<KeyValuePair<long, Res>>(_res))
+            {
+                if (pair.Value.Committed) continue;
+                // Reliable proposals are ordered. A release following an unanswered reserve also cancels a late grant.
+                pair.Value.Held = true;
+                Release(pair.Key, pair.Value);
+            }
         }
 
         void Release(long key, Res r)

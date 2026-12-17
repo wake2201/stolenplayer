@@ -51,7 +51,7 @@ namespace TS2MP.Plugin
         static Func<object, object> _miniPanel, _lightObj, _masterSc;
         static MethodInfo _beginMini, _closeMini, _panelDeactivate, _flip, _powerOff, _gswOpenGarage, _gdoorOpenM, _gdoorCloseM, _unlockSafe, _crackSafe;
 
-        sealed class Pend { public InteractRequest R; public Action Ok, No; public double At; }
+        sealed class Pend { public InteractRequest R; public Action Ok, No; public bool Interrupted; public double At; }
         readonly Dictionary<uint, Pend> _pend = new Dictionary<uint, Pend>();
         readonly HashSet<long> _pendKeys = new HashSet<long>();
         readonly Dictionary<long, Component> _byKey = new Dictionary<long, Component>();
@@ -204,12 +204,35 @@ namespace TS2MP.Plugin
             _pend.Remove(id); _pendKeys.Remove(Key(p.R.Kind, p.R.Hash));
             if (!_ready || p.R.Ns != _region || p.R.Epoch != _epoch) return true;
             MarkRetry();
+            if (p.R.Op == InteractOp.Reserve && (p.Interrupted || DeathSync.LocalDown))
+            {
+                if (code == ProposalCode.Accepted) CancelReservation(p.R);
+                if (p.No != null) Safe(p.No);
+                return true;
+            }
             if (code == ProposalCode.Accepted || code == ProposalCode.Unchanged) { _accepted++; Note(p.R, "#" + id + " " + code); if (p.Ok != null) Safe(p.Ok); }
             else { _refused++; _log.Info("INTERACT " + p.R + " #" + id + " refused by the host: " + code); if (p.No != null) Safe(p.No); MarkRetry(); }
             return true;
         }
 
         void Safe(Action a) { try { a(); } catch (Exception ex) { _log.Error("INTERACT continuation failed", ex); } }
+
+        // Only this player's reservations. In-flight accepts must release instead of starting the rig after respawn.
+        internal void Interrupted()
+        {
+            foreach (var p in _pend.Values) p.Interrupted = true;
+            foreach (var e in _committed.Values)
+                if (e.Holder == _me)
+                    CancelReservation(new InteractRequest { Ns = _region, Epoch = _epoch, Kind = e.Kind, Hash = e.Hash });
+        }
+
+        internal bool ClosePanelRig()
+        {
+            var c = _activeRig; _activeRig = null;
+            if (c == null) return false;
+            CancelMinigame(c, "arrest");
+            return true;
+        }
 
         void OnDisconnected(string why)
         {
@@ -331,6 +354,7 @@ namespace TS2MP.Plugin
         {
             _refused++;
             _log.Info("INTERACT security panel minigame closed: " + why + " (original Close_Minigame)");
+            if (_activeRig == mini) _activeRig = null;
             if (mini != null) { _closing = true; try { _closeMini.Invoke(mini, null); } catch (Exception ex) { _log.Error("INTERACT Close_Minigame failed", ex); } finally { _closing = false; } }
         }
         static bool _closing;

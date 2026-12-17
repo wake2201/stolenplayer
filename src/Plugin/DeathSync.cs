@@ -44,6 +44,10 @@ namespace TS2MP.Plugin
     internal sealed class DeathSync : IDisposable
     {
         static DeathSync _inst;
+        Component _interruptedCar, _leavingSpot;
+        Func<object, bool> _psLaptop, _spotReady;
+        Func<object, object> _spot, _currentCar;
+        Action<object> _pdaOff, _puzzleOff, _hand, _unhide, _exitSpot, _lockOff, _cutOff, _autoOff;
         static bool _localDown;
         // W7: caught screen open / taze or gas collapse in progress on THIS instance (sent in every player snapshot).
         internal static bool LocalDown { get { return _localDown; } }
@@ -192,6 +196,13 @@ namespace TS2MP.Plugin
             _psSetEnemy = Fast.Setter<Transform>(ps, "enemyT"); _psCursorLock = Fast.Getter<bool>(ps, "cursorLock"); _psSetCursorLock = Fast.Setter<bool>(ps, "cursorLock");
             _psChase = Fast.Getter<bool>(ps, "isPoliceChase"); _psSetChase = Fast.Setter<bool>(ps, "isPoliceChase"); _psSetFollowed = Fast.Setter<bool>(ps, "isActivelyFollowedByCops");
             _psHiding = Fast.Getter<bool>(ps, "isHiding"); _psInJail = Fast.Getter<bool>(ps, "isInJail"); _psCanSave = BoolCall(ps, "CheckIfCanSave");
+            var spot = AccessTools.TypeByName("HidingSpot");
+            _spot = Fast.Getter<object>(ps, "hiding_spot_script"); _spotReady = Fast.Getter<bool>(spot, "canUse");
+            _exitSpot = Fast.Call0(spot, "Unhide"); _unhide = Fast.Call0(ps, "UnhidePlayer");
+            _currentCar = Fast.Getter<object>(ps, "current_vehicle");
+            _psLaptop = Fast.Getter<bool>(ps, "isHackingLaptop"); _hand = Fast.Call0(ps, "SelectHand");
+            _pdaOff = Fast.Call0(ps, "PDADisable"); _puzzleOff = Fast.Call0(ps, "HackingPuzzleDisable");
+            _lockOff = Fast.Call0(ps, "LockpickDisable"); _autoOff = Fast.Call0(ps, "AutoPickDisable"); _cutOff = Fast.Call0(ps, "CutDisable");
             _psLockpicking = Fast.Getter<bool>(ps, "isLockpicking"); _psHacking = Fast.Getter<bool>(ps, "isHacking");
             _psPMB = Fast.Getter<object>(ps, "PMB"); _psPCB = Fast.Getter<object>(ps, "PCB"); _psPolice = Fast.Getter<object>(ps, "PoliceManager"); _psCC = Fast.Getter<object>(ps, "CC");
             _psCarryItem = Fast.Getter<object>(ps, "CarryItem"); _psSetCarryItem = Fast.Setter<Transform>(ps, "CarryItem"); _psSetCarrying = Fast.Setter<bool>(ps, "isCarrying");
@@ -363,6 +374,10 @@ namespace TS2MP.Plugin
                 _log.Info("DEATH_SCREEN " + Slot + " not shown (original hardcore transition inside GotCaught, saves the live state first)");
                 return;
             }
+            var interact = InteractSync.Instance;
+            if (interact != null) interact.Interrupted();
+            var objects = WorldObjectSync.Instance;
+            if (objects != null) objects.InterruptLocalReservations();
             // W7.2: exactly three actions on the ORIGINAL buttons (original fonts / layout): Load Save (LOAD CHECKPOINT button),
             // Home (Quit To Menu button -> GameManager.LoadMenu, intercepted in MenuPrefix) and Go to Jail. The original police
             // set (GotCaught IL_0175..IL_019b) is shown for every reason except the bank heist; hardcore keeps its hidden Load.
@@ -571,7 +586,9 @@ namespace TS2MP.Plugin
                 + tested + " candidate(s) in " + ms.ToString("0.00") + " ms | before: " + Diag());
             Restore(gm, ps, caughtObj);
             if (_guard != null) _guard.Arm();   // W9: stale police callbacks of the ended encounter
+            _interruptedCar = _psInVehicle(ps) ? _currentCar(ps) as Component : null;
             string seat = _vehicles.ReleaseSeatForRespawn(ps as UnityEngine.Object);
+            if (_leavingSpot != null) seat = "original HidingSpot.Unhide";
             if (seat != null)
             {
                 // the original exit (ExitRunningCar) places the player beside the car over ~0.6 s: place after it finished
@@ -609,6 +626,98 @@ namespace TS2MP.Plugin
             }
         }
 
+        // One-shot discovery only on an interrupted minigame. Require the exact local PlayerScript and
+        // the controller's own live flag before calling its original cancel path.
+        static Component ActiveController(object ps, string name, string flag)
+        {
+            var type = AccessTools.TypeByName(name);
+            var player = AccessTools.Field(type, "PS"); var active = AccessTools.Field(type, flag);
+            if (player == null || active == null) return null;
+            foreach (Component c in UnityEngine.Object.FindObjectsOfType(type))
+                if (ReferenceEquals(player.GetValue(c), ps) && (bool)active.GetValue(c)) return c;
+            return null;
+        }
+
+        static bool ActiveUI(object ps, string field)
+        {
+            var go = AccessTools.Field(ps.GetType(), field).GetValue(ps) as GameObject;
+            return go != null && go.activeSelf;
+        }
+
+        void CloseLocalInteraction(object ps)
+        {
+            _leavingSpot = null;
+            if (_psHiding(ps))
+            {
+                var spot = _spot(ps) as MonoBehaviour;
+                if (spot != null && spot.isActiveAndEnabled)
+                {
+                    // GetInn and UnhideIE write the same player transform. Only this occupied spot is interrupted.
+                    spot.StopAllCoroutines();
+                    _exitSpot(spot); _leavingSpot = spot;
+                }
+                else _unhide(ps);
+            }
+            if (_psHacking(ps)) _pdaOff(ps);
+            if (_psLockpicking(ps)) CloseMinigame(ps);
+            if (_psLaptop(ps)) _hand(ps); // ActivateWep clears isHackingLaptop and stows the original model
+        }
+
+        void CloseMinigame(object ps)
+        {
+            var interact = InteractSync.Instance;
+            if (interact != null && interact.ClosePanelRig()) return;
+            if (UnityEngine.SceneManagement.SceneManager.GetSceneByName("HackingPuzzle").isLoaded)
+            { _puzzleOff(ps); return; }
+            Component rig;
+            if (ActiveUI(ps, "SafeControls") && (rig = ActiveController(ps, "SafeMaster", "isEnabled")) != null)
+            { Fast.Call0(rig.GetType(), "StopCracking")(rig); return; }
+            if (ActiveUI(ps, "MedLockInfo"))
+            {
+                rig = ActiveController(ps, "MediumLockMaster", "isOn") ?? ActiveController(ps, "MediumLockBMaster", "isOn");
+                if (rig != null) Fast.Call0(rig.GetType(), "StopLock")(rig);
+                else Fast.Call0(ps.GetType(), "MedLockDisable")(ps);
+                return;
+            }
+            if (ActiveUI(ps, "LockpickingInfo"))
+            {
+                var type = AccessTools.TypeByName("MadGoatLockpickSystem.MadGoatLockpickMaster");
+                foreach (Component master in UnityEngine.Object.FindObjectsOfType(type))
+                {
+                    if (!ReferenceEquals(AccessTools.Field(type, "PS").GetValue(master), ps)) continue;
+                    var camera = AccessTools.Field(type, "lockpickRenderCamera").GetValue(master) as Camera;
+                    if (camera == null || !camera.gameObject.activeSelf) continue;
+                    if (!(bool)AccessTools.Field(type, "isQuitting").GetValue(master)) Fast.Call0(type, "Cancel")(master);
+                    return;
+                }
+                _lockOff(ps);
+                return;
+            }
+            if (ActiveUI(ps, "WindowCutInfo2")) { _cutOff(ps); return; }
+            if (ActiveUI(ps, "CarAlarmMinigame")) { Fast.Call0(ps.GetType(), "CarAlarmDisable")(ps); return; }
+            if (ActiveUI(ps, "parcelMinigameObj"))
+            {
+                var go = (GameObject)AccessTools.Field(ps.GetType(), "parcelMinigameObj").GetValue(ps);
+                rig = go.GetComponent(AccessTools.TypeByName("ParcelMinigame"));
+                if (rig != null) { Fast.Call0(rig.GetType(), "QuitMinigame")(rig); return; }
+            }
+            rig = ActiveController(ps, "Voltage_Minigame", "canQuit");
+            if (rig != null) { Fast.Call0(rig.GetType(), "CloseMinigame")(rig); return; }
+            rig = ActiveController(ps, "DrillingCarDoor", "isDrilling");
+            if (rig != null) { Fast.Call0(rig.GetType(), "QuitDrill")(rig); return; }
+            rig = ActiveController(ps, "CableMinigame", "isOn");
+            if (rig != null) { Fast.Call0(rig.GetType(), "QuitIt")(rig); return; }
+            rig = ActiveController(ps, "AutoLockpick_Manager", "isOn");
+            if (rig != null)
+            {
+                // AutoLockpick_Manager.Update 0066..007f has no separate cancel method.
+                AccessTools.Field(rig.GetType(), "isOn").SetValue(rig, false);
+                ((GameObject)AccessTools.Field(rig.GetType(), "to_activate").GetValue(rig)).SetActive(false);
+                _autoOff(ps); return;
+            }
+            _log.Warn("RESPAWN unidentified active minigame, no generic flag reset");
+        }
+
         // Undo exactly what GotCaught / GetTazed / CollapseFromGas set (see the file header), then the personal pursuit.
         void Restore(object gm, object ps, GameObject caughtObj)
         {
@@ -618,7 +727,10 @@ namespace TS2MP.Plugin
             var mc = _gmMainCanvas(gm) as CanvasGroup; if (mc != null) mc.alpha = _haveCaughtPre ? _preMain : 1f;
             var so = _gmStoryObj(gm) as CanvasGroup; if (so != null) so.alpha = _haveCaughtPre ? _preStory : 1f;
             AudioListener.volume = _haveCaughtPre ? _preVolume : 1f;
-            _psSetCursorLock(ps, _haveCaughtPre ? _preCursor : true);
+            bool interrupted = _psLockpicking(ps) || _psHacking(ps) || _psHiding(ps);
+            try { CloseLocalInteraction(ps); }
+            catch (Exception ex) { _log.Error("RESPAWN original interaction teardown incomplete", ex); }
+            _psSetCursorLock(ps, interrupted || !_haveCaughtPre || _preCursor);
             // taze / gas state (GetTazed IL_0057..IL_00a8)
             _psSetTazed(ps, 0f); _psSetCaughtUp(ps, false); _psSetHideHands(ps, false); _psSetCanAttack(ps, true); _psSetEnemy(ps, null); _psSetLookAtEnemy(ps, false);
             // controls (GotCaught IL_00e9 / IL_00fa; PlayerScript.Update re-disables them only while caughtUp)
@@ -786,18 +898,15 @@ namespace TS2MP.Plugin
         // off must be on again, and no car may still be flagged "getting out" without its driver (blocks the next entry).
         void SanityAfterRespawn(object ps)
         {
-            if (ps == null || _psInVehicle(ps)) { _log.Info("RESPAWN sanity " + Slot + ": skipped (seated / no player)"); return; }
+            if (ps == null || !RespawnRules.RepairOnFoot(_psInVehicle(ps), _psLockpicking(ps), _psHiding(ps), _psHacking(ps), _localDown)) { _log.Info("RESPAWN sanity " + Slot + ": skipped (no player, new capture, vehicle or active interaction)"); return; }
             var sb = new System.Text.StringBuilder();
             var pcbB = _psPCB(ps) as Behaviour; if (pcbB != null && !pcbB.enabled) { pcbB.enabled = true; sb.Append(" PCB.enabled"); }
             var pmbB = _psPMB(ps) as Behaviour; if (pmbB != null && !pmbB.enabled) { pmbB.enabled = true; sb.Append(" PMB.enabled"); }
             string flags = RepairPlayerFlags(ps); if (flags != null) sb.Append(' ').Append(flags);
-            if (_ccT != null && _ccGettingOut != null)
+            var car = _interruptedCar; _interruptedCar = null;
+            if (car != null && _ccGettingOut != null && _ccGettingOut(car) && !_ccSitting(car))
             {
-                foreach (var o in UnityEngine.Object.FindObjectsOfType(_ccT))
-                {
-                    if (o == null || !_ccGettingOut(o) || _ccSitting(o)) continue;
-                    _ccSetGettingOut(o, false); sb.Append(" '").Append(o.name).Append("'.gettingOut");
-                }
+                _ccSetGettingOut(car, false); sb.Append(" '").Append(car.name).Append("'.gettingOut");
             }
             _log.Info("RESPAWN sanity " + Slot + ": " + (sb.Length > 0 ? "restored" + sb : "controls, camera and car entry state as the original sets them"));
         }
@@ -972,13 +1081,13 @@ namespace TS2MP.Plugin
             bool down = gm != null && (_gmCaught(gm) || (_w7 && ps != null && _psCaughtUp(ps)));
             _localDown = down || (_ep.Open && !_ep.Chosen && ReferenceEquals(gm, _epGm));
             if (_w7 && gm != null) TrackCheckpoints(gm, ps, down);
-            if (_placePending && Now >= _placeAt)
+            if (_placePending && Now >= _placeAt && (_leavingSpot == null || !_leavingSpot.gameObject.activeInHierarchy || _spotReady(_leavingSpot)))
             {
                 _placePending = false;
-                if (ps != null && !_psInVehicle(ps)) Place(_placeFeet, _placeWhat);
+                if (ps != null && !down && !_psInVehicle(ps)) Place(_placeFeet, _placeWhat);
                 else _log.Warn("RESPAWN " + Slot + ": deferred placement skipped (still seated / no player)");
             }
-            if (_sanityPending && Now >= _sanityAt)
+            if (_sanityPending && !_placePending && Now >= _sanityAt)
             {
                 _sanityPending = false;
                 try { SanityAfterRespawn(ps); } catch (Exception ex) { _log.Error("RESPAWN sanity failed", ex); }

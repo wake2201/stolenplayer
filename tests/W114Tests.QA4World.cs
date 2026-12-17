@@ -5,6 +5,27 @@ using TS2MP.Shared;
 
 static partial class W114Tests
 {
+    static void WorldRespawn()
+    {
+        for (int mask = 0; mask < 32; mask++)
+            Expect(RespawnRules.RepairOnFoot((mask & 1) != 0, (mask & 2) != 0, (mask & 4) != 0, (mask & 8) != 0, (mask & 16) != 0) == (mask == 0), "avoid unlocking a new interaction");
+        var b = new InteractBook(); b.SetEpoch(99, 3); string why;
+        var panel = Req(InteractOp.Reserve, ObjectKind.SecurityPanel);
+        var safe = Req(InteractOp.Reserve, ObjectKind.Safe);
+        b.Handle(1, safe, true, 0, out why); b.Handle(2, panel, true, 0, out why);
+        panel.Op = InteractOp.Release;
+        Expect(b.Handle(2, panel, true, 1, out why) == ProposalCode.Accepted && b.Get(99, safe.Kind, safe.Hash).Holder == 1, "arrest releases only interrupted player");
+        foreach (var m in new[] { "UnhidePlayer", "SelectHand", "HackingPuzzleDisable", "PDADisable", "LockpickDisable", "AutoPickDisable", "MedLockDisable", "CutDisable", "CarAlarmDisable" })
+            Expect(FindMethod(Types()["PlayerScript"], m, 0) != null, "native " + m);
+        Expect(Body("Security_Panel_Minigame", "Close_Minigame").Any(x => IsCall(x, "LockpickDisable")) &&
+            Body("SafeMaster", "StopCracking").Any(x => IsCall(x, "SafeDisable")) &&
+            Body("PlayerScript", "HackingPuzzleDisable").Any(x => IsCall(x, "CloseHackingPuzzle")), "native teardown");
+        var d = Src("Plugin", "DeathSync.cs");
+        Expect(Method(d, "void Restore(").Contains("CloseLocalInteraction(ps)") && Method(d, "void OnCaughtShown(").Contains("InterruptLocalReservations()") &&
+            !Method(d, "void SanityAfterRespawn(").Contains("FindObjectsOfType"), "local-only respawn");
+        Expect(Method(Src("Plugin", "InteractSync.cs"), "internal bool OnProposalResult(").Contains("p.Interrupted || DeathSync.LocalDown"), "late grant cancelled");
+    }
+
     static void WorldInteractions()
     {
         foreach (var edge in new[] {

@@ -80,12 +80,13 @@ namespace TS2MP.Plugin
 
         // EVP.VehicleController.FixedUpdate IL_0028 / 0043 consumes these inputs.
         // Leave steering, contact, suspension and braking forces to the original controller.
+        object _claimBrake;
         struct Pedals { public bool Applied; public float Gas, Brake; }
         static void BrakePrefix(object __instance, out Pedals __state)
         {
             __state = default(Pedals);
             var v = Current;
-            if (v == null || !ReferenceEquals(__instance, v._braking)) return;
+            if (v == null || (!ReferenceEquals(__instance, v._braking) && !ReferenceEquals(__instance, v._claimBrake))) return;
             __state.Gas = v._evpThrottle(__instance);
             __state.Brake = v._evpBrakeIn(__instance);
             __state.Applied = true;

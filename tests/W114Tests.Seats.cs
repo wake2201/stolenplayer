@@ -167,6 +167,13 @@ static partial class W114Tests
             VehicleRecord r;
             Expect(committed && busy >= 3 && w.Fleet.TryGet(1, out r) && r.Driver == driver, "lease committed after " + busy + " refusals (QA3 retried once and stayed uncommitted)");
         }
+        foreach (ProposalCode result in Enum.GetValues(typeof(ProposalCode)))
+            Expect(ClaimRetry.Refused(result) == ((byte)result > 1), "retry " + result);
+        var fleet = Driving(2); VehicleRecord live;
+        fleet.Fleet.TryGet(1, out live);
+        Expect(ClaimRetry.Committed(2, live, 97) && !ClaimRetry.Committed(1, live, 97), "only committed driver may drive");
+        fleet.Fleet.Release(1, 2, fleet.Outbox);
+        Expect(fleet.Fleet.Claim(1, 2, 98, fleet.Outbox) == ProposalCode.NotAuthorized && fleet.Fleet.TryGet(1, out live) && !ClaimRetry.Committed(2, live, 97), "wrong region refusal blocks throttle");
         var cr = new ClaimRetry();
         Expect(!cr.Pending && !cr.Due(5), "idle");
         cr.Busy(1.0); Expect(cr.ShouldLog && !cr.Due(1.2) && cr.Due(1.5), "interval");
@@ -175,6 +182,7 @@ static partial class W114Tests
         string vs = Src("Plugin", "VehicleSync.cs"), enc = Src("Plugin", "NerEncounters.cs"), seats = Src("Plugin", "VehicleSync.Seats.cs");
         Expect(Method(vs, "void StreamFrame(").Contains("lc.Claim.Due(now) && lc.DriverClaim == 0") && !vs.Contains("RetryAfterExit"), "production: retry until committed");
         Expect(Method(vs, "bool OnProposalResult(").Contains("if (code == ProposalCode.Busy && lc.LastDriver == _me) ClaimBusy(lc,"), "production: every client Busy schedules a retry");
+        Expect(Method(vs, "void Reconcile(").Contains("lc.StopGate.Reset()") && Method(vs, "void DriverChange(").Contains("ClaimRetry.Refused(code)") && Method(vs, "bool OnProposalResult(").Contains("ClaimRetry.Refused(code)") && seats.Contains("v._claimBrake"), "holder change and both refusal paths wired");
         string allow = Method(vs, "public bool AllowEnterVehicle(");
         Expect(allow.Contains("if (Rec(lc.Id, out seat) && seat.Passenger != 0 && (seat.ReleaseRider || !BothClear()))") && !allow.Contains("if (!Rec(lc.Id, out seat)) return false;\n            if (seat.Passenger"), "production: a synchronizing record does not block the original entry");
         string ride = Method(vs, "void RideFrame(");

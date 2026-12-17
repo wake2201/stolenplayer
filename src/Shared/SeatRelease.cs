@@ -79,6 +79,14 @@ namespace TS2MP.Shared
         public const double Interval = 0.5;
         public double Next = -1; public int Tries;
         public bool Pending { get { return Next >= 0; } }
+        public static bool Refused(ProposalCode code)
+        {
+            return code != ProposalCode.Accepted && code != ProposalCode.Unchanged;
+        }
+        public static bool Committed(byte driver, VehicleRecord seat, int region)
+        {
+            return driver != 0 && seat.Driver == driver && seat.Holder == driver && seat.Region == region && !seat.Reserved && seat.Unlocked;
+        }
         public void Busy(double now) { Tries++; Next = now + Interval; }
         public bool Due(double now) { return Next >= 0 && now >= Next; }
         public void Clear() { Next = -1; Tries = 0; }

@@ -105,7 +105,7 @@ namespace TS2MP.Plugin
             public ushort Id; public byte Kind; public string Field; public Component Car; public GameObject Go; public Transform T; public Rigidbody Rb; public bool Unlocked;
             public readonly VehicleSendPolicy Policy = new VehicleSendPolicy();
             public readonly ParkPolicy Park = new ParkPolicy();
-            public bool Mine, LastEngine, IsProxy, ExitRequested, FuelLoaded; public byte LastDriver; public uint DriverClaim; public readonly ClaimRetry Claim = new ClaimRetry(); public readonly ExitStopGate StopGate = new ExitStopGate(); public bool StopFlagSent;
+            public bool Mine, LastEngine, IsProxy, ExitRequested, FuelLoaded; public byte LastDriver; public double ClaimDeadline; public uint DriverClaim, StopGeneration; public readonly ClaimRetry Claim = new ClaimRetry(); public readonly ExitStopGate StopGate = new ExitStopGate(); public bool StopFlagSent;
             public RigidbodyConstraints SavedConstraints; public float Fuel = -1f;
             // Presentation on the ORIGINAL object (IsProxy = presented, not simulated here): AwayProxy = frozen hideout travel
             // access point; Observed (ParkedOther / RemoteVisual, M5.0) = kinematic, follows the holder's snapshots.
@@ -575,7 +575,7 @@ namespace TS2MP.Plugin
             _region = region; _regionAt = now; _placed = false; _reconcile = true;
             _shopSeen = VehicleIds.None; _signGm = null; _signTries = 0; _signNext = 0; DropBuy("region changed");
             _fallRecoveriesHere = 0; _fallGaveUp = false; _airSince = -1;   // _safeFeet is only used while _safeRegion == region
-            foreach (var lc in _local) { lc.Mine = false; lc.FuelLoaded = false; lc.Policy.Reset(); lc.Park.Reset(); lc.Follow.Clear(); lc.FollowRecv = -100; lc.Latch.Reset(); lc.Remote.Clear(); }
+            foreach (var lc in _local) { _claimBrake = null; lc.Mine = false; lc.StopGate.Reset(); lc.StopFlagSent = false; lc.LastDriver = 0; lc.DriverClaim = 0; lc.Claim.Clear(); lc.FuelLoaded = false; lc.Policy.Reset(); lc.Park.Reset(); lc.Follow.Clear(); lc.FollowRecv = -100; lc.Latch.Reset(); lc.Remote.Clear(); }
             _fuelCar = null;
             if (_take != null) EndTake("region changed", false);
             _enterResume = null;
@@ -914,6 +914,7 @@ namespace TS2MP.Plugin
                     if (lc.DriverClaim != id) continue;
                     lc.DriverClaim = 0; claim = true;
                     if (code == ProposalCode.Busy && lc.LastDriver == _me) ClaimBusy(lc, "host answered Busy");   // logged by ClaimBusy (rate-limited)
+                    else if (lc.LastDriver == _me && ClaimRetry.Refused(code)) ClaimBusy(lc, code.ToString());
                     else { if (lc.Claim.Tries > 0) _log.Info("VEHICLE " + CarName(lc.Id) + " driver lease retry " + lc.Claim.Tries + " -> " + code); lc.Claim.Clear(); }
                     break;
                 }
@@ -1097,6 +1098,13 @@ namespace TS2MP.Plugin
                 VehicleRecord r;
                 if (!Rec(lc.Id, out r)) continue;
                 bool mine = r.Holder == _me && r.Region == region;
+                uint gen = _view.AuthGen(lc.Id);
+                if (mine != lc.Mine || gen != lc.StopGeneration)
+                {
+                    lc.StopGeneration = gen;
+                    lc.StopGate.Reset();
+                    lc.StopFlagSent = false;
+                }
                 if (mine != lc.Mine)
                 {
                     _log.Info("VEHICLE " + CarName(lc.Id) + (mine ? " now simulated here (" : " not simulated here (") + r + ")");
@@ -2969,6 +2977,7 @@ namespace TS2MP.Plugin
         // ======================================================================== streaming held cars (both roles)
         void StreamFrame(double now, UnityEngine.Object ps, int region)
         {
+            _claimBrake = null;
             var cur = ps != null ? _psVehicle(ps) as Component : null;
             for (int i = 0; i < _local.Count; i++)
             {
@@ -2978,15 +2987,23 @@ namespace TS2MP.Plugin
                 bool engine = _engine(lc.Car);
                 byte driver = ReferenceEquals(cur, lc.Car) && _sitting(lc.Car) ? _me : (byte)0;
                 bool driverChanged = driver != lc.LastDriver;
+                if (driver != 0 && lc.DriverClaim != 0 && now >= lc.ClaimDeadline) { lc.DriverClaim = 0; ClaimBusy(lc, "timeout"); }
                 if (driverChanged) DriverChange(lc, driver, region);
                 else if (driver != 0 && lc.Claim.Due(now) && lc.DriverClaim == 0)
                 {
                     // The host refused the lease as Busy (pursuit / pending release / handoff). Retry every ClaimRetry.Interval
                     // until the lease is committed or the driver leaves; never leave a driven car without a committed driver.
                     VehicleRecord seat;
-                    if (Rec(lc.Id, out seat) && seat.Driver == driver) { _log.Info("VEHICLE " + CarName(lc.Id) + " driver lease P" + driver + " committed after " + lc.Claim.Tries + " retr(ies)"); lc.Claim.Clear(); }
+                    if (Rec(lc.Id, out seat) && ClaimRetry.Committed(driver, seat, region)) { _log.Info("VEHICLE " + CarName(lc.Id) + " driver lease P" + driver + " committed after " + lc.Claim.Tries + " retr(ies)"); lc.Claim.Clear(); }
                     else if (Rec(lc.Id, out seat) && seat.Holder == driver && seat.Driver == 0 && !seat.Reserved) DriverChange(lc, driver, region, true);
                     else lc.Claim.Busy(now);   // record not ready (holder / reservation in flight): look again later
+                }
+                VehicleRecord committed;
+                if (driver != 0 && (!Rec(lc.Id, out committed) || !ClaimRetry.Committed(driver, committed, region)))
+                {
+                    if (!lc.Claim.Pending && lc.DriverClaim == 0) lc.Claim.Busy(now);
+                    if (_drivetrain != null) _claimBrake = _drivetrain(lc.Car);
+                    driver = 0; // no driven flag or throttle before the host commit
                 }
                 DriveFrame(lc, driver != 0, driverChanged, now);   // W11.4 drive-state diagnostics (driver change + every 10 s)
                 var p = lc.T.position; var r = lc.T.rotation;
@@ -3045,15 +3062,15 @@ namespace TS2MP.Plugin
                 var fleet = _world.Host.Fleet;
                 var code = driver != 0 ? fleet.Claim(lc.Id, driver, region, _world.Host.Outbox) : fleet.Release(lc.Id, _me, _world.Host.Outbox);
                 if (code == ProposalCode.Accepted) _commits++;
-                if (code == ProposalCode.Busy && driver != 0) ClaimBusy(lc, "host fleet Busy");
+                if (driver != 0 && ClaimRetry.Refused(code)) ClaimBusy(lc, code.ToString());
                 else if (retry && driver != 0) { _log.Info("VEHICLE " + CarName(lc.Id) + " driver lease retry " + lc.Claim.Tries + " -> " + code); lc.Claim.Clear(); }
-                if (!retry || code != ProposalCode.Busy) _log.Info("VEHICLE " + CarName(lc.Id) + (driver != 0 ? " driver lease P" + _me + " -> " : " driver released -> ") + code);
+                if (!retry || !ClaimRetry.Refused(code)) _log.Info("VEHICLE " + CarName(lc.Id) + (driver != 0 ? " driver lease P" + _me + " -> " : " driver released -> ") + code);
                 return;
             }
-            if (!_node.IsConnected || !_world.Synced) return;
+            if (!_node.IsConnected || !_world.Synced) { if (driver != 0) ClaimBusy(lc, "sync pending"); return; }
             var e = new StateEntry { Scope = StateScope.Session, ScopeArg = lc.Id, Key = WorldKeys.VehicleClaim, Value = new[] { driver != 0 ? (byte)1 : (byte)0 } };
             uint id = _world.SendProposal(e);
-            if (driver != 0) lc.DriverClaim = id;
+            if (driver != 0) { lc.DriverClaim = id; lc.ClaimDeadline = Now + 3; }
             _ownIds.Add(id);
             if (!retry || lc.Claim.ShouldLog) _log.Info("VEHICLE " + CarName(lc.Id) + (driver != 0 ? " driver lease requested #" : " driver release sent #") + id + (retry ? " (retry " + lc.Claim.Tries + ")" : ""));
         }

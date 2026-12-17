@@ -924,6 +924,9 @@ namespace TS2MP.Plugin
         internal bool SelfTest(string trigger)
         {
             var problems = new List<string>(8); int checkedN = 0, records = 0, bound = 0;
+            var interactions = InteractSync.Instance;
+            var issue = interactions == null ? "interactions not installed" : interactions.ReadinessProblem();
+            if (issue != null) problems.Add(issue);
             ReadinessProblems(problems);   // W11.4 (B1): 0.38.3 passed SELFTEST with police replication OFF
             double now = Now;
             foreach (var e in _list)

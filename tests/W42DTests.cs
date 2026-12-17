@@ -102,6 +102,21 @@ static class W42DTests
         Expect(order.SequenceEqual(expected), "build order = verified CODEBASE_MAP list: " + string.Join(",", order.ToArray()));
         Expect(_real.Count == 14, "14 census scenes (" + _real.Count + ")");
         foreach (var r in _real.Values) Expect(r.Error == null && r.Table.Rejected == 0 && r.Table.Ambiguous == 0, r.Scene + " exact parse: " + r.Error);
+        foreach (var scene in _real.Values)
+        {
+            int count = 0;
+            var issue = scene.Table.BindInteractions((kind, hash, target) =>
+            {
+                count++;
+                return scene.Table.Contains(kind, hash) && !scene.Table.Contains(ObjectKind.Door, hash) && !ObjectStateRules.SupportedKind(kind);
+            });
+            Expect(issue == null && count == InteractRules.Kinds.Sum(k => scene.Table.CountOf(k)), scene.Scene + " scene bindings " + issue);
+            if (scene.Scene == "Hillville")
+            {
+                Expect(count >= 14 && scene.Table.BindInteractions((k, hash, target) => k != ObjectKind.GarageSwitch) != null, "populated category with zero bindings fails");
+                Console.WriteLine("QA4 Hillville interaction identities " + count + " " + string.Join(" ", InteractRules.Kinds.Select(k => k + "=" + scene.Table.CountOf(k)).ToArray()));
+            }
+        }
         Expect(!_real.ContainsKey("PawnShop"), "region 2 (PawnShop) has no scene in this build -> no catalog, its takes are refused");
     }
 

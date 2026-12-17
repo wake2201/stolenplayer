@@ -105,6 +105,14 @@ namespace TS2MP.Plugin
         Func<object, bool> _lpStory, _lpTut, _lwMission, _lwTut, _doMission; Func<object, string> _lpStoryName; Type _missionItemT;
         public event Action<int, bool> ObjectsCensused;   // (namespace, late)
 
+        internal sealed class InteractionMap
+        {
+            internal readonly List<ObjectRef> Items = new List<ObjectRef>();
+            internal string Problem;
+        }
+        readonly Dictionary<int, InteractionMap> _interactions = new Dictionary<int, InteractionMap>();
+        internal InteractionMap Interactions(int ns) { InteractionMap map; return _interactions.TryGetValue(ns, out map) ? map : null; }
+
         static bool Shared(ObjectKind k) { return ObjectStateRules.SupportedKind(k); }   // doors, locks, windows, W2A breakables
         static long CK(ObjectKind k, int ns) { return ((long)(byte)k << 32) | (uint)ns; }
 
@@ -141,6 +149,12 @@ namespace TS2MP.Plugin
             drop.Clear();
             foreach (var kv in _pedIds) if (kv.Value.Namespace == ns) drop.Add(kv.Key);
             foreach (var k in drop) { WorldObjectId id; if (_pedIds.TryGetValue(k, out id)) _pedByHash.Remove(NK(id.Namespace, id.Hash)); _pedIds.Remove(k); }
+            var map = Interactions(ns);
+            if (map != null)
+            {
+                foreach (var r in map.Items) if ((object)r.Comp != null) _objIds.Remove(r.Comp.GetInstanceID());
+                _interactions.Remove(ns);
+            }
             List<ObjectRef> l;
             if (!_objByNs.TryGetValue(ns, out l)) return;
             foreach (var r in l) { if ((object)r.Comp == null) continue; int iid = r.Comp.GetInstanceID(); _objIds.Remove(iid); _windowDoor.Remove(iid); }
@@ -453,6 +467,19 @@ namespace TS2MP.Plugin
                 if (r.Kind == ObjectKind.Door && windows.TryGetValue(r.Comp.transform, out wid)) { _windowDoor[r.Comp.GetInstanceID()] = wid; _windowDoorCount++; }
             }
             _objByNs[ns] = keep;
+            // Keep the legacy digest, initialization and bridge strictly on their own kinds.
+            var map = new InteractionMap();
+            map.Problem = table.BindInteractions((kind, hash, target) =>
+            {
+                var component = target as Component;
+                if (component == null || _personal.Contains(component.GetInstanceID())) return false;
+                var entry = new ObjectRef { Kind = kind, Id = new WorldObjectId(ns, hash), Comp = component };
+                map.Items.Add(entry);
+                _objIds[component.GetInstanceID()] = entry;
+                return true;
+            });
+            _interactions[ns] = map;
+            if (map.Problem != null) _log.Error("INTERACT NOT READY " + IdentityNamespace.Name(ns) + " " + map.Problem);
             foreach (var kv in cats) _catalog[kv.Key] = kv.Value;
             foreach (var k in new[] { ObjectKind.Door, ObjectKind.Lockpick, ObjectKind.LockedWindow, ObjectKind.Breakable, ObjectKind.ParcelLocker, ObjectKind.SecurityCamera }) if (!cats.ContainsKey(CK(k, ns))) _catalog[CK(k, ns)] = new HashSet<uint>();
             _restricted[ns] = restricted; _missionObjs[ns] = missionObjs;

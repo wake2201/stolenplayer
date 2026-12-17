@@ -247,6 +247,27 @@ namespace TS2MP.Shared
             return true;
         }
 
+        public bool Contains(ObjectKind kind, uint hash)
+        {
+            int at;
+            return Sealed && !_ambiguous.Contains(hash) && _index.TryGetValue(hash, out at)
+                && _entries[at].Kind == (byte)kind && _entries[at].Category != (byte)IdentityCategory.Unsupported;
+        }
+
+        // Same sealed identities for the live component index and the installed scene-file tests.
+        public string BindInteractions(Func<ObjectKind, uint, object, bool> bind)
+        {
+            var counts = new int[32];
+            foreach (var e in _entries)
+            {
+                var kind = (ObjectKind)e.Kind;
+                if (InteractRules.Supported(kind) && Contains(kind, e.Hash) && bind(kind, e.Hash, e.Target)) counts[e.Kind]++;
+            }
+            foreach (var kind in InteractRules.Kinds)
+                if (CountOf(kind) > 0 && counts[(int)kind] == 0) return kind + " native=" + CountOf(kind) + " bound=0";
+            return null;
+        }
+
         public void ReleaseTargets()
         {
             for (int i = 0; i < _entries.Count; i++) { var e = _entries[i]; e.Target = null; _entries[i] = e; }

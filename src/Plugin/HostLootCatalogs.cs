@@ -58,6 +58,16 @@ namespace TS2MP.Plugin
         }
 
         // null = not built (yet) or unusable.
+        internal static bool? InteractionKnown(ObjectKind kind, int ns, uint hash)
+        {
+            lock (_lock)
+            {
+                SceneCatalogResult result;
+                if (!_byNs.TryGetValue(ns, out result)) return _done ? (bool?)false : null;
+                return result.Table != null && result.Table.Contains(kind, hash);
+            }
+        }
+
         public static LootCatalog Get(int ns)
         {
             lock (_lock) { SceneCatalogResult r; return _byNs.TryGetValue(ns, out r) && r.Error == null ? r.Loot : null; }

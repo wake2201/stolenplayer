@@ -41,13 +41,13 @@ namespace TS2MP.Shared
         public const byte Off = 0, On = 1;            // LightSwitch (light enabled), FuseBox (1 = power turned off), garages (1 = open)
         public const byte SafeLocked = 0, SafeOpen = 1;
         public const double ReservationSeconds = 120;
-        public static readonly ObjectKind[] Kinds = { ObjectKind.SecurityPanel, ObjectKind.LightSwitch, ObjectKind.FuseBox, GarageSwitch, GarageDoor, ObjectKind.Safe };
+        public static readonly ObjectKind[] Kinds = { ObjectKind.SecurityPanel, ObjectKind.LightSwitch, ObjectKind.FuseBox, GarageSwitch, GarageDoor, ObjectKind.Safe, ObjectKind.MailBox };
 
         public static bool Supported(ObjectKind k) { return Array.IndexOf(Kinds, k) >= 0; }
         public static bool Reservable(ObjectKind k) { return k == ObjectKind.SecurityPanel || k == ObjectKind.Safe; }
         public static string Name(ObjectKind k)
         {
-            switch (k) { case ObjectKind.SecurityPanel: return "panel"; case ObjectKind.LightSwitch: return "light"; case ObjectKind.FuseBox: return "fusebox"; case GarageSwitch: return "garage switch"; case GarageDoor: return "garage door"; case ObjectKind.Safe: return "safe"; }
+            switch (k) { case ObjectKind.SecurityPanel: return "panel"; case ObjectKind.LightSwitch: return "light"; case ObjectKind.FuseBox: return "fusebox"; case GarageSwitch: return "garage switch"; case GarageDoor: return "garage door"; case ObjectKind.Safe: return "safe"; case ObjectKind.MailBox: return "mailbox"; }
             return "kind" + (byte)k;
         }
         public static bool ValidState(ObjectKind k, byte s) { return Supported(k) && s <= 1; }

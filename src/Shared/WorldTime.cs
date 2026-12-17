@@ -548,12 +548,17 @@ namespace TS2MP.Shared
         }
 
         // ---- W11.4 shared interactables (security panels, light switches, fuse boxes, garages, safes; src/Shared/Interact.cs) ----
+        public Func<ObjectKind, int, uint, bool?> InteractionCatalog;
         public readonly InteractBook InteractBook = new InteractBook();
         readonly List<InteractEntry> _interactBuf = new List<InteractEntry>();
         public ProposalCode Interact(byte slot, InteractRequest r, double now, out string why)
         {
             var rec = Reg.Get(StateScope.Region, r.Ns, ObjectStateRules.RegionKey); RegionObjectRecord rr;
             if (rec == null || !RegionObjectRecord.TryParse(rec.Value, out rr)) { why = "region not shared"; InteractBook.Refused++; return ProposalCode.Stale; }
+            if (!rr.Active || !rr.Initialized || !rr.IsMember(slot) || (rr.Away & (1 << slot)) != 0 || !InteractRules.Supported(r.Kind))
+            { why = "inactive interaction or member"; InteractBook.Refused++; return ProposalCode.NotAuthorized; }
+            bool? known = InteractionCatalog == null ? null : InteractionCatalog(r.Kind, r.Ns, r.Hash);
+            if (known != true) { why = "interaction missing from host catalog"; InteractBook.Refused++; return known.HasValue ? ProposalCode.Invalid : ProposalCode.Busy; }
             if (InteractBook.SetEpoch(r.Ns, rr.Epoch)) CommitInteractAll(r.Ns);
             var code = InteractBook.Handle(slot, r, RegionOfSlot(slot) == r.Ns, now, out why);
             if (code == ProposalCode.Accepted) CommitInteract(r.Ns, r.Kind);

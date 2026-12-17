@@ -49,7 +49,9 @@ namespace TS2MP.Plugin
         readonly List<InteractEntry> _page = new List<InteractEntry>();
         readonly Dictionary<long, InteractEntry> _committed = new Dictionary<long, InteractEntry>();
         int _region = Regions.None; ushort _epoch; bool _ready; uint _seenHead = uint.MaxValue; double _retryAt = -1, _nextPoll, _nextStats;
-        int _mapNs = int.MinValue; int _mapCount;
+        WorldCensus.InteractionMap _map;
+        readonly Dictionary<long, uint> _appliedRev = new Dictionary<long, uint>();
+        int _mapCount;
         long _captured, _applied, _deferred, _reserved, _refused, _released, _progress, _proposals, _accepted, _localOnly;
         static double Now { get { return Time.realtimeSinceStartup; } }
         public bool Ready { get { return _ok; } }
@@ -98,6 +100,7 @@ namespace TS2MP.Plugin
                 foreach (var t in targets) if (t[0] == null) throw new Exception("original method missing (index " + Array.IndexOf(targets, t) + ")");
                 foreach (var t in targets)
                     _h.Patch((MethodBase)t[0], prefix: t[1] != null ? new HarmonyMethod(typeof(InteractSync), (string)t[1]) : null, postfix: t[2] != null ? new HarmonyMethod(typeof(InteractSync), (string)t[2]) : null);
+                if (_host) world.Host.InteractionCatalog = HostLootCatalogs.InteractionKnown;
                 world.ProposalResultHook18 = OnProposalResult;
                 node.RemoteDisconnected += OnDisconnected;
                 _ok = true; Instance = this;
@@ -125,7 +128,7 @@ namespace TS2MP.Plugin
         }
 
         // ================================================================ readiness (SELFTEST)
-        internal string ReadinessProblem() { return _ok ? null : "interactables NOT READY (original members / hooks)"; }
+        internal string ReadinessProblem() { return !_ok ? "interactables NOT READY (original members / hooks)" : !_ready ? null : _map == null ? "interaction census missing" : _map.Problem; }
 
         // ================================================================ identity
         bool TryId(Component c, ObjectKind k, out InteractRequest r)
@@ -370,11 +373,13 @@ namespace TS2MP.Plugin
             if (!ready) { ns = Regions.None; ep = 0; owner = 0; }
             if (ready != _ready || ns != _region || ep != _epoch)
             {
-                _ready = ready; _region = ns; _epoch = ep; _committed.Clear(); _seenHead = uint.MaxValue; _mapNs = int.MinValue;
+                _ready = ready; _region = ns; _epoch = ep; _committed.Clear(); _seenHead = uint.MaxValue; _map = null; _appliedRev.Clear(); _byKey.Clear(); _mapCount = 0; _pend.Clear(); _pendKeys.Clear();
                 if (ready) _log.Info("INTERACT region " + Regions.Name(ns) + " epoch " + ep + " shared");
             }
             if (!ready) return;
-            if (_mapNs != _region) BuildMap();
+            var census = WorldCensus.Instance;
+            var map = census == null ? null : census.Interactions(_region);
+            if (map != _map) BuildMap(map);
             foreach (var kv in _pend) if (now - kv.Value.At > 8) { _log.Info("INTERACT " + kv.Value.R + " #" + kv.Key + " timed out"); if (kv.Value.No != null) Safe(kv.Value.No); _pendKeys.Remove(Key(kv.Value.R.Kind, kv.Value.R.Hash)); _pend.Remove(kv.Key); break; }
             var reg = _world.Registry;
             if (reg.HeadRev != _seenHead || (_retryAt > 0 && now >= _retryAt)) { _seenHead = reg.HeadRev; _retryAt = -1; ReadAndApply(); }
@@ -382,12 +387,12 @@ namespace TS2MP.Plugin
             if (now >= _nextStats) { _nextStats = now + 60; _log.Info("PERF " + Stats); }
         }
 
-        void BuildMap()
+        void BuildMap(WorldCensus.InteractionMap map)
         {
-            _byKey.Clear(); _mapNs = _region; _mapCount = 0;
-            var census = WorldCensus.Instance; var objs = census != null ? census.Objects(_region) : null;
-            if (objs == null) { _mapNs = int.MinValue; return; }
-            foreach (var o in objs) if (InteractRules.Supported(o.Kind) && o.Comp != null) { _byKey[Key(o.Kind, o.Id.Hash)] = o.Comp; _mapCount++; }
+            _byKey.Clear(); _map = map; _mapCount = 0;
+            _appliedRev.Clear(); _seenHead = uint.MaxValue;
+            if (map == null) return;
+            foreach (var o in map.Items) if (InteractRules.Supported(o.Kind) && o.Comp != null) { _byKey[Key(o.Kind, o.Id.Hash)] = o.Comp; _mapCount++; }
             _log.Info("INTERACT " + Regions.Name(_region) + ": " + _mapCount + " shared interactables (panels, light switches, fuse boxes, garages, safes)");
         }
 
@@ -402,12 +407,17 @@ namespace TS2MP.Plugin
                     if (!InteractPage.TryRead(e.Value, out ep, _page) || ep != _epoch) continue;
                     foreach (var x in _page)
                     {
-                        long key = Key(x.Kind, x.Hash); InteractEntry had; bool known = _committed.TryGetValue(key, out had);
+                        if (x.Kind != k) continue;
+                        long key = Key(x.Kind, x.Hash); uint revision;
+                        if (_appliedRev.TryGetValue(key, out revision) && revision >= e.Rev) continue;
+                        InteractEntry had; bool known = _committed.TryGetValue(key, out had);
                         _committed[key] = x;
                         if (known && had.Aux != x.Aux && x.Holder != 0 && x.Holder != _me) _log.Info("INTERACT panel " + x.Hash.ToString("X8") + " cables detached by P" + x.Holder + ": mask 0x" + x.Aux.ToString("X2"));
-                        if (_pendKeys.Contains(key)) { deferred++; continue; }
+                        if (_pendKeys.Contains(key)) { _appliedRev.Remove(key); deferred++; continue; }
                         Component c; if (!_byKey.TryGetValue(key, out c) || c == null) continue;
-                        if (!Apply(x, c)) deferred++;
+                        if (known && had.State == x.State && had.Aux == x.Aux && _appliedRev.ContainsKey(key)) { _appliedRev[key] = e.Rev; continue; }
+                        if (!Apply(x, c)) { _appliedRev.Remove(key); deferred++; }
+                        else _appliedRev[key] = e.Rev;
                     }
                 }
             if (deferred > 0) { _deferred += deferred; _retryAt = Now + 1.0; }
@@ -491,6 +501,7 @@ namespace TS2MP.Plugin
         {
             if (Instance == this) Instance = null;
             try { _node.RemoteDisconnected -= OnDisconnected; } catch { }
+            if (_host && _world.Host != null) _world.Host.InteractionCatalog = null;
             if (_world.ProposalResultHook18 == (Func<uint, ProposalCode, bool>)OnProposalResult) _world.ProposalResultHook18 = null;
             try { if (_h != null) _h.UnpatchSelf(); } catch { }
             _h = null; _ok = false;

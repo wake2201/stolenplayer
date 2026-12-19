@@ -195,10 +195,10 @@ static class W721Tests
     // ---- 05 ----
     static void TimeoutTexts()
     {
-        Expect(Lifecycle.TimeoutText(ConnectFailure.NoResponse).StartsWith("Host antwortet nicht"), "NoResponse text");
-        Expect(Lifecycle.TimeoutText(ConnectFailure.DnsFailed).Contains("aufgelöst"), "DNS text");
-        Expect(Lifecycle.TimeoutText(ConnectFailure.HandshakeTimeout).Contains("Anmeldung"), "handshake text");
-        Expect(Lifecycle.TimeoutText(ConnectFailure.None).StartsWith("Zeitüberschreitung"), "unknown cause keeps the neutral text");
+        Expect(Lifecycle.TimeoutText(ConnectFailure.NoResponse).StartsWith("No response from the host"), "NoResponse text");
+        Expect(Lifecycle.TimeoutText(ConnectFailure.DnsFailed).Contains("resolve"), "DNS text");
+        Expect(Lifecycle.TimeoutText(ConnectFailure.HandshakeTimeout).Contains("handshake"), "handshake text");
+        Expect(Lifecycle.TimeoutText(ConnectFailure.None).StartsWith("Connection timed out"), "unknown cause keeps the neutral text");
         foreach (var f in new[] { ConnectFailure.NoResponse, ConnectFailure.None })
         {
             var lc = new Lifecycle();
@@ -213,7 +213,7 @@ static class W721Tests
         w.RequestJoin(GameContext.MainMenu, true, "127.0.0.1", "27960", JoinAuth.Format(JoinAuth.NewCode()), out r2, 0);
         w.ClientTick(GameContext.MainMenu, ConnState.WaitingRetry, RejectCode.HostNotReady, null, "host not gameplay-ready", false, ConnectFailure.Rejected, 5);
         Expect(w.ClientTick(GameContext.MainMenu, ConnState.WaitingRetry, RejectCode.HostNotReady, null, "host not gameplay-ready", false, ConnectFailure.Rejected, 60) == ClientAction.None, "host wait keeps trying beyond 30 s");
-        Expect(w.ClientTick(GameContext.MainMenu, ConnState.WaitingRetry, RejectCode.HostNotReady, null, "host not gameplay-ready", false, ConnectFailure.Rejected, 200) == ClientAction.GiveUp && w.Error == "Host wurde nicht rechtzeitig bereit", "host wait timeout text");
+        Expect(w.ClientTick(GameContext.MainMenu, ConnState.WaitingRetry, RejectCode.HostNotReady, null, "host not gameplay-ready", false, ConnectFailure.Rejected, 200) == ClientAction.GiveUp && w.Error == "Timed out waiting for the host to get ready.", "host wait timeout text");
     }
 
     // ---- 06 ----
@@ -263,7 +263,7 @@ static class W721Tests
             Expect(h.Start() && c.Start(), "start");
             Pump(() => c.State == ConnState.Failed, 5000, "wrong code fails", h, c);
             Expect(c.LastReject == RejectCode.AuthFailed && c.LastFailure == ConnectFailure.Rejected && c.TransportConnects == 1, "AuthFailed after a transport connect");
-            Expect(Lifecycle.Explain(c.FatalReason, c.LastReject).StartsWith("Beitrittscode falsch"), "menu text");
+            Expect(Lifecycle.Explain(c.FatalReason, c.LastReject).StartsWith("Incorrect or expired join code"), "menu text");
             Expect(ReadLog("wrong-cli01").Contains("CONNECT_REJECTED by the host: AuthFailed"), "client log");
             Pump(() => h.State == ConnState.Listening, 3000, "host listening again", h);
         }
@@ -275,7 +275,7 @@ static class W721Tests
         Mismatch("proto", hl => hl.ProtocolVersion = ProtocolInfo.ProtocolVersion - 1, RejectCode.ProtocolMismatch);
         Mismatch("mod", hl => hl.ModVersion = "0.33.0", RejectCode.ModVersionMismatch);
         string t1 = Lifecycle.Explain(null, RejectCode.ProtocolMismatch), t2 = Lifecycle.Explain(null, RejectCode.ModVersionMismatch);
-        Expect(t1.Contains("Mod-Version") && t1.Contains(ProtocolInfo.ModVersion) && t2.Contains("Mod-Version") && t2.Contains(ProtocolInfo.ModVersion), "texts name this PC's version");
+        Expect(t1.Contains("mod version") && t1.Contains(ProtocolInfo.ModVersion) && t2.Contains("mod version") && t2.Contains(ProtocolInfo.ModVersion), "texts name this PC's version");
         Expect(ProtocolInfo.ModVersion == "0.1.0-alpha.1" && ProtocolInfo.ProtocolVersion == 67, "protocol 67 / mod 0.1.0-alpha.1");
     }
 

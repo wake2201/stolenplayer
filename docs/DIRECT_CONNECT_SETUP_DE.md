@@ -4,7 +4,7 @@ Beide Spieler brauchen dieselbe Spiel- und Mod-Version. Der Host lädt die Kampa
 
 ## Im selben Heimnetz
 
-Wählt im F8-Menü die LAN-Adresse des Hosts. Eine Portweiterleitung ist dafür nicht nötig. Die Adresse `127.0.0.1` verweist immer auf den eigenen PC.
+Der Host wählt unter **ADDRESS FOR PLAYER 2** die Option **Local Network**. Eine Portweiterleitung ist dafür nicht nötig. Die Adresse `127.0.0.1` verweist immer auf den eigenen PC.
 
 ## Über das Internet
 
@@ -17,10 +17,10 @@ Nur der Host benötigt eine von außen erreichbare IPv4-Adresse. Prüft zuerst d
 
 ## Verbinden
 
-1. Der Host wählt vor dem Laden im Hauptmenü **F8 → Spiel hosten → Sitzung vorbereiten**.
-2. Unter **Adresse für Spieler 2** die passende Adresse wählen, **Einladung kopieren** anklicken und die Einladung privat senden.
-3. F8 schließen und den Spielstand laden. Der Prolog ist nur für den Host. Ab der ersten Aufgabe nach dem Intro kann Spieler 2 beitreten.
-4. Spieler 2 kopiert die Einladung und wählt im Hauptmenü **F8 → Spiel beitreten → Einfügen → Verbinden**.
+1. Der Host wählt vor dem Laden im Hauptmenü **F8 → Host Game → Prepare Session**.
+2. Unter **ADDRESS FOR PLAYER 2** die passende Adresse wählen, **Copy Invitation** anklicken und die Einladung privat senden.
+3. Mit **Close** das Menü schließen und den Spielstand laden. **Stop Hosting** bricht die Sitzung ab. Der Prolog ist nur für den Host. Ab der ersten Aufgabe nach dem Intro kann Spieler 2 beitreten.
+4. Spieler 2 kopiert die Einladung und wählt im Hauptmenü **F8 → Join Game → Paste → Connect**.
 
 Die Rückkehr ins Hauptmenü beendet die Sitzung. Nach einer Sitzung als Spieler 2 vor dem Hosten oder Einzelspielen das Spiel neu starten.
 
@@ -29,9 +29,9 @@ Die Rückkehr ins Hauptmenü beendet die Sitzung. Nach einer Sitzung als Spieler
 | Problem | Was ihr prüfen könnt |
 | --- | --- |
 | F8 reagiert nicht | Ins Hauptmenü wechseln. Im Spielordner nach `BepInEx\plugins\TS2MP\TS2MP.Plugin.dll` sehen. |
-| Host noch nicht bereit | Warten, bis der Host die Welt geladen und den Prolog abgeschlossen hat. |
-| Host antwortet nicht | Adresse und UDP-Port vergleichen. Bei Internetverbindungen Portweiterleitung, Firewall und öffentliche IPv4 prüfen. |
-| Falscher Code | Nach jedem Host-Start eine neue Einladung kopieren. |
+| **Host not ready yet** | Warten, bis der Host die Welt geladen und den Prolog abgeschlossen hat. |
+| **No response from the host** | Adresse und UDP-Port vergleichen. Bei Internetverbindungen Portweiterleitung, Firewall und öffentliche IPv4 prüfen. |
+| **Incorrect or expired join code** | Nach jedem Start mit **Copy Invitation** eine neue Einladung erstellen. |
 | Versionskonflikt | Dieselbe Spielversion und dasselbe Mod-ZIP auf beiden PCs verwenden. |
 
 Die Sitzungsprotokolle liegen unter `%LOCALAPPDATA%\TS2MP\logs`. Für eine [Fehlermeldung](https://github.com/wake2201/stolenplayer/issues/new/choose) helfen passende Auszüge aus beiden `plugin.log`-Dateien. Entfernt vorher Adressen, Einladungen, Benutzernamen und persönliche Pfade.

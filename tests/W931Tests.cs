@@ -106,12 +106,12 @@ static class W931Tests
         Expect(h.StartCash == 25000 && h.StartBank == 100000 && !h.AutoRefill && !h.AllSkills, "hearts / money / XP preset");
         var n = DevTestOptions.Normal();
         Expect(n.StartCash == DevTestOptions.Keep && n.StartBank == DevTestOptions.Keep && !n.AutoRefill && !n.AllSkills && n.Valid, "normal progression preset");
-        Expect(d.PresetName != null && h.PresetName == "Herzen, Geld und XP testen" && n.PresetName == "Normaler Fortschritt", "preset names");
+        Expect(d.PresetName != null && h.PresetName == "Test Hearts, Money and XP" && n.PresetName == "Normal Progression", "preset names");
         var c = d.Clone(); c.StartCash = 5;
         Expect(c.PresetName == null && !c.Same(d) && d.StartCash == 2000000, "clone independent, custom values");
         Expect(!new DevTestOptions { StartCash = -5 }.Valid && !new DevTestOptions { StartBank = DevTestOptions.MaxAmount + 1 }.Valid, "invalid amounts");
         Expect(DevTestOptions.ClampAmount(-3) == DevTestOptions.Keep && DevTestOptions.ClampAmount(int.MaxValue) == DevTestOptions.MaxAmount, "clamp");
-        Expect(h.GermanText.Contains("25.000") && h.GermanText.Contains("100.000") && n.GermanText.Contains("unverändert"), "German text: " + h.GermanText);
+        Expect(h.GermanText.Contains("$25,000") && h.GermanText.Contains("$100,000") && n.GermanText.Contains("unchanged"), "English text: " + h.GermanText);
         Expect(d.LogText.Contains("2,000,000") && n.LogText.Contains("original"), "log text: " + d.LogText);
     }
 
@@ -234,7 +234,7 @@ static class W931Tests
         var dev = Src("Plugin", "MultiplayerMenu.Dev.cs");
         string host = Between(dev, "void DevHostSection(", "void DevStorySelector(");
         Expect(host.Contains("bool refused = selLaunch != null && !selLaunch.Startable;") && host.Contains("&& !refused;"), "Start disabled for steps without a start path");
-        Expect(host.Contains("if (refused) GUILayout.Label(\"Start gesperrt: Story-Index \" + _devStory + \" – \" + selLaunch.Note);"), "reason shown");
+        Expect(host.Contains("if (refused) GUILayout.Label(\"Can't start story index \" + _devStory + \" – \" + selLaunch.Note);"), "reason shown");
         Expect(dev.Contains("SupportMark[(int)StoryLaunch.For(s.Index).Support]"), "rows show the effective support");
         string load = Between(dev, "void DevAutoLoad(DevPlan plan)", "void DevHostTick(");
         Expect(load.Contains("_setSkipIntro(mm, !intro);") && load.Contains("ScenarioInvalid(") && load.Contains("DevScenario.SeedKeys(plan.Story, keys, vals, plan.Launch);") && load.Contains("DevScenario.VerifySeed(plan.Story, _spGet, plan.Launch)"), "intro via the original New Game (host only), launch-aware seed + verification");
@@ -248,7 +248,7 @@ static class W931Tests
         {
             var l = StoryLaunch.For(i);
             Expect(l.Selected == i && l.Note != null, "plan " + i);
-            if (i == 80) Expect(!l.Startable && l.Support == StepSupport.Unsupported && l.Note.Contains("separates Szenario"), "80 free mode refused (separate scenario)");
+            if (i == 80) Expect(!l.Startable && l.Support == StepSupport.Unsupported && l.Note.Contains("separate scenario"), "80 free mode refused (separate scenario)");
             else if (i == 0) Expect(l.Kind == LaunchKind.IntroNewGame && l.Intro && l.HostOnly && l.LaunchIndex == 0, "0 = intro");
             else if (staged.ContainsKey(i)) Expect(l.Kind == LaunchKind.Staged && l.LaunchIndex == staged[i] && StoryCatalog.Get(staged[i]).Support != StepSupport.Unsupported || staged[i] == 0, "staged " + i);
             else if (items.ContainsKey(i)) Expect(l.Kind == LaunchKind.ItemSeed && l.LaunchIndex == i && l.ItemId == items[i][0] && l.ItemCount == items[i][1] && l.Support == StepSupport.Limited, "item seed " + i);

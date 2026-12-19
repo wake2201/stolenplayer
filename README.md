@@ -28,7 +28,7 @@ Both players need a Windows x64 PC, their own copy of **Thief Simulator 2** and 
 1. Open [GitHub Releases](https://github.com/wake2201/stolenplayer/releases) and look for **StolenPlayer-v0.1.0-alpha.1.zip** under Assets. GitHub’s automatic source archives lack the compiled mod. If the ZIP is missing, the alpha package hasn’t been posted there yet.
 2. Close the game. In Steam, right-click **Thief Simulator 2 → Manage → Browse local files**.
 3. On a clean installation, extract the ZIP contents directly beside `Thief Simulator 2.exe`. You should see `winhttp.dll` beside the game and `BepInEx\plugins\TS2MP\TS2MP.Plugin.dll` beneath it. The ZIP includes BepInEx 5.4.23.5.
-4. Launch through Steam. At the **main menu**, press **F8**. The multiplayer menu is in German.
+4. Launch through Steam. At the **main menu**, press **F8**. The **Co-op Session** menu opens in English.
 
 Already using BepInEx 5.4.23.5 x64? Back up the existing installation and copy only the `BepInEx\plugins\TS2MP` folder, replacing any previous TS2MP folder as a unit. Avoid mixing loader versions. To uninstall the mod, close the game and move that folder out of `BepInEx\plugins`. Keep any loader files used by other mods.
 
@@ -38,13 +38,13 @@ Use a trusted connection and share invitations privately. The invite includes th
 
 ### Host
 
-1. Before loading a save, press **F8 → Spiel hosten → Sitzung vorbereiten**.
-2. Under **Adresse für Spieler 2**, choose your LAN address for the same home network. For internet play, enter your router’s public IPv4 address or a DNS name pointing to it. The default port is **UDP 27960**. Internet hosting requires that port to reach the host PC. CGNAT or DS-Lite can prevent this. See the [German connection guide](docs/DIRECT_CONNECT_SETUP_DE.md).
-3. Select **Einladung kopieren** and send the invitation privately. Close F8 and load your campaign. Let your partner know when the world has loaded.
+1. Before loading a save, press **F8 → Host Game → Prepare Session**.
+2. Under **ADDRESS FOR PLAYER 2**, choose **Local Network** if both PCs are on the same LAN. For internet play, enter your router’s public IPv4 address or a DNS name pointing to it. The default port is **UDP 27960**. Internet hosting requires that port to reach the host PC. CGNAT or DS-Lite can prevent this. See the [German connection guide](docs/DIRECT_CONNECT_SETUP_DE.md).
+3. Select **Copy Invitation** and send the invitation privately. Select **Close** and load your campaign. Let your partner know when the world has loaded. To cancel before loading, select **Stop Hosting**.
 
 ### Player 2
 
-1. Stay at the main menu. Copy the invitation and select **F8 → Spiel beitreten → Einfügen → Verbinden**.
+1. Stay at the main menu. Copy the invitation and select **F8 → Join Game → Paste → Connect**.
 2. Wait for the host’s world to load. Leave your own campaign closed.
 
 Returning to the main menu ends the session. After joining as Player 2, restart the game before hosting or playing solo.
@@ -65,6 +65,6 @@ On Windows x64, use Windows PowerShell, the .NET Framework 4.x compiler and a lo
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build.ps1 -GamePath "C:\Games\Thief Simulator 2" -Test
 ```
 
-The build downloads and checks the pinned BepInEx archive on first use. It compiles the plugin, developer launcher and tests, creates a test ZIP under `build\test-release\` and runs the offline suites. The launcher is for local development. Players use F8.
+The build downloads and checks the pinned BepInEx archive on first use. It compiles the plugin, developer launcher and tests, creates a test ZIP under `build\test-release\` and runs the offline suites. The launcher is for local development. Players use F8. The English F10 developer menu is disabled by default (`Developer.EnableDeveloperMenu = false`).
 
 The game is distributed separately. See the [third-party notices](release/THIRD-PARTY-NOTICES.txt), [loader licenses](licenses/) and [LiteNetLib license](lib/LICENSE-LiteNetLib.txt).

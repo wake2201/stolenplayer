@@ -54,11 +54,11 @@ static class W934Tests
         Expect(code.Length == 25 && shown.Length == 29 && JoinAuth.RandomChars * 5 == 115, "25 chars (23 random x 5 bits = 115 bits + 2 check), shown in 5 groups");
         Expect(MenuRules.JoinCodeHint(null) == null && MenuRules.JoinCodeHint("") == null && MenuRules.JoinCodeHint("   ") == null, "empty: no hint");
         Expect(MenuRules.JoinCodeHint(shown) == null && MenuRules.JoinCodeHint(code.ToLowerInvariant()) == null && MenuRules.JoinCodeHint(shown.Replace("-", " ")) == null, "valid formats: no hint");
-        Expect(MenuRules.JoinCodeHint(shown.Substring(0, 11)).Contains("unvollständig"), "incomplete");
-        Expect(MenuRules.JoinCodeHint(shown.Substring(0, 28) + "!").Contains("ungültige Zeichen"), "invalid character");
-        Expect(MenuRules.JoinCodeHint(code + "7").Contains("zu lang"), "too long");
+        Expect(MenuRules.JoinCodeHint(shown.Substring(0, 11)).Contains("incomplete"), "incomplete");
+        Expect(MenuRules.JoinCodeHint(shown.Substring(0, 28) + "!").Contains("invalid characters"), "invalid character");
+        Expect(MenuRules.JoinCodeHint(code + "7").Contains("too long"), "too long");
         char last = code[24]; string typo = code.Substring(0, 24) + (last == '0' ? '1' : '0');
-        Expect(MenuRules.JoinCodeHint(typo).Contains("Tippfehler"), "check characters catch a typo");
+        Expect(MenuRules.JoinCodeHint(typo).Contains("typos"), "check characters catch a typo");
         Expect(JoinAuth.Normalize(MenuRules.ExtractCode(shown)) == code, "plain code pasted");
         Expect(JoinAuth.Normalize(MenuRules.ExtractCode("Beitrittscode: " + shown + "\r\nPort 27960")) == code, "code inside a chat message");
         Expect(JoinAuth.Normalize(MenuRules.ExtractCode("  " + code.ToLowerInvariant() + "  ")) == code, "lower case + spaces");
@@ -75,7 +75,7 @@ static class W934Tests
         Expect(host.IndexOf("CopyCode()") > host.IndexOf("GUILayout.TextField(_hostCode"), "Copy button below the code (inside the panel)");
         var copy = Between(ui, "void CopyCode()", "void PasteCode()");
         Expect(copy.Contains("GUIUtility.systemCopyBuffer = code") && copy.Contains("back = GUIUtility.systemCopyBuffer") && copy.Contains("back == code"), "clipboard write verified by read-back");
-        Expect(copy.Contains("CopiedText") && copy.Contains("Strg+C") && !copy.Contains("_log.Info(\"MENU join code copied to the clipboard: \" + code"), "confirmation / fallback text, code never logged");
+        Expect(copy.Contains("CopiedText") && copy.Contains("Ctrl+C") && !copy.Contains("_log.Info(\"MENU join code copied to the clipboard: \" + code"), "confirmation / fallback text, code never logged");
         var fit = Between(ui, "void FitCode(", "void CopyCode()");
         Expect(fit.Contains("code == _fitFor && width == _fitWidth") && fit.Contains("CalcSize"), "fit computed once per code / width");
         var join = Between(ui, "void DrawJoinTab(", "void DrawHostingPublic(");

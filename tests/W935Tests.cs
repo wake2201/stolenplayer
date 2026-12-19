@@ -121,19 +121,19 @@ static class W935Tests
     static void DiagnosisTexts()
     {
         string cf = Endpoints.NoResponseHint("104.28.249.174", 27960, false, false);
-        Expect(cf.Contains("Cloudflare") && cf.Contains("nicht der PC des Hosts"), "WARP exit explained: " + cf);
+        Expect(cf.Contains("Cloudflare") && cf.Contains("won't reach the host PC"), "WARP exit explained: " + cf);
         Expect(Endpoints.NoResponseHint("89.245.250.194", 27960, true, false).Contains("127.0.0.1"), "host on this PC: use 127.0.0.1");
-        Expect(Endpoints.NoResponseHint("127.0.0.1", 27960, false, true).Contains("hier läuft keins"), "loopback without a host");
+        Expect(Endpoints.NoResponseHint("127.0.0.1", 27960, false, true).Contains("No host is listening"), "loopback without a host");
         Expect(Endpoints.NoResponseHint("192.168.178.25", 27960, false, false).Contains("Firewall"), "LAN: firewall / same network");
         Expect(Endpoints.NoResponseHint("192.168.178.25", 27960, true, true).Contains("Firewall"), "own LAN address with the host here: not told to switch");
-        Expect(Endpoints.NoResponseHint("89.245.250.194", 27960, false, false).Contains("Portweiterleitung"), "internet: port forwarding + no VPN");
+        Expect(Endpoints.NoResponseHint("89.245.250.194", 27960, false, false).Contains("port forwarding"), "internet: port forwarding + no VPN");
         Expect(Endpoints.NoResponseHint("100.70.1.1", 27960, false, false).Contains("Tailscale"), "CGNAT");
         Expect(Endpoints.DestinationWarning("104.28.249.174", 27960, false) != null && Endpoints.DestinationWarning("89.245.250.194", 27960, true) != null, "pre-attempt warnings");
         Expect(Endpoints.DestinationWarning("89.245.250.194", 27960, false) == null && Endpoints.DestinationWarning("127.0.0.1", 27960, true) == null, "no warning for plausible targets");
         foreach (var t in new[] { cf, Endpoints.NoResponseHint("1.1.1.1", 1, false, false), Lifecycle.TimeoutText(ConnectFailure.NoResponse), Lifecycle.TimeoutText(ConnectFailure.DnsFailed) })
-            Expect(t.IndexOf("Code", StringComparison.Ordinal) < 0, "no reply is never reported as a join-code problem: " + t);
-        Expect(Lifecycle.Explain(null, RejectCode.AuthFailed).Contains("Beitrittscode"), "only AuthFailed names the code");
-        Expect(Lifecycle.Explain(null, RejectCode.ProtocolMismatch).Contains("protokoll") && Lifecycle.Explain(null, RejectCode.HostNotReady).Contains("bereitet"), "protocol / not-ready texts unchanged");
+            Expect(t.IndexOf("code", StringComparison.OrdinalIgnoreCase) < 0, "no reply is never reported as a join-code problem: " + t);
+        Expect(Lifecycle.Explain(null, RejectCode.AuthFailed).Contains("join code"), "only AuthFailed names the code");
+        Expect(Lifecycle.Explain(null, RejectCode.ProtocolMismatch).Contains("protocol") && Lifecycle.Explain(null, RejectCode.HostNotReady).Contains("preparing"), "protocol / not-ready messages");
     }
 
     // ------------------------------------------------------------------ 06 real sockets
@@ -174,7 +174,7 @@ static class W935Tests
         Expect(JoinGate.Reason(HostReadiness.PrologueText, ScenarioState.None, null) == HostReadiness.PrologueText, "JoinGate passes the prologue reason through");
         Expect((byte)RejectCode.HostInPrologue == 15 && (byte)RejectCode.HostNotReady == 13 && (byte)RejectCode.ScenarioInvalid == 14 && (byte)RejectCode.AuthFailed == 10, "wire values (old ones unchanged)");
         Expect(Validation.IsFatal(RejectCode.HostInPrologue) && !Validation.IsFatal(RejectCode.HostNotReady), "prologue: no retry loop; loading: retry");
-        Expect(Lifecycle.Explain(null, RejectCode.HostInPrologue) == Lifecycle.PrologueJoinText && Lifecycle.PrologueJoinText.Contains("Prolog") && SessionNode.RejectMeaning(RejectCode.HostInPrologue).Contains("prologue"), "explained on both sides");
+        Expect(Lifecycle.Explain(null, RejectCode.HostInPrologue) == Lifecycle.PrologueJoinText && Lifecycle.PrologueJoinText.Contains("prologue") && SessionNode.RejectMeaning(RejectCode.HostInPrologue).Contains("prologue"), "explained on both sides");
         Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.1.0-alpha.1", "protocol 67 / mod 0.1.0-alpha.1");
     }
 
@@ -249,7 +249,7 @@ static class W935Tests
             Expect(c.Start(), "start");
             Pump(() => c.NoResponseCount >= 1, 12000, "no reply classified", c);
             Expect(c.LastFailure == ConnectFailure.NoResponse && !c.LastReject.HasValue && c.TransportConnects == 0 && c.LastAttemptPacketsIn == 0, "NoResponse, no reject, 0 packets");
-            Expect(Lifecycle.TimeoutText(c.LastFailure).IndexOf("Code", StringComparison.Ordinal) < 0 && Endpoints.NoResponseHint("127.0.0.1", dead, Endpoints.PortInUseLocally(dead), true).Contains("hier läuft keins"), "explained as 'no host', not as a code problem");
+            Expect(Lifecycle.TimeoutText(c.LastFailure).IndexOf("code", StringComparison.OrdinalIgnoreCase) < 0 && Endpoints.NoResponseHint("127.0.0.1", dead, Endpoints.PortInUseLocally(dead), true).Contains("No host is listening"), "explained as 'no host', not as a code problem");
         }
         int port = _port++; string code = JoinAuth.NewCode();
         using (var h = Host("wrong", port, JoinAuth.DeriveKey(code), () => null))
@@ -316,9 +316,9 @@ static class W935Tests
         var paste = Between(ui, "void PasteCode()", "void DisposeUi()");
         Expect(paste.IndexOf("Invitation.TryParse(clip") >= 0 && paste.IndexOf("Invitation.TryParse(clip") < paste.IndexOf("MenuRules.ExtractCode(clip)") && !paste.Contains("+ ic"), "Paste: invitation first, then code only; code not logged");
         var host = Between(ui, "void DrawHostingPublic(", "void DrawInviteAddress(");
-        Expect(host.Contains("DrawInviteAddress(st)") && host.Contains("CopyInvite()") && host.Contains("Lauscht auf UDP \" + _port") && !host.Contains("öffentliche IPv4-Adresse"), "host panel: listening port, invitation address, no 'give your public IP' advice");
+        Expect(host.Contains("DrawInviteAddress(st)") && host.Contains("CopyInvite()") && host.Contains("Listening on UDP \" + _port") && !host.Contains("public IPv4 address"), "host panel: listening port, invitation address, no 'give your public IP' advice");
         var addr = Between(ui, "void DrawInviteAddress(", "void DrawClientPublic(");
-        Expect(addr.Contains("_vpns.Count > 0") && addr.Contains("VPN aktiv") && !addr.Contains("Endpoints.Scan"), "VPN warning drawn from the cached scan");
+        Expect(addr.Contains("_vpns.Count > 0") && addr.Contains("VPN active") && !addr.Contains("Endpoints.Scan"), "VPN warning drawn from the cached scan");
         var facts = Between(menu, "HostFacts Facts(GameContext ctx)", "return f;");
         Expect(facts.Contains("f.Prologue = HostReadiness.IsPrologue(w != null ? w.LocalRegion : Regions.None, StorySync.HostCommittedIndex)"), "prologue fact from the real region + committed story index");
         Expect(Src("Plugin", "StorySync.cs").Contains("internal static int HostCommittedIndex { get { var i = Instance; return i != null && i._host ? i.CommittedIndex() : -1; } }"), "host-only committed index");

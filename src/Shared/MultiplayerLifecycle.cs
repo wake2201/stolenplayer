@@ -39,7 +39,7 @@ namespace TS2MP.Shared
     {
         public const double SettleSeconds = 3.0;
         // W9.3.5: the prologue (StoryCatalog 0..2, IntroHouse) is host-only; joins open at the first regular story stage (3).
-        public const string PrologueText = "Prolog läuft – nur Host";
+        public const string PrologueText = "Prologue in progress (host only)";
         public const int FirstCoopStoryIndex = 3;
         public const int IntroRegion = -1;   // Regions table: -1 = IntroHouse
         public static bool IsPrologue(int localRegion, int committedStoryIndex)
@@ -50,16 +50,16 @@ namespace TS2MP.Shared
         // Null = gameplay-ready; otherwise a short German reason (shown in the F8 menu, logged).
         public static string Check(HostFacts f)
         {
-            if (f.Context == GameContext.MainMenu) return "Hauptmenü – lade zuerst deinen Spielstand";
-            if (f.Context != GameContext.InWorld) return "Ladevorgang läuft";
-            if (!f.LoadedMap || !f.PlayerPresent) return "Welt wird noch geladen";
-            if (!f.ProfileValid) return "kein gültiger Spielstand geladen";
-            if (f.SecondsSinceSceneLoad < SettleSeconds) return "Welt wird noch initialisiert";
-            if (!f.SystemsReady) return "Mehrspieler-Systeme nicht bereit";
-            if (!f.RegionKnown) return "Region noch nicht erkannt";
+            if (f.Context == GameContext.MainMenu) return "Load your save first";
+            if (f.Context != GameContext.InWorld) return "Loading";
+            if (!f.LoadedMap || !f.PlayerPresent) return "Loading the world";
+            if (!f.ProfileValid) return "No valid save loaded";
+            if (f.SecondsSinceSceneLoad < SettleSeconds) return "Initializing the world";
+            if (!f.SystemsReady) return "Starting multiplayer";
+            if (!f.RegionKnown) return "Detecting region";
             if (f.Prologue) return PrologueText;
-            if (!f.PersistenceReady) return "Speicherdaten von Spieler 2 noch nicht geladen";
-            if (f.VehiclesPending) return "Fahrzeuge werden noch zugeordnet";
+            if (!f.PersistenceReady) return "Loading Player 2 data";
+            if (f.VehiclesPending) return "Assigning vehicles";
             return null;
         }
     }
@@ -80,10 +80,10 @@ namespace TS2MP.Shared
             if (JoinAuth.Normalize(input) != null) return null;
             int n = 0, bad = 0;
             foreach (char c0 in input) { char c = char.ToUpperInvariant(c0); if (c == '-' || c == ' ' || c == '\t') continue; if ("0123456789ABCDEFGHJKMNPQRSTVWXYZOIL".IndexOf(c) < 0) bad++; else n++; }
-            if (bad > 0) return "Der Code enthält ungültige Zeichen (erlaubt: Buchstaben und Ziffern, Bindestriche optional).";
-            if (n < JoinAuth.CodeChars) return "Code unvollständig: " + n + " von " + JoinAuth.CodeChars + " Zeichen.";
-            if (n > JoinAuth.CodeChars) return "Code zu lang: " + n + " von " + JoinAuth.CodeChars + " Zeichen.";
-            return "Tippfehler im Code (Prüfzeichen passen nicht).";
+            if (bad > 0) return "The code contains invalid characters. Use letters and numbers with optional hyphens.";
+            if (n < JoinAuth.CodeChars) return "Code incomplete (" + n + " of " + JoinAuth.CodeChars + " characters).";
+            if (n > JoinAuth.CodeChars) return "Code too long (" + n + " of " + JoinAuth.CodeChars + " characters).";
+            return "Check the code for typos. The check characters don't match.";
         }
 
         // W9.3.4 paste: the clipboard may hold the code with surrounding text ("Code: XXXXX-..."): the first 25-character
@@ -109,15 +109,15 @@ namespace TS2MP.Shared
             return null;
         }
 
-        public const string JoinFromWorldText = "Um einem Multiplayer-Spiel beizutreten, musst du zuerst zum Hauptmenü zurückkehren.";
+        public const string JoinFromWorldText = "Return to the main menu to join a multiplayer game.";
         // W4.2B.3: hosting is prepared in the main menu only (before the save is loaded).
-        public const string HostFromWorldText = "Hosten wird im Hauptmenü vorbereitet, bevor du deinen Spielstand lädst. Kehre dazu zum Hauptmenü zurück.";
+        public const string HostFromWorldText = "Return to the main menu and prepare the session before loading your save.";
 
         // W4.2B.3: the F8 window opens only in the original main menu; in a loaded world (or while loading) F8 does nothing.
         public static bool MenuOpens(GameContext ctx) { return ctx == GameContext.MainMenu; }
-        public const string ClientModeStickyText = "Dieses Spiel lief bereits als Spieler 2 (geschützter Speicherbereich). Für Einzelspieler oder Hosten bitte das Spiel neu starten.";
-        public const string LegacyText = "Vom Entwickler-Launcher gestartet – Rolle ist festgelegt.";
-        public const string IsolationUnavailableText = "Speicherschutz für Spieler 2 ist nicht verfügbar (siehe Log). Beitreten ist deaktiviert.";
+        public const string ClientModeStickyText = "You've joined as Player 2. Restart the game before hosting or playing solo.";
+        public const string LegacyText = "The developer launcher assigned your role. You can't change it here.";
+        public const string IsolationUnavailableText = "Joining is disabled because save protection for Player 2 is unavailable. Check the log.";
 
         public static bool Busy(MpState s) { return s != MpState.Offline && s != MpState.Error; }
 
@@ -136,7 +136,7 @@ namespace TS2MP.Shared
         {
             if (legacy) return Availability.No(LegacyText);
             if (clientModeSticky) return Availability.No(ClientModeStickyText);
-            if (Busy(s)) return Availability.No("Es läuft bereits eine Mehrspieler-Sitzung.");
+            if (Busy(s)) return Availability.No("A multiplayer session is already active.");
             if (ctx != GameContext.MainMenu) return Availability.No(HostFromWorldText);
             return Availability.Yes;
         }
@@ -144,16 +144,16 @@ namespace TS2MP.Shared
         // W4.2B.2 multiplayer test campaign (host side): prepared ONLY in the main menu before any save is loaded (the original
         // Continue / New Game then loads the isolated copy), never in a process that already acted as Player 2, once per process.
         // W4.2B.3: preparing it now also prepares the host session (same button), see MultiplayerMenu.StartHost(true).
-        public const string TestPrepareMenuText = "Die Testkampagne kann nur im Hauptmenü vorbereitet werden, bevor ein Spielstand geladen ist (Spiel neu starten).";
-        public const string TestHostJoinText = "Dieses Spiel hat die Testkampagne als Host vorbereitet. Zum Beitreten bitte das Spiel neu starten.";
+        public const string TestPrepareMenuText = "Restart the game and prepare the test campaign at the main menu before loading a save.";
+        public const string TestHostJoinText = "You prepared a test campaign as host. Restart the game before joining.";
         public static Availability PrepareTest(GameContext ctx, MpState s, bool legacy, bool clientModeSticky, bool isolationAvailable, bool prepared, bool worldLoadedBefore)
         {
             if (legacy) return Availability.No(LegacyText);
-            if (prepared) return Availability.No("Die Testkampagne ist bereits vorbereitet.");
+            if (prepared) return Availability.No("The test campaign is already prepared.");
             if (clientModeSticky) return Availability.No(ClientModeStickyText);
-            if (Busy(s)) return Availability.No("Es läuft bereits eine Mehrspieler-Sitzung.");
+            if (Busy(s)) return Availability.No("A multiplayer session is already active.");
             if (ctx != GameContext.MainMenu || worldLoadedBefore) return Availability.No(TestPrepareMenuText);
-            if (!isolationAvailable) return Availability.No("Speicherschutz ist nicht verfügbar (siehe Log). Die Testkampagne ist deaktiviert.");
+            if (!isolationAvailable) return Availability.No("Test campaigns are disabled because save protection is unavailable. Check the log.");
             return Availability.Yes;
         }
 
@@ -167,7 +167,7 @@ namespace TS2MP.Shared
         {
             if (legacy) return Availability.No(LegacyText);
             if (ctx == GameContext.InWorld && (s == MpState.Offline || s == MpState.Error)) return Availability.No(JoinFromWorldText);
-            if (Busy(s)) return Availability.No("Es läuft bereits eine Mehrspieler-Sitzung.");
+            if (Busy(s)) return Availability.No("A multiplayer session is already active.");
             if (ctx != GameContext.MainMenu) return Availability.No(JoinFromWorldText);
             if (!isolationAvailable) return Availability.No(IsolationUnavailableText);
             return Availability.Yes;
@@ -184,12 +184,12 @@ namespace TS2MP.Shared
 
     public static class MenuRouting
     {
-        public const string DevActiveText = "In diesem Spiel ist eine Entwickler-Testkampagne aktiv. Für eine normale Sitzung bitte das Spiel neu starten.";
-        public const string PublicJoinTestHostText = "Der Host spielt eine Entwickler-Testkampagne. Beitritt nur über das Entwicklermenü.";
-        public const string DevJoinNormalHostText = "Der Host spielt keine Testkampagne. Über das Entwicklermenü nur Testkampagnen beitreten (normal: F8).";
+        public const string DevActiveText = "A test campaign is active. Restart the game for a regular session.";
+        public const string PublicJoinTestHostText = "The host is running a test campaign. Join through the developer menu.";
+        public const string DevJoinNormalHostText = "The developer menu only supports test campaigns. Press F8 to join this session.";
         // W6A.2: a developer join (fixed developer key) reaching a normal F8 host fails authentication.
-        public const string DevHostUnreachableText = "Test-Host nicht erreichbar. Auf dem Host-PC zuerst F10 → „Testkampagne starten“; F10 dort zeigt „HOST BEREIT“, sobald seine Welt geladen ist. Adresse, Port und Portweiterleitung prüfen.";
-        public const string DevAuthFailedText = "Unter dieser Adresse läuft kein Entwickler-Test-Host (Authentifizierung abgelehnt). Normale Sitzungen nur über F8 mit Beitrittscode.";
+        public const string DevHostUnreachableText = "Can't reach the test host. On the host PC, select Start Test Campaign in F10 and wait for HOST READY. Check the address, port and port forwarding.";
+        public const string DevAuthFailedText = "The host rejected developer authentication. Check the test host address. For regular sessions, press F8 and enter a join code.";
 
         // Key of a join / host session: normal = code-derived (unchanged), developer = JoinAuth.DevTestKey. null = refuse.
         public static byte[] SessionKey(bool developer, string normalizedCode)
@@ -237,9 +237,9 @@ namespace TS2MP.Shared
         public static Availability DevReset(GameContext ctx, MpState s, bool legacy, bool saveIsolationArmed, bool worldLoadedBefore)
         {
             if (legacy) return Availability.No(MenuRules.LegacyText);
-            if (MenuRules.Busy(s)) return Availability.No("Es läuft eine Mehrspieler-Sitzung.");
-            if (saveIsolationArmed) return Availability.No("Der Testordner ist in diesem Spiel in Benutzung. Spiel neu starten, dann zurücksetzen.");
-            if (ctx != GameContext.MainMenu || worldLoadedBefore) return Availability.No("Nur im Hauptmenü, bevor ein Spielstand geladen wurde (Spiel neu starten).");
+            if (MenuRules.Busy(s)) return Availability.No("A multiplayer session is active.");
+            if (saveIsolationArmed) return Availability.No("The test folder is in use. Restart the game before resetting the scenario.");
+            if (ctx != GameContext.MainMenu || worldLoadedBefore) return Availability.No("Restart the game and reset the scenario at the main menu before loading a save.");
             return Availability.Yes;
         }
 
@@ -247,7 +247,7 @@ namespace TS2MP.Shared
         // meant as a story campaign; story steps never use the copy (src/Shared/DevScenario.cs).
         public static string DevCopyRefusal(bool copyHasSave)
         {
-            return copyHasSave ? null : "Die Kopie deines Spielstands enthält keinen Spielstand. Wähle einen Story-Index (eigener Test-Spielstand, kein echter Spielstand nötig).";
+            return copyHasSave ? null : "The copy contains no save data. Select a story step to create a separate test save.";
         }
     }
 
@@ -271,7 +271,7 @@ namespace TS2MP.Shared
 
         void Set(MpState s, string status, double now) { State = s; Status = status; _since = now; }
 
-        public void Fail(string error, double now) { Error = error; Set(MpState.Error, "Fehler: " + error, now); }
+        public void Fail(string error, double now) { Error = error; Set(MpState.Error, "Error: " + error, now); }
         public void ClearError() { if (State == MpState.Error) { Error = null; State = MpState.Offline; Status = "Offline"; } }
 
         // ---- host ----
@@ -279,20 +279,20 @@ namespace TS2MP.Shared
         {
             var a = MenuRules.Host(ctx, State, Legacy, ClientModeSticky);
             if (!a.Enabled) return a.Reason;
-            if (!NetConfig.ValidPort(port)) return "Ungültiger Port (1024–65535).";
+            if (!NetConfig.ValidPort(port)) return "Enter a port from 1024 to 65535.";
             Error = null; _hostWorldEntered = false;
-            Set(MpState.HostStarting, "Host wird vorbereitet …", now);
+            Set(MpState.HostStarting, "Preparing session...", now);
             return null;
         }
 
         public void HostStarted(bool ok, string error, double now)
         {
             if (State != MpState.HostStarting) return;
-            if (!ok) { Fail(error ?? "Host konnte nicht gestartet werden", now); return; }
+            if (!ok) { Fail(error ?? "Couldn't start hosting.", now); return; }
             Set(MpState.HostArmed, ArmedText, now);
         }
 
-        public const string ArmedText = "Host vorbereitet – lade jetzt deinen Spielstand (Fortsetzen oder ein Spiel beginnen). Spieler 2 kann beitreten, sobald deine Welt geladen ist.";
+        public const string ArmedText = "Session prepared. Load your save.";
 
         // Called every frame while hosting. Returns true when the session must end (host returned to the main menu after its
         // world was loaded). W4.2B.3: in the main menu before any world load the prepared session simply waits (HostArmed).
@@ -302,12 +302,12 @@ namespace TS2MP.Shared
             if (ctx == GameContext.MainMenu)
             {
                 if (!_hostWorldEntered) { if (State != MpState.HostArmed) Set(MpState.HostArmed, ArmedText, now); return false; }
-                Set(MpState.Disconnecting, "Sitzung wird beendet (Hauptmenü) …", now); return true;
+                Set(MpState.Disconnecting, "Back at the main menu. Ending session...", now); return true;
             }
             _hostWorldEntered = true;   // loading or in the world
-            if (clientConnected) { if (State != MpState.Connected) Set(MpState.Connected, "Spieler 2 ist verbunden", now); }
-            else if (readinessReason == null) { if (State != MpState.HostReady) Set(MpState.HostReady, "Bereit – warte auf Spieler 2", now); }
-            else if (State != MpState.HostWaiting || !ReferenceEquals(_lastReason, readinessReason)) { _lastReason = readinessReason; Set(MpState.HostWaiting, "Beitritt pausiert: " + readinessReason, now); }
+            if (clientConnected) { if (State != MpState.Connected) Set(MpState.Connected, "Player 2 connected", now); }
+            else if (readinessReason == null) { if (State != MpState.HostReady) Set(MpState.HostReady, "Ready for Player 2", now); }
+            else if (State != MpState.HostWaiting || !ReferenceEquals(_lastReason, readinessReason)) { _lastReason = readinessReason; Set(MpState.HostWaiting, "Joining paused: " + readinessReason, now); }
             return false;
         }
 
@@ -319,12 +319,12 @@ namespace TS2MP.Shared
             var a = MenuRules.Join(ctx, State, Legacy, isolationAvailable);
             if (!a.Enabled) return a.Reason;
             host = (host ?? "").Trim();
-            if (!NetConfig.ValidConnectAddress(host)) return "Ungültige Adresse (IPv4 oder DNS-Name, ohne Port).";
+            if (!NetConfig.ValidConnectAddress(host)) return "Enter an IPv4 address or DNS name without a port.";
             int port;
-            if (!NetConfig.TryParsePort(portText, out port)) return "Ungültiger Port (1024–65535).";
+            if (!NetConfig.TryParsePort(portText, out port)) return "Enter a port from 1024 to 65535.";
             req = new JoinRequest { Host = host, Port = port, Code = null };
             Error = null; _continued = false; _hostWaitSeen = false; _clientWorldEntered = false; _clientMenuSince = -1;
-            Set(MpState.ClientConnecting, "Verbinde mit Test-Host " + host + ":" + port + " …", now);
+            Set(MpState.ClientConnecting, "Connecting to test host " + host + ":" + port + "...", now);
             return null;
         }
 
@@ -334,14 +334,14 @@ namespace TS2MP.Shared
             var a = MenuRules.Join(ctx, State, Legacy, isolationAvailable);
             if (!a.Enabled) return a.Reason;
             host = (host ?? "").Trim();
-            if (!NetConfig.ValidConnectAddress(host)) return "Ungültige Adresse (IPv4 oder DNS-Name, ohne Port).";
+            if (!NetConfig.ValidConnectAddress(host)) return "Enter an IPv4 address or DNS name without a port.";
             int port;
-            if (!NetConfig.TryParsePort(portText, out port)) return "Ungültiger Port (1024–65535).";
+            if (!NetConfig.TryParsePort(portText, out port)) return "Enter a port from 1024 to 65535.";
             string code = JoinAuth.Normalize(codeText);
-            if (code == null) return "Ungültiger Beitrittscode – bitte auf Tippfehler prüfen.";
+            if (code == null) return "Invalid join code. Check for typos.";
             req = new JoinRequest { Host = host, Port = port, Code = code };
             Error = null; _continued = false; _hostWaitSeen = false; _clientWorldEntered = false; _clientMenuSince = -1;
-            Set(MpState.ClientConnecting, "Verbinde mit " + host + ":" + port + " …", now);
+            Set(MpState.ClientConnecting, "Connecting to " + host + ":" + port + "...", now);
             return null;
         }
 
@@ -359,12 +359,12 @@ namespace TS2MP.Shared
             {
                 case MpState.ClientConnecting:
                     if (node == ConnState.Failed) { Fail(Explain(fatal, lastReject), now); return ClientAction.GiveUp; }
-                    if (node == ConnState.Preparing) { Set(MpState.ClientPreparing, "Verbunden – Speicherschutz wird aktiviert …", now); return ClientAction.ArmIsolation; }
-                    if (node == ConnState.Connected && ClientModeSticky) { Set(MpState.ClientSynchronizing, "Weltdaten werden synchronisiert …", now); return ClientAction.None; }
-                    if (ctx != GameContext.MainMenu) { Fail("Hauptmenü wurde während des Verbindens verlassen", now); return ClientAction.GiveUp; }
-                    if (hostWait != null) { _hostWaitSeen = true; Status = "Host ist noch nicht bereit (lädt) – neuer Versuch …"; }
+                    if (node == ConnState.Preparing) { Set(MpState.ClientPreparing, "Connected. Enabling save protection...", now); return ClientAction.ArmIsolation; }
+                    if (node == ConnState.Connected && ClientModeSticky) { Set(MpState.ClientSynchronizing, "Syncing world data...", now); return ClientAction.None; }
+                    if (ctx != GameContext.MainMenu) { Fail("You left the main menu while connecting.", now); return ClientAction.GiveUp; }
+                    if (hostWait != null) { _hostWaitSeen = true; Status = "Host not ready yet. Retrying..."; }
                     if (now - _since > (_hostWaitSeen ? HostWaitTimeoutSeconds : ConnectTimeoutSeconds))
-                    { Fail(_hostWaitSeen ? "Host wurde nicht rechtzeitig bereit" : TimeoutText(failure), now); return ClientAction.GiveUp; }
+                    { Fail(_hostWaitSeen ? "Timed out waiting for the host to get ready." : TimeoutText(failure), now); return ClientAction.GiveUp; }
                     return ClientAction.None;
                 case MpState.ClientPreparing:
                     if (node == ConnState.Failed) { Fail(Explain(fatal, lastReject), now); return ClientAction.GiveUp; }
@@ -372,8 +372,8 @@ namespace TS2MP.Shared
                 case MpState.ClientSynchronizing:
                     if (node == ConnState.Failed) { Fail(Explain(fatal, lastReject), now); return ClientAction.GiveUp; }
                     if (node == ConnState.Connected && worldSynced && ctx == GameContext.MainMenu && !_continued) { _continued = true; return ClientAction.ContinueGame; }
-                    if (ctx == GameContext.Loading || ctx == GameContext.InWorld) { _clientWorldEntered = true; Set(MpState.Connected, "Verbunden als Spieler 2", now); return ClientAction.None; }
-                    if (!worldSynced && now - _since > SyncTimeoutSeconds) { Fail("Weltdaten vom Host kamen nicht an", now); return ClientAction.Abort; }
+                    if (ctx == GameContext.Loading || ctx == GameContext.InWorld) { _clientWorldEntered = true; Set(MpState.Connected, "Connected as Player 2", now); return ClientAction.None; }
+                    if (!worldSynced && now - _since > SyncTimeoutSeconds) { Fail("Didn't receive world data from the host.", now); return ClientAction.Abort; }
                     return ClientAction.None;
                 case MpState.Connected:
                     if (node == ConnState.Failed) { Fail(Explain(fatal, lastReject), now); return ClientAction.GiveUp; }
@@ -381,19 +381,19 @@ namespace TS2MP.Shared
                     else if (_clientWorldEntered)
                     {
                         // W4.2B.3: back in the main menu after playing = the session ends (rejoin from the main menu with F8)
-                        if (_clientMenuSince < 0) { _clientMenuSince = now; Status = "Sitzung wird beendet (Hauptmenü) …"; }
-                        if (now - _clientMenuSince >= MenuLeaveGraceSeconds) { Set(MpState.Disconnecting, "Sitzung wird beendet (Hauptmenü) …", now); return ClientAction.EndSession; }
+                        if (_clientMenuSince < 0) { _clientMenuSince = now; Status = "Back at the main menu. Ending session..."; }
+                        if (now - _clientMenuSince >= MenuLeaveGraceSeconds) { Set(MpState.Disconnecting, "Back at the main menu. Ending session...", now); return ClientAction.EndSession; }
                         return ClientAction.None;
                     }
-                    Status = node == ConnState.Connected ? "Verbunden als Spieler 2" : "Verbindung unterbrochen – neuer Versuch …";
+                    Status = node == ConnState.Connected ? "Connected as Player 2" : "Connection lost. Reconnecting...";
                     return ClientAction.None;
             }
             return ClientAction.None;
         }
 
-        public void IsolationArmed(double now) { ClientModeSticky = true; if (State == MpState.ClientPreparing) Status = "Speicherschutz aktiv – Systeme werden gestartet …"; }
-        public void IsolationFailed(string why, double now) { Fail("Speicherschutz konnte nicht bestätigt werden: " + why, now); }
-        public void SystemsConfirmed(double now) { if (State == MpState.ClientPreparing) Set(MpState.ClientSynchronizing, "Weltdaten werden synchronisiert …", now); }
+        public void IsolationArmed(double now) { ClientModeSticky = true; if (State == MpState.ClientPreparing) Status = "Save protection active. Starting multiplayer..."; }
+        public void IsolationFailed(string why, double now) { Fail("Couldn't verify save protection: " + why, now); }
+        public void SystemsConfirmed(double now) { if (State == MpState.ClientPreparing) Set(MpState.ClientSynchronizing, "Syncing world data...", now); }
 
         // ---- W4.2C.A multiplayer test campaign (host side) ----
         // True while THIS process has the isolated test-campaign host copy armed (MultiplayerMenu.PrepareTestCampaign).
@@ -405,37 +405,37 @@ namespace TS2MP.Shared
         public void TestCampaignReleased() { TestPrepared = false; }
         public bool TestReleaseDue(bool worldLoadedBefore) { return TestPrepared && !worldLoadedBefore && !ClientModeSticky && !Legacy && !Busy(); }
 
-        public void Stopped(double now) { if (State != MpState.Error) Set(MpState.Offline, ClientModeSticky ? "Offline (Spieler-2-Modus bleibt bis zum Neustart aktiv)" : "Offline", now); }
-        public void BeginStop(double now) { if (Busy()) Set(MpState.Disconnecting, "Sitzung wird beendet …", now); }
+        public void Stopped(double now) { if (State != MpState.Error) Set(MpState.Offline, ClientModeSticky ? "Offline (Player 2 mode stays active until you restart)" : "Offline", now); }
+        public void BeginStop(double now) { if (Busy()) Set(MpState.Disconnecting, "Ending session...", now); }
         public bool Busy() { return MenuRules.Busy(State); }
         public bool IsHostState { get { return State == MpState.HostStarting || State == MpState.HostArmed || State == MpState.HostReady || State == MpState.HostWaiting; } }
 
         // W9.3.5: shown to Player 2 when the host is still in the original single-player intro.
-        public const string PrologueJoinText = "Der Host spielt noch den Prolog (Einzelspieler-Intro). Beitreten geht, sobald er die erste Story-Aufgabe nach dem Intro erreicht hat – dann erneut verbinden.";
+        public const string PrologueJoinText = "The host is playing the single-player prologue. Try again when they reach the first story objective after the intro.";
 
         public static string Explain(string fatal, RejectCode? reject)
         {
             if (reject.HasValue)
                 switch (reject.Value)
                 {
-                    case RejectCode.AuthFailed: return "Beitrittscode falsch oder veraltet (der Host bekommt bei jedem Start einen neuen Code)";
-                    case RejectCode.ProtocolMismatch: return "Unterschiedliche Mod-Versionen (Netzwerkprotokoll) – beide brauchen dasselbe Release (dieser PC: " + ProtocolInfo.ModVersion + ")";
-                    case RejectCode.ModVersionMismatch: return "Unterschiedliche Mod-Versionen – beide brauchen dasselbe Release (dieser PC: " + ProtocolInfo.ModVersion + ")";
-                    case RejectCode.GameVersionMismatch: return "Unterschiedliche Spielversionen";
-                    case RejectCode.SessionFull: return "Es ist bereits ein Spieler 2 verbunden";
-                    case RejectCode.RateLimited: return "Zu viele Fehlversuche – bitte 2 Minuten warten";
-                    case RejectCode.HostNotReady: return "Host bereitet die Sitzung noch vor";
-                    case RejectCode.ScenarioInvalid: return "Story-Test des Hosts ist ungültig (Ursache im F10-Menü des Hosts) – kein weiterer Versuch";
+                    case RejectCode.AuthFailed: return "Incorrect or expired join code. Ask the host for a new invitation.";
+                    case RejectCode.ProtocolMismatch: return "Network protocol mismatch. Both players need the same mod version. This PC is running " + ProtocolInfo.ModVersion + ".";
+                    case RejectCode.ModVersionMismatch: return "Both players need the same mod version. This PC is running " + ProtocolInfo.ModVersion + ".";
+                    case RejectCode.GameVersionMismatch: return "Both players need the same game version.";
+                    case RejectCode.SessionFull: return "Player 2 is already connected.";
+                    case RejectCode.RateLimited: return "Too many failed attempts. Wait 2 minutes and try again.";
+                    case RejectCode.HostNotReady: return "The host is still preparing the session.";
+                    case RejectCode.ScenarioInvalid: return "The host's story test is invalid. No more retries. Check F10 on the host PC.";
                     case RejectCode.HostInPrologue: return PrologueJoinText;
                 }
             if (fatal != null)
             {
-                if (fatal.StartsWith("AUTH_REQUIRED")) return "Host verlangt einen Beitrittscode";
-                if (fatal.StartsWith("HOST_NOT_AUTHENTICATED")) return "Gegenstelle ist nicht der erwartete Host (Adresse prüfen)";
-                if (fatal.StartsWith("PREPARATION_FAILED")) return "Vorbereitung fehlgeschlagen";
-                return "Verbindung abgelehnt";
+                if (fatal.StartsWith("AUTH_REQUIRED")) return "The host requires a join code.";
+                if (fatal.StartsWith("HOST_NOT_AUTHENTICATED")) return "Couldn't verify the host's identity. Check the address.";
+                if (fatal.StartsWith("PREPARATION_FAILED")) return "Session setup failed.";
+                return "Connection refused.";
             }
-            return "Verbindung fehlgeschlagen";
+            return "Connection failed.";
         }
 
         // W7.2.1: connect timeout text by the last observed failure. NoResponse names every possible cause because the client
@@ -444,11 +444,11 @@ namespace TS2MP.Shared
         {
             switch (failure)
             {
-                case ConnectFailure.NoResponse: return "Host antwortet nicht – kein einziges Paket kam zurück (Host gestartet? Adresse und Port richtig? UDP-Portfreigabe im Router und Firewall des Hosts prüfen)";
-                case ConnectFailure.DnsFailed: return "Host-Adresse konnte nicht aufgelöst werden (Name prüfen oder IPv4-Adresse verwenden)";
-                case ConnectFailure.HandshakeTimeout: return "Host erreicht, aber die Anmeldung wurde nicht rechtzeitig abgeschlossen";
-                case ConnectFailure.ConnectionLost: return "Verbindung zum Host während der Anmeldung verloren";
-                default: return "Zeitüberschreitung – Host nicht erreichbar (Adresse, Port, Portfreigabe prüfen)";
+                case ConnectFailure.NoResponse: return "No response from the host. Check the host session, address, UDP port, router and firewall settings.";
+                case ConnectFailure.DnsFailed: return "Couldn't resolve the host address. Check the name or use an IPv4 address.";
+                case ConnectFailure.HandshakeTimeout: return "Reached the host, but the handshake timed out.";
+                case ConnectFailure.ConnectionLost: return "Lost connection to the host during the handshake.";
+                default: return "Connection timed out. Check the address, port and port forwarding.";
             }
         }
     }

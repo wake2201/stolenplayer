@@ -92,7 +92,7 @@ static class W6A1Tests
         Expect(pkg.IndexOf("EnableDeveloperMenu = true", StringComparison.Ordinal) < 0, "never enabled by packaging");
         var code = Menu(); var ui = Strip(Src("Plugin", "MultiplayerMenu.Ui.cs")); var dev = Strip(Src("Plugin", "MultiplayerMenu.Dev.cs"));
         Expect(code.Contains("_devAllowed = MenuRouting.DevMenuAllowed(settings.DevMenuEnabled, legacy);") && code.Contains("else if (_devAllowed && Input.GetKeyDown(_settings.DevMenuKey)) Hotkey(MenuPanel.Developer);"), "F10 read only when allowed");
-        Expect(code.Contains("if (test && !_devAllowed) { _hint = \"Entwicklermenü ist deaktiviert.\"; return; }"), "test host refused without the developer menu");
+        Expect(code.Contains("if (test && !_devAllowed) { _hint = \"The developer menu is disabled.\"; return; }"), "test host refused without the developer menu");
         Expect(ui.Contains("if (_panel == MenuPanel.Developer) { DrawDeveloper(); DrawPointer(); return; }")   /* W6A.2: + own pointer */, "developer window drawn only for the developer panel");
         foreach (var bad in new[] { "StartHost(true)", "JoinKind.Developer", "StoryCatalog", "_devStory", "PrepareTestCampaign", "ResetScenario", "Testkampagne hosten", "DevInfo" })
             Expect(ui.IndexOf(bad, StringComparison.Ordinal) < 0, "F8 menu has no developer feature: " + bad);
@@ -188,7 +188,7 @@ static class W6A1Tests
         var code = Menu();
         Expect(code.Contains("if (show && !_loading.Shown) ReleaseInputBlock();"), "menu input block handed to the join loading screen before it records the EventSystem");
         Expect(code.Contains("SyncInputBlock();") && code.Contains("DisposeUi();"), "per-frame sync + texture cleanup");
-        Expect(ui.Contains("CloseMenu(\"button\")") && ui.Contains("\"Spiel hosten\"") && ui.Contains("\"Spiel beitreten\"") && ui.Contains("\"BEITRITTSCODE\"") && ui.Contains("ProtocolInfo.ModVersion") && ui.Contains("_lc.Error"), "host / join / code / version / errors / close");
+        Expect(ui.Contains("CloseMenu(\"button\")") && ui.Contains("\"Host Game\"") && ui.Contains("\"Join Game\"") && ui.Contains("\"JOIN CODE\"") && ui.Contains("ProtocolInfo.ModVersion") && ui.Contains("_lc.Error"), "host / join / code / version / errors / close");
         foreach (var bad in new[] { "FindObjectsOfType", "GameObject.Find(", "Resources.FindObjectsOfTypeAll" }) Expect(ui.IndexOf(bad, StringComparison.Ordinal) < 0, "no scene-wide search in the menu UI: " + bad);
         var dev = Strip(Src("Plugin", "MultiplayerMenu.Dev.cs"));
         Expect(dev.Contains("if (_devInfo != null && now < _devInfoAt) return _devInfo;") && dev.Contains("if (_stepLabels == null)"), "developer status / list strings cached");

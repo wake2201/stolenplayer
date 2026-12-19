@@ -33,7 +33,7 @@ namespace TS2MP.Plugin
 
         void DevError(string why)
         {
-            _devError = "TESTKAMPAGNE NICHT GESTARTET – " + why + " Es ist keine Testkampagne aktiv: im Hauptmenü nichts laden, Ursache beheben und erneut „Testkampagne starten“.";
+            _devError = "TEST CAMPAIGN FAILED TO START – " + why + " No test campaign is active. Stay at the main menu without loading a save. Fix the issue and select Start Test Campaign again.";
             _log.Error("TEST_CAMPAIGN start failed: " + why + " (no test campaign is active; the sandbox was released)");
         }
 
@@ -45,22 +45,22 @@ namespace TS2MP.Plugin
             string why, storyDir = DevScenario.StoryDataDir(_settings.DataDir);
             why = DevScenario.Plan(_devStory, _settings.DataDir, storyDir != null && Directory.Exists(storyDir), SaveGuard.RealDir, SaveGuard.GameDir, DateTime.Now.ToString("yyyyMMdd-HHmmss"), out plan);
             if (why != null) { DevError(why); return false; }
-            if (!ResolvePrefs()) { DevError("Speicher-API des Spiels nicht gefunden (SPrefs / FBPP)."); plan = null; return false; }
+            if (!ResolvePrefs()) { DevError("Couldn't find the game's save API (SPrefs / FBPP)."); plan = null; return false; }
             if (!_lc.TestPrepared)
             {
                 if (plan.MoveAsideTo != null)
                 {
-                    if (SaveGuard.Armed) { DevError("Der Testordner ist in diesem Spiel schon in Benutzung – Spiel neu starten."); plan = null; return false; }
+                    if (SaveGuard.Armed) { DevError("The test folder is already in use. Restart the game."); plan = null; return false; }
                     try { Directory.Move(plan.DataDir, plan.MoveAsideTo); _log.Info("TEST_CAMPAIGN previous story-test folder moved aside (not deleted): " + plan.DataDir + " -> " + plan.MoveAsideTo); }
-                    catch (Exception ex) { DevError("Alter Story-Testordner konnte nicht beiseitegelegt werden: " + ex.Message); plan = null; return false; }
+                    catch (Exception ex) { DevError("Couldn't move the previous story test folder: " + ex.Message); plan = null; return false; }
                 }
-                if (!PrepareTestCampaign(plan)) { DevError(_hint ?? "Isolierter Speicherbereich konnte nicht vorbereitet werden (siehe Log)."); plan = null; return false; }
+                if (!PrepareTestCampaign(plan)) { DevError(_hint ?? "Couldn't prepare isolated storage. Check the log."); plan = null; return false; }
             }
             if (!SaveGuard.Armed || !SaveGuard.DevHost || !SaveGuard.RuntimeCheck())
-            { DevError("Speicherschutz des Test-Spielstands nicht bestätigt (siehe Log)."); ReleaseTestIfDue("sandbox not verified"); plan = null; return false; }
+            { DevError("Couldn't verify test save protection. Check the log."); ReleaseTestIfDue("sandbox not verified"); plan = null; return false; }
             if (plan.Mode == DevMode.StorySeed)
             {
-                if (!ResolveSeed()) { DevError("MainMenu.StartNewGame / skipIntro des Spiels nicht gefunden."); ReleaseTestIfDue("seed API missing"); plan = null; return false; }
+                if (!ResolveSeed()) { DevError("Couldn't find MainMenu.StartNewGame or skipIntro."); ReleaseTestIfDue("seed API missing"); plan = null; return false; }
             }
             else
             {
@@ -78,12 +78,12 @@ namespace TS2MP.Plugin
             var a = MenuRules.PrepareTest(Context(), _lc.State, _legacy, _lc.ClientModeSticky, _isolationAvailable, _lc.TestPrepared, _worldLoadedOnce);
             if (!a.Enabled) { _hint = a.Reason; return false; }
             string dir = plan.DataDir, why;
-            try { Directory.CreateDirectory(dir); } catch (Exception ex) { _hint = "Testordner konnte nicht angelegt werden: " + ex.Message; return false; }
+            try { Directory.CreateDirectory(dir); } catch (Exception ex) { _hint = "Couldn't create the test folder: " + ex.Message; return false; }
             bool wasArmed = SaveGuard.Armed;
             if (!SaveGuard.PrepareTestHostSave(dir, plan.SeedFromReal, out why))
             {
                 _log.Error("TEST_CAMPAIGN save isolation could not be verified: " + why);
-                _hint = "Testkampagne konnte nicht sicher vorbereitet werden (siehe Log).";
+                _hint = "Couldn't safely prepare the test campaign. Check the log.";
                 if (SaveGuard.Armed || wasArmed) _runner.RequestQuit("SAVE_GUARD_FAILED after arming the test campaign: quitting to protect the real saves (fail closed).");
                 return false;
             }
@@ -112,8 +112,8 @@ namespace TS2MP.Plugin
             try
             {
                 var mm = _menuType != null ? UnityEngine.Object.FindObjectOfType(_menuType) : null;   // once
-                if (mm == null) throw new InvalidOperationException("Hauptmenü des Spiels nicht gefunden");
-                if (!SaveGuard.Armed || !SaveGuard.DevHost || !SaveGuard.RuntimeCheck()) throw new InvalidOperationException("Speicherschutz nicht bestätigt");
+                if (mm == null) throw new InvalidOperationException("Game main menu not found");
+                if (!SaveGuard.Armed || !SaveGuard.DevHost || !SaveGuard.RuntimeCheck()) throw new InvalidOperationException("Couldn't verify save protection");
                 CloseMenu("test campaign start");
                 if (plan.Mode == DevMode.SaveCopy)
                 {
@@ -131,8 +131,8 @@ namespace TS2MP.Plugin
                 {
                     _appliedStory = 0;
                     string ib = DevScenario.VerifySeed(0, _spGet, plan.Launch);
-                    ScenarioInvalid(ib != null ? "Intro-Spielstand ungültig: " + ib : "Intro (Index 0) ist im Original Einzelspieler – Spieler 2 kann nicht beitreten. Für Koop einen Index ab 3 wählen.");
-                    if (ib != null) { _devError = "Intro-Spielstand ungültig: " + ib; _log.Error("TEST_STORY intro seed invalid: " + ib); }
+                    ScenarioInvalid(ib != null ? "Invalid intro save: " + ib : "The intro (index 0) is single-player only. Choose index 3 or higher for co-op.");
+                    if (ib != null) { _devError = "Invalid intro save: " + ib; _log.Error("TEST_STORY intro seed invalid: " + ib); }
                     else _log.Info("TEST_STORY original MainMenu.StartNewGame WITH intro in the sandbox (selected " + DevScenario.Label(plan.Selected) + ", launched at index 0, CurrentLocation -1); host only: Player 2 joins are refused (the intro is single-player in the original)");
                     return;
                 }
@@ -144,7 +144,7 @@ namespace TS2MP.Plugin
                 _fbppSave();
                 _appliedStory = plan.Story; StartScenarioCheck(plan.Story);
                 string bad = DevScenario.VerifySeed(plan.Story, _spGet, plan.Launch);
-                if (bad != null) { _devError = "Story-Testspielstand ungültig: " + bad; ScenarioInvalid("Spielstand: " + bad); _log.Error("TEST_STORY seed invalid: " + bad); }
+                if (bad != null) { _devError = "Invalid story test save: " + bad; ScenarioInvalid("Save: " + bad); _log.Error("TEST_STORY seed invalid: " + bad); }
                 if (bad == null && plan.Launch != null && plan.Selected != plan.Story) _log.Info("TEST_STORY staged launch: selected " + DevScenario.Label(plan.Selected) + ", seeded at " + DevScenario.Label(plan.Story) + " - play forward into the selected step (" + plan.Launch.Note + ")");
                 if (bad == null) _log.Info("TEST_STORY seed: original MainMenu.StartNewGame (skip intro) in the sandbox, then " + string.Join(", ", keys.Select((kk, ii) => kk + " = " + vals[ii]).ToArray()) + " (" + DevScenario.Label(plan.Story) + "), FreeMode 0, CurrentLocation " + DevScenario.SeedLocation + "; loading MainScene");
             }
@@ -152,8 +152,8 @@ namespace TS2MP.Plugin
             {
                 string why = ex is System.Reflection.TargetInvocationException && ex.InnerException != null ? ex.InnerException.Message : ex.Message;
                 _log.Error("TEST_CAMPAIGN automatic load failed: " + why);
-                if (!_worldLoadedOnce && !_worldSceneLoaded) { CancelHost("automatic test load failed"); DevError("Automatisches Laden fehlgeschlagen: " + why + "."); }
-                else _devError = "Automatisches Laden fehlgeschlagen: " + why + " (siehe Log).";
+                if (!_worldLoadedOnce && !_worldSceneLoaded) { CancelHost("automatic test load failed"); DevError("Automatic loading failed: " + why + "."); }
+                else _devError = "Automatic loading failed: " + why + " (see log).";
             }
         }
 
@@ -209,7 +209,7 @@ namespace TS2MP.Plugin
             if (ctx != GameContext.InWorld) return;
             if (_checkIndex < 0)
             {
-                if (!_readyLogged && _hostGateReason == null) { _readyLogged = true; _log.Info("TEST_CAMPAIGN HOST READY: Player 2 can join now with F10 -> Testkampagne beitreten (address of this PC, UDP " + _port + ", no code)"); }
+                if (!_readyLogged && _hostGateReason == null) { _readyLogged = true; _log.Info("TEST_CAMPAIGN HOST READY: Player 2 can join now with F10 -> Join Test Campaign (address of this PC, UDP " + _port + ", no code)"); }
                 return;
             }
             if (_scenarioState == ScenarioState.Valid || _scenarioState == ScenarioState.Invalid) return;
@@ -220,21 +220,21 @@ namespace TS2MP.Plugin
             if (_checkSince < 0) _checkSince = now;
             ResolveLive(_gmType);
             var f = GatherFacts(_checkIndex);
-            string bad = f == null ? "StoryManager noch nicht bereit" : DevScenario.Check(f);
+            string bad = f == null ? "StoryManager isn't ready yet" : DevScenario.Check(f);
             if (bad == null)
             {
                 _scenarioState = ScenarioState.Valid; _scenarioDetail = null;
                 _actionsLine = ActionsLine(_checkIndex);
-                _devCheck = DevScenario.Label(_checkIndex) + " – geprüft OK (Region, Voraussetzungen, Spieler-2-Datensatz, Spawn)" + (_actionsLine != null ? "\nAktionen: " + _actionsLine : "");
+                _devCheck = DevScenario.Label(_checkIndex) + " – Checks passed" + (_actionsLine != null ? "\n" + _actionsLine : "");
                 _log.Info("TEST_STORY scenario check OK after " + (now - _checkSince).ToString("0.0") + " s: live " + DevScenario.Label(_checkIndex) + ", region " + Regions.Name(f.Region) + ", drone " + f.EquippedDrone + ", Player-2 record ok, spawn: " + f.SpawnNote);
                 if (_actionsLine != null) _log.Info("TEST_STORY story actions (diagnostic, not a join condition): " + _actionsLine);
                 _readyLogged = true;
-                _log.Info("TEST_CAMPAIGN HOST READY: Player 2 can join now with F10 -> Testkampagne beitreten (address of this PC, UDP " + _port + ", no code)");
+                _log.Info("TEST_CAMPAIGN HOST READY: Player 2 can join now with F10 -> Join Test Campaign (address of this PC, UDP " + _port + ", no code)");
             }
             else if (now - _checkSince > 20)
             {
                 ScenarioInvalid(bad);
-                _devCheck = "FEHLER – " + bad; _devError = "Story-Test ungültig: " + bad + " Spieler 2 kann nicht beitreten (Beitritte werden endgültig abgelehnt, Spieler 2 versucht es nicht erneut).";
+                _devCheck = "ERROR – " + bad; _devError = "Invalid story test: " + bad + "\nPlayer 2 can't join. Automatic retries have stopped.";
                 _log.Error("TEST_STORY scenario check FAILED (final after 20 s): " + bad + " - joins refused permanently (ScenarioInvalid), no HOST READY");
             }
             else
@@ -291,9 +291,9 @@ namespace TS2MP.Plugin
             int idx = _smStory(mgr); int need = 0;
             foreach (var p in ScenarioPrereqs.For(idx)) if (p.EquippedDroneId != 0) need = p.EquippedDroneId;
             int have = EquippedDrone();
-            if (need == 0) { _p2CheckState = 2; _devCheck = "Spieler 2: " + DevScenario.Label(idx) + " (keine Ausrüstungs-Voraussetzung)"; return; }
-            if (have == need) { _p2CheckState = 2; _devCheck = "Spieler 2: " + DevScenario.Label(idx) + " – eigene Drohne " + have + " ausgerüstet"; _log.Info("TEST_SCENARIO Player 2 check OK: own drone " + have + " equipped (original FindDrone / AssignDrone)"); }
-            else if (now - _p2CheckSince > 20) { _p2CheckState = 2; _devCheck = "Spieler 2: FEHLER – Drohne " + need + " nicht ausgerüstet"; _log.Error("TEST_SCENARIO Player 2 check FAILED: drone " + need + " not equipped (have " + have + ")"); }
+            if (need == 0) { _p2CheckState = 2; _devCheck = DevScenario.Label(idx) + " (no gear needed)"; return; }
+            if (have == need) { _p2CheckState = 2; _devCheck = DevScenario.Label(idx) + " – Drone " + have + " equipped"; _log.Info("TEST_SCENARIO Player 2 check OK: own drone " + have + " equipped (original FindDrone / AssignDrone)"); }
+            else if (now - _p2CheckSince > 20) { _p2CheckState = 2; _devCheck = "Player 2: ERROR – Drone " + need + " isn't equipped"; _log.Error("TEST_SCENARIO Player 2 check FAILED: drone " + need + " not equipped (have " + have + ")"); }
         }
 
         // The main menu's save info was read from the real folder; the original LoadContinueTxt re-reads it (now redirected).
@@ -330,16 +330,16 @@ namespace TS2MP.Plugin
             var a = MenuRouting.DevReset(Context(), _lc.State, _legacy, SaveGuard.Armed, _worldLoadedOnce);
             if (!a.Enabled) { _hint = a.Reason; return; }
             string dir = SaveIsolation.TestCampaignDataDir(_settings.DataDir), why;
-            if (!Directory.Exists(dir)) { _hint = "Kein Testszenario vorhanden – der nächste Test-Host kopiert deinen Spielstand frisch."; return; }
+            if (!Directory.Exists(dir)) { _hint = "No test scenario found. The next test host will use a fresh copy of your save."; return; }
             string dst = SaveIsolation.ResetDestination(dir, SaveGuard.RealDir, SaveGuard.GameDir, DateTime.Now.ToString("yyyyMMdd-HHmmss"), out why);
-            if (dst == null) { _hint = "Zurücksetzen verweigert: " + why; _log.Error("TEST_RESET refused: " + why); return; }
+            if (dst == null) { _hint = "Can't reset the scenario: " + why; _log.Error("TEST_RESET refused: " + why); return; }
             try
             {
                 Directory.Move(dir, dst);
-                _hint = "Testszenario zurückgesetzt. Der nächste Test-Host kopiert deinen echten Spielstand neu (alter Stand: " + Path.GetFileName(dst) + ").";
+                _hint = "Scenario reset. The next test host will use a fresh copy of your save. Previous data moved to " + Path.GetFileName(dst) + ".";
                 _log.Info("TEST_RESET test campaign folder moved aside (not deleted): " + dir + " -> " + dst + "; the next developer host seeds a fresh copy of the real save");
             }
-            catch (Exception ex) { _hint = "Zurücksetzen fehlgeschlagen: " + ex.Message; _log.Error("TEST_RESET move failed", ex); }
+            catch (Exception ex) { _hint = "Reset failed: " + ex.Message; _log.Error("TEST_RESET move failed", ex); }
         }
 
         // ---------------------------------------------------------------- window (function first)
@@ -349,7 +349,7 @@ namespace TS2MP.Plugin
         {
             float w = Mathf.Min(720, Screen.width - 20), h = Mathf.Min(780, Screen.height - 20);
             _devRect = new Rect(Mathf.Round((Screen.width - w) / 2f), Mathf.Round((Screen.height - h) / 2f), w, h);
-            GUI.Box(_devRect, "TS2MP Entwicklermenü (" + _settings.DevMenuKey + ")");
+            GUI.Box(_devRect, "TS2MP Developer Menu (" + _settings.DevMenuKey + ")");
             GUI.Box(_devRect, GUIContent.none);   // second pass: opaque enough over the main menu
             GUILayout.BeginArea(new Rect(_devRect.x + 10, _devRect.y + 24, _devRect.width - 20, _devRect.height - 34));
             DevWindow();
@@ -362,7 +362,7 @@ namespace TS2MP.Plugin
             _devScroll = GUILayout.BeginScrollView(_devScroll);
             if (_devError != null) { GUILayout.Label("!! " + _devError); GUILayout.Space(4); }
             GUILayout.Label(DevInfo());
-            if (_lc.State == MpState.Error && _lc.Error != null) GUILayout.Label("Fehler: " + _lc.Error);
+            if (_lc.State == MpState.Error && _lc.Error != null) GUILayout.Label("Error: " + _lc.Error);
             if (_hint != null) GUILayout.Label(">> " + _hint);
             GUILayout.Space(6);
 
@@ -370,14 +370,14 @@ namespace TS2MP.Plugin
             else if (_hostCode != null && (_lc.IsHostState || _lc.State == MpState.Connected))
             {
                 GUILayout.Label(HostLine(true));
-                GUILayout.Label("UDP " + _port + (_runner.TestCampaignActive ? " – TESTKAMPAGNE" : " – normale Kampagne") + (_appliedStory >= 0 ? " – " + DevScenario.Label(_appliedStory) : ""));
-                if (GUILayout.Button("Hosten abbrechen")) CancelHost("cancelled in the developer menu");
+                GUILayout.Label("UDP " + _port + (_runner.TestCampaignActive ? " – TEST CAMPAIGN" : " – Regular campaign") + (_appliedStory >= 0 ? " – " + DevScenario.Label(_appliedStory) : ""));
+                if (GUILayout.Button("Stop Hosting")) CancelHost("cancelled in the developer menu");
                 DevSelfTestButton();
             }
             else if (_lc.Busy() && !_lc.IsHostState)
             {
                 GUILayout.Label("CLIENT: " + _lc.Status);
-                if (GUILayout.Button(_lc.State == MpState.Connected ? "Verbindung trennen" : "Abbrechen")) StopSession("disconnected in the developer menu");
+                if (GUILayout.Button(_lc.State == MpState.Connected ? "Disconnect" : "Cancel")) StopSession("disconnected in the developer menu");
                 DevSelfTestButton();
             }
             else
@@ -387,15 +387,15 @@ namespace TS2MP.Plugin
                 DevJoinSection(ctx);
                 GUILayout.Space(10);
                 var ra = MenuRouting.DevReset(ctx, _lc.State, _legacy, SaveGuard.Armed, _worldLoadedOnce);
-                GUILayout.Label("— Testszenario zurücksetzen —");
-                GUILayout.Label("Verschiebt <TS2MP>\\testcampaign (Story-Test-Spielstände, Kopie, Test-Datensätze, Test-Sandbox) nach testcampaign.reset-<Zeit>. Nichts wird gelöscht; echte Spielstände bleiben unberührt. (Ein Story-Start legt seinen Test-Spielstand ohnehin jedes Mal frisch an.)");
+                GUILayout.Label("— Reset Test Scenario —");
+                GUILayout.Label("Moves <TS2MP>\\testcampaign (story test saves, save copy, test records and sandbox) to testcampaign.reset-<timestamp>. This keeps all files and leaves your original saves untouched. Each story test starts with a fresh save.");
                 GUI.enabled = ra.Enabled;
-                if (GUILayout.Button("Testszenario zurücksetzen")) ResetScenario();
+                if (GUILayout.Button("Reset Test Scenario")) ResetScenario();
                 GUI.enabled = true;
                 if (!ra.Enabled) GUILayout.Label(ra.Reason);
             }
             GUILayout.EndScrollView();
-            if (GUILayout.Button("Schließen (" + _settings.DevMenuKey + ")")) CloseMenu("button");
+            if (GUILayout.Button("Close (" + _settings.DevMenuKey + ")")) CloseMenu("button");
         }
 
         // W10.5: in-game sync self-test on the real objects (traffic copies, police copies, passenger HUD stars); result in the
@@ -404,20 +404,20 @@ namespace TS2MP.Plugin
         void DevSelfTestButton()
         {
             if (_lc.State != MpState.Connected) return;
-            if (GUILayout.Button("Sync-Selbsttest (Ergebnis im Log)"))
+            if (GUILayout.Button("Run Sync Self-Test (See Log)"))
             {
                 var w = NerWorld.Instance;
-                _selfTestNote = w == null ? "Selbsttest nicht verfügbar (NPC-System aus)" : (w.SelfTest("f10") ? "Selbsttest: PASS (Details im Log)" : "Selbsttest: FAIL (Details im Log)");
+                _selfTestNote = w == null ? "Self-test unavailable. The NPC system is off." : (w.SelfTest("f10") ? "Self-test passed. See the log for details." : "Self-test failed. See the log for details.");
             }
             if (_selfTestNote != null) GUILayout.Label(_selfTestNote);
         }
 
         void DevHostSection(GameContext ctx)
         {
-            GUILayout.Label("— Testkampagne starten (Host) —");
+            GUILayout.Label("— Host Test Campaign —");
             var a = MenuRules.PrepareTest(ctx, _lc.State, _legacy, _lc.ClientModeSticky, _isolationAvailable, _lc.TestPrepared, _worldLoadedOnce);
             GUILayout.BeginHorizontal();
-            GUILayout.Label("UDP-Port:", GUILayout.Width(80));
+            GUILayout.Label("UDP port:", GUILayout.Width(80));
             _portText = Digits(GUILayout.TextField(_portText ?? "", 5, GUILayout.Width(80)));
             GUILayout.EndHorizontal();
             DevStorySelector();
@@ -425,20 +425,20 @@ namespace TS2MP.Plugin
             var selLaunch = _devStory >= 0 ? StoryLaunch.For(_devStory) : null;
             bool refused = selLaunch != null && !selLaunch.Startable;   // W9.3.1 (WP3): a step without a start path cannot be started (no click that silently fails)
             GUI.enabled = (a.Enabled || _lc.TestPrepared) && !refused;
-            if (GUILayout.Button(_devStory < 0 ? "Testkampagne starten (Kopie meines Spielstands)" : "Testkampagne starten – " + DevScenario.Label(_devStory), GUILayout.Height(34))) StartHost(true);
+            if (GUILayout.Button(_devStory < 0 ? "Start Test Campaign (Save Copy)" : "Start Test Campaign – Index " + _devStory, GUILayout.Height(34))) StartHost(true);
             GUI.enabled = true;
             if (!a.Enabled && !_lc.TestPrepared) GUILayout.Label(a.Reason);
-            if (refused) GUILayout.Label("Start gesperrt: Story-Index " + _devStory + " – " + selLaunch.Note);
+            if (refused) GUILayout.Label("Can't start story index " + _devStory + " – " + selLaunch.Note);
             GUILayout.Label(_devStory < 0
-                ? "Lädt eine isolierte KOPIE deines Spielstands automatisch (mit seinem eigenen Story-Stand, auch Freier Modus)."
+                ? "Automatically loads an isolated copy of your save with its current story progress or Free Mode settings."
                 : selLaunch != null && selLaunch.Intro
                 ? IntroHostOnlyNote
-                : "Startet automatisch: eigener, frischer Test-Spielstand (originales Neues Spiel ohne Intro, NICHT dein echter Spielstand), Story-Index " + _devStory + ", Testoptionen wie oben. Danach lädt die Welt von selbst – im Original-Menü nichts anklicken.");
-            GUILayout.Label("Spieler 2: erst beitreten, wenn F10 / Log „HOST BEREIT“ meldet (der Beitritt wartet sonst automatisch).");
+                : "Creates a separate test save using New Game, skips the intro and applies the options above for story index " + _devStory + ". Your original save stays intact. Wait for the world to load automatically.");
+            GUILayout.Label("Player 2 can join when F10 or the log shows HOST READY. Early connections wait automatically.");
         }
 
         // W9.3.3: the prologue stays host-only (original single-player intro, StoryCatalog 0..2 Unsupported).
-        internal const string IntroHostOnlyNote = "Prolog (Index 0): NUR HOST – das Original-Intro ist Einzelspieler, Spieler 2 kann währenddessen nicht beitreten. Prolog abschließen (oder einen Index ab 3 wählen), danach die Kampagne normal hosten; Spieler 2 tritt dann bei.";
+        internal const string IntroHostOnlyNote = "Prologue (index 0) – HOST ONLY. Player 2 can't join during the single-player intro. Finish the prologue or select index 3 or higher, then host the campaign as usual.";
 
         void DevStorySelector()
         {
@@ -448,23 +448,23 @@ namespace TS2MP.Plugin
                 foreach (var s in StoryCatalog.Steps) _stepLabels[s.Index] = SupportMark[(int)StoryLaunch.For(s.Index).Support] + DevScenario.Label(s.Index);   // W9.3.1: effective support of the start path   // W6A.3: index and original objective together
             }
             GUILayout.BeginHorizontal();
-            GUILayout.Label("Story-Index:", GUILayout.Width(90));
-            if (GUILayout.Button("Kopie meines Spielstands", GUILayout.Width(170))) _devStory = -1;
+            GUILayout.Label("Story index:", GUILayout.Width(90));
+            if (GUILayout.Button("Copy My Save", GUILayout.Width(170))) _devStory = -1;
             if (GUILayout.Button("−10", GUILayout.Width(40))) _devStory = Mathf.Clamp(_devStory - 10, 0, StoryCatalog.Count - 1);
             if (GUILayout.Button("−1", GUILayout.Width(34))) _devStory = Mathf.Clamp(_devStory - 1, 0, StoryCatalog.Count - 1);
             if (GUILayout.Button("+1", GUILayout.Width(34))) _devStory = Mathf.Clamp(_devStory + 1, 0, StoryCatalog.Count - 1);
             if (GUILayout.Button("+10", GUILayout.Width(40))) _devStory = Mathf.Clamp(_devStory + 10, 0, StoryCatalog.Count - 1);
             GUILayout.EndHorizontal();
             var sel = StoryCatalog.Get(_devStory);
-            if (sel == null) GUILayout.Label("Gewählt: Kopie deines Spielstands (kein Story-Index, eigener Story-Stand der Kopie).");
+            if (sel == null) GUILayout.Label("Selected: Copy My Save. The copy keeps your current progress without a story index override.");
             else
             {
-                GUILayout.Label("Gewählt: " + _stepLabels[sel.Index]);
+                GUILayout.Label("Selected: " + _stepLabels[sel.Index]);
                 var ln = StoryLaunch.For(sel.Index);
-                GUILayout.Label(ln.Support == StepSupport.Supported ? "Unterstützt (direkter Start)." + (sel.Reason.Length > 0 ? " " + sel.Reason : "") : (ln.Support == StepSupport.Limited ? "Eingeschränkt: " : "NICHT startbar: ") + (ln.Kind == LaunchKind.Seed ? sel.Reason : ln.Note));
-                GUILayout.Label("Ausgangslage = originales Neues Spiel auf diesem Index: frühere Schritte werden nicht nachgespielt (keine Gegenstände, Aufgaben, Schuldenabzüge oder Zähler früherer Schritte).");
+                GUILayout.Label(ln.Support == StepSupport.Supported ? "Supported. Start directly at this step." + (sel.Reason.Length > 0 ? " " + sel.Reason : "") : (ln.Support == StepSupport.Limited ? "Limited support: " : "Can't start: ") + (ln.Kind == LaunchKind.Seed ? sel.Reason : ln.Note));
+                GUILayout.Label("The scenario starts with a new game at the launch index. Earlier steps are skipped, including their items, tasks, debt payments and counters.");
             }
-            GUILayout.Label("Legende: OK unterstützt · ~ eingeschränkt · X nicht unterstützt");
+            GUILayout.Label("OK Supported   ·   ~ Limited support   ·   X Unsupported");
             _stepScroll = GUILayout.BeginScrollView(_stepScroll, GUILayout.Height(190));
             for (int i = 0; i < _stepLabels.Length; i++)
                 if (GUILayout.Button(_stepLabels[i], _devStory == i ? SelectedRow() : RowStyle())) _devStory = i;   // W6A.2: one selectable row per step (no checkboxes)
@@ -473,16 +473,16 @@ namespace TS2MP.Plugin
 
         void DevJoinSection(GameContext ctx)
         {
-            GUILayout.Label("— Testkampagne beitreten (zweiter PC) —");
+            GUILayout.Label("— Join Test Campaign (Second PC) —");
             var a = MenuRules.Join(ctx, _lc.State, _legacy, _isolationAvailable, _lc.TestPrepared);
             if (!a.Enabled) { GUILayout.Label(a.Reason); return; }
             GUILayout.BeginHorizontal();
-            GUILayout.Label("Host:", GUILayout.Width(40)); _joinHost = GUILayout.TextField(_joinHost ?? "", 253, GUILayout.Width(220));
-            GUILayout.Label("Port:", GUILayout.Width(36)); _joinPort = Digits(GUILayout.TextField(_joinPort ?? "", 5, GUILayout.Width(60)));
+            GUILayout.Label("Host", GUILayout.Width(40)); _joinHost = GUILayout.TextField(_joinHost ?? "", 253, GUILayout.Width(220));
+            GUILayout.Label("Port", GUILayout.Width(36)); _joinPort = Digits(GUILayout.TextField(_joinPort ?? "", 5, GUILayout.Width(60)));
             GUILayout.EndHorizontal();
-            if (GUILayout.Button("Testkampagne beitreten")) StartJoin(JoinKind.Developer);
-            GUILayout.Label("Szenario und Testoptionen bestimmt der Host; sie kommen beim Beitritt automatisch mit (keine Einstellung auf diesem PC).");
-            GUILayout.Label("Kein Code nötig: Test-Host und Test-Beitritt verwenden einen festen Entwickler-Schlüssel. Normale F8-Hosts lehnen ihn ab.");
+            if (GUILayout.Button("Join Test Campaign")) StartJoin(JoinKind.Developer);
+            GUILayout.Label("The host selects the scenario and test options. Player 2 receives them automatically on joining.");
+            GUILayout.Label("Test sessions use a fixed developer key. No code is needed. Regular F8 hosts reject this key.");
         }
 
         // W9.3.1 (WP4): the host's developer test options (replace the W9.1 economy QA toggle). Host only: chosen before
@@ -492,24 +492,24 @@ namespace TS2MP.Plugin
         {
             var o = DevTestMode.Options;
             bool locked = _lc.TestPrepared || _devHosting;
-            GUILayout.Label("— Testoptionen (nur Host; Spieler 2 übernimmt sie) —");
-            GUILayout.Label("Aktuell: " + (o.PresetName ?? "eigene Werte") + " – " + o.GermanText);
+            GUILayout.Label("— Test Options (Set by Host for Both Players) —");
+            GUILayout.Label("Current: " + (o.PresetName ?? "Custom") + " – " + o.GermanText);
             GUI.enabled = !locked;
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("Standard", GUILayout.Width(110))) SetOptions(DevTestOptions.Defaults());
-            if (GUILayout.Button("Herzen, Geld und XP testen", GUILayout.Width(210))) SetOptions(DevTestOptions.HeartsMoneyXp());
-            if (GUILayout.Button("Normaler Fortschritt", GUILayout.Width(160))) SetOptions(DevTestOptions.Normal());
+            if (GUILayout.Button("Default", GUILayout.Width(110))) SetOptions(DevTestOptions.Defaults());
+            if (GUILayout.Button("Test Hearts, Money and XP", GUILayout.Width(210))) SetOptions(DevTestOptions.HeartsMoneyXp());
+            if (GUILayout.Button("Normal Progression", GUILayout.Width(160))) SetOptions(DevTestOptions.Normal());
             GUILayout.EndHorizontal();
             o = DevTestMode.Options;
             if (_optCash == null) _optCash = AmountText(o.StartCash);
             if (_optBank == null) _optBank = AmountText(o.StartBank);
             GUILayout.BeginHorizontal();
-            GUILayout.Label("Start-Bargeld $:", GUILayout.Width(120));
+            GUILayout.Label("Starting cash ($):", GUILayout.Width(120));
             string c = Digits(GUILayout.TextField(_optCash, 9, GUILayout.Width(110)));
-            GUILayout.Label("Start-Bankguthaben $:", GUILayout.Width(150));
+            GUILayout.Label("Bank balance ($):", GUILayout.Width(150));
             string b = Digits(GUILayout.TextField(_optBank, 9, GUILayout.Width(110)));
             GUILayout.EndHorizontal();
-            GUILayout.Label("Leeres Feld = unverändert (Wert des Spielstands). Einmalig beim frischen Szenario gesetzt.");
+            GUILayout.Label("Leave a field blank to keep the saved amount. Starting amounts apply once per new scenario.");
             if (c != _optCash || b != _optBank)
             {
                 _optCash = c; _optBank = b;
@@ -517,11 +517,11 @@ namespace TS2MP.Plugin
                 SetOptions(n, false);
             }
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("Bargeld automatisch auffüllen: " + (o.AutoRefill ? "AN" : "AUS"), GUILayout.Width(260))) { var n = o.Clone(); n.AutoRefill = !o.AutoRefill; SetOptions(n, false); }
-            if (GUILayout.Button("Alle Fähigkeiten: " + (o.AllSkills ? "AN" : "AUS"), GUILayout.Width(200))) { var n = o.Clone(); n.AllSkills = !o.AllSkills; SetOptions(n, false); }
+            if (GUILayout.Button("Auto-refill cash: " + (o.AutoRefill ? "ON" : "OFF"), GUILayout.Width(260))) { var n = o.Clone(); n.AutoRefill = !o.AutoRefill; SetOptions(n, false); }
+            if (GUILayout.Button("Unlock all skills: " + (o.AllSkills ? "ON" : "OFF"), GUILayout.Width(200))) { var n = o.Clone(); n.AllSkills = !o.AllSkills; SetOptions(n, false); }
             GUILayout.EndHorizontal();
             GUI.enabled = true;
-            if (locked) GUILayout.Label("Gesperrt: der Test-Host ist vorbereitet; Änderungen gelten erst für das nächste frische Szenario.");
+            if (locked) GUILayout.Label("Options locked. The test session is ready. Changes apply to the next new scenario.");
         }
 
         void SetOptions(DevTestOptions n, bool refreshText = true)
@@ -554,11 +554,11 @@ namespace TS2MP.Plugin
             {
                 _statusAt = now + 0.5f;
                 var n = _runner.Node;
-                string host = !_lc.IsHostState && !_devHosting ? (n != null ? "Spieler 2: " + _lc.Status : "keine Sitzung")
+                string host = !_lc.IsHostState && !_devHosting ? (n != null ? "Player 2: " + _lc.Status : "No session")
                     : HostLine(false);
-                _statusText = "TS2MP Entwickler-Status (" + _settings.DevMenuKey + ")\n" + host
-                    + "\nStory: " + (_devCheck ?? (_appliedStory >= 0 ? DevScenario.Label(_appliedStory) + " (Prüfung läuft)" : "–"))
-                    + "\nSpieler 2: " + (n != null && n.IsConnected ? "verbunden" : "nicht verbunden") + (_devError != null ? "\n!! " + _devError : "");
+                _statusText = "TS2MP Developer Status (" + _settings.DevMenuKey + ")\n" + host
+                    + "\nStory: " + (_devCheck ?? (_appliedStory >= 0 ? DevScenario.Label(_appliedStory) + " (checking)" : "–"))
+                    + "\nPlayer 2: " + (n != null && n.IsConnected ? "connected" : "disconnected") + (_devError != null ? "\n!! " + _devError : "");
             }
             GUI.Box(new Rect(10, 10, Mathf.Min(760, Screen.width - 20), _devError != null ? 120 : 80), _statusText);
         }
@@ -567,9 +567,9 @@ namespace TS2MP.Plugin
         string HostLine(bool menu)
         {
             string g = _gateNow;
-            if (g == null) return menu ? ">>> HOST BEREIT – Spieler 2 kann jetzt über F10 beitreten (UDP " + _port + ", kein Code) <<<" : "HOST BEREIT – Spieler 2 kann über F10 beitreten (UDP " + _port + ", kein Code)";
-            if (JoinGate.Fatal(_scenarioState)) return "BEITRITT GESPERRT – " + g;
-            return "HOST NICHT BEREIT – Spieler 2 wartet automatisch: " + g;
+            if (g == null) return menu ? ">>> HOST READY – Player 2 can join via F10 (UDP " + _port + ", no code) <<<" : "HOST READY – Player 2 can join via F10 (UDP " + _port + ", no code)";
+            if (JoinGate.Fatal(_scenarioState)) return "JOIN BLOCKED – " + g;
+            return "HOST NOT READY – Player 2 will retry automatically.\n" + g;
         }
 
         // Technical status, rebuilt at most twice per second (no per-frame string building).
@@ -579,10 +579,10 @@ namespace TS2MP.Plugin
             if (_devInfo != null && now < _devInfoAt) return _devInfo;
             _devInfoAt = now + 0.5f;
             var n = _runner.Node;
-            _devInfo = "Mod " + ProtocolInfo.ModVersion + " / Protokoll " + ProtocolInfo.ProtocolVersion + "   Zustand: " + _lc.State + (n != null ? " (" + n.Role + " " + n.State + ")" : "")
-                + "\nSpeicherschutz: " + (SaveGuard.Armed ? "AKTIV" + (SaveGuard.DevHost ? " (Test-Host-Kopie)" : SaveGuard.TestSandbox ? " (Test-Sandbox)" : " (Spieler-2-Sandbox)") : "aus") + (SaveGuard.Armed ? "  " + SaveGuard.SandboxDir : "")
-                + "\nTestkampagne: " + (_runner.TestCampaignActive ? "aktiv" : "aus") + (_lc.TestPrepared ? ", vorbereitet" : "") + "   Welt in diesem Prozess geladen: " + (_worldLoadedOnce ? "ja" : "nein")
-                + "\nStory gesetzt: " + (_appliedStory >= 0 ? DevScenario.Label(_appliedStory) : "–") + "   Datenordner: " + _settings.DataDir;
+            _devInfo = "Mod " + ProtocolInfo.ModVersion + " / Protocol " + ProtocolInfo.ProtocolVersion + "   State: " + _lc.State + (n != null ? " (" + n.Role + " " + n.State + ")" : "")
+                + "\nSave protection: " + (SaveGuard.Armed ? "ON" + (SaveGuard.DevHost ? " (test host copy)" : SaveGuard.TestSandbox ? " (test sandbox)" : " (Player 2 sandbox)") : "off") + (SaveGuard.Armed ? "  " + SaveGuard.SandboxDir : "")
+                + "\nTest campaign: " + (_runner.TestCampaignActive ? "active" : "off") + (_lc.TestPrepared ? ", prepared" : "") + "   World loaded in this process: " + (_worldLoadedOnce ? "yes" : "no")
+                + "\nStory step: " + (_appliedStory >= 0 ? DevScenario.Label(_appliedStory) : "–") + "   Data folder: " + _settings.DataDir;
             return _devInfo;
         }
     }

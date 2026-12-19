@@ -380,8 +380,8 @@ namespace TS2MP.Shared
     // Pause menu during a session: no original save action; quitting is one action back to the main menu without a save.
     public static class PauseRules
     {
-        public const string QuitLabel = "Zurück zum Hauptmenü";
-        public const string QuitConfirm = "Du verlässt die Multiplayer-Sitzung. Nicht gespeicherte persönliche Fortschritte gehen verloren.";
+        public const string QuitLabel = "Return to Main Menu";
+        public const string QuitConfirm = "Leave the multiplayer session? You'll lose any unsaved personal progress.";
         // Inventory.QuitGame(save) / QuitGameDesktop(save): the save flag is forced off during a session.
         public static bool ForceNoSave(bool sessionActive, bool save) { return sessionActive ? false : save; }
         // PlayerScript.Quicksave(showmessage) callers (verified IL): Update IL_0865 autosave (tryToSave + autosave toggle,

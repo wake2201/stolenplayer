@@ -146,10 +146,10 @@ static class W6A4Tests
     {
         Expect(DevScenario.Check(Good()) == null, "all requirements met");
         var f = Good(); f.LiveIndex = 0; f.LiveKey = "story1_escape";
-        Expect(DevScenario.Check(f) != null && DevScenario.Check(f).Contains("Index 0"), "the reported 'Index 0' state (before BeginStory) never passes");
+        Expect(DevScenario.Check(f) != null && DevScenario.Check(f).Contains("index 0"), "the reported 'Index 0' state (before BeginStory) never passes");
         f = Good(); f.FreeMode = true; Expect(DevScenario.Check(f) != null, "free mode");
         f = Good(); f.Region = 0; Expect(DevScenario.Check(f) != null, "wrong region (hideout)");
-        f = Good(); f.EquippedDrone = 0; Expect(DevScenario.Check(f).Contains("Drohne"), "drone not equipped yet (FindDrone runs 0.5 s after load)");
+        f = Good(); f.EquippedDrone = 0; Expect(DevScenario.Check(f).Contains("drone"), "drone not equipped yet (FindDrone runs 0.5 s after load)");
         f = Good(); f.Prefs["flyby_upgrade3"] = 0; Expect(DevScenario.Check(f) != null, "camera module missing");
         f = Good(); f.P2Items.Clear(); Expect(DevScenario.Check(f) != null, "Player 2 has no drone");
         f = Good(); f.P2RecordKnown = false; Expect(DevScenario.Check(f) != null, "Player-2 record not bound");
@@ -173,7 +173,7 @@ static class W6A4Tests
         Expect(n == 2 && tick.Contains("if (_checkIndex < 0)"), "the other HOST READY is only for sessions without a scenario (copy mode)");
         Expect(tick.Contains("ScenarioInvalid(bad);"), "final failure closes joins permanently with the reason (W6A.5)");
         Expect(code.Contains("node.HostGate = () => _gateNow;") && code.Contains("node.HostGateFatal = () => JoinGate.Fatal(_scenarioState);"), "joins read the one readiness state (W6A.5)");
-        Expect(dev.Contains("if (bad != null) { _devError = \"Story-Testspielstand ungültig: \" + bad; ScenarioInvalid("), "an invalid seed closes the gate too");
+        Expect(dev.Contains("if (bad != null) { _devError = \"Invalid story test save: \" + bad; ScenarioInvalid("), "an invalid seed closes the gate too");
         Expect(dev.Contains("GatherFacts(_checkIndex)") && dev.Contains("f.EquippedDrone = EquippedDrone();") && dev.Contains("f.P2RecordKnown = rec != null;") && dev.Contains("f.SpawnOk = plan.Mode == SpawnMode.RestoreNear"), "facts: live story, drone, Player-2 record, spawn plan");
     }
 

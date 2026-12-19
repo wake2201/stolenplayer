@@ -42,7 +42,7 @@ namespace TS2MP.Plugin
         string _hostCode;             // formatted join code of the running host session (memory only)
         int _port;
         string _joinHost = "", _joinPort, _joinCode = "";
-        string _hostGateReason = "Host startet";
+        string _hostGateReason = "Host starting";
         string _hint;
         // Developer test hook (not used by players): TS2MP_DEV_AUTOJOIN="host|port|code" in this process's environment
         // performs one Join from the main menu without UI input. Read and cleared at startup; the code is never logged.
@@ -105,7 +105,7 @@ namespace TS2MP.Plugin
         // HostGateFatal), HOST_READINESS log, lifecycle status, F8 chip and F10 status all read _gateNow; it changes reference
         // only on a real transition (logged once). Before: the log / F10 read the world gate alone ("Player 2 may join") while
         // the network also applied the scenario gate and refused every join.
-        string _gateNow = "Host startet";
+        string _gateNow = "Host starting";
         void UpdateGate()
         {
             string g = JoinGate.Reason(_hostGateReason, _scenarioState, _scenarioDetail);
@@ -217,7 +217,7 @@ namespace TS2MP.Plugin
         void HostFrame(GameContext ctx, double now)
         {
             var node = _runner.Node;
-            if (node == null) { _lc.Fail("Host-Sitzung nicht vorhanden", now); _hostCode = null; return; }
+            if (node == null) { _lc.Fail("Host session not found.", now); _hostCode = null; return; }
             bool entered = _lc.HostWorldEntered;
             RefreshHostGate(ctx);
             if (_devHosting) DevHostTick(ctx);   // W6A.3: verify the loaded story index once, report "host ready"
@@ -229,7 +229,7 @@ namespace TS2MP.Plugin
         void ClientFrame(GameContext ctx, double now)
         {
             var node = _pendingClient ?? _runner.Node;
-            if (node == null) { _lc.Fail("Client-Sitzung nicht vorhanden", now); return; }
+            if (node == null) { _lc.Fail("Client session not found.", now); return; }
             // W4.2B.2: a re-join in an already isolated process skips the preparation - the campaign type must still match.
             if (_pendingClient == null && !_mismatchChecked && (node.State == ConnState.Connected || node.State == ConnState.Preparing))
             {
@@ -243,7 +243,7 @@ namespace TS2MP.Plugin
                 if (SaveGuard.Armed && (SaveGuard.DevHost || SaveGuard.TestSandbox != node.HostTestCampaign))
                 {
                     _log.Error("JOIN refused: host test campaign=" + node.HostTestCampaign + " but this process is isolated for " + (SaveGuard.TestSandbox ? "the test campaign" : "a normal campaign"));
-                    _lc.Fail("Andere Kampagnenart als zuvor in diesem Spiel – bitte das Spiel neu starten.", now);
+                    _lc.Fail("Restart the game to switch campaign types.", now);
                     EndClient("campaign type mismatch");
                     return;
                 }
@@ -254,7 +254,7 @@ namespace TS2MP.Plugin
             switch (action)
             {
                 case ClientAction.ArmIsolation: Prepare(node, ctx, now); break;
-                case ClientAction.ContinueGame: if (!ContinueOriginal()) { _lc.Fail(_hint ?? "Laden fehlgeschlagen (siehe Log)", now); EndClient("continue failed"); } break;
+                case ClientAction.ContinueGame: if (!ContinueOriginal()) { _lc.Fail(_hint ?? "Couldn't load the game. Check the log.", now); EndClient("continue failed"); } break;
                 case ClientAction.Abort: node.AbortPreparation("aborted"); EndClient("aborted: " + _lc.Error); break;
                 case ClientAction.GiveUp:
                     // W7.2.1: one summary line that separates "no reply at all" from rejections / handshake problems
@@ -287,7 +287,7 @@ namespace TS2MP.Plugin
         // client-side touches persistence or loads a scene, then build the client systems and confirm.
         void Prepare(SessionNode node, GameContext ctx, double now)
         {
-            if (ctx != GameContext.MainMenu) { node.AbortPreparation("left the main menu"); _lc.Fail("Hauptmenü wurde verlassen", now); EndClient("left main menu"); return; }
+            if (ctx != GameContext.MainMenu) { node.AbortPreparation("left the main menu"); _lc.Fail("You left the main menu.", now); EndClient("left main menu"); return; }
             string why;
             bool wasArmed = SaveGuard.Armed;
             // W4.2B.2: a test-campaign host -> test sandbox + test records; a normal host -> the normal sandbox. Fixed per process.
@@ -305,7 +305,7 @@ namespace TS2MP.Plugin
             {
                 _log.Error("JOIN refused: " + why);
                 node.AbortPreparation("campaign type differs from this process");
-                _lc.Fail(test ? "Der Host spielt die Testkampagne. Bitte das Spiel neu starten und erneut beitreten." : "Dieses Spiel lief bereits in der Testkampagne. Bitte das Spiel neu starten.", now);
+                _lc.Fail(test ? "The host is running a test campaign. Restart the game and join again." : "You've already played a test campaign. Restart the game.", now);
                 EndClient("campaign type mismatch");
                 return;
             }
@@ -325,7 +325,7 @@ namespace TS2MP.Plugin
             if (!_runner.AttachSession(node))
             {
                 node.AbortPreparation("client systems failed");
-                _lc.Fail("Mehrspieler-Systeme konnten nicht gestartet werden (siehe Log)", now);
+                _lc.Fail("Multiplayer failed to start. Check the log.", now);
                 EndClient("systems failed");
                 return;
             }
@@ -341,18 +341,18 @@ namespace TS2MP.Plugin
             try { hasSave = _fbppExists != null && (bool)_fbppExists.Invoke(null, null); } catch { }
             if (!hasSave)
             {
-                _hint = "Die Weltdaten des Hosts konnten nicht übernommen werden (siehe Log).";
+                _hint = "Couldn't apply the host's world data. Check the log.";
                 _log.Error("JOIN no sandbox save after the host campaign was written: not continuing (Player 2 never starts a world of its own)");
                 return false;
             }
             var mm = _menuType != null ? UnityEngine.Object.FindObjectOfType(_menuType) : null;   // once
             var cont = _menuType != null ? AccessTools.Method(_menuType, "Continue") : null;
-            if (mm == null || cont == null) { _hint = "Das Hauptmenü des Spiels wurde nicht gefunden (siehe Log)."; _log.Error("JOIN MainMenu.Continue not found: join ended"); return false; }
+            if (mm == null || cont == null) { _hint = "Couldn't find the game's main menu. Check the log."; _log.Error("JOIN MainMenu.Continue not found: join ended"); return false; }
             CloseMenu("continue");
             if (_loading != null) _loading.HandOff();
             _log.Info("JOIN host world synchronized: loading the save through the original MainMenu.Continue()");
             try { cont.Invoke(mm, null); return true; }
-            catch (Exception ex) { _log.Error("JOIN MainMenu.Continue failed", ex); _hint = "Laden fehlgeschlagen (siehe Log)."; return false; }
+            catch (Exception ex) { _log.Error("JOIN MainMenu.Continue failed", ex); _hint = "Couldn't load the game. Check the log."; return false; }
         }
 
         void EndClient(string why)
@@ -388,7 +388,7 @@ namespace TS2MP.Plugin
             if (!SaveGuard.ReleaseTestHostSave(out err))
             {
                 _log.Error("TEST_CAMPAIGN not released (" + why + "): " + err + " - the test campaign stays active in this process");
-                _hint = "Die Testkampagne bleibt aktiv. Zum Beitreten oder für Einzelspieler bitte das Spiel neu starten.";
+                _hint = "The test campaign is still active. Restart the game before joining or playing solo.";
                 if (SaveGuard.ReArmFailed) _runner.RequestQuit("SAVE_GUARD_FAILED re-arming the test campaign after a failed release: quitting to protect the real saves (fail closed).");
                 return;
             }
@@ -407,9 +407,9 @@ namespace TS2MP.Plugin
             var ctx = Context();
             var a = test ? MenuRules.Host(ctx, _lc.State, _legacy, _lc.ClientModeSticky) : MenuRouting.PublicHost(ctx, _lc.State, _legacy, _lc.ClientModeSticky, TestActive);
             if (!a.Enabled) { _hint = a.Reason; return; }
-            if (test && !_devAllowed) { _hint = "Entwicklermenü ist deaktiviert."; return; }   // never reachable from F8
+            if (test && !_devAllowed) { _hint = "The developer menu is disabled."; return; }   // never reachable from F8
             int port;
-            if (!NetConfig.TryParsePort(_portText, out port)) { _hint = "Ungültiger Port (1024–65535)."; return; }
+            if (!NetConfig.TryParsePort(_portText, out port)) { _hint = "Enter a port from 1024 to 65535."; return; }
             _port = port;
             // W6A.3: plan -> isolated sandbox armed + verified -> seed source checked; any failure is a visible F10 error and the
             // sandbox is released (no test campaign is active then). The listener starts only after this succeeded.
@@ -426,20 +426,20 @@ namespace TS2MP.Plugin
             node.HostGateFatal = () => JoinGate.Fatal(_scenarioState);         // invalid story test: permanent refusal, client stops
             node.TestCampaign = _lc.TestPrepared && SaveGuard.DevHost && _runner.TestCampaignActive;   // W4.2B.2: told to Player 2 in Welcome
             node.TestOptions = node.TestCampaign ? DevTestMode.Options.Clone() : null;   // W9.3.1: the host decides the developer test options
-            _hostGateReason = "Host startet"; _gateNow = _hostGateReason;
+            _hostGateReason = "Host starting"; _gateNow = _hostGateReason;
             if (!node.Start())
             {
                 node.Dispose();
-                _lc.HostStarted(false, "UDP-Port " + _port + " ist belegt oder blockiert – anderen Port wählen", now);
-                if (test) DevError("UDP-Port " + _port + " ist belegt oder blockiert – anderen Port wählen.");
+                _lc.HostStarted(false, "UDP port " + _port + " is in use or blocked. Choose another port.", now);
+                if (test) DevError("UDP port " + _port + " is in use or blocked. Choose another port.");
                 ReleaseTestIfDue("host start failed");
                 return;
             }
             if (!_runner.AttachSession(node))
             {
                 _runner.DetachSession("host systems failed");
-                _lc.HostStarted(false, "Mehrspieler-Systeme konnten nicht gestartet werden (siehe Log)", now);
-                if (test) DevError("Mehrspieler-Systeme konnten nicht gestartet werden (siehe Log).");
+                _lc.HostStarted(false, "Multiplayer failed to start. Check the log.", now);
+                if (test) DevError("Multiplayer failed to start. Check the log.");
                 ReleaseTestIfDue("host systems failed");
                 return;
             }
@@ -500,7 +500,7 @@ namespace TS2MP.Plugin
             JoinRequest req;
             if (_lc.TestPrepared) { _hint = MenuRules.TestHostJoinText; return; }
             if (kind == JoinKind.Public && TestActive) { _hint = MenuRouting.DevActiveText; return; }
-            if (kind == JoinKind.Developer && !_devAllowed) { _hint = "Entwicklermenü ist deaktiviert."; return; }
+            if (kind == JoinKind.Developer && !_devAllowed) { _hint = "The developer menu is disabled."; return; }
             _joinKind = kind;
             string deny = kind == JoinKind.Developer ? _lc.RequestDevJoin(Context(), _isolationAvailable, _joinHost, _joinPort, out req, now)
                 : _lc.RequestJoin(Context(), _isolationAvailable, _joinHost, _joinPort, _joinCode, out req, now);
@@ -511,7 +511,7 @@ namespace TS2MP.Plugin
             node.AutoReady = SaveGuard.Armed;   // already isolated earlier in this process: no new preparation needed
             _mismatchChecked = false;
             JoinDiagnostics(req);   // W9.3.5: destination class, same-PC host, VPN adapters (log only, never changes the target)
-            if (!node.Start()) { node.Dispose(); _lc.Fail("Netzwerk konnte nicht gestartet werden", now); return; }
+            if (!node.Start()) { node.Dispose(); _lc.Fail("Couldn't start the network connection.", now); return; }
             _lastCode = req.Code;   // W9.3.5: put back into the field after a failure that was not a wrong code
             _lastClientState = MpState.ClientConnecting;
             _joinCode = "";   // the code is not kept in the field after use
@@ -519,7 +519,7 @@ namespace TS2MP.Plugin
             if (node.AutoReady)
             {
                 // Isolation already active: attach the systems now so they see the connection from the start.
-                if (!_runner.AttachSession(node)) { _runner.DetachSession("client systems failed"); _lc.Fail("Mehrspieler-Systeme konnten nicht gestartet werden", now); return; }
+                if (!_runner.AttachSession(node)) { _runner.DetachSession("client systems failed"); _lc.Fail("Multiplayer failed to start.", now); return; }
                 _lc.IsolationArmed(now);
             }
             else _pendingClient = node;

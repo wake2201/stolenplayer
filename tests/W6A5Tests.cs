@@ -76,8 +76,8 @@ static class W6A5Tests
         var cam = a[0]; var note = a[1];
         Expect(cam.Id == "camera_104_drone" && cam.Primary && cam.StaticUnavailable == null && cam.FindPath == "Junkyard/SECURITY CAM (1)/Security Camera", "primary = SecurityCamera onDisableAdvanceStory story14 (scene root, not distance-culled)");
         Expect(note.Id == "note_103" && !note.Primary && note.StaticUnavailable != null && note.FindPath == null, "note_103: unavailable in the original asset, never looked up");
-        Expect(ScenarioActions.Describe(note, true).Contains("nicht verfügbar"), "note never described as testable, even with a bogus 'active' input");
-        Expect(ScenarioActions.Describe(cam, true).Contains("verfügbar") && !ScenarioActions.Describe(cam, true).Contains("nicht") && ScenarioActions.Describe(cam, false).Contains("nicht aktiv"), "camera action status both ways");
+        Expect(ScenarioActions.Describe(note, true).Contains("Unavailable"), "note never described as testable, even with a bogus 'active' input");
+        Expect(ScenarioActions.Describe(cam, true).Contains("available") && !ScenarioActions.Describe(cam, true).Contains("inactive") && ScenarioActions.Describe(cam, false).Contains("inactive"), "camera action status both ways");
         Expect(ScenarioActions.For(5).Length == 0 && ScenarioActions.For(-1).Length == 0, "no actions listed for other steps");
         var dev = Strip(Src("Plugin", "MultiplayerMenu.Dev.cs"));
         int ok = dev.IndexOf("_scenarioState = ScenarioState.Valid;", StringComparison.Ordinal), act = dev.IndexOf("_actionsLine = ActionsLine(_checkIndex);", StringComparison.Ordinal);
@@ -96,7 +96,7 @@ static class W6A5Tests
         Expect(JoinGate.Reason(null, ScenarioState.Valid, null) == null, "valid: open");
         string inv = JoinGate.Reason(null, ScenarioState.Invalid, "Index 0");
         Expect(inv != null && inv.Contains("Index 0") && JoinGate.Fatal(ScenarioState.Invalid), "invalid: closed permanently with the cause");
-        Expect(JoinGate.Reason("Welt lädt", ScenarioState.Invalid, "x").StartsWith("Story-Test ungültig"), "invalid stays invalid while the world reloads");
+        Expect(JoinGate.Reason("Welt lädt", ScenarioState.Invalid, "x").StartsWith("Invalid story test"), "invalid stays invalid while the world reloads");
         foreach (ScenarioState s in Enum.GetValues(typeof(ScenarioState)))
             foreach (var w in new[] { null, "Welt lädt" })
             {
@@ -168,7 +168,7 @@ static class W6A5Tests
             int attempts = c.ConnectAttempts; Hold(1200, h, c);
             Expect(c.ConnectAttempts == attempts && c.State == ConnState.Failed, "no further retry (no endless HostNotReady loop)");
             string why = Lifecycle.Explain(c.FatalReason, c.LastReject);
-            Expect(why.Contains("Story-Test") && why.Contains("F10") && why.Contains("kein weiterer Versuch"), "client message says why and that it stopped: " + why);
+            Expect(why.Contains("story test") && why.Contains("F10") && why.Contains("No more retries"), "client message says why and that it stopped: " + why);
         }
     }
 
@@ -236,8 +236,8 @@ static class W6A5Tests
         Expect(a > 0 && b > a && u > b && t > u, "world gate -> scenario tick -> combined gate -> lifecycle status, in this order");
         Expect(ui.Contains("string gate = _gateNow;") && ui.IndexOf("_hostGateReason", StringComparison.Ordinal) < 0, "F8 chip reads the combined state");
         Expect(dev.Contains("string HostLine(bool menu)") && dev.Contains("string g = _gateNow;") && dev.Contains("GUILayout.Label(HostLine(true));") && dev.Contains(": HostLine(false);"), "F10 menu + in-world status read the combined state");
-        Expect(dev.Contains("BEITRITT GESPERRT") && dev.Contains("wartet automatisch"), "F10 distinguishes permanent failure from waiting");
-        Expect(dev.Contains("ScenarioInvalid(bad);") && dev.Contains("ScenarioInvalid(\"Spielstand: \" + bad);"), "final check failure and invalid seed are permanent");
+        Expect(dev.Contains("JOIN BLOCKED") && dev.Contains("retry automatically"), "F10 distinguishes permanent failure from waiting");
+        Expect(dev.Contains("ScenarioInvalid(bad);") && dev.Contains("ScenarioInvalid(\"Save: \" + bad);"), "final check failure and invalid seed are permanent");
         Expect(dev.IndexOf("_scenarioGate", StringComparison.Ordinal) < 0 && code.IndexOf("_scenarioGate", StringComparison.Ordinal) < 0, "the separate W6A.4 scenario gate string is gone");
         var node = Strip(Src("Shared", "SessionNode.cs"));
         Expect(node.Contains("rej = JoinGate.Reject(notReady, GateFatal());") && node.Contains("peer.Disconnect(new[] { (byte)JoinGate.Reject(notReady, GateFatal()).Value });"), "request and welcome re-check use the same decision");

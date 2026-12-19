@@ -46,7 +46,7 @@ try {
             $info.FileVersion -eq '0.1.0.0' -and $info.ProductVersion -ceq $ver)
     }
     $english = Get-Content "$x\StolenPlayer-README.txt" -Raw -Encoding UTF8
-    Check 'English quick start matches the release and menu' ($english.Contains("v$ver") -and $english.Contains('Sitzung vorbereiten') -and $english.Contains('Spiel beitreten'))
+    Check 'English quick start matches the release and menu' ($english.Contains("v$ver") -and $english.Contains('Prepare Session') -and $english.Contains('Join Game'))
     $bep = Join-Path $repo 'build\deps\BepInEx_5.4.23.5'
     $bootstrap = @('winhttp.dll', 'doorstop_config.ini', '.doorstop_version') | Where-Object { (Sha "$x\$_") -ne (Sha "$bep\$_") }
     $core = @(Get-ChildItem "$bep\BepInEx\core\*.dll" | Where-Object { -not (Test-Path "$x\BepInEx\core\$($_.Name)") -or (Sha "$x\BepInEx\core\$($_.Name)") -ne (Sha $_.FullName) })
@@ -56,9 +56,13 @@ try {
     Check 'license texts + third-party notice + German setup guide included' ($lic.Count -eq 0 -and (Test-Path "$x\BepInEx\plugins\TS2MP\THIRD-PARTY-NOTICES.txt") -and (Test-Path "$x\BepInEx\plugins\TS2MP\DIRECT_CONNECT_SETUP_DE.md"))
     $readme = Get-Content "$x\TS2-Multiplayer-LIESMICH.txt" -Raw -Encoding UTF8
     Check 'German README: copy into the game folder, Steam start, F8 only in the main menu, host prepared before loading, join from the main menu, unencrypted, saves untouched' (
-        $readme -match 'Spielordner' -and $readme -match 'Steam' -and $readme -match 'F8' -and $readme -match 'HAUPTMENÜ' -and $readme -match 'NICHT verschl' -and $readme -match 'Einzelspieler-Spielstände werden dabei nicht verändert' -and $readme -match 'DS-Lite' -and $readme.Contains("v$ver") -and $readme -match 'Sitzung vorbereiten' -and $readme -notmatch 'Hosten starten')
+        $readme -match 'Spielordner' -and $readme -match 'Steam' -and $readme -match 'F8' -and $readme -match 'HAUPTMENÜ' -and $readme -match 'NICHT verschl' -and $readme -match 'Einzelspieler-Spielstände werden dabei nicht verändert' -and $readme -match 'DS-Lite' -and $readme.Contains("v$ver") -and $readme -match 'Prepare Session' -and $readme -notmatch 'Hosten starten')
     $guide = Get-Content "$x\BepInEx\plugins\TS2MP\DIRECT_CONNECT_SETUP_DE.md" -Raw -Encoding UTF8
     Check 'setup guide: UDP 27960 only, DHCP reservation, firewall, CGNAT/DS-Lite, troubleshooting, no launcher references' ($guide.Contains("v$ver") -and $guide -match 'UDP 27960' -and $guide -match 'DHCP-Reservierung' -and $guide -match 'Firewall' -and $guide -match 'CGNAT' -and $guide -match 'Fehlerbehebung' -and $guide -notmatch '(?i)launcher')
+
+    foreach ($label in 'Host Game', 'Prepare Session', 'ADDRESS FOR PLAYER 2', 'Local Network', 'Copy Invitation', 'Close', 'Join Game', 'Paste', 'Connect') {
+        Check "All packaged guides use the F8 label '$label'" ($english.Contains($label) -and $readme.Contains($label) -and $guide.Contains($label))
+    }
 
     # drag-and-drop into a game folder with an unrelated mod and an existing BepInEx config
     $g = Join-Path $root 'game'

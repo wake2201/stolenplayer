@@ -336,7 +336,7 @@ static class W933Tests
     {
         var m = Src("Plugin", "MultiplayerMenu.Dev.cs");
         Expect(m.Contains("selLaunch != null && selLaunch.Intro") && m.Contains("IntroHostOnlyNote"), "F10 explains the host-only prologue when index 0 is selected");
-        Expect(Between(m, "internal const string IntroHostOnlyNote", ";").Contains("NUR HOST"), "German, explicit");
+        Expect(Between(m, "internal const string IntroHostOnlyNote", ";").Contains("HOST ONLY"), "English, explicit");
         Expect(StoryLaunch.For(0) != null && StoryLaunch.For(0).Intro, "index 0 = original intro launch kept");
     }
 

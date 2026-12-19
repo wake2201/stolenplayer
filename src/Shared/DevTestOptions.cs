@@ -75,9 +75,9 @@ namespace TS2MP.Shared
         {
             get
             {
-                return "Bargeld " + (StartCash == Keep ? "unverändert" : StartCash.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("de-DE")) + " $")
-                    + " · Bank " + (StartBank == Keep ? "unverändert" : StartBank.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("de-DE")) + " $")
-                    + " · Auffüllen " + (AutoRefill ? "an" : "aus") + " · alle Fähigkeiten " + (AllSkills ? "an" : "aus");
+                return "Cash " + (StartCash == Keep ? "unchanged" : "$" + Amount(StartCash))
+                    + " · Bank " + (StartBank == Keep ? "unchanged" : "$" + Amount(StartBank))
+                    + " · Auto-refill " + (AutoRefill ? "on" : "off") + " · All skills " + (AllSkills ? "on" : "off");
             }
         }
 
@@ -86,9 +86,9 @@ namespace TS2MP.Shared
         {
             get
             {
-                if (Same(Defaults())) return "Standard (bequem)";
-                if (Same(HeartsMoneyXp())) return "Herzen, Geld und XP testen";
-                if (Same(Normal())) return "Normaler Fortschritt";
+                if (Same(Defaults())) return "Default";
+                if (Same(HeartsMoneyXp())) return "Test Hearts, Money and XP";
+                if (Same(Normal())) return "Normal Progression";
                 return null;
             }
         }

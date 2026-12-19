@@ -141,8 +141,8 @@ static class W6A3Tests
         int errs = 0, at = 0; while ((at = prep.IndexOf("DevError(", at, StringComparison.Ordinal)) >= 0) { errs++; at++; }
         int rel = 0; at = 0; while ((at = prep.IndexOf("ReleaseTestIfDue(", at, StringComparison.Ordinal)) >= 0) { rel++; at++; }
         Expect(errs >= 8 && rel >= 3, "every preparation failure is a visible error; failures after arming release the sandbox (" + errs + " / " + rel + ")");
-        Expect(dev.Contains("_devError = \"TESTKAMPAGNE NICHT GESTARTET – \" + why") && dev.Contains("if (_devError != null) { GUILayout.Label(\"!! \" + _devError);"), "persistent, unambiguous F10 error");
-        Expect(code.Contains("if (test) DevError(deny);") && code.Contains("if (test) DevError(\"UDP-Port \"") && code.Contains("if (test) DevError(\"Mehrspieler-Systeme"), "host start failures after the preparation are visible too");
+        Expect(dev.Contains("_devError = \"TEST CAMPAIGN FAILED TO START – \" + why") && dev.Contains("if (_devError != null) { GUILayout.Label(\"!! \" + _devError);"), "persistent, unambiguous F10 error");
+        Expect(code.Contains("if (test) DevError(deny);") && code.Contains("if (test) DevError(\"UDP port \"") && code.Contains("if (test) DevError(\"Multiplayer failed to start"), "host start failures after the preparation are visible too");
         int al = dev.IndexOf("void DevAutoLoad(DevPlan plan)", StringComparison.Ordinal);
         string load = dev.Substring(al, dev.IndexOf("void DevHostTick(GameContext ctx)", al, StringComparison.Ordinal) - al);
         Expect(load.Contains("if (!_worldLoadedOnce && !_worldSceneLoaded) { CancelHost(\"automatic test load failed\"); DevError("), "automatic-load failure before the world: host cancelled, sandbox released, visible error");
@@ -176,7 +176,7 @@ static class W6A3Tests
             Expect(c.HostTestCampaign && MenuRouting.JoinMismatch(JoinKind.Developer, true) == null, "developer join, test campaign, no code");
         }
         var dev = Strip(Src("Plugin", "MultiplayerMenu.Dev.cs")); var code = Strip(Src("Plugin", "MultiplayerMenu.cs"));
-        Expect(dev.Contains("TEST_CAMPAIGN HOST READY") && dev.Contains(">>> HOST BEREIT") && dev.Contains("HOST NICHT BEREIT"), "unmistakable ready status (log + F10)");
+        Expect(dev.Contains("TEST_CAMPAIGN HOST READY") && dev.Contains(">>> HOST READY") && dev.Contains("HOST NOT READY"), "unmistakable ready status (log + F10)");
         Expect(code.Contains("else if (_joinKind == JoinKind.Developer) _hint = MenuRouting.DevHostUnreachableText;"), "unreachable host explained on the client");
     }
 

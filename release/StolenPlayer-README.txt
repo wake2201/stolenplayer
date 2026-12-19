@@ -16,14 +16,15 @@ Installation on both Windows x64 PCs
 4. Start the game through Steam. Open F8 at the main menu before loading a save.
 
 Host
-Choose Spiel hosten > Sitzung vorbereiten. Select a LAN address for local play.
+Choose Host Game > Prepare Session. Under ADDRESS FOR PLAYER 2, select
+Local Network if both PCs are on the same LAN.
 For internet play use your router's public IPv4 address and forward UDP 27960 to
 the host PC. See BepInEx\plugins\TS2MP\DIRECT_CONNECT_SETUP_DE.md for details.
-Click Einladung kopieren and send the invitation privately. Traffic is unencrypted.
-Close F8 and load the campaign. Finish the prologue solo before Player 2 joins.
+Click Copy Invitation and send the invitation privately. Traffic is unencrypted.
+Select Close and load the campaign. Finish the prologue solo before Player 2 joins.
 
 Player 2
-Copy the invitation. Choose F8 > Spiel beitreten > Einfügen > Verbinden.
+Copy the invitation. Choose F8 > Join Game > Paste > Connect.
 Restart the game after joining before switching to single-player or hosting.
 
 To remove the mod, close the game and move BepInEx\plugins\TS2MP outside plugins.

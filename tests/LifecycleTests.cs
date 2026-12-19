@@ -23,7 +23,7 @@ static class LifecycleTests
         Run("01 host is prepared only in the main menu (armed, listening); never from a world or while loading", HostFromMenu);
         Run("02 host armed in the menu: joins stay paused through the load; ready only when every readiness fact holds", HostFromWorld);
         Run("03 join from the main menu is accepted (valid address/port/code)", JoinFromMenu);
-        Run("04 join from an active solo game is denied with the German explanation", JoinFromWorld);
+        Run("04 join from an active solo game is denied with the English explanation", JoinFromWorld);
         Run("05 join before the host is gameplay-ready: HostNotReady, retried, no preparation until ready (UDP)", JoinBeforeReady);
         Run("06 host region change while connected: client stays, new joins deferred (UDP)", HostTransition);
         Run("07 host: main menu before the world keeps the prepared session; returning after the world ends it", HostToMenu);
@@ -112,8 +112,8 @@ static class LifecycleTests
         var lc = new Lifecycle();
         Expect(lc.RequestHost(GameContext.MainMenu, 27960, 0) == null && lc.State == MpState.HostStarting, "prepared in the menu");
         lc.HostStarted(true, null, 1);
-        Expect(!lc.HostTick(GameContext.MainMenu, "Hauptmenü – lade zuerst deinen Spielstand", false, 1.5) && lc.State == MpState.HostArmed, "armed while still in the menu");
-        Expect(!lc.HostTick(GameContext.Loading, "Ladevorgang läuft", false, 1.8) && lc.State == MpState.HostWaiting && lc.HostWorldEntered, "loading: joins paused");
+        Expect(!lc.HostTick(GameContext.MainMenu, "Load your save first", false, 1.5) && lc.State == MpState.HostArmed, "armed while still in the menu");
+        Expect(!lc.HostTick(GameContext.Loading, "Loading", false, 1.8) && lc.State == MpState.HostWaiting && lc.HostWorldEntered, "loading: joins paused");
         var f = Ready();
         Expect(HostReadiness.Check(f) == null, "all facts -> ready");
         foreach (var bad in new Func<HostFacts, HostFacts>[] {
@@ -121,7 +121,7 @@ static class LifecycleTests
             x => { x.RegionKnown = false; return x; }, x => { x.PersistenceReady = false; return x; }, x => { x.SystemsReady = false; return x; },
             x => { x.SecondsSinceSceneLoad = 1; return x; }, x => { x.Context = GameContext.Loading; return x; }, x => { x.VehiclesPending = true; return x; } })
             Expect(HostReadiness.Check(bad(f)) != null, "a missing fact blocks readiness");
-        Expect(!lc.HostTick(GameContext.InWorld, "Ladevorgang läuft", false, 2) && lc.State == MpState.HostWaiting && lc.Status.Contains("pausiert"), "joins paused while not ready");
+        Expect(!lc.HostTick(GameContext.InWorld, "Loading", false, 2) && lc.State == MpState.HostWaiting && lc.Status.Contains("paused"), "joins paused while not ready");
         Expect(!lc.HostTick(GameContext.InWorld, null, false, 3) && lc.State == MpState.HostReady, "ready");
         Expect(!lc.HostTick(GameContext.InWorld, null, true, 4) && lc.State == MpState.Connected, "client connected");
         var lc2 = new Lifecycle(); lc2.RequestHost(GameContext.MainMenu, 27960, 0); lc2.HostStarted(false, "Port belegt", 1);
@@ -146,7 +146,7 @@ static class LifecycleTests
     {
         var lc = new Lifecycle(); JoinRequest req;
         string r = lc.RequestJoin(GameContext.InWorld, true, "203.0.113.7", "27960", JoinAuth.NewCode(), out req, 0);
-        Expect(r == "Um einem Multiplayer-Spiel beizutreten, musst du zuerst zum Hauptmenü zurückkehren." && lc.State == MpState.Offline, "exact German text: " + r);
+        Expect(r == "Return to the main menu to join a multiplayer game." && lc.State == MpState.Offline, "exact English text: " + r);
         var a = MenuRules.Join(GameContext.InWorld, MpState.Offline, false, true);
         Expect(!a.Enabled && a.Reason == MenuRules.JoinFromWorldText, "menu shows the join option disabled");
     }
@@ -155,7 +155,7 @@ static class LifecycleTests
     static void JoinBeforeReady()
     {
         int port = _port++; string code = JoinAuth.NewCode();
-        string gate = "Ladevorgang läuft";
+        string gate = "Loading";
         using (var h = Host("notready", port, code, () => gate)) using (var c = Client("notready", port, "cli01", code, false))
         {
             int welcomed = 0; c.Welcomed += () => welcomed++;
@@ -164,7 +164,7 @@ static class LifecycleTests
             h.Start(); c.Start();
             Pump(() => c.LastReject == RejectCode.HostNotReady, 5000, "deferred", h, c);
             var act = lc.ClientTick(GameContext.MainMenu, c.State, c.LastReject, c.FatalReason, c.HostWaitReason, false, 1);
-            Expect(act == ClientAction.None && lc.State == MpState.ClientConnecting && lc.Status.Contains("nicht bereit"), "waiting, no preparation: " + lc.Status);
+            Expect(act == ClientAction.None && lc.State == MpState.ClientConnecting && lc.Status.Contains("not ready"), "waiting, no preparation: " + lc.Status);
             Expect(c.FatalReason == null && welcomed == 0 && !h.IsConnected, "retryable, never welcomed");
             PumpFor(800, h, c);
             Expect(c.State != ConnState.Failed && welcomed == 0, "still retrying while not ready");
@@ -184,7 +184,7 @@ static class LifecycleTests
         {
             h.Start(); c.Start();
             Pump(() => h.IsConnected && c.IsConnected, 5000, "connected", h, c);
-            gate = "Ladevorgang läuft";    // host travels to another region
+            gate = "Loading";    // host travels to another region
             var lc = new Lifecycle(); lc.RequestHost(GameContext.MainMenu, port, 0); lc.HostStarted(true, null, 0);
             lc.HostTick(GameContext.InWorld, null, true, 0.5);
             Expect(!lc.HostTick(GameContext.Loading, gate, true, 1) && lc.State == MpState.Connected, "session kept during the transition");
@@ -202,17 +202,17 @@ static class LifecycleTests
     static void HostToMenu()
     {
         var lc = new Lifecycle(); lc.RequestHost(GameContext.MainMenu, 27960, 0); lc.HostStarted(true, null, 0);
-        for (int i = 1; i <= 5; i++) Expect(!lc.HostTick(GameContext.MainMenu, "Hauptmenü", false, i) && lc.State == MpState.HostArmed, "the menu before the world never ends the prepared session");
-        lc.HostTick(GameContext.Loading, "Ladevorgang läuft", false, 6);
+        for (int i = 1; i <= 5; i++) Expect(!lc.HostTick(GameContext.MainMenu, "Main menu", false, i) && lc.State == MpState.HostArmed, "the menu before the world never ends the prepared session");
+        lc.HostTick(GameContext.Loading, "Loading", false, 6);
         lc.HostTick(GameContext.InWorld, null, true, 7);
         Expect(lc.State == MpState.Connected, "client connected in the world");
-        Expect(lc.HostTick(GameContext.MainMenu, "Hauptmenü", true, 8) && lc.State == MpState.Disconnecting, "back in the menu after the world ends the session");
+        Expect(lc.HostTick(GameContext.MainMenu, "Main menu", true, 8) && lc.State == MpState.Disconnecting, "back in the menu after the world ends the session");
         lc.Stopped(9);
         Expect(lc.State == MpState.Offline && !lc.ClientModeSticky, "offline again, host may host again later");
         Expect(MenuRules.Host(GameContext.MainMenu, lc.State, false, lc.ClientModeSticky).Enabled && !MenuRules.Host(GameContext.InWorld, lc.State, false, lc.ClientModeSticky).Enabled, "hosting available again in the main menu only");
         Expect(lc.RequestHost(GameContext.MainMenu, 27960, 10) == null && !lc.HostWorldEntered, "a new preparation starts without the old world flag");
         lc.HostStarted(true, null, 10);
-        Expect(!lc.HostTick(GameContext.MainMenu, "Hauptmenü", false, 11) && lc.State == MpState.HostArmed, "second preparation armed again");
+        Expect(!lc.HostTick(GameContext.MainMenu, "Main menu", false, 11) && lc.State == MpState.HostArmed, "second preparation armed again");
     }
 
     // ---- 08 ----
@@ -258,7 +258,7 @@ static class LifecycleTests
             int arms = 0; ClientAction last = ClientAction.None;
             Pump(() => { var a = lc.ClientTick(GameContext.MainMenu, c.State, c.LastReject, c.FatalReason, c.HostWaitReason, false, 1); if (a == ClientAction.ArmIsolation) arms++; if (a != ClientAction.None) last = a; return c.State == ConnState.Failed && lc.State == MpState.Error; }, 5000, "failed", h, c);
             Expect(arms == 0 && welcomed == 0 && last == ClientAction.GiveUp, "never prepared, gave up");
-            Expect(lc.Error.Contains("Beitrittscode") && !lc.ClientModeSticky, "German error, nothing armed: " + lc.Error);
+            Expect(lc.Error.Contains("join code") && !lc.ClientModeSticky, "English error, nothing armed: " + lc.Error);
         }
     }
 
@@ -269,7 +269,7 @@ static class LifecycleTests
         lc.RequestJoin(GameContext.MainMenu, true, "203.0.113.7", "27960", JoinAuth.NewCode(), out req, 0);
         Expect(lc.ClientTick(GameContext.MainMenu, ConnState.Connecting, null, null, null, false, 10) == ClientAction.None, "still trying");
         Expect(lc.ClientTick(GameContext.MainMenu, ConnState.WaitingRetry, null, null, null, false, 31) == ClientAction.GiveUp && lc.State == MpState.Error, "timeout after 30 s");
-        Expect(lc.Error.Contains("Zeitüberschreitung") && !lc.ClientModeSticky, "German timeout text, nothing armed");
+        Expect(lc.Error.Contains("Connection timed out") && !lc.ClientModeSticky, "English timeout text, nothing armed");
         var lc2 = new Lifecycle();
         lc2.RequestJoin(GameContext.MainMenu, true, "203.0.113.7", "27960", JoinAuth.NewCode(), out req, 0);
         lc2.ClientTick(GameContext.MainMenu, ConnState.WaitingRetry, RejectCode.HostNotReady, null, "host not gameplay-ready", false, 5);
@@ -290,7 +290,7 @@ static class LifecycleTests
         lc.ClientTick(GameContext.MainMenu, ConnState.Connected, null, null, null, true, 2);
         lc.ClientTick(GameContext.Loading, ConnState.Connected, null, null, null, true, 3);
         Expect(lc.State == MpState.Connected, "connected in the world");
-        Expect(lc.ClientTick(GameContext.InWorld, ConnState.WaitingRetry, null, null, null, true, 4) == ClientAction.None && lc.Status.Contains("unterbrochen"), "host loss: retrying, shown");
+        Expect(lc.ClientTick(GameContext.InWorld, ConnState.WaitingRetry, null, null, null, true, 4) == ClientAction.None && lc.Status.Contains("Connection lost"), "host loss: retrying, shown");
         Expect(lc.ClientTick(GameContext.InWorld, ConnState.Failed, RejectCode.AuthFailed, "host rejected", null, true, 5) == ClientAction.GiveUp && lc.State == MpState.Error, "restarted host with a new code: session ends");
         Expect(lc.ClientModeSticky, "isolation stays armed after the session");
     }
@@ -372,7 +372,7 @@ static class LifecycleTests
         Expect(lc.ClientTick(GameContext.MainMenu, ConnState.Connected, null, null, null, true, 100) == ClientAction.None && lc.State == MpState.Connected, "no sync timeout; menu return waits for the grace period");
         Expect(lc.ClientTick(GameContext.MainMenu, ConnState.Connected, null, null, null, true, 101.6) == ClientAction.EndSession && lc.State == MpState.Disconnecting, "then the session ends");
         lc.BeginStop(101.6); lc.Stopped(102);
-        Expect(lc.State == MpState.Offline && lc.Status.Contains("Neustart"), "offline, restart hint");
+        Expect(lc.State == MpState.Offline && lc.Status.Contains("restart"), "offline, restart hint");
         Expect(!MenuRules.Host(GameContext.MainMenu, lc.State, false, lc.ClientModeSticky).Enabled, "no hosting in a former client process");
         Expect(MenuRules.Join(GameContext.MainMenu, lc.State, false, true).Enabled, "joining again is allowed");
         // re-join with isolation already armed: Connected straight after the handshake (AutoReady)
@@ -388,7 +388,7 @@ static class LifecycleTests
         lc.RequestJoin(GameContext.MainMenu, true, "127.0.0.1", "27960", JoinAuth.NewCode(), out req, 0);
         lc.ClientTick(GameContext.MainMenu, ConnState.Preparing, null, null, null, false, 1);
         lc.IsolationFailed("FBPP outside sandbox", 1);
-        Expect(lc.State == MpState.Error && lc.Error.Contains("Speicherschutz"), "error");
+        Expect(lc.State == MpState.Error && lc.Error.Contains("save protection"), "error");
         Expect(lc.ClientTick(GameContext.MainMenu, ConnState.Connected, null, null, null, true, 2) == ClientAction.None, "never continues");
         Expect(!MenuRules.Join(GameContext.MainMenu, MpState.Offline, false, false).Enabled, "join disabled without isolation");
     }
@@ -418,8 +418,8 @@ static class LifecycleTests
         Expect(!MenuRules.Join(GameContext.MainMenu, MpState.ClientConnecting, false, true).Enabled, "no second join");
         Expect(MenuRules.Join(GameContext.MainMenu, MpState.Error, false, true).Enabled, "join again after an error");
         Expect(!MenuRules.Join(GameContext.Loading, MpState.Offline, false, true).Enabled, "no join while loading");
-        Expect(Lifecycle.Explain(null, RejectCode.SessionFull).Contains("bereits") && Lifecycle.Explain(null, RejectCode.ModVersionMismatch).Contains("Mod-Version")
-            && Lifecycle.Explain("HOST_NOT_AUTHENTICATED: x", null).Contains("Host") && Lifecycle.Explain(null, RejectCode.RateLimited).Contains("warten"), "error texts");
+        Expect(Lifecycle.Explain(null, RejectCode.SessionFull).Contains("already") && Lifecycle.Explain(null, RejectCode.ModVersionMismatch).Contains("mod version")
+            && Lifecycle.Explain("HOST_NOT_AUTHENTICATED: x", null).Contains("host") && Lifecycle.Explain(null, RejectCode.RateLimited).Contains("Wait"), "error texts");
     }
 
     // ---- 18 ----
@@ -438,7 +438,7 @@ static class LifecycleTests
         Expect(!MenuRules.Host(GameContext.MainMenu, MpState.Offline, true, false).Enabled, "launcher mode: role fixed");
         var lc = new Lifecycle(); lc.Legacy = true;
         Expect(lc.RequestHost(GameContext.MainMenu, 27960, 0) == MenuRules.LegacyText && lc.State == MpState.Offline, "launcher mode never starts an F8 host");
-        Expect(HostReadiness.Check(new HostFacts { Context = GameContext.InWorld, LoadedMap = true, PlayerPresent = true, ProfileValid = true, SecondsSinceSceneLoad = 10, SystemsReady = true, RegionKnown = true, PersistenceReady = true, VehiclesPending = true }) == "Fahrzeuge werden noch zugeordnet", "vehicles pending blocks joins");
+        Expect(HostReadiness.Check(new HostFacts { Context = GameContext.InWorld, LoadedMap = true, PlayerPresent = true, ProfileValid = true, SecondsSinceSceneLoad = 10, SystemsReady = true, RegionKnown = true, PersistenceReady = true, VehiclesPending = true }) == "Assigning vehicles", "vehicles pending blocks joins");
     }
 
     // ---- 19 ----
@@ -448,7 +448,7 @@ static class LifecycleTests
         Expect(lc.ClientTick(GameContext.Loading, ConnState.Connected, null, null, null, true, 3) == ClientAction.None && lc.State == MpState.Connected, "loading = connected");
         // region travel / caught-screen reload: Loading again, never the main menu -> never ends
         for (int i = 0; i < 20; i++) Expect(lc.ClientTick(i % 2 == 0 ? GameContext.Loading : GameContext.InWorld, ConnState.Connected, null, null, null, true, 4 + i) == ClientAction.None, "travel keeps the session");
-        Expect(lc.ClientTick(GameContext.MainMenu, ConnState.Connected, null, null, null, true, 30) == ClientAction.None && lc.Status.Contains("beendet"), "menu: grace period starts");
+        Expect(lc.ClientTick(GameContext.MainMenu, ConnState.Connected, null, null, null, true, 30) == ClientAction.None && lc.Status.Contains("Ending session"), "menu: grace period starts");
         Expect(lc.ClientTick(GameContext.MainMenu, ConnState.Connected, null, null, null, true, 31.0) == ClientAction.None, "still inside the grace period");
         Expect(lc.ClientTick(GameContext.MainMenu, ConnState.Connected, null, null, null, true, 31.6) == ClientAction.EndSession, "ends after 1.5 s");
         // a brief menu flicker that returns to the world inside the grace period does not end the session
@@ -598,12 +598,12 @@ static class LifecycleTests
             Expect(HostOk, "host available before StartHost");
             if (test && !Lc.TestPrepared) { Expect(TestOk, "test preparation available"); TestCopyArmed = true; Lc.TestCampaignPrepared(); }
             Expect(Lc.RequestHost(GameContext.MainMenu, port, T++) == null, "host request accepted");
-            Node = Host("cyc", port, code, () => "Hauptmenü – lade zuerst deinen Spielstand");
+            Node = Host("cyc", port, code, () => "Load your save first");
             bool ok = Node.Start();
             if (!ok) { Node.Dispose(); Node = null; }
             Lc.HostStarted(ok, ok ? null : "port", T++);
             Expect(ok && Lc.State == MpState.HostArmed, "host armed and listening on " + port);
-            Expect(!Lc.HostTick(GameContext.MainMenu, "Hauptmenü", false, T++) && Lc.State == MpState.HostArmed, "waits in the menu");
+            Expect(!Lc.HostTick(GameContext.MainMenu, "Main menu", false, T++) && Lc.State == MpState.HostArmed, "waits in the menu");
         }
 
         void Stop() { Lc.BeginStop(T++); if (Node != null) { Node.Dispose(); Node = null; } Lc.Stopped(T++); }
@@ -729,7 +729,7 @@ static class LifecycleTests
         string menu = StripComments(File.ReadAllText(Path.Combine(root, "src", "Plugin", "MultiplayerMenu.cs")));
         Expect(menu.IndexOf("_testHost", StringComparison.Ordinal) < 0, "the prepared flag lives in Lifecycle (no parallel menu flag)");
         string ui = StripComments(File.ReadAllText(Path.Combine(root, "src", "Plugin", "MultiplayerMenu.Ui.cs"))), dev = StripComments(File.ReadAllText(Path.Combine(root, "src", "Plugin", "MultiplayerMenu.Dev.cs")));
-        Expect(ui.Contains("GUILayout.Button(\"Hosten abbrechen\", st.Secondary, GUILayout.Height(42))) { Click(); CancelHost(") && dev.Contains("GUILayout.Button(\"Hosten abbrechen\")) CancelHost("), "cancel buttons (F8 + F10) -> CancelHost");
+        Expect(ui.Contains("GUILayout.Button(\"Stop Hosting\", st.Secondary, GUILayout.Height(42))) { Click(); CancelHost(") && dev.Contains("GUILayout.Button(\"Stop Hosting\")) CancelHost("), "cancel buttons (F8 + F10) -> CancelHost");
         int ch = menu.IndexOf("void CancelHost(string why)", StringComparison.Ordinal), rl = menu.IndexOf("void ReleaseTestIfDue(string why)", StringComparison.Ordinal);
         Expect(ch > 0 && rl > ch, "CancelHost + ReleaseTestIfDue present");
         string cb = menu.Substring(ch, rl - ch);

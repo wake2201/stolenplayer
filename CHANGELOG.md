@@ -4,7 +4,8 @@
 
 First public alpha prepared for two players on Windows with Thief Simulator 2 build 1.27c.
 
-- Host a campaign or join a friend through the German F8 menu using a private invitation.
+- Open F8 and choose **Host Game → Prepare Session** or **Join Game → Paste → Connect**.
+- The multiplayer and developer menus, player labels and session messages are in English. F10 stays disabled by default.
 - Try shared loot, progression, vehicle travel and supported mission objectives.
 - Install from a single ZIP with BepInEx, English and German quick starts and third-party notices.
 

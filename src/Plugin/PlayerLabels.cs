@@ -63,7 +63,7 @@ namespace TS2MP.Plugin
             _log.Info("LABELS name tag " + (_names ? "on" : "off (UI.ShowPlayerNames = false)") + ", minimap blip " + (!_blip ? "off (UI.ShowPlayerBlip = false)" : _itemT == null || _itemTarget == null ? "unavailable (bl_MiniMapItem not found)" : "on"));
         }
 
-        public string Label { get { return _remoteSlot == 1 ? "Spieler 1" : "Spieler 2"; } }
+        public string Label { get { return _remoteSlot == 1 ? "Player 1" : "Player 2"; } }
 
         // Plugin.OnGUI (Repaint): screen rect centre + text, or false.
         public bool TryTag(out Vector2 screen, out GUIStyle style, out GUIStyle shadow)

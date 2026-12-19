@@ -162,19 +162,19 @@ namespace TS2MP.Shared
         public static StoryLaunch For(int index)
         {
             var s = StoryCatalog.Get(index);
-            if (s == null) return new StoryLaunch(index, -1, LaunchKind.Refused, "Kein Story-Schritt (0-" + (StoryCatalog.Count - 1) + ").");
-            if (index == 80) return new StoryLaunch(index, -1, LaunchKind.Refused, "Freier Modus ist kein Story-Schritt: separates Szenario – „Kopie meines Spielstands“ mit einem Freier-Modus-Spielstand.");
-            if (index == 0) return new StoryLaunch(0, 0, LaunchKind.IntroNewGame, "Originales Neues Spiel MIT Intro (IntroHouse). Das Intro ist im Original Einzelspieler: nur Host, Spieler 2 kann nicht beitreten.");
+            if (s == null) return new StoryLaunch(index, -1, LaunchKind.Refused, "Invalid story step (0-" + (StoryCatalog.Count - 1) + ").");
+            if (index == 80) return new StoryLaunch(index, -1, LaunchKind.Refused, "Free Mode is a separate scenario. Select Copy My Save with a Free Mode save.");
+            if (index == 0) return new StoryLaunch(0, 0, LaunchKind.IntroNewGame, "Starts a new game with the intro (IntroHouse). Only the host can play the intro. Player 2 must wait.");
             for (int i = 0; i < StagedFrom.GetLength(0); i++)
                 if (StagedFrom[i, 0] == index)
                 {
                     int from = StagedFrom[i, 1];
-                    return new StoryLaunch(index, from, LaunchKind.Staged, "Gestaffelt: Start bei Index " + from + " (" + StoryCatalog.Get(from).Key + "), dann im Spiel bis Index " + index + " weiterspielen – " + s.Reason
-                        + (from == 0 ? " Nur Host (Intro)." : ""));
+                    return new StoryLaunch(index, from, LaunchKind.Staged, "Start at index " + from + " (" + StoryCatalog.Get(from).Key + "), then play to index " + index + ". " + s.Reason
+                        + (from == 0 ? " Host only during the intro." : ""));
                 }
             for (int i = 0; i < Items.GetLength(0); i++)
                 if (Items[i, 0] == index)
-                    return new StoryLaunch(index, index, LaunchKind.ItemSeed, "Story-Gegenstand " + Items[i, 1] + " × " + Items[i, 2] + " im Host-Inventar (originaler Schlüssel Item_" + Items[i, 1] + "; nur Host, keine Kopie für Spieler 2).", Items[i, 1], Items[i, 2]);
+                    return new StoryLaunch(index, index, LaunchKind.ItemSeed, "Story item " + Items[i, 1] + " × " + Items[i, 2] + " in the host's inventory (original key Item_" + Items[i, 1] + "). Player 2 receives no copy.", Items[i, 1], Items[i, 2]);
             return new StoryLaunch(index, index, LaunchKind.Seed, s.Reason);
         }
     }

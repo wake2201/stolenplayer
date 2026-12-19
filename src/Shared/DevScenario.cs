@@ -118,7 +118,7 @@ namespace TS2MP.Shared
                 new ScenarioAction("camera_104_drone", true, "Junkyard/SECURITY CAM (1)/Security Camera", null,
                     "SecurityCamera onDisableAdvanceStory story14 (drone camera disable); marker DISABLE CAMERA 104 MISSION/enable"),
                 new ScenarioAction("note_103", false, null,
-                    "im Originalspiel 1.27c nicht verfügbar: 'story object 103 notka' ist im Szenen-Asset deaktiviert und wird von nichts aktiviert",
+                    "Unavailable in 1.27c (disabled).",
                     "ReadNote advanceStory story14 under an inactive, unreferenced StoryObject holder"),
             };
             return new ScenarioAction[0];
@@ -128,7 +128,7 @@ namespace TS2MP.Shared
         public static string Describe(ScenarioAction a, bool active)
         {
             if (a.StaticUnavailable != null) return a.Id + ": " + a.StaticUnavailable;
-            return a.Id + (a.Primary ? " (Ziel)" : "") + ": " + (active ? "verfügbar" : "Objekt nicht aktiv (" + a.FindPath + ")");
+            return a.Id + (a.Primary ? " (goal)" : "") + ": " + (active ? "available" : "inactive (" + a.FindPath + ")");
         }
     }
 
@@ -142,10 +142,10 @@ namespace TS2MP.Shared
         // null = Player 2 may join now; else the reason joins are refused.
         public static string Reason(string world, ScenarioState s, string scenarioDetail)
         {
-            if (s == ScenarioState.Invalid) return "Story-Test ungültig: " + scenarioDetail;   // permanent, even while the world reloads
+            if (s == ScenarioState.Invalid) return "Invalid story test: " + scenarioDetail;   // permanent, even while the world reloads
             if (world != null) return world;
-            if (s == ScenarioState.Waiting) return "Story-Test wartet auf die geladene Welt";
-            if (s == ScenarioState.Checking) return "Story-Test wird geprüft" + (scenarioDetail != null ? ": " + scenarioDetail : "");
+            if (s == ScenarioState.Waiting) return "Waiting for the world to load";
+            if (s == ScenarioState.Checking) return "Checking story test" + (scenarioDetail != null ? ": " + scenarioDetail : "");
             return null;
         }
 
@@ -187,20 +187,20 @@ namespace TS2MP.Shared
         public static string Plan(int story, string dataDir, bool storyDirExists, string realSaveDir, string gameDir, string stamp, out DevPlan plan)
         {
             plan = null;
-            if (string.IsNullOrEmpty(dataDir)) return "Kein Datenordner.";
+            if (string.IsNullOrEmpty(dataDir)) return "No data folder specified.";
             if (story < 0)
             {
                 plan = new DevPlan { Mode = DevMode.SaveCopy, DataDir = SaveIsolation.TestCampaignDataDir(dataDir), SeedFromReal = true };
                 return null;
             }
             var launch = StoryLaunch.For(story);
-            if (!launch.Startable) return "Schritt " + story + " nicht startbar: " + launch.Note;
+            if (!launch.Startable) return "Can't start step " + story + ": " + launch.Note;
             var p = new DevPlan { Mode = DevMode.StorySeed, Story = launch.LaunchIndex, Selected = story, Launch = launch, DataDir = StoryDataDir(dataDir), SeedFromReal = false };
             if (storyDirExists)
             {
                 string why;
                 p.MoveAsideTo = AsideTarget(p.DataDir, realSaveDir, gameDir, stamp, out why);
-                if (p.MoveAsideTo == null) return "Alter Story-Testordner kann nicht beiseitegelegt werden: " + why;
+                if (p.MoveAsideTo == null) return "Couldn't move the previous story test folder: " + why;
             }
             plan = p; return null;
         }
@@ -209,13 +209,13 @@ namespace TS2MP.Shared
         public static string AsideTarget(string storyDir, string realSaveDir, string gameDir, string stamp, out string why)
         {
             why = null;
-            if (string.IsNullOrEmpty(storyDir) || string.IsNullOrEmpty(stamp)) { why = "kein Ordner"; return null; }
+            if (string.IsNullOrEmpty(storyDir) || string.IsNullOrEmpty(stamp)) { why = "missing folder"; return null; }
             string s = SaveIsolation.Norm(storyDir);
             if (!string.Equals(Path.GetFileName(s), StoryFolder, StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(Path.GetFileName(Path.GetDirectoryName(s)), SaveIsolation.TestCampaignFolder, StringComparison.OrdinalIgnoreCase)) { why = "nicht der Story-Testordner: " + s; return null; }
+                || !string.Equals(Path.GetFileName(Path.GetDirectoryName(s)), SaveIsolation.TestCampaignFolder, StringComparison.OrdinalIgnoreCase)) { why = "expected the story test folder, got " + s; return null; }
             if ((!string.IsNullOrEmpty(realSaveDir) && (SaveIsolation.IsUnder(s, SaveIsolation.Norm(realSaveDir)) || SaveIsolation.IsUnder(SaveIsolation.Norm(realSaveDir), s)))
-                || (!string.IsNullOrEmpty(gameDir) && (SaveIsolation.IsUnder(s, SaveIsolation.Norm(gameDir)) || SaveIsolation.IsUnder(SaveIsolation.Norm(gameDir), s)))) { why = "überschneidet echten Spielstand- oder Spielordner"; return null; }
-            for (int i = 0; i < stamp.Length; i++) if (!char.IsLetterOrDigit(stamp[i]) && stamp[i] != '-') { why = "ungültiger Zeitstempel"; return null; }
+                || (!string.IsNullOrEmpty(gameDir) && (SaveIsolation.IsUnder(s, SaveIsolation.Norm(gameDir)) || SaveIsolation.IsUnder(SaveIsolation.Norm(gameDir), s)))) { why = "overlaps the original save folder or game folder"; return null; }
+            for (int i = 0; i < stamp.Length; i++) if (!char.IsLetterOrDigit(stamp[i]) && stamp[i] != '-') { why = "invalid timestamp"; return null; }
             return s + ".old-" + stamp;
         }
 
@@ -225,29 +225,29 @@ namespace TS2MP.Shared
         public static string VerifySeed(int expectedStory, Func<string, int> get, StoryLaunch launch)
         {
             if (launch != null && launch.Intro) return VerifyIntro(get("Story"), get("FreeMode"), get("CurrentLocation"));
-            if (launch != null && launch.Kind == LaunchKind.ItemSeed && get("Item_" + launch.ItemId) != launch.ItemCount) return "Story-Gegenstand Item_" + launch.ItemId + " = " + get("Item_" + launch.ItemId) + " (erwartet " + launch.ItemCount + ").";
+            if (launch != null && launch.Kind == LaunchKind.ItemSeed && get("Item_" + launch.ItemId) != launch.ItemCount) return "Story item Item_" + launch.ItemId + " = " + get("Item_" + launch.ItemId) + " (expected " + launch.ItemCount + ").";
             string bad = VerifySeedPrefs(expectedStory, get("Story"), get("StoryBackup"), get("FreeMode"), get("CurrentLocation"));
             if (bad != null) return bad;
             foreach (var p in ScenarioPrereqs.For(expectedStory))
                 for (int i = 0; i < p.SeedKeys.Length; i++)
-                    if (get(p.SeedKeys[i]) != p.SeedValues[i]) return "Voraussetzung " + p.Id + ": " + p.SeedKeys[i] + " = " + get(p.SeedKeys[i]) + " (erwartet " + p.SeedValues[i] + ").";
+                    if (get(p.SeedKeys[i]) != p.SeedValues[i]) return "Requirement " + p.Id + ": " + p.SeedKeys[i] + " = " + get(p.SeedKeys[i]) + " (expected " + p.SeedValues[i] + ").";
             return null;
         }
 
         // W9.3.1: original New Game with the intro (StartNewGame, skipIntro false: DeleteAll, CurrentLocation -1, Story untouched = 0).
         public static string VerifyIntro(int story, int freeMode, int currentLocation)
         {
-            if (freeMode != 0) return "FreeMode = " + freeMode + " (erwartet 0).";
-            if (story != 0) return "Story = " + story + " (erwartet 0, Intro).";
-            if (currentLocation != IntroLocation) return "CurrentLocation = " + currentLocation + " (erwartet " + IntroLocation + ", Intro).";
+            if (freeMode != 0) return "FreeMode = " + freeMode + " (expected 0).";
+            if (story != 0) return "Story = " + story + " (expected 0 for the intro).";
+            if (currentLocation != IntroLocation) return "CurrentLocation = " + currentLocation + " (expected " + IntroLocation + ", intro).";
             return null;
         }
 
         public static string VerifySeedPrefs(int expectedStory, int story, int storyBackup, int freeMode, int currentLocation)
         {
-            if (freeMode != 0) return "FreeMode = " + freeMode + " im Story-Testspielstand (erwartet 0).";
-            if (story != expectedStory || storyBackup != expectedStory) return "Story = " + story + " / StoryBackup = " + storyBackup + " (erwartet " + expectedStory + ").";
-            if (currentLocation != SeedLocation) return "CurrentLocation = " + currentLocation + " (erwartet " + SeedLocation + ", Madison Street).";
+            if (freeMode != 0) return "FreeMode = " + freeMode + " in the story test save (expected 0).";
+            if (story != expectedStory || storyBackup != expectedStory) return "Story = " + story + " / StoryBackup = " + storyBackup + " (expected " + expectedStory + ").";
+            if (currentLocation != SeedLocation) return "CurrentLocation = " + currentLocation + " (expected " + SeedLocation + ", Madison Street).";
             return null;
         }
 
@@ -255,9 +255,9 @@ namespace TS2MP.Shared
         public static string VerifyLoaded(int expected, int liveIndex, string liveKey, bool liveFreeMode)
         {
             var s = StoryCatalog.Get(expected);
-            if (liveFreeMode) return "Die geladene Welt ist im Freien Modus (Schritt 80) – Story-Test ungültig.";
-            if (liveIndex != expected) return "Die geladene Welt steht auf Index " + liveIndex + " ('" + liveKey + "'), erwartet " + expected + ".";
-            if (s != null && !string.Equals(liveKey, s.Key, StringComparison.Ordinal)) return "Stufe '" + liveKey + "' passt nicht zu Index " + expected + " ('" + s.Key + "').";
+            if (liveFreeMode) return "Invalid story test. The world loaded in Free Mode (step 80).";
+            if (liveIndex != expected) return "World loaded at index " + liveIndex + " ('" + liveKey + "'), expected " + expected + ".";
+            if (s != null && !string.Equals(liveKey, s.Key, StringComparison.Ordinal)) return "Step '" + liveKey + "' doesn't match index " + expected + " ('" + s.Key + "').";
             return null;
         }
 
@@ -279,25 +279,25 @@ namespace TS2MP.Shared
         {
             string bad = VerifyLoaded(f.Expected, f.LiveIndex, f.LiveKey, f.FreeMode);
             if (bad != null) return bad;
-            if (f.Region != SeedLocation) return "Host ist in " + Regions.Name(f.Region) + ", Testregion ist " + Regions.Name(SeedLocation) + ".";
+            if (f.Region != SeedLocation) return "The host is in " + Regions.Name(f.Region) + ". Expected " + Regions.Name(SeedLocation) + ".";
             foreach (var p in ScenarioPrereqs.For(f.Expected))
             {
                 for (int i = 0; i < p.SeedKeys.Length; i++)
                 {
                     if (p.SeedKeys[i] == "Drone") continue;   // persisted only by the next save; the live assignment is checked below
-                    int v; if (!f.Prefs.TryGetValue(p.SeedKeys[i], out v) || v != p.SeedValues[i]) return "Voraussetzung " + p.Id + ": " + p.SeedKeys[i] + " = " + (f.Prefs.ContainsKey(p.SeedKeys[i]) ? v.ToString() : "?") + " (erwartet " + p.SeedValues[i] + ").";
+                    int v; if (!f.Prefs.TryGetValue(p.SeedKeys[i], out v) || v != p.SeedValues[i]) return "Requirement " + p.Id + ": " + p.SeedKeys[i] + " = " + (f.Prefs.ContainsKey(p.SeedKeys[i]) ? v.ToString() : "?") + " (expected " + p.SeedValues[i] + ").";
                 }
-                if (p.EquippedDroneId != 0 && f.EquippedDrone != p.EquippedDroneId) return "Voraussetzung " + p.Id + ": Drohne " + p.EquippedDroneId + " nicht ausgerüstet (DroneManager: " + f.EquippedDrone + ").";
+                if (p.EquippedDroneId != 0 && f.EquippedDrone != p.EquippedDroneId) return "Requirement " + p.Id + ": drone " + p.EquippedDroneId + " isn't equipped (DroneManager: " + f.EquippedDrone + ").";
                 if (p.P2ItemId != 0)
                 {
-                    if (!f.P2RecordKnown) return "Spieler-2-Datensatz noch nicht gebunden.";
-                    int c; if (!f.P2Items.TryGetValue(p.P2ItemId, out c) || c < p.P2ItemCount) return "Voraussetzung " + p.Id + ": Spieler 2 hat Gegenstand " + p.P2ItemId + " nicht.";
+                    if (!f.P2RecordKnown) return "Player 2's record isn't linked yet.";
+                    int c; if (!f.P2Items.TryGetValue(p.P2ItemId, out c) || c < p.P2ItemCount) return "Requirement " + p.Id + ": Player 2 is missing item " + p.P2ItemId + ".";
                 }
             }
             // W6A.5: story objects / actions are NOT checked here (ScenarioActions = diagnostics). The W6A.4 'story object 103
             // notka' requirement blocked every join: that holder is inactive in the original asset (and inside a distance-culled
             // interior), so the check could never pass on a valid index-18 world.
-            if (!f.SpawnOk) return "Spawn für Spieler 2 ungültig: " + f.SpawnNote;
+            if (!f.SpawnOk) return "Invalid spawn point for Player 2: " + f.SpawnNote;
             return null;
         }
 

@@ -33,10 +33,10 @@ namespace TS2MP.Shared
             {
                 switch (Scope)
                 {
-                    case EndpointScope.SamePc: return "Gleicher PC";
-                    case EndpointScope.Lan: return "Heimnetz (LAN)";
-                    case EndpointScope.VirtualLan: return "Virtuelles Netz (" + Adapter + ")";
-                    default: return "Eigene Adresse";
+                    case EndpointScope.SamePc: return "Same PC";
+                    case EndpointScope.Lan: return "Local Network";
+                    case EndpointScope.VirtualLan: return "Virtual (" + Adapter + ")";
+                    default: return "Custom Address";
                 }
             }
         }
@@ -213,13 +213,13 @@ namespace TS2MP.Shared
         {
             var c = Classify(host);
             if (c == AddressClass.Cloudflare) return CloudflareText(host);
-            if (hostPortLocal && c != AddressClass.Loopback) return "Auf diesem PC ist UDP " + port + " bereits belegt (Host auf diesem PC?) – für zwei Spiele auf einem PC die Adresse 127.0.0.1 verwenden.";
+            if (hostPortLocal && c != AddressClass.Loopback) return "UDP port " + port + " is in use on this PC. If you're hosting here, use 127.0.0.1.";
             return null;
         }
 
         static string CloudflareText(string host)
         {
-            return "Die Adresse " + host + " gehört Cloudflare (z. B. WARP / 1.1.1.1-VPN) – das ist nicht der PC des Hosts. Der Host soll das VPN beenden und die Adresse aus seinem F8-Menü weitergeben.";
+            return "The address " + host + " belongs to Cloudflare (e.g. WARP). It won't reach the host PC. Ask the host to turn off their VPN and share a new F8 invitation.";
         }
 
         // After a give-up with not a single reply: the most likely cause for this destination (German, shown in the menu).
@@ -230,16 +230,16 @@ namespace TS2MP.Shared
             {
                 case AddressClass.Cloudflare: return CloudflareText(host);
                 case AddressClass.Loopback:
-                    return hostPortLocal ? "Auf diesem PC ist UDP " + port + " belegt, aber der Host antwortet nicht – läuft dort wirklich das Host-Spiel (F8 → Sitzung vorbereiten)?"
-                        : "127.0.0.1 erreicht nur ein Host-Spiel auf diesem PC – hier läuft keins auf UDP " + port + ". Für einen anderen PC dessen Adresse aus seinem F8-Menü verwenden.";
+                    return hostPortLocal ? "UDP port " + port + " is in use on this PC, but the host isn't responding. Check that you selected Prepare Session in F8."
+                        : "127.0.0.1 only works on this PC. No host is listening on UDP port " + port + ". For another PC, use the address from its F8 menu.";
             }
-            if (hostPortLocal && !ownAddress) return "Der Host läuft auf diesem PC (UDP " + port + " ist hier belegt) – als Adresse 127.0.0.1 verwenden.";
+            if (hostPortLocal && !ownAddress) return "UDP port " + port + " is in use on this PC. If the host is on this PC, use 127.0.0.1.";
             switch (c)
             {
-                case AddressClass.Lan: return "Heimnetz-Adresse: beide PCs müssen im selben Netz sein, und die Windows-Firewall des Hosts muss UDP " + port + " für das Spiel erlauben.";
-                case AddressClass.LinkLocal: return "169.254.x ist eine Notfall-Adresse ohne Netzwerk – Netzwerkverbindung des Hosts prüfen.";
-                case AddressClass.Cgnat: return "100.64.x ist eine Provider-NAT- oder Tailscale-Adresse – nur erreichbar, wenn beide im selben virtuellen Netz sind.";
-                default: return "Internet: Der Host braucht eine UDP-Portweiterleitung " + port + " im Router auf seinen PC, eine Firewall-Freigabe und darf kein VPN nutzen. Im selben Heimnetz die LAN-Adresse aus dem F8-Menü des Hosts verwenden.";
+                case AddressClass.Lan: return "Both PCs must be on the same LAN. On the host PC, allow UDP port " + port + " through Windows Firewall.";
+                case AddressClass.LinkLocal: return "A 169.254.x address usually indicates a network problem. Check the host's network connection.";
+                case AddressClass.Cgnat: return "A 100.64.x address may belong to a carrier or Tailscale. Both PCs must be on the same virtual network.";
+                default: return "For internet play, set up UDP port forwarding for port " + port + " to the host PC, allow it through the firewall and turn off the VPN. On the same LAN, use the host's LAN address from F8.";
             }
         }
     }

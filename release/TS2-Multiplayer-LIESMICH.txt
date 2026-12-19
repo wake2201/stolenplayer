@@ -20,17 +20,18 @@ INSTALLATION
 4. Spiel über Steam starten. F8 öffnet das Mehrspieler-Menü nur im HAUPTMENÜ.
 
 HOST
-Vor dem Laden F8 → Spiel hosten → Sitzung vorbereiten wählen.
-Im Heimnetz die LAN-Adresse auswählen. Für das Internet die öffentliche IPv4
-des Routers eintragen und UDP 27960 an den Host-PC weiterleiten. Bei CGNAT
+Vor dem Laden F8 → Host Game → Prepare Session wählen.
+Unter „ADDRESS FOR PLAYER 2“ im Heimnetz „Local Network“ wählen.
+Für das Internet die öffentliche IPv4-Adresse des Routers eintragen und
+UDP 27960 an den Host-PC weiterleiten. Bei CGNAT
 oder DS-Lite kann das scheitern. Hilfe unter BepInEx\plugins\TS2MP\DIRECT_CONNECT_SETUP_DE.md.
-„Einladung kopieren“ wählen und die Einladung nur privat teilen.
+„Copy Invitation“ wählen und die Einladung nur privat teilen.
 Der Spielverkehr ist NICHT verschlüsselt.
-F8 schließen und den Spielstand laden. Der Host spielt den Prolog allein.
+„Close“ wählen und den Spielstand laden. Der Host spielt den Prolog allein.
 
 SPIELER 2
 Nach dem Prolog und sobald die Welt geladen ist, die Einladung kopieren und im
-Hauptmenü F8 → Spiel beitreten → Einfügen → Verbinden wählen.
+Hauptmenü F8 → Join Game → Paste → Connect wählen.
 Spieler 2 nutzt einen getrennten Speicherbereich. Die eigenen
 Einzelspieler-Spielstände werden dabei nicht verändert. Trotzdem vorher sichern.
 Vor einem Wechsel zum Einzelspieler oder zum Hosten das Spiel neu starten.

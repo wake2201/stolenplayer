@@ -31,8 +31,15 @@ namespace TS2MP.Shared
         public bool PersistenceReady;   // Player2Sync host book bound to this profile (p2inv loaded)
         public bool SystemsReady;       // session systems constructed without fatal init errors
         public bool VehiclesPending;    // W4.2B.3: vehicle sync runs but the host fleet of this profile is not registered / its holders not assigned yet
-        public bool Prologue;           // W9.3.5: host in the original single-player intro (region IntroHouse or committed story index 0..2)
+        public bool Prologue;           // IntroHouse or an intro step, even while the two story readings disagree
+        public bool StoryReady;         // fail closed until the live and published steps agree
         public double SecondsSinceSceneLoad;
+
+        public void SetStory(int region, int committed, int live)
+        {
+            Prologue = HostReadiness.IsPrologue(region, committed) || HostReadiness.IsPrologue(region, live);
+            StoryReady = committed == live && committed >= 0 && committed < StoryCatalog.Count;
+        }
     }
 
     public static class HostReadiness
@@ -47,7 +54,7 @@ namespace TS2MP.Shared
             return localRegion == IntroRegion || (committedStoryIndex >= 0 && committedStoryIndex < FirstCoopStoryIndex);
         }
 
-        // Null = gameplay-ready; otherwise a short German reason (shown in the F8 menu, logged).
+        // Null = gameplay-ready. Missing story data is temporary, never proof that the intro is over.
         public static string Check(HostFacts f)
         {
             if (f.Context == GameContext.MainMenu) return "Load your save first";
@@ -58,9 +65,30 @@ namespace TS2MP.Shared
             if (!f.SystemsReady) return "Starting multiplayer";
             if (!f.RegionKnown) return "Detecting region";
             if (f.Prologue) return PrologueText;
+            if (!f.StoryReady) return "Checking story progress";
             if (!f.PersistenceReady) return "Loading Player 2 data";
             if (f.VehiclesPending) return "Assigning vehicles";
             return null;
+        }
+    }
+
+    // Presentation only. The combined gate is the sole source of readiness.
+    public enum HostNotice { None, Locked, Unlocked }
+
+    public sealed class HostNotices
+    {
+        bool _locked, _unlocked;
+        public HostNotice Next(GameContext context, string gate, bool connected)
+        {
+            if (context != GameContext.InWorld || _unlocked) return HostNotice.None;
+            if (gate == HostReadiness.PrologueText && !_locked)
+            {
+                _locked = true;
+                return HostNotice.Locked;
+            }
+            if (gate != null) return HostNotice.None;
+            _unlocked = true;
+            return connected ? HostNotice.None : HostNotice.Unlocked;
         }
     }
 
@@ -256,7 +284,8 @@ namespace TS2MP.Shared
     public sealed class Lifecycle
     {
         public MpState State { get; private set; }
-        public string Status { get; private set; }     // German, for the menu
+        public string Status { get; private set; }
+        public bool WaitingForPrologue { get; private set; }
         public string Error { get; private set; }
         public bool ClientModeSticky { get; private set; }   // save isolation armed in this process
         public bool Legacy;                                   // launcher dev mode: role fixed at startup
@@ -269,10 +298,10 @@ namespace TS2MP.Shared
 
         public Lifecycle() { State = MpState.Offline; Status = "Offline"; }
 
-        void Set(MpState s, string status, double now) { State = s; Status = status; _since = now; }
+        void Set(MpState s, string status, double now) { State = s; Status = status; _since = now; WaitingForPrologue = false; }
 
         public void Fail(string error, double now) { Error = error; Set(MpState.Error, "Error: " + error, now); }
-        public void ClearError() { if (State == MpState.Error) { Error = null; State = MpState.Offline; Status = "Offline"; } }
+        public void ClearError() { if (State == MpState.Error) { Error = null; State = MpState.Offline; Status = "Offline"; WaitingForPrologue = false; } }
 
         // ---- host ----
         public string RequestHost(GameContext ctx, int port, double now)
@@ -355,10 +384,16 @@ namespace TS2MP.Shared
         // W7.2.1: `failure` = SessionNode.LastFailure; only the connect-timeout text depends on it.
         public ClientAction ClientTick(GameContext ctx, ConnState node, RejectCode? lastReject, string fatal, string hostWait, bool worldSynced, ConnectFailure failure, double now)
         {
+            if (node == ConnState.Failed && (State == MpState.ClientConnecting || State == MpState.ClientPreparing
+                || State == MpState.ClientSynchronizing || State == MpState.Connected))
+            {
+                Fail(Explain(fatal, lastReject), now);
+                WaitingForPrologue = ctx == GameContext.MainMenu && lastReject == RejectCode.HostInPrologue;
+                return ClientAction.GiveUp;
+            }
             switch (State)
             {
                 case MpState.ClientConnecting:
-                    if (node == ConnState.Failed) { Fail(Explain(fatal, lastReject), now); return ClientAction.GiveUp; }
                     if (node == ConnState.Preparing) { Set(MpState.ClientPreparing, "Connected. Enabling save protection...", now); return ClientAction.ArmIsolation; }
                     if (node == ConnState.Connected && ClientModeSticky) { Set(MpState.ClientSynchronizing, "Syncing world data...", now); return ClientAction.None; }
                     if (ctx != GameContext.MainMenu) { Fail("You left the main menu while connecting.", now); return ClientAction.GiveUp; }
@@ -367,16 +402,13 @@ namespace TS2MP.Shared
                     { Fail(_hostWaitSeen ? "Timed out waiting for the host to get ready." : TimeoutText(failure), now); return ClientAction.GiveUp; }
                     return ClientAction.None;
                 case MpState.ClientPreparing:
-                    if (node == ConnState.Failed) { Fail(Explain(fatal, lastReject), now); return ClientAction.GiveUp; }
                     return ClientAction.None;
                 case MpState.ClientSynchronizing:
-                    if (node == ConnState.Failed) { Fail(Explain(fatal, lastReject), now); return ClientAction.GiveUp; }
                     if (node == ConnState.Connected && worldSynced && ctx == GameContext.MainMenu && !_continued) { _continued = true; return ClientAction.ContinueGame; }
                     if (ctx == GameContext.Loading || ctx == GameContext.InWorld) { _clientWorldEntered = true; Set(MpState.Connected, "Connected as Player 2", now); return ClientAction.None; }
                     if (!worldSynced && now - _since > SyncTimeoutSeconds) { Fail("Didn't receive world data from the host.", now); return ClientAction.Abort; }
                     return ClientAction.None;
                 case MpState.Connected:
-                    if (node == ConnState.Failed) { Fail(Explain(fatal, lastReject), now); return ClientAction.GiveUp; }
                     if (ctx != GameContext.MainMenu) { _clientWorldEntered = true; _clientMenuSince = -1; }
                     else if (_clientWorldEntered)
                     {
@@ -411,7 +443,7 @@ namespace TS2MP.Shared
         public bool IsHostState { get { return State == MpState.HostStarting || State == MpState.HostArmed || State == MpState.HostReady || State == MpState.HostWaiting; } }
 
         // W9.3.5: shown to Player 2 when the host is still in the original single-player intro.
-        public const string PrologueJoinText = "The host is playing the single-player prologue. Try again when they reach the first story objective after the intro.";
+        public const string PrologueJoinText = "The host is currently completing the single-player prologue.\nYou can join once the prologue is finished.";
 
         public static string Explain(string fatal, RejectCode? reject)
         {

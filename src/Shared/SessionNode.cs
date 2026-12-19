@@ -76,7 +76,7 @@ namespace TS2MP.Shared
         public readonly AuthLimiter Limiter;
 
         // N1.2 host: null = gameplay-ready; otherwise the reason new joins are refused (RejectCode.HostNotReady, retryable).
-        // Checked at the connection request and again right before Welcome. Null delegate = always ready (launcher dev mode).
+        // Checked at the connection request, before Welcome and on ClientReady. Null delegate = always ready (launcher dev mode).
         public Func<string> HostGate;
         public Func<bool> HostGateFatal;   // W6A.5: true = the HostGate refusal is permanent (RejectCode.ScenarioInvalid, client stops)
         // W4.2B.2: host = this session plays the isolated multiplayer test campaign (sent in Welcome); client = the host said so.
@@ -605,16 +605,19 @@ namespace TS2MP.Shared
             try { return HostGateFatal(); } catch (Exception ex) { _log.Error("HostGateFatal threw (treated as retryable)", ex); return false; }
         }
 
-        // Authenticated (or loopback) client: re-check gameplay readiness, send Welcome, then wait for ClientReady.
-        void SendWelcome(NetPeer peer, string clientInstance, byte[] hostProof)
+        // A scene change can close the same gate during authentication or while the client prepares.
+        bool RefuseIfNotReady(NetPeer peer, string clientInstance)
         {
             string notReady = GateReason();
-            if (notReady != null)
-            {
-                _log.Info("JOIN_DEFERRED " + peer + " instance=" + clientInstance + ": host not gameplay-ready (" + notReady + ")");
-                peer.Disconnect(new[] { (byte)JoinGate.Reject(notReady, GateFatal()).Value });
-                return;
-            }
+            if (notReady == null) return false;
+            _log.Info("JOIN_DEFERRED " + peer + " instance=" + clientInstance + ": host not gameplay-ready (" + notReady + ")");
+            peer.Disconnect(new[] { (byte)JoinGate.Reject(notReady, GateFatal()).Value });
+            return true;
+        }
+
+        void SendWelcome(NetPeer peer, string clientInstance, byte[] hostProof)
+        {
+            if (RefuseIfNotReady(peer, clientInstance)) return;
             _joining = peer; _joiningInstance = clientInstance; _joiningSince = Now;
             var w = new NetDataWriter();
             new Welcome { SessionId = SessionId, HostInstanceId = InstanceId, GameVersion = GameVersion, PlayerSlot = 2, HostProof = hostProof ?? new byte[0], TestCampaign = TestCampaign, DevOptions = TestCampaign ? TestOptions : null }.Write(w);
@@ -626,6 +629,7 @@ namespace TS2MP.Shared
         {
             string clientInstance = _joiningInstance;
             _joining = null;
+            if (RefuseIfNotReady(peer, clientInstance)) return;
             _peer = peer;
             RemoteInstanceId = clientInstance;
             HandshakesCompleted++;

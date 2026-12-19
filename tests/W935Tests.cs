@@ -27,6 +27,7 @@ static class W935Tests
         Run("05 diagnostics texts: Cloudflare, same-PC host, loopback without host, LAN, internet; never a join-code complaint for no reply", DiagnosisTexts);
         Run("06 same-PC probe: a bound UDP port is detected, a free one is not (real sockets)", PortProbe);
         Run("07 prologue gate: IntroHouse / story 0..2 not ready, 3 ready; HostInPrologue = 15 final, explained; HostNotReady / ScenarioInvalid unchanged", PrologueRules);
+        Run("07a one-shot host notices, client cancellation, retry and isolation", PrologueUi);
         Run("08 real UDP: F8 host on 0.0.0.0 + join-code client over 127.0.0.1 and over this PC's LAN address; F10 developer key regression", RealConnect);
         Run("09 real UDP: unreachable port = NoResponse (0 packets, no reject, no code complaint); wrong code = AuthFailed, no retry", RealFailures);
         Run("10 real UDP: prologue host refuses with HostInPrologue (no retry loop), joins open after the intro; reconnect with a fresh nonce", RealPrologueAndReconnect);
@@ -167,7 +168,33 @@ static class W935Tests
         Expect(Regions.Name(HostReadiness.IntroRegion) == "IntroHouse", "IntroRegion = IntroHouse");
         var f = new HostFacts { Context = GameContext.InWorld, LoadedMap = true, PlayerPresent = true, ProfileValid = true, SystemsReady = true, RegionKnown = true, PersistenceReady = true, SecondsSinceSceneLoad = 10, Prologue = true };
         Expect(HostReadiness.Check(f) == HostReadiness.PrologueText, "prologue = not ready");
-        f.Prologue = false; Expect(HostReadiness.Check(f) == null, "after the intro = ready");
+        foreach (int i in new[] { -1, StoryCatalog.Count, int.MaxValue })
+        {
+            f.SetStory(99, i, i);
+            Expect(JoinGate.Reject(HostReadiness.Check(f), false) == RejectCode.HostNotReady, "unknown index must not open the gate");
+        }
+        foreach (int i in new[] { 0, 1, 2 })
+        {
+            f.SetStory(99, 3, i);
+            Expect(HostReadiness.Check(f) == HostReadiness.PrologueText, "live intro overrides previous save");
+            f.SetStory(99, i, 3);
+            Expect(HostReadiness.Check(f) == HostReadiness.PrologueText, "wait for committed step");
+        }
+        f.SetStory(-1, 3, 3);
+        Expect(HostReadiness.Check(f) == HostReadiness.PrologueText, "IntroHouse still loaded");
+        f.SetStory(99, 3, -1); Expect(HostReadiness.Check(f) != null, "no live story");
+        f.SetStory(99, -1, 3); Expect(HostReadiness.Check(f) != null, "no committed story");
+        f.SetStory(99, 4, 3); Expect(HostReadiness.Check(f) != null, "transition between regular steps");
+        f.SetStory(99, 3, 3);
+        f.SecondsSinceSceneLoad = 0; Expect(HostReadiness.Check(f) != null, "scene settling");
+        f.SecondsSinceSceneLoad = 10;
+        f.VehiclesPending = true; Expect(HostReadiness.Check(f) != null, "remaining gates still apply");
+        f.VehiclesPending = false;
+        for (int i = 3; i < StoryCatalog.Count; i++)
+        {
+            f.SetStory(99, i, i);
+            Expect(HostReadiness.Check(f) == null, "regular saves including free mode " + i);
+        }
         f.Prologue = true; f.Context = GameContext.MainMenu; Expect(HostReadiness.Check(f) != HostReadiness.PrologueText, "main menu reason first");
         Expect(JoinGate.Reject(HostReadiness.PrologueText, false) == RejectCode.HostInPrologue && JoinGate.Reject("Ladevorgang läuft", false) == RejectCode.HostNotReady
             && JoinGate.Reject(HostReadiness.PrologueText, true) == RejectCode.ScenarioInvalid && JoinGate.Reject(null, false) == null, "gate -> reject code");
@@ -176,6 +203,40 @@ static class W935Tests
         Expect(Validation.IsFatal(RejectCode.HostInPrologue) && !Validation.IsFatal(RejectCode.HostNotReady), "prologue: no retry loop; loading: retry");
         Expect(Lifecycle.Explain(null, RejectCode.HostInPrologue) == Lifecycle.PrologueJoinText && Lifecycle.PrologueJoinText.Contains("prologue") && SessionNode.RejectMeaning(RejectCode.HostInPrologue).Contains("prologue"), "explained on both sides");
         Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.1.0-alpha.1", "protocol 67 / mod 0.1.0-alpha.1");
+    }
+
+    static void PrologueUi()
+    {
+        const GameContext world = GameContext.InWorld, menu = GameContext.MainMenu;
+        var notices = new HostNotices();
+        Expect(notices.Next(menu, null, false) == HostNotice.None, "no toast during preparation");
+        Expect(notices.Next(world, HostReadiness.PrologueText, false) == HostNotice.Locked, "locked once");
+        Expect(notices.Next(GameContext.Loading, null, false) == HostNotice.None
+            && notices.Next(world, HostReadiness.PrologueText, false) == HostNotice.None, "no repeats on scene change");
+        Expect(notices.Next(world, "Assigning vehicles", false) == HostNotice.None, "not ready yet");
+        Expect(notices.Next(world, null, false) == HostNotice.Unlocked, "ready once");
+        Expect(notices.Next(world, "Loading", false) == HostNotice.None && notices.Next(world, null, false) == HostNotice.None, "no repeat after travel");
+        Expect(new HostNotices().Next(world, null, false) == HostNotice.Unlocked, "new session with advanced save");
+        var lc = new Lifecycle();
+        string code = JoinAuth.NewCode();
+        JoinRequest req;
+        for (int i = 0; i < 2; i++)
+        {
+            Expect(lc.RequestJoin(menu, true, "127.0.0.1", "37850", code, out req, 0) == null && req.Code == code, "same invitation");
+            Expect(lc.ClientTick(menu, ConnState.Failed, RejectCode.HostInPrologue, null, null, false, 1) == ClientAction.GiveUp, "end rejected attempt");
+            Expect(lc.WaitingForPrologue && !lc.Busy() && !MenuRules.JoinLoadingScreen(lc.State, menu, lc.ContinueIssued), "waiting panel replaces loading");
+            lc.ClearError();
+            Expect(!lc.WaitingForPrologue && lc.State == MpState.Offline && !lc.ContinueIssued, "cancel returns to idle");
+        }
+        Expect(lc.RequestJoin(menu, true, "127.0.0.1", "37850", code, out req, 2) == null, "retry");
+        Expect(lc.ClientTick(menu, ConnState.Preparing, null, null, null, false, 3) == ClientAction.ArmIsolation, "normal preparation after unlock");
+        lc.IsolationArmed(4);
+        Expect(lc.ClientTick(menu, ConnState.Failed, RejectCode.HostInPrologue, null, null, false, 5) == ClientAction.GiveUp
+            && lc.WaitingForPrologue && lc.ClientModeSticky && !lc.ContinueIssued, "late refusal preserves isolation and stops loading");
+        lc.ClearError();
+        Expect(lc.RequestJoin(menu, true, "127.0.0.1", "37850", code, out req, 6) == null, "rejoin after late refusal");
+        lc.ClientTick(menu, ConnState.Failed, RejectCode.AuthFailed, null, null, false, 7);
+        Expect(!lc.WaitingForPrologue && lc.State == MpState.Error, "unrelated errors stay separate");
     }
 
     // ------------------------------------------------------------------ 08..10 real LiteNetLib sessions
@@ -296,6 +357,18 @@ static class W935Tests
         string hostLog = ReadShared(Path.Combine(_logDir, "pro-host.log"));
         Expect(hostLog.Contains("JOIN_REFUSED") && hostLog.Contains("host in the prologue"), "host log names the prologue refusal");
         Expect(hostLog.IndexOf(JoinAuth.Format(code), StringComparison.Ordinal) < 0 && hostLog.IndexOf(code, StringComparison.Ordinal) < 0, "code never logged");
+        port = _port++;
+        using (var h = Host("late", port, key, () => gate))
+        using (var c = Client("late", "127.0.0.1", port, "c1", key))
+        {
+            c.AutoReady = false;
+            Expect(h.Start() && c.Start(), "start session before transition");
+            Pump(() => c.State == ConnState.Preparing, 8000, "welcome", h, c);
+            gate = HostReadiness.PrologueText;
+            Expect(c.ConfirmReady(), "send ClientReady during transition");
+            Pump(() => c.State == ConnState.Failed, 8000, "late refusal", h, c);
+            Expect(c.LastReject == RejectCode.HostInPrologue && h.HandshakesCompleted == 0 && !h.IsConnected, "host rechecks before accepting ClientReady");
+        }
     }
 
     // ------------------------------------------------------------------ 11 glue
@@ -320,7 +393,14 @@ static class W935Tests
         var addr = Between(ui, "void DrawInviteAddress(", "void DrawClientPublic(");
         Expect(addr.Contains("_vpns.Count > 0") && addr.Contains("VPN active") && !addr.Contains("Endpoints.Scan"), "VPN warning drawn from the cached scan");
         var facts = Between(menu, "HostFacts Facts(GameContext ctx)", "return f;");
-        Expect(facts.Contains("f.Prologue = HostReadiness.IsPrologue(w != null ? w.LocalRegion : Regions.None, StorySync.HostCommittedIndex)"), "prologue fact from the real region + committed story index");
+        Expect(facts.Contains("story.TryCurrent(out live") && facts.Contains("f.SetStory(_introSceneLoaded ? HostReadiness.IntroRegion : w.LocalRegion, StorySync.HostCommittedIndex, live)")
+            && facts.Contains("LoadGate.Ready") && facts.Contains("ReferenceEquals(w.GameManagerObject, _gm)"), "live scene, region and story agree with committed index");
+        var gate = Between(menu, "string ReadHostGate()", "void RefreshHostGate(");
+        Expect(gate.Contains("_nextGate = 0;") && gate.Contains("RefreshHostGate(Context());") && gate.Contains("UpdateGate();") && gate.Contains("return _gateNow;"), "refresh combined gate at each network check");
+        var notice = Between(ui, "void DrawNotice()", "public void OnGUI()");
+        Expect(notice.Contains("_settings.MenuKey") && notice.Contains("EventType.Repaint") && !notice.Contains("Button(") && ui.Contains("_menuHint = false;"), "passive configured shortcut, hidden on open");
+        var wait = Between(ui, "void DrawPrologueWait(", "void DrawPublic(");
+        Expect(wait.Contains("Waiting for the host") && wait.Contains("Lifecycle.PrologueJoinText") && wait.Contains("Cancel") && wait.Contains("DismissPanel();") && wait.Contains("Try again") && wait.Contains("StartJoin("), "waiting panel actions");
         Expect(Src("Plugin", "StorySync.cs").Contains("internal static int HostCommittedIndex { get { var i = Instance; return i != null && i._host ? i.CommittedIndex() : -1; } }"), "host-only committed index");
         Expect(Src("Plugin", "Plugin.cs").Contains("Config.Bind(\"Network\", \"InviteAddress\", \"\""), "manual override persisted in the BepInEx config (default empty = LAN)");
         Expect(Between(ui, "void CopyInvite()", "void CopyText(").Contains("_settings.InviteAddress.Value = typed"), "override stored only on an explicit copy");

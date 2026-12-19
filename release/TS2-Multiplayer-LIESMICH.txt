@@ -27,11 +27,15 @@ UDP 27960 an den Host-PC weiterleiten. Bei CGNAT
 oder DS-Lite kann das scheitern. Hilfe unter BepInEx\plugins\TS2MP\DIRECT_CONNECT_SETUP_DE.md.
 „Copy Invitation“ wählen und die Einladung nur privat teilen.
 Der Spielverkehr ist NICHT verschlüsselt.
-„Close“ wählen und den Spielstand laden. Der Host spielt den Prolog allein.
+„Close“ wählen und die Kampagne starten oder laden. Die Sitzung kann schon vor
+dem Prolog vorbereitet werden. Der Host spielt den Prolog allein. Sobald
+„Multiplayer unlocked“ erscheint, kann Spieler 2 beitreten.
 
 SPIELER 2
 Nach dem Prolog und sobald die Welt geladen ist, die Einladung kopieren und im
 Hauptmenü F8 → Join Game → Paste → Connect wählen.
+Bei „Waiting for the host“ nach der Freigabe „Try again“ wählen.
+„Cancel“ führt zurück ins Hauptmenü.
 Spieler 2 nutzt einen getrennten Speicherbereich. Die eigenen
 Einzelspieler-Spielstände werden dabei nicht verändert. Trotzdem vorher sichern.
 Vor einem Wechsel zum Einzelspieler oder zum Hosten das Spiel neu starten.

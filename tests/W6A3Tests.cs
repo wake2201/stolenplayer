@@ -149,7 +149,7 @@ static class W6A3Tests
         DevPlan p1, p2;
         Expect(DevScenario.Plan(18, Data, true, Real, GameDir, "20261117-110000", out p1) == null && DevScenario.Plan(18, Data, true, Real, GameDir, "20261117-110100", out p2) == null && p1.MoveAsideTo != p2.MoveAsideTo, "retry: a fresh seed every start");
         var ui = Strip(Src("Plugin", "MultiplayerMenu.Ui.cs"));
-        Expect(ui.Contains("if (!_open) { if (_devStatus) DrawDevStatus(); return; }") && dev.Contains("if (Context() != GameContext.InWorld) { _devStatus = false; return; }"), "in-world developer status (read-only, F10)");
+        Expect(ui.Contains("if (!_open) { DrawNotice(); if (_devStatus) DrawDevStatus(); return; }") && dev.Contains("if (Context() != GameContext.InWorld) { _devStatus = false; return; }"), "in-world developer status (read-only, F10)");
     }
 
     // ---------------------------------------------------------------- 06

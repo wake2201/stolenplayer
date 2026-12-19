@@ -144,20 +144,35 @@ namespace TS2MP.Plugin
                 if (!main && now >= _nextIgnoredLog) { _nextIgnoredLog = now + 30; _log.Info("MENU " + (pressed == MenuPanel.Developer ? _settings.DevMenuKey : _settings.MenuKey) + " ignored outside the main menu (context " + ctx + "; multiplayer is prepared / joined in the main menu)"); }
                 return;
             }
-            if (next == MenuPanel.None) CloseMenu("key");
-            else OpenPanel(next);
+            if (next == MenuPanel.None) DismissPanel();
+            else
+            {
+                if (_lc.WaitingForPrologue) _lc.ClearError();
+                OpenPanel(next);
+            }
         }
 
         void OpenPanel(MenuPanel p)
         {
+            _menuHint = false;
             _panel = p; _hint = null; _openedAt = Time.realtimeSinceStartup; _blockTried = false;
             GUIUtility.keyboardControl = 0;
             if (!_assetsTried) FindGameAssets();
             _log.Info("MENU " + (p == MenuPanel.Developer ? "developer menu (" + _settings.DevMenuKey + ")" : "multiplayer menu (" + _settings.MenuKey + ")") + " opened");
         }
 
+        // Only a user dismissal cancels a pending join. Continue and scene changes use CloseMenu directly.
+        void DismissPanel()
+        {
+            if (_hostCode == null && MenuRules.JoinLoadingScreen(_lc.State, Context(), _lc.ContinueIssued))
+                StopSession("join cancelled by the player");
+            CloseMenu("button");
+            SyncLoading();
+        }
+
         void CloseMenu(string why)
         {
+            if (_lc.WaitingForPrologue) _lc.ClearError();
             _panel = MenuPanel.None;
             GUIUtility.keyboardControl = 0;
             ReleaseInputBlock();
@@ -289,10 +304,68 @@ namespace TS2MP.Plugin
         const float PanelW = 600, PanelH = 760;   // W9.3.5: + invitation address section on the host panel
         internal const string CopiedText = "Join code copied. Share it privately with Player 2.";
 
+        bool _menuHint;
+        string _menuHintText;
+        HostNotices _hostNotices;
+        HostNotice _notice;
+        float _noticeAt;
+        const float NoticeSeconds = 5f;
+        GUIStyle _noticeTitle, _noticeBody;
+        readonly GUIContent _noticeContent = new GUIContent();
+
+        void UpdateHostNotice(GameContext ctx, bool connected)
+        {
+            var next = _hostNotices.Next(ctx, _gateNow, connected);
+            if (next != HostNotice.None) { _notice = next; _noticeAt = Time.realtimeSinceStartup; }
+            if (ctx != GameContext.InWorld || Time.realtimeSinceStartup - _noticeAt >= NoticeSeconds
+                || (_notice == HostNotice.Unlocked && (_gateNow != null || connected)))
+                _notice = HostNotice.None;
+        }
+
+        // Repaint only: no controls, keyboard focus, input blocking or cursor changes.
+        void DrawNotice()
+        {
+            bool hint = _menuHint && _menuSceneLoaded && !_worldSceneLoaded && !(_loading != null && _loading.Shown);
+            if ((!hint && _notice == HostNotice.None) || LoadGate.Suspended || Event.current.type != EventType.Repaint) return;
+            if (_noticeTitle == null)
+            {
+                _noticeTitle = Box(Color.clear, CText, 17, FontStyle.Bold, TextAnchor.MiddleLeft, 0, 0);
+                _noticeBody = Box(Color.clear, CText, 14, FontStyle.Normal, TextAnchor.MiddleLeft, 0, 0);
+            }
+            if (_menuHintText == null) _menuHintText = "Press " + _settings.MenuKey + " to open the multiplayer menu";
+            bool ready = _notice == HostNotice.Unlocked;
+            string title = hint ? "StolenPlayer Multiplayer" : ready ? "Multiplayer unlocked" : "Multiplayer temporarily locked";
+            string body = hint ? _menuHintText : ready ? "Your friend can now join your session." : "Complete the prologue to allow your friend to join.";
+            Color accent = ready ? COk : CAmberHi;
+            float age = Time.realtimeSinceStartup - _noticeAt;
+            float alpha = hint ? 1f : Mathf.Clamp01(Mathf.Min(age / 0.18f, (NoticeSeconds - age) / 0.4f));
+            const float margin = 24, pad = 18;
+            float width = hint ? 368 : 416;
+            float scale = Mathf.Min(Mathf.Clamp(Screen.height / 1080f, 0.8f, 2.5f), Screen.width / (width + margin * 2));
+            if (scale <= 0) return;
+            float left = Mathf.Round(Screen.width / scale - width - margin);
+            float inner = width - 2 * pad;
+            _noticeContent.text = body;
+            float bodyH = Mathf.Max(20, _noticeBody.CalcHeight(_noticeContent, inner));
+            var r = new Rect(left, margin, width, 54 + bodyH);
+            var old = GUI.matrix; var color = GUI.color;
+            GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1));
+            GUI.color = new Color(CPanel.r, CPanel.g, CPanel.b, 0.94f * alpha);
+            GUI.DrawTexture(r, Texture2D.whiteTexture);
+            GUI.color = new Color(accent.r, accent.g, accent.b, alpha);
+            GUI.DrawTexture(new Rect(left, margin, 3, r.height), Texture2D.whiteTexture);
+            GUI.color = new Color(1, 1, 1, alpha);
+            _noticeTitle.normal.textColor = accent;
+            GUI.Label(new Rect(left + pad, margin + 13, inner, 23), title, _noticeTitle);
+            GUI.Label(new Rect(left + pad, margin + 40, inner, bodyH), _noticeContent, _noticeBody);
+            GUI.matrix = old; GUI.color = color;
+        }
+
         public void OnGUI()
         {
-            if (!_open) { if (_devStatus) DrawDevStatus(); return; }
-            if (_panel == MenuPanel.Developer) { DrawDeveloper(); DrawPointer(); return; }
+            if (!_open) { DrawNotice(); if (_devStatus) DrawDevStatus(); return; }
+            bool waiting = _lc.WaitingForPrologue;
+            if (_panel == MenuPanel.Developer && !waiting) { DrawDeveloper(); DrawPointer(); return; }
             if (_styles == null) _styles = BuildStyles();
             var st = _styles;
             float scale = Mathf.Clamp(Screen.height / 1080f, 0.75f, 2.5f);
@@ -303,13 +376,15 @@ namespace TS2MP.Plugin
             float t = Mathf.Clamp01((Time.realtimeSinceStartup - _openedAt) / 0.14f);
             GUI.color = new Color(1, 1, 1, t);
             GUI.DrawTexture(new Rect(0, 0, vw, vh), st.Backdrop);
-            const float W = PanelW, H = PanelH;
-            var r =new Rect(Mathf.Round((vw - W) / 2f), Mathf.Round((vh - H) / 2f + (1f - t) * 8f), W, H);
+            const float W = PanelW;
+            float H = waiting ? 224 : PanelH;
+            var r = new Rect(Mathf.Round((vw - W) / 2f), Mathf.Round((vh - H) / 2f + (1f - t) * 8f), W, H);
             GUI.Box(r, GUIContent.none, st.Panel);
             GUI.DrawTexture(new Rect(r.x, r.y, r.width, 3), st.Accent);
             DrawBorder(r, st.Line);
             GUILayout.BeginArea(new Rect(r.x + 32, r.y + 26, W - 64, H - 46));
-            DrawPublic(st);
+            if (waiting) DrawPrologueWait(st);
+            else DrawPublic(st);
             GUILayout.EndArea();
             GUI.matrix = old; GUI.color = oldColor;
             DrawPointer();
@@ -322,6 +397,24 @@ namespace TS2MP.Plugin
             GUI.DrawTexture(new Rect(r.xMax - 1, r.y, 1, r.height), line);
         }
 
+        void DrawPrologueWait(Styles st)
+        {
+            GUILayout.Label("Waiting for the host", st.Title);
+            GUILayout.Space(12);
+            GUILayout.Label(Lifecycle.PrologueJoinText, st.Body);
+            GUILayout.FlexibleSpace();
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("Cancel", st.Secondary, GUILayout.Height(44))) { Click(); DismissPanel(); }
+            GUILayout.Space(12);
+            if (GUILayout.Button("Try again", st.Primary, GUILayout.Height(44)))
+            {
+                Click();
+                _lc.ClearError();
+                StartJoin(_joinKind == JoinKind.Any ? JoinKind.Public : _joinKind);
+            }
+            GUILayout.EndHorizontal();
+        }
+
         void DrawPublic(Styles st)
         {
             GUILayout.BeginHorizontal();
@@ -330,7 +423,7 @@ namespace TS2MP.Plugin
             GUILayout.Label("Co-op Session", st.Title);
             GUILayout.EndVertical();
             GUILayout.FlexibleSpace();
-            if (GUILayout.Button("Close", st.Close, GUILayout.Width(110), GUILayout.Height(34))) { Click(); CloseMenu("button"); }
+            if (GUILayout.Button("Close", st.Close, GUILayout.Width(110), GUILayout.Height(34))) { Click(); DismissPanel(); }
             GUILayout.EndHorizontal();
             GUILayout.Space(18);
 
@@ -503,7 +596,12 @@ namespace TS2MP.Plugin
             GUILayout.Label(_lc.Status, st.Body);
             if (_runner.TestCampaignActive) { GUILayout.Space(6); GUILayout.Label("TEST CAMPAIGN", st.ChipWarn); }
             GUILayout.Space(16);
-            if (GUILayout.Button(_lc.State == MpState.Connected ? "Disconnect" : "Cancel", st.Secondary, GUILayout.Height(42))) { Click(); StopSession("disconnected by the player"); }
+            if (GUILayout.Button(_lc.State == MpState.Connected ? "Disconnect" : "Cancel", st.Secondary, GUILayout.Height(42)))
+            {
+                Click();
+                if (_lc.State == MpState.Connected) StopSession("disconnected by the player");
+                else DismissPanel();
+            }
             if (_lc.ClientModeSticky) { GUILayout.Space(10); GUILayout.Label("Restart the game before hosting or playing solo.", st.Muted); }
         }
 

@@ -121,7 +121,7 @@ namespace TS2MP.Plugin
 
         void Forget(string why) { _log.Info("JOIN_LOADING released (" + why + ")"); Clear(); }
 
-        void Clear() { _menu = null; _hidden.Clear(); _load = null; _optionsHidden = null; _es = null; }
+        void Clear() { _menu = null; _hidden.Clear(); _load = null; _optionsHidden = null; _es = null; _nextTry = 0; }
 
         static bool Alive(UnityEngine.Object o) { return o != null && o; }
 

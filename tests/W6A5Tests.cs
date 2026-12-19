@@ -225,8 +225,8 @@ static class W6A5Tests
     static void Glue()
     {
         var code = Strip(Src("Plugin", "MultiplayerMenu.cs")); var dev = Strip(Src("Plugin", "MultiplayerMenu.Dev.cs")); var ui = Strip(Src("Plugin", "MultiplayerMenu.Ui.cs"));
-        Expect(code.Contains("node.HostGate = () => _gateNow;") && code.Contains("node.HostGateFatal = () => JoinGate.Fatal(_scenarioState);"), "network gate = the one state");
-        Expect(code.Contains("n.HostGate = () => _gateNow;"), "launcher host too");
+        Expect(code.Contains("node.HostGate = ReadHostGate;") && code.Contains("node.HostGateFatal = () => JoinGate.Fatal(_scenarioState);"), "network gate = the one state");
+        Expect(code.Contains("n.HostGate = ReadHostGate;"), "launcher host too");
         Expect(code.Contains("string g = JoinGate.Reason(_hostGateReason, _scenarioState, _scenarioDetail);") && code.Contains("_log.Info(\"HOST_READINESS \" + JoinGate.LogLine(g, JoinGate.Fatal(_scenarioState)));"), "HOST_READINESS logs the combined state");
         int rh = code.IndexOf("void RefreshHostGate(GameContext ctx)", StringComparison.Ordinal);
         Expect(code.IndexOf("HOST_READINESS", rh, code.IndexOf("string _gateNow", rh, StringComparison.Ordinal) - rh, StringComparison.Ordinal) < 0, "world-only gate no longer logs readiness by itself");

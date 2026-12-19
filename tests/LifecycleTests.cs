@@ -60,7 +60,7 @@ static class LifecycleTests
 
     static InstanceLog Log(string n) { return new InstanceLog(Path.Combine(_logDir, n + ".log"), "T", n, "s"); }
 
-    static HostFacts Ready() { return new HostFacts { Context = GameContext.InWorld, LoadedMap = true, PlayerPresent = true, ProfileValid = true, RegionKnown = true, PersistenceReady = true, SystemsReady = true, SecondsSinceSceneLoad = 10 }; }
+    static HostFacts Ready() { return new HostFacts { Context = GameContext.InWorld, LoadedMap = true, PlayerPresent = true, ProfileValid = true, RegionKnown = true, StoryReady = true, PersistenceReady = true, SystemsReady = true, SecondsSinceSceneLoad = 10 }; }
 
     static SessionNode Host(string tag, int port, string code, Func<string> gate)
     {
@@ -438,7 +438,7 @@ static class LifecycleTests
         Expect(!MenuRules.Host(GameContext.MainMenu, MpState.Offline, true, false).Enabled, "launcher mode: role fixed");
         var lc = new Lifecycle(); lc.Legacy = true;
         Expect(lc.RequestHost(GameContext.MainMenu, 27960, 0) == MenuRules.LegacyText && lc.State == MpState.Offline, "launcher mode never starts an F8 host");
-        Expect(HostReadiness.Check(new HostFacts { Context = GameContext.InWorld, LoadedMap = true, PlayerPresent = true, ProfileValid = true, SecondsSinceSceneLoad = 10, SystemsReady = true, RegionKnown = true, PersistenceReady = true, VehiclesPending = true }) == "Assigning vehicles", "vehicles pending blocks joins");
+        Expect(HostReadiness.Check(new HostFacts { Context = GameContext.InWorld, LoadedMap = true, PlayerPresent = true, ProfileValid = true, SecondsSinceSceneLoad = 10, SystemsReady = true, RegionKnown = true, StoryReady = true, PersistenceReady = true, VehiclesPending = true }) == "Assigning vehicles", "vehicles pending blocks joins");
     }
 
     // ---- 19 ----
@@ -495,7 +495,8 @@ static class LifecycleTests
             var steps = new Func<HostFacts, HostFacts>[] {
                 x => { x.Context = GameContext.Loading; return x; },
                 x => { x.Context = GameContext.InWorld; x.LoadedMap = true; x.PlayerPresent = true; x.ProfileValid = true; x.SecondsSinceSceneLoad = 1; return x; },
-                x => { x.SecondsSinceSceneLoad = 5; x.SystemsReady = true; x.RegionKnown = true; x.PersistenceReady = true; x.VehiclesPending = true; return x; } };
+                x => { x.SecondsSinceSceneLoad = 5; x.SystemsReady = true; x.RegionKnown = true; x.PersistenceReady = true; x.VehiclesPending = true; return x; },
+                x => { x.SetStory(99, 3, 3); return x; } };
             double t = 1;
             foreach (var st in steps)
             {
@@ -537,7 +538,7 @@ static class LifecycleTests
         int rule = host.IndexOf("MenuRules.Host(ctx", StringComparison.Ordinal), prep = host.IndexOf("DevPrepare(out plan)", StringComparison.Ordinal),
             start = host.IndexOf("node.Start()", StringComparison.Ordinal), attach = host.IndexOf("_runner.AttachSession(node)", StringComparison.Ordinal);
         Expect(rule > 0 && prep > rule && start > prep && attach > start, "main-menu rule -> test campaign isolation -> listen -> systems attached, in this order");
-        Expect(host.IndexOf("node.HostGate = () => _gateNow;", StringComparison.Ordinal) > 0 && host.IndexOf("node.JoinKey = JoinAuth.DeriveKey(code);", StringComparison.Ordinal) > 0, "join code + readiness gate on the prepared host");
+        Expect(host.IndexOf("node.HostGate = ReadHostGate;", StringComparison.Ordinal) > 0 && host.IndexOf("node.JoinKey = JoinAuth.DeriveKey(code);", StringComparison.Ordinal) > 0, "join code + readiness gate on the prepared host");
         string plugin = StripComments(File.ReadAllText(Path.Combine(root, "src", "Plugin", "Plugin.cs")));
         int ds = plugin.IndexOf("void DisposeSystems()", StringComparison.Ordinal), rq = plugin.IndexOf("internal void RequestQuit", StringComparison.Ordinal);
         Expect(ds > 0 && rq > ds && plugin.Substring(ds, rq - ds).IndexOf("catch { }", StringComparison.Ordinal) < 0, "session cleanup failures are logged, not swallowed");

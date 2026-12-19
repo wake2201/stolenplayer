@@ -172,7 +172,7 @@ static class W6A4Tests
         int n = 0, at = 0; while ((at = dev.IndexOf("HOST READY:", at, StringComparison.Ordinal)) >= 0) { n++; at++; }
         Expect(n == 2 && tick.Contains("if (_checkIndex < 0)"), "the other HOST READY is only for sessions without a scenario (copy mode)");
         Expect(tick.Contains("ScenarioInvalid(bad);"), "final failure closes joins permanently with the reason (W6A.5)");
-        Expect(code.Contains("node.HostGate = () => _gateNow;") && code.Contains("node.HostGateFatal = () => JoinGate.Fatal(_scenarioState);"), "joins read the one readiness state (W6A.5)");
+        Expect(code.Contains("node.HostGate = ReadHostGate;") && code.Contains("node.HostGateFatal = () => JoinGate.Fatal(_scenarioState);"), "joins read the one readiness state (W6A.5)");
         Expect(dev.Contains("if (bad != null) { _devError = \"Invalid story test save: \" + bad; ScenarioInvalid("), "an invalid seed closes the gate too");
         Expect(dev.Contains("GatherFacts(_checkIndex)") && dev.Contains("f.EquippedDrone = EquippedDrone();") && dev.Contains("f.P2RecordKnown = rec != null;") && dev.Contains("f.SpawnOk = plan.Mode == SpawnMode.RestoreNear"), "facts: live story, drone, Player-2 record, spawn plan");
     }

@@ -21,10 +21,13 @@ Local Network if both PCs are on the same LAN.
 For internet play use your router's public IPv4 address and forward UDP 27960 to
 the host PC. See BepInEx\plugins\TS2MP\DIRECT_CONNECT_SETUP_DE.md for details.
 Click Copy Invitation and send the invitation privately. Traffic is unencrypted.
-Select Close and load the campaign. Finish the prologue solo before Player 2 joins.
+Select Close and start or load your campaign. You can prepare the session before
+the solo prologue. Tell Player 2 when you see Multiplayer unlocked.
 
 Player 2
 Copy the invitation. Choose F8 > Join Game > Paste > Connect.
+If you see Waiting for the host, select Try again when the host is ready.
+Cancel returns you to the main menu.
 Restart the game after joining before switching to single-player or hosting.
 
 To remove the mod, close the game and move BepInEx\plugins\TS2MP outside plugins.

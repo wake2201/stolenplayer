@@ -721,10 +721,10 @@ static class W42BTests
     {
         // launcher host: the same readiness rules as the F8 host
         Expect(HostReadiness.Check(new HostFacts { Context = GameContext.MainMenu }) != null, "main menu -> joins deferred");
-        Expect(HostReadiness.Check(new HostFacts { Context = GameContext.InWorld, LoadedMap = true, PlayerPresent = true, ProfileValid = true, SecondsSinceSceneLoad = 10, SystemsReady = true, RegionKnown = true, PersistenceReady = false }) != null, "Player-2 record not bound -> deferred");
-        Expect(HostReadiness.Check(new HostFacts { Context = GameContext.InWorld, LoadedMap = true, PlayerPresent = true, ProfileValid = true, SecondsSinceSceneLoad = 10, SystemsReady = true, RegionKnown = true, PersistenceReady = true }) == null, "ready");
+        Expect(HostReadiness.Check(new HostFacts { Context = GameContext.InWorld, LoadedMap = true, PlayerPresent = true, ProfileValid = true, SecondsSinceSceneLoad = 10, SystemsReady = true, RegionKnown = true, StoryReady = true, PersistenceReady = false }) != null, "Player-2 record not bound -> deferred");
+        Expect(HostReadiness.Check(new HostFacts { Context = GameContext.InWorld, LoadedMap = true, PlayerPresent = true, ProfileValid = true, SecondsSinceSceneLoad = 10, SystemsReady = true, RegionKnown = true, StoryReady = true, PersistenceReady = true }) == null, "ready");
         var menu = Src("MultiplayerMenu.cs");
-        Expect(menu.Contains("if (legacy && n != null && n.Role == Role.Host) { n.HostGate = () => _gateNow;") && menu.Contains("if (_legacy) { LegacyHostGate(); return; }"), "launcher host installs the readiness gate");
+        Expect(menu.Contains("if (legacy && n != null && n.Role == Role.Host) { n.HostGate = ReadHostGate;") && menu.Contains("if (_legacy) { LegacyHostGate(); return; }"), "launcher host installs the readiness gate");
         var cb = Src("CampaignBootstrap.cs");
         Expect(!cb.Contains("host readiness should have prevented this join") && cb.Contains("_snapshotDeferred = true") && cb.Contains("deferred until the host's save was loaded"), "an early connection gets the snapshot once the record is bound (no silent dead end)");
         // developer test mode: isolated folders

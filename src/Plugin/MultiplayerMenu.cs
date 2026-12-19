@@ -49,7 +49,7 @@ namespace TS2MP.Plugin
         string _devJoin; float _devJoinAt;
 
         // game context
-        bool _menuSceneLoaded, _worldSceneLoaded;
+        bool _menuSceneLoaded, _worldSceneLoaded, _introSceneLoaded;
         float _lastSceneLoad;
         object _gm; float _nextGmProbe;
         Type _gmType, _menuType;
@@ -82,7 +82,7 @@ namespace TS2MP.Plugin
             // in the host's main menu before the host save / Player-2 record were bound (CAMPAIGN snapshot NOT sent, the
             // client waited forever). Same readiness rules as the F8 host; the client keeps retrying (HostNotReady).
             var n = runner.Node;
-            if (legacy && n != null && n.Role == Role.Host) { n.HostGate = () => _gateNow; _legacyHostGate = true; log.Info("MENU launcher host: joins wait until the host is gameplay-ready (" + _hostGateReason + ")"); }
+            if (legacy && n != null && n.Role == Role.Host) { n.HostGate = ReadHostGate; _legacyHostGate = true; log.Info("MENU launcher host: joins wait until the host is gameplay-ready (" + _hostGateReason + ")"); }
             log.Info("MENU ready key=" + settings.MenuKey + (legacy ? " (launcher mode: status only)" : " isolationAvailable=" + _isolationAvailable)
                 + "; developer menu " + (_devAllowed ? "ENABLED key=" + settings.DevMenuKey + " (Developer.EnableDeveloperMenu)" : "off"));
         }
@@ -92,8 +92,16 @@ namespace TS2MP.Plugin
 
         void LegacyHostGate() { if (_legacyHostGate) { RefreshHostGate(Context()); UpdateGate(); } }
 
-        // Host readiness re-evaluated 4 times per second (it is only read at a join attempt; launcher host and F8 host use the
-        // same rules); transitions are logged as HOST_READINESS.
+        // PollEvents runs on the main thread. Never admit a peer using a cached pre-transition sample.
+        string ReadHostGate()
+        {
+            _nextGate = 0;
+            RefreshHostGate(Context());
+            UpdateGate();
+            return _gateNow;
+        }
+
+        // The menu and host notices also sample this gate at 4 Hz between join attempts.
         void RefreshHostGate(GameContext ctx)
         {
             if (Time.realtimeSinceStartup < _nextGate) return;
@@ -124,19 +132,27 @@ namespace TS2MP.Plugin
         // ---------------------------------------------------------------- game context
         void Mark(string name, bool loaded)
         {
-            if (name == MenuScene) _menuSceneLoaded = loaded;
+            if (name == MenuScene) { _menuSceneLoaded = loaded; _menuHint = loaded && !_legacy; }
+            else if (name == Regions.ExpectedScene(HostReadiness.IntroRegion)) _introSceneLoaded = loaded;
             else if (name == WorldScene) { _worldSceneLoaded = loaded; _gm = null; _nextGmProbe = 0; if (loaded) _worldLoadedOnce = true; }
         }
 
         void OnSceneLoaded(Scene s, LoadSceneMode mode)
         {
-            if (mode == LoadSceneMode.Single) { _menuSceneLoaded = false; _worldSceneLoaded = false; _gm = null; }
+            if (mode == LoadSceneMode.Single) { _menuSceneLoaded = _worldSceneLoaded = _introSceneLoaded = false; _gm = null; }
             Mark(s.name, true);
-            _lastSceneLoad = Time.realtimeSinceStartup;
+            SceneChanged();
             if (_open && mode == LoadSceneMode.Single) CloseMenu("scene change");   // e.g. the original Continue started loading
         }
 
-        void OnSceneUnloaded(Scene s) { Mark(s.name, false); }
+        void OnSceneUnloaded(Scene s) { Mark(s.name, false); SceneChanged(); }
+
+        void SceneChanged()
+        {
+            _lastSceneLoad = Time.realtimeSinceStartup;
+            _nextGate = 0;
+            _notice = HostNotice.None;
+        }
 
         GameContext Context()
         {
@@ -162,11 +178,17 @@ namespace TS2MP.Plugin
             int profile = PlayerPrefs.GetInt("Profile", 0);
             f.ProfileValid = profile >= 0 && profile <= 4 && _fbppConfig != null && _fbppConfig.GetValue(null) != null;
             var w = _runner.World; var p2 = _runner.P2; var v = _runner.Vehicles;
-            f.SystemsReady = w != null && p2 != null && p2.Ready;
-            f.RegionKnown = w != null && w.RegionKnown;
+            f.SystemsReady = LoadGate.Ready && w != null && p2 != null && p2.Ready;
+            f.RegionKnown = w != null && w.RegionKnown && ReferenceEquals(w.GameManagerObject, _gm);
             f.PersistenceReady = p2 != null && p2.HostBookReady;
             f.VehiclesPending = v != null && !v.HostFleetReady;   // W4.2B.3: the host's cars are bound and their holders assigned
-            f.Prologue = HostReadiness.IsPrologue(w != null ? w.LocalRegion : Regions.None, StorySync.HostCommittedIndex);   // W9.3.5 host-only intro
+            if (ctx == GameContext.InWorld && f.SystemsReady && f.RegionKnown)
+            {
+                var story = StorySync.Instance;
+                int live; string key; bool free;
+                if (story == null || !story.Ready || !story.TryCurrent(out live, out key, out free)) live = -1;
+                f.SetStory(_introSceneLoaded ? HostReadiness.IntroRegion : w.LocalRegion, StorySync.HostCommittedIndex, live);
+            }
             return f;
         }
 
@@ -211,7 +233,12 @@ namespace TS2MP.Plugin
             bool joining = _hostCode == null && (s == MpState.ClientConnecting || s == MpState.ClientPreparing || s == MpState.ClientSynchronizing);
             bool show = joining && MenuRules.JoinLoadingScreen(s, Context(), _lc.ContinueIssued);
             if (show && !_loading.Shown) ReleaseInputBlock();   // the loading screen records + owns the EventSystem state from here
-            if (show || _loading.Shown) _loading.Sync(show);
+            if (show || _loading.Shown)
+            {
+                _loading.Sync(show);
+                // Hand input back to the open F8/F10 panel without a frame of clicks reaching the original menu.
+                if (!show && _open) SyncInputBlock();
+            }
         }
 
         void HostFrame(GameContext ctx, double now)
@@ -223,6 +250,7 @@ namespace TS2MP.Plugin
             if (_devHosting) DevHostTick(ctx);   // W6A.3: verify the loaded story index once, report "host ready"
             UpdateGate();                         // W6A.5: world + scenario -> one readiness state
             if (_lc.HostTick(ctx, _gateNow, node.IsConnected, now)) { StopSession("host returned to the main menu"); return; }
+            if (_hostNotices != null) UpdateHostNotice(ctx, node.IsConnected);
             if (!entered && _lc.HostWorldEntered) _log.Info("HOST world loading started: the multiplayer systems were attached in the main menu; joins open once HOST_READINESS reports ready");
         }
 
@@ -259,7 +287,14 @@ namespace TS2MP.Plugin
                 case ClientAction.GiveUp:
                     // W7.2.1: one summary line that separates "no reply at all" from rejections / handshake problems
                     _log.Warn("JOIN_GAVE_UP (" + _joinKind + " join) -> " + node.ConnectAddress + ":" + node.Port + ": " + _lc.Error + " | failure=" + node.LastFailure + " attempts=" + node.ConnectAttempts + " noResponse=" + node.NoResponseCount + " transportConnects=" + node.TransportConnects + (node.LastReject.HasValue ? " lastReject=" + node.LastReject.Value : "") + " protocol=" + ProtocolInfo.ProtocolVersion + " mod=" + ProtocolInfo.ModVersion);
-                    if (_joinKind == JoinKind.Developer && node.LastReject == RejectCode.AuthFailed) { _hint = MenuRouting.DevAuthFailedText; _log.Warn("JOIN developer test join refused by the host (AuthFailed): no developer test host at that address"); }
+                    if (_lc.WaitingForPrologue)
+                    {
+                        _hint = null;
+                        _tab = 1;
+                        var panel = _joinKind == JoinKind.Developer ? MenuPanel.Developer : MenuPanel.Public;
+                        if (_panel != panel) OpenPanel(panel);
+                    }
+                    else if (_joinKind == JoinKind.Developer && node.LastReject == RejectCode.AuthFailed) { _hint = MenuRouting.DevAuthFailedText; _log.Warn("JOIN developer test join refused by the host (AuthFailed): no developer test host at that address"); }
                     else if (_joinKind == JoinKind.Developer) _hint = MenuRouting.DevHostUnreachableText;
                     // W9.3.5: no reply at all -> the likely cause for this destination; a reachable host is never reported as a code problem
                     if (node.LastFailure == ConnectFailure.NoResponse && node.TransportConnects == 0)
@@ -363,6 +398,7 @@ namespace TS2MP.Plugin
 
         void StopSession(string why)
         {
+            _hostNotices = null; _notice = HostNotice.None; _lastCode = null;
             _lc.BeginStop(Time.realtimeSinceStartup);
             if (_pendingClient != null) { _pendingClient.Dispose(); _pendingClient = null; }
             _runner.DetachSession(why);
@@ -422,7 +458,7 @@ namespace TS2MP.Plugin
             node.BindAddress = "0.0.0.0";
             if (test) node.JoinKey = MenuRouting.SessionKey(true, null);   // W6A.2: developer key, no code (F10 Test Join)
             else node.JoinKey = JoinAuth.DeriveKey(code);
-            node.HostGate = () => _gateNow;                                   // W6A.5: one readiness state (JoinGate)
+            node.HostGate = ReadHostGate;
             node.HostGateFatal = () => JoinGate.Fatal(_scenarioState);         // invalid story test: permanent refusal, client stops
             node.TestCampaign = _lc.TestPrepared && SaveGuard.DevHost && _runner.TestCampaignActive;   // W4.2B.2: told to Player 2 in Welcome
             node.TestOptions = node.TestCampaign ? DevTestMode.Options.Clone() : null;   // W9.3.1: the host decides the developer test options
@@ -447,6 +483,7 @@ namespace TS2MP.Plugin
             _hint = null;
             _nextGate = 0;
             _lc.HostStarted(true, null, now);
+            _hostNotices = test ? null : new HostNotices();
             _log.Info("HOST prepared in the main menu: UDP 0.0.0.0:" + _port + " listening, session systems attached before the save loads (join code shown in the menu only)"
                 + (node.TestCampaign ? " - MULTIPLAYER TEST CAMPAIGN" : "") + "; joins wait for the loaded world (HOST_READINESS)");
             if (test) DevAutoLoad(plan);   // W6A.3: the original load starts by itself (no click in the original menu)

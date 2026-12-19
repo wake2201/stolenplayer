@@ -4,7 +4,8 @@
 
 First public alpha prepared for two players on Windows with Thief Simulator 2 build 1.27c.
 
-- Open F8 and choose **Host Game → Prepare Session** or **Join Game → Paste → Connect**.
+- Press **F8** and choose **Host Game → Prepare Session** or **Join Game → Paste → Connect**. The main menu shows your configured shortcut.
+- Hosts can prepare a session before the solo prologue and get a notification when friends can join. Players who try to join early can choose **Try again** or **Cancel**.
 - The multiplayer and developer menus, player labels and session messages are in English. F10 stays disabled by default.
 - Try shared loot, progression, vehicle travel and supported mission objectives.
 - Install from a single ZIP with BepInEx, English and German quick starts and third-party notices.

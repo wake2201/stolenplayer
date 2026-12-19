@@ -19,7 +19,7 @@ Nur der Host benötigt eine von außen erreichbare IPv4-Adresse. Prüft zuerst d
 
 1. Der Host wählt vor dem Laden im Hauptmenü **F8 → Host Game → Prepare Session**.
 2. Unter **ADDRESS FOR PLAYER 2** die passende Adresse wählen, **Copy Invitation** anklicken und die Einladung privat senden.
-3. Mit **Close** das Menü schließen und den Spielstand laden. **Stop Hosting** bricht die Sitzung ab. Der Prolog ist nur für den Host. Ab der ersten Aufgabe nach dem Intro kann Spieler 2 beitreten.
+3. Mit **Close** das Menü schließen und die Kampagne starten oder laden. **Stop Hosting** bricht die Sitzung ab. Die Sitzung kann schon vor dem Prolog vorbereitet werden. Bei **Multiplayer temporarily locked** spielt der Host den Prolog allein zu Ende. Sobald die Welt bereit ist, erscheint **Multiplayer unlocked**. Die Einladung bleibt gültig.
 4. Spieler 2 kopiert die Einladung und wählt im Hauptmenü **F8 → Join Game → Paste → Connect**.
 
 Die Rückkehr ins Hauptmenü beendet die Sitzung. Nach einer Sitzung als Spieler 2 vor dem Hosten oder Einzelspielen das Spiel neu starten.
@@ -28,7 +28,8 @@ Die Rückkehr ins Hauptmenü beendet die Sitzung. Nach einer Sitzung als Spieler
 
 | Problem | Was ihr prüfen könnt |
 | --- | --- |
-| F8 reagiert nicht | Ins Hauptmenü wechseln. Im Spielordner nach `BepInEx\plugins\TS2MP\TS2MP.Plugin.dll` sehen. |
+| F8 reagiert nicht | Im Hauptmenü oben rechts die konfigurierte Taste prüfen (`Network.MenuKey`, standardmäßig F8). Im Spielordner nach `BepInEx\plugins\TS2MP\TS2MP.Plugin.dll` sehen. |
+| **Waiting for the host** | Nach der Freigabe durch den Host mit **Try again** dieselbe Einladung erneut verwenden. **Cancel** führt zurück ins Hauptmenü. |
 | **Host not ready yet** | Warten, bis der Host die Welt geladen und den Prolog abgeschlossen hat. |
 | **No response from the host** | Adresse und UDP-Port vergleichen. Bei Internetverbindungen Portweiterleitung, Firewall und öffentliche IPv4 prüfen. |
 | **Incorrect or expired join code** | Nach jedem Start mit **Copy Invitation** eine neue Einladung erstellen. |

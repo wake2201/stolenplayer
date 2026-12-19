@@ -3,7 +3,7 @@
 // Lockpick.DoorUnlock / DoorUnlockKey / BreakPadlock, no LockedWindow.UnlockWindow / BrokeWindow / CheckAlarm, no Door.Use /
 // SlowFailed / ResetLock, no StartPoliceChase / AlertNPCs / MakeNoise / Mission_Complete / AdvanceStory, no tool wear
 // (source-scanned by tests/W42BTests.cs). Originals it does call (all side-effect free, verified IL in
-// docs/research/*_SYSTEM.md): Door.OpenOnStartt (snap open + Resett), Door.Resett, Door.OpenDestroyed (sound + swing +
+// internal system notes): Door.OpenOnStartt (snap open + Resett), Door.Resett, Door.OpenDestroyed (sound + swing +
 // brokeHinge, no player access), Lockpick.RelockDoor (tags / was_locked / collider only).
 //
 // Mirrored IL:

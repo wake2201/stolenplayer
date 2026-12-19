@@ -1,6 +1,6 @@
 // W9.3.3 shared residence ("HellNeighbour") missions - pure, Unity-free. Unity side: src/Plugin/MissionSync.cs.
 //
-// Original (1.27c IL, read with the scratch reflection dumper; facts in docs/milestones/W9.3.3_EXECUTION_PLAN.md section 0):
+// Original (1.27c IL, read with the scratch reflection dumper; facts in internal W9.3.3 plan section 0):
 //   Identity   Mission_Inventory.mission_prefs = "<house>_mission_<i>" (SelectResidence.Start IL_016e), SPrefs 0 / 1 accepted / 2 done.
 //   Catalog    SelectResidence.residence_missions (MainScene, 33 residences, 51 missions; static scene data, never generated).
 //   Accept     Mission_UI_Object.Accept_Job: key 1, accept button off / prompt on, sound, plant missions plantPackageItem.item_amount

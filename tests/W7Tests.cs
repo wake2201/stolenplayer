@@ -24,7 +24,7 @@ static class W7Tests
         Run("09 jail slots: ItemJail0..29 are the arrested player's own (never in the Player-2 sandbox), other keys unchanged", JailSlots);
         Run("10 Unity glue: in-place respawn before the hideout fallback, no checkpoint reload, no End_Chase, pursuit guard order, heal, drop", Glue);
         Run("11 lean / life glue + avatar: sender reads the original HeadTilt, remote spine roll visual only, neutral resets", LeanGlue);
-        Run("12 performance + versions: candidate budget, 36 B at 20 Hz, protocol 44 / mod 0.34.0", Perf);
+        Run("12 performance + versions: candidate budget, 36 B at 20 Hz, current protocol and mod version", Perf);
         Run("13 story after a host scene load: save-ordering gap proven from the last original save, held longer; unexplained -> short window", StoryGap);
         Run("14 minimap markers: carrier avatar destroyed / hidden / recreated -> parked or retargeted, scene reset", Markers);
         Run("15 regional fallback: every original spawn of this region, stationary car first, no cross-region hideout, retry on failure", RegionalFallback);
@@ -267,7 +267,7 @@ static class W7Tests
     {
         Expect(RespawnRules.MaxCandidates <= 400 && CheckpointRing.Capacity <= 8, "bounded respawn search, bounded memory");
         Expect(PlayerStateCodec.WireSize * 20 == 720, "player state 720 B/s at 20 Hz (+40 B/s for life + lean)");
-        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.38.4", "protocol 44 / mod 0.34.0 (W9: life / bank keys, life bits)");
+        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.1.0-alpha.1", "protocol 67 / mod 0.1.0-alpha.1");
     }
 
     // ---------------------------------------------------------------- 13

@@ -258,7 +258,7 @@ namespace TS2MP.Shared
         }
     }
 
-    // W6B: drone flight presentation (pure). Original DroneManager (IL 1.27c, docs/research/DRONE_SYSTEM.md section 10):
+    // W6B: drone flight presentation (pure). Original DroneManager (IL 1.27c, internal drone notes section 10):
     //   ActivateDrone: PMB / PCB / main camera off, droneObj placed 3 m above the player and activated, joystick_character (the
     //     standing pilot body) placed at PS.y - 0.829 and activated, playerAttach = true.
     //   Update while activated && playerAttach: PS.transform.position / rotation = droneObj's (the PlayerScript object rides the

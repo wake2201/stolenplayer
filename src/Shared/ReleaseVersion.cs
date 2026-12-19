@@ -1,0 +1,16 @@
+// Shared by the plugin and standalone launcher. BepInEx 5 expects a System.Version.
+using System.Reflection;
+using TS2MP.Shared;
+
+[assembly: AssemblyVersion(ReleaseVersion.Numeric)]
+[assembly: AssemblyFileVersion(ReleaseVersion.Numeric)]
+[assembly: AssemblyInformationalVersion(ReleaseVersion.Public)]
+
+namespace TS2MP.Shared
+{
+    internal static class ReleaseVersion
+    {
+        public const string Public = "0.1.0-alpha.1";
+        public const string Numeric = "0.1.0.0";
+    }
+}

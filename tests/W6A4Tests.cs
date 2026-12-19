@@ -2,7 +2,7 @@
 // story tests, and the scenario check that gates joins / HOST READY. Models the ORIGINAL load path on prefs dictionaries
 // (MainMenu.StartNewGame skip-intro, ItemID.Start Item_<id>, DroneManager.<FindDrone> + AssignDrone + ApplyUpgrades), uses the
 // real CampaignPolicy key classes for Player 2's sandbox, the real SpawnRules / DevScenario / ScenarioPrereqs, and source-scans
-// the Unity glue. In-game: docs/TESTING.md §53.
+// the Unity glue. In-game: internal QA checklist §53.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -21,7 +21,7 @@ static class W6A4Tests
         Run("04 Player-2 spawn: fresh seed checkpoint -> hideout (reproduced); story test -> beside the host in Madison; rejoin keeps its own position", Spawn);
         Run("05 scenario check: index 0 before BeginStory never OK; every requirement (index, region, drone, upgrade, P2 item, note_103, spawn) can fail it", Check);
         Run("06 ordering + gate: check only after HOST_READINESS, retried, HOST READY only after OK, joins gated, final failure keeps joins closed", Gate);
-        Run("07 roles, rejoin, reset: client drone check, scenario cleared with the session, fresh seed per start, F8 unchanged; protocol 37 / mod 0.26.4", Roles);
+        Run("07 roles, rejoin, reset: client drone check, scenario cleared with the session, fresh seed per start, F8 unchanged; current protocol and mod version", Roles);
         Console.WriteLine(_failed == 0 ? "W6A4 TESTS PASSED (" + _passed + ")" : "W6A4 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         return _failed == 0 ? 0 : 1;
     }
@@ -188,7 +188,7 @@ static class W6A4Tests
         Expect(DevScenario.Plan(18, "C:\\x\\TS2MP", true, "C:\\y", "C:\\z", "1", out a) == null && a.MoveAsideTo != null && DevScenario.Plan(18, "C:\\x\\TS2MP", false, "C:\\y", "C:\\z", "2", out b) == null && b.MoveAsideTo == null, "reset: old seed moved aside, fresh seed + fresh records");
         Expect(ui.Contains("StartHost(false);") && ui.Contains("StartJoin(JoinKind.Public);") && code.Contains("else node.JoinKey = JoinAuth.DeriveKey(code);"), "F8 host / join unchanged");
         Expect(ui.Contains("var m = Event.current.mousePosition;") && ui.Contains("DrawPointer();"), "cursor implementation unchanged");
-        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.38.4", "protocol 37 / mod 0.26.4");
+        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.1.0-alpha.1", "protocol 67 / mod 0.1.0-alpha.1");
     }
 
     // ---------------------------------------------------------------- helpers

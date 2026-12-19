@@ -1,4 +1,4 @@
-// W9 (WP6) heart HUD: the local player's two hearts beside the ORIGINAL minimap (approved exception to AGENTS.md rule 4).
+// W9 (WP6) heart HUD: the local player's two hearts beside the ORIGINAL minimap.
 // W9.1 (WP1) redesign: drawn ABOVE the minimap's screen rectangle in IMGUI (a non-rotating overlay: never inside the
 //   bl_MiniMap mask, never rotated with MiniMapUIRoot's euler angles, never attached to the moving map texture). The block is
 //   left-aligned with the minimap and moves above the original wanted stars (Police_Manager.stars_parent) when they would

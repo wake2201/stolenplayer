@@ -1,144 +1,41 @@
-TS2-Multiplayer 0.37.2 - Koop-Mod für Thief Simulator 2 (2 Spieler, Direktverbindung)
-========================================================================================
+StolenPlayer v0.1.0-alpha.1 | Thief Simulator 2 | Öffentliche Alpha für zwei Spieler
+
+VOR DEM SPIEL
+Beendet das Spiel und sichert auf beiden PCs die folgenden Ordner, sofern vorhanden.
+  %USERPROFILE%\AppData\LocalLow\CookieDev\Thief Simulator 2
+  %LOCALAPPDATA%\TS2MP
+Nutzt einen entbehrlichen Spielstand. Der Fortschritt des Hosts kann sich ändern.
+Garagentore, Fahrzeugdiebstahl, Schmuckverarbeitung und spätere Missionsaktionen
+können auf den beiden PCs voneinander abweichen.
 
 INSTALLATION
-1. Den Spielordner öffnen: Steam -> Rechtsklick auf Thief Simulator 2 -> Verwalten -> Lokale Dateien durchsuchen.
-2. Den kompletten Inhalt dieses ZIPs in diesen Ordner kopieren (dorthin, wo "Thief Simulator 2.exe" liegt).
-   Danach liegen dort zusätzlich: winhttp.dll, doorstop_config.ini, .doorstop_version und der Ordner BepInEx.
-3. Das Spiel ganz normal über Steam starten. Der erste Start dauert etwas länger (BepInEx richtet sich ein).
-Beide Spieler brauchen dieselbe Spielversion und dieselbe Version dieses Mods.
-Update von einer älteren Version: vorher den Ordner BepInEx\cache löschen (sonst zeigt das BepInEx-Protokoll
-beim Laden eventuell noch die alte Versionsnummer an).
+1. Beide brauchen Windows x64, dieselbe Spielversion (Entwicklungsstand 1.27c)
+   und dasselbe Mod-ZIP.
+2. In Steam per Rechtsklick auf Thief Simulator 2 über Verwalten und
+   Lokale Dateien durchsuchen den Spielordner öffnen.
+3. Den gesamten ZIP-Inhalt direkt neben Thief Simulator 2.exe entpacken.
+   BepInEx 5.4.23.5 ist enthalten. Falls diese Version bereits installiert ist,
+   die Installation sichern und nur BepInEx\plugins\TS2MP übernehmen.
+   Einen alten TS2MP-Ordner vorher aus dem Plugin-Verzeichnis verschieben.
+4. Spiel über Steam starten. F8 öffnet das Mehrspieler-Menü nur im HAUPTMENÜ.
 
-Schon BepInEx 5 für andere Mods installiert? Dann nur den Ordner BepInEx\plugins\TS2MP kopieren und vorhandene
-Dateien nicht überschreiben (getestet ist BepInEx 5.4.23.5).
+HOST
+Vor dem Laden F8 → Spiel hosten → Sitzung vorbereiten wählen.
+Im Heimnetz die LAN-Adresse auswählen. Für das Internet die öffentliche IPv4
+des Routers eintragen und UDP 27960 an den Host-PC weiterleiten. Bei CGNAT
+oder DS-Lite kann das scheitern. Hilfe unter BepInEx\plugins\TS2MP\DIRECT_CONNECT_SETUP_DE.md.
+„Einladung kopieren“ wählen und die Einladung nur privat teilen.
+Der Spielverkehr ist NICHT verschlüsselt.
+F8 schließen und den Spielstand laden. Der Host spielt den Prolog allein.
 
-SPIELEN - Taste F8 öffnet und schließt das Mehrspieler-Menü, aber NUR im HAUPTMENÜ des Spiels.
-Im laufenden Spiel bewirkt F8 nichts.
-Host (Spieler 1):
-  - Einmalig im Router UDP-Port 27960 an den eigenen PC weiterleiten
-    (Anleitung: BepInEx\plugins\TS2MP\DIRECT_CONNECT_SETUP_DE.md).
-  - Spiel starten und im HAUPTMENÜ F8 -> "Hosten vorbereiten". Das Menü zeigt den Beitrittscode und unter
-    "Adresse für Spieler 2" die Adressen dieses PCs: 127.0.0.1 (zweites Spiel auf demselben PC) und die
-    Heimnetz-Adresse. Fürs Internet die öffentliche IPv4 aus der Router-Übersicht (oder DynDNS-Name) eintragen.
-  - "Einladung kopieren" und dem Mitspieler schicken (Adresse, Port und Code in einer Zeile).
-  - KEIN VPN beim Host (z. B. Cloudflare WARP / 1.1.1.1): "Wie ist meine IP"-Seiten zeigen sonst die VPN-Adresse,
-    über die niemand beitreten kann. Das Menü warnt, wenn ein VPN aktiv ist.
-  - Prolog (neues Spiel mit Intro): nur Host. Spieler 2 kann ab der ersten Story-Aufgabe nach dem Intro beitreten.
-  - F8 schließen und den Spielstand wie gewohnt laden ("Fortsetzen"). Der Mehrspieler startet automatisch;
-    Spieler 2 kann beitreten, sobald deine Welt vollständig geladen ist (vorher wartet sein Spiel einfach).
-  - Zurück ins Hauptmenü beendet die Sitzung. Erneut hosten: wieder im Hauptmenü F8 -> "Hosten vorbereiten".
-Mitspieler (Spieler 2):
-  - Spiel starten und im HAUPTMENÜ bleiben.
-  - F8 -> "Einfügen" übernimmt die Einladung des Hosts (Adresse, Port und Code, auch mitten aus einer Chat-
-    Nachricht); oder Adresse, Port und Code von Hand eintragen -> "Verbinden". Bei einem Tippfehler zeigt das Menü
-    einen Hinweis; antwortet der Host nicht, nennt es die wahrscheinliche Ursache (VPN-Adresse, gleicher PC, Router).
-  - Zurück ins Hauptmenü beendet die Sitzung; erneut beitreten wieder mit F8 im Hauptmenü.
-  - Nach erfolgreicher Verbindung lädt das Spiel automatisch die Welt des Hosts (nie den eigenen Einzelspieler-
-    Spielstand); das Inventar von Spieler 2 kommt vom Host.
-  - Beide Spieler teilen sich ein Geldkonto: das Geld des Hosts. Das Inventar bleibt pro Spieler getrennt.
-  - Beim ersten Beitritt erscheint Spieler 2 neben dem Host, danach an seiner letzten Position - auch in einer
-    anderen Region als der Host. Nach einem Abbruch mitten in einer Story-Mission: an einem sicheren Punkt der
-    Region bzw. im Versteck.
-  - Aus einem laufenden Einzelspieler-Spiel kann man nicht beitreten: erst zurück ins Hauptmenü.
+SPIELER 2
+Nach dem Prolog und sobald die Welt geladen ist, die Einladung kopieren und im
+Hauptmenü F8 → Spiel beitreten → Einfügen → Verbinden wählen.
+Spieler 2 nutzt einen getrennten Speicherbereich. Die eigenen
+Einzelspieler-Spielstände werden dabei nicht verändert. Trotzdem vorher sichern.
+Vor einem Wechsel zum Einzelspieler oder zum Hosten das Spiel neu starten.
 
-MEHRSPIELER-TESTKAMPAGNE (nur zum Ausprobieren; im normalen Spiel nicht aktiv)
-- Host: Spiel starten, im HAUPTMENÜ F8 -> "Testkampagne hosten" (nur bevor ein Spielstand geladen wurde).
-  Das Menü zeigt den Beitrittscode. Danach F8 schließen und im Spielmenü "Fortsetzen" wählen; der Mehrspieler
-  startet automatisch, sobald die Welt geladen ist.
-- Spieler 2 tritt ganz normal bei (Adresse, Port, Code); sein Spiel erkennt die Testkampagne automatisch.
-- Beide Spieler haben alle Fähigkeiten und mindestens 1.000.000 Testgeld (wird automatisch aufgefüllt).
-  Werkzeuge kauft ihr selbst in den Läden. Das Menü zeigt "TESTKAMPAGNE AKTIV".
-- Gespielt wird eine KOPIE deines Spielstands in %LOCALAPPDATA%\TS2MP\testcampaign. Dein echter Spielstand, der
-  Spielstand von Spieler 2 und die normalen Mehrspieler-Daten werden nicht verändert.
-- "Hosten abbrechen" im Hauptmenü (bevor ein Spielstand geladen wurde) beendet die Testkampagne wieder:
-  Beitreten, normales Hosten und Einzelspieler gehen dann ohne Neustart.
-- Nachdem in der Testkampagne gespielt wurde: für Einzelspieler oder eine normale Mehrspieler-Sitzung das Spiel
-  einmal neu starten.
-  Ordner testcampaign löschen = Testkampagne zurücksetzen (neue Kopie beim nächsten Vorbereiten).
-
-DEINE SPIELSTÄNDE
-- Spieler 2 spielt in einem geschützten Speicherbereich (%LOCALAPPDATA%\TS2MP\client-sandbox). Die eigenen
-  Einzelspieler-Spielstände werden dabei nicht verändert.
-- Nach einer Sitzung als Spieler 2 bleibt dieser Schutz bis zum Spielende aktiv: für Einzelspieler oder Hosten das
-  Spiel einmal neu starten.
-- Der Host besitzt die gemeinsame Welt, den Fortschritt und das Inventar von Spieler 2 (gespeichert auf dem Host-PC).
-
-SICHERHEIT
-- Der Beitrittscode ist bei jedem Hosten neu, gilt nur für diese Sitzung und hält Fremde fern. Nicht öffentlich posten.
-- Es kann nur EIN Mitspieler beitreten.
-- Der Spielverkehr selbst ist NICHT verschlüsselt.
-- Kein UPnP, keine DMZ, kein VPN nötig - nur die eine UDP-Portweiterleitung beim Host.
-- CGNAT / DS-Lite-Anschlüsse haben keine eigene öffentliche IPv4: dann kann dieser Anschluss nicht hosten
-  (Erklärung und Lösungen in DIRECT_CONNECT_SETUP_DE.md).
-
-DEINSTALLATION
-Spiel beenden und im Spielordner löschen: BepInEx\plugins\TS2MP. Wer BepInEx nur für diesen Mod hatte, löscht zusätzlich
-winhttp.dll, doorstop_config.ini, .doorstop_version und den Ordner BepInEx. Spieldateien und Spielstände bleiben unberührt.
-
-BEKANNTE EINSCHRÄNKUNGEN
-- Die Verbindung zwischen zwei getrennten PCs über das Internet ist noch nicht getestet.
-- Geteilte Welt-Beute (nur Madison Street) ist noch nicht im Spiel abgenommen; in der Region, in der das Hosten
-  gestartet wurde, wird sie erst nach erneutem Betreten aktiv.
-- Spieler 2 kann Beute in einer Region, die der Host in dieser Sitzung noch nicht geladen hat, nicht aufheben.
-- Beide Spieler teilen sich EINEN Fortschritt: Erfahrungspunkte, Stufe, Fähigkeitspunkte, gelernte Fähigkeiten und
-  Verbesserungen (der Host entscheidet; jede Fähigkeit wird nur einmal bezahlt). Bewohner sollen seit 0.37.2 auf beiden PCs gleich laufen (noch nicht im Spiel abgenommen).
-- Geteilt in Madison Street, Hillville und im Versteck: normale Türen und Tore (auch aufgebrochene und langsam mit
-  gehaltenem E geöffnete), Schubladen, Schränke, Kühlschränke, Aktenschränke, Vitrinen und Container, Schlösser
-  (Dietrich-Minispiele, Schlüssel, Vorhängeschlösser, Brecheisen) und Fenster (von innen öffnen, Glas schneiden,
-  Scheibe einschlagen). Von NPCs geöffnete Türen öffnet jeder PC selbst, wenn der Bewohner hindurchgeht;
-  zerbrechliche Möbel bleiben lokal; der zufällige Inhalt von
-  Aktenschränken kann sich auf beiden PCs unterscheiden. Story-Schlösser und Missionsfenster kann Spieler 2 noch
-  nicht benutzen.
-- Fahrzeuge (neu in 0.36.0): Motor-, Turbo-, Reifen- und Schleifgeräusche, Starten/Abstellen, Handbremse, Crash-Effekt,
-  Scheinwerfer und Blechschäden des Autos, das der andere Spieler fährt, erscheinen auf beiden PCs so, wie sein Spiel
-  sie berechnet. Wie im Originalspiel verschwinden Blechschäden, wenn das Auto in eine andere Region fährt; sie werden
-  nicht gespeichert. Noch nicht im Spiel abgenommen.
-- Laden (neu in 0.36.1): Während Spieler 2 die Welt des Hosts lädt (Ladebildschirm), pausiert der Mod alle
-  Spielsysteme und arbeitet erst weiter, wenn die Welt fertig geladen ist. Fahrzeuggeräusche und Blechschäden werden
-  erst in der fertig geladenen Welt angewendet. Noch nicht im Spiel abgenommen.
-- Neu in 0.36.2 (noch nicht im Spiel abgenommen): Einsteigen als Fahrer oder Beifahrer ist auch während einer
-  Verfolgung möglich; sitzen beide im selben Auto, gilt für beide die höhere Fahndungsstufe. Abgelegte Drohnen sind
-  für beide sichtbar und von beiden aufhebbar; fallende Gegenstände und abstürzende Drohnen fallen auf beiden PCs
-  sichtbar. Geworfenes Hundefutter fliegt und landet auf beiden PCs (Hunde reagieren nur auf dem PC des Werfers).
-  Überwachungskameras schwenken auf beiden PCs gleich. Im Gefängnis stehen beide Spieler in derselben Zelle nebeneinander.
-  Keine hängenbleibenden grünen Rauten mehr über aufgehobenen Gegenständen.
-- Neu in 0.36.4 (noch nicht im Spiel abgenommen): Alle Nachbarschafts-Aufträge (HellNeighbour) sind gemeinsam -
-  annehmen, Fortschritt (auch Teilziele beider Spieler), Belohnung genau einmal in die gemeinsame Kasse; die Sterne
-  (Missionsmarker) sehen beide. Entdeckte Tagesabläufe der Bewohner und gekaufte RobTips gelten für beide; ein Tipp
-  wird nur einmal bezahlt. Liegengebliebenes Hundefutter kann jeder Spieler wieder aufheben (oder ein Hund frisst es -
-  nie beides). Polizisten einer beendeten Verfolgung tasern nicht mehr und verschwinden mit dem Original-Abgang.
-  Namensschild passt auch im Drohnenmodus; auf der Minikarte zeigt ein Pfeil den anderen Spieler (Spieler 1 pink,
-  Spieler 2 rot), zu Fuß und im Auto. Der Prolog (F10, Index 0) bleibt nur für den Host.
-- Neu in 0.36.5 (noch nicht im Spiel abgenommen): Beitreten klappt auch, wenn der Host noch lädt (vorher brach der
-  Beitritt dann mit "falscher Code" ab). Beitrittscode vollständig sichtbar, Kopieren mit Bestätigung, Einfügen beim
-  Beitreten. Spieler 2 darf Auftragsziele nutzen (Toiletten, Waschbecken, Teller, Auftragsfenster). Schließt Spieler 2
-  einen Auftrag ab, sieht er die Original-Abschlussanzeige und bekommt die Erfahrung; der andere Spieler sieht die
-  Abschlussanzeige ebenfalls (Belohnung nur einmal). Neue Aufträge, gekaufte Tipps und Stufenaufstiege zeigt das Spiel
-  auf beiden PCs mit seinen eigenen Hinweisen an. Gekaufte Tipps lassen ihre Glühbirnen-Hinweise sofort bei beiden
-  erscheinen; entdeckte Kameras, Verstecke und Wohnhäuser gelten für beide.
-- Neu in 0.36.6 (noch nicht im Spiel abgenommen): Verbindungs-Hotfix. Das F8-Menü des Hosts zeigt die echten
-  Adressen dieses PCs und den Port, an dem es lauscht, warnt bei aktivem VPN (z. B. Cloudflare WARP) und erstellt
-  eine Einladung. Spieler 2 fügt sie mit einem Klick ein. Ohne Antwort vom Host nennt das Menü die wahrscheinliche
-  Ursache statt eines Code-Fehlers. Während des Prologs (Intro) kann Spieler 2 nicht beitreten; das Menü sagt das klar.
-- Neu in 0.37.0 (im Zwei-PC-Test durchgefallen, in 0.37.1 repariert): Bewohner, Hunde und Gefängniswärter sollten auf beiden PCs gleich laufen
-  (ein PC berechnet sie, der andere zeigt sie mit den Original-Animationen). Sie sehen und hören beide Spieler. Jeder
-  Spieler hat seine eigene Verfolgung; die Polizei des anderen ist sichtbar und verschwindet bei einer Festnahme sofort
-  auf beiden PCs. Der Mitspieler erscheint auf der Minikarte als Original-Pfeil (Spieler 1 pink, Spieler 2 rot).
-  Wiederbelebung nie neben einem verfolgten Mitspieler. Der Komplize (Associate) ist noch nicht gemeinsam.
-- Neu in 0.37.1 (noch nicht im Spiel abgenommen): Reparatur nach dem fehlgeschlagenen Zwei-PC-Test von 0.37.0.
-  Der Pfeil des Mitspielers verschwindet von der Minikarte, solange er in einem Fahrzeug sitzt (Fahrer oder
-  Beifahrer); dann zeigt nur das Auto-Symbol ihn an. Bewohner werden jetzt tatsächlich gemeinsam berechnet (0.37.0
-  erfasste keinen einzigen). Wechselt der berechnende PC, laufen Tagesablauf und Schlaf weiter. Nach einer
-  Festnahme taucht kein Polizist und kein Polizeiwagen der alten Verfolgung mehr auf, auch nach vielen Festnahmen.
-  Lehnt ein Host wegen einer anderen Version ab, nennt das Log jetzt dessen Version. Alle 30 Sekunden schreiben
-  beide PCs eine SYNC_DIAG-Zeile ins Log.
-- Neu in 0.37.2 (noch nicht im Spiel abgenommen): Fehlerbehebung nach dem Zwei-PC-Test von 0.37.1. Die Bewohner-
-  Daten waren zu große Netzwerkpakete und wurden abgewiesen; dadurch schaltete sich die gemeinsame Bewohner-Berechnung
-  sofort ab. Die Daten werden jetzt passend zur Verbindung aufgeteilt; fehlt etwas, fordert der andere PC den
-  vollständigen Stand neu an, und ein einzelner Fehler schaltet nichts mehr dauerhaft ab. Beide PCs brauchen 0.37.2.
-- Einige ungespeicherte Erwerbungen von Spieler 1 haben eine Einschränkung bei der Dauerhaftigkeit.
-
-Protokolle: %LOCALAPPDATA%\TS2MP\logs (der Beitrittscode steht in keinem Protokoll).
-Lade-Stationen von Spieler 2 (bei einem Absturz bitte mitschicken): lifecycle.log im Protokollordner der Sitzung.
-Lizenzen: BepInEx\plugins\TS2MP\THIRD-PARTY-NOTICES.txt und licenses\. Das Spiel selbst ist nicht enthalten.
+Zum Deinstallieren das Spiel schließen und BepInEx\plugins\TS2MP aus plugins verschieben.
+Lizenzhinweise stehen in BepInEx\plugins\TS2MP\THIRD-PARTY-NOTICES.txt.
+Fehler bitte unter https://github.com/wake2201/stolenplayer/issues melden.
+Adressen, Einladungen und persönliche Daten aus Logauszügen entfernen.

@@ -2,7 +2,7 @@
 // opened it, the box stayed closed on P2, P2 opened it again -> duplicated contents). Real Shared code: WorldHost.HeavyTransaction
 // (HeavyOp.Unpack) on HeavyBook + H2 cargo, UnpackRules; the host plugin (IUnpackHost) and the ORIGINAL CardboardMinigame are
 // modelled from the IL (SkipMinigameWin: SpawnItem, fade, cut sound, Destroy(current_box); SpawnItemOnStart from ItemCardboard).
-// Unity glue is source-scanned. In-game: docs/TESTING.md section 56.
+// Unity glue is source-scanned. In-game: internal QA checklist section 56.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -28,7 +28,7 @@ static class W6B2Tests
         Run("07 identity chain Madison census box -> Ranger cargo item 90 -> hideout cargo object -> one host-owned package; other heavy objects untouched", Chain);
         Run("08 gate rules: vanilla without session, untracked boxes (host local, P2 fail closed), pending / offline P2 refused", Gates);
         Run("09 Unity glue: hooks on SkipMinigameWin / MinigameWon / SpawnItem / SpawnItemOnStart, host runs the original SpawnItem, P2 feedback only, logs", Glue);
-        Run("10 wire + regressions: op 9 Unpack round trip, op 10 refused, H3 sale + undo unchanged; protocol 39 / mod 0.28.0", Wire);
+        Run("10 wire + regressions: op 9 Unpack round trip, op 10 refused, H3 sale + undo unchanged; current protocol and mod version", Wire);
         Console.WriteLine(_failed == 0 ? "W6B2 TESTS PASSED (" + _passed + ")" : "W6B2 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         return _failed == 0 ? 0 : 1;
     }
@@ -243,7 +243,7 @@ static class W6B2Tests
         ushort seen = Rec(wh, tv, Hideout).Lease;
         Expect(P2(wh, Req(HeavyOp.Sell, tv, seen, Hideout, true), 2) == ProposalCode.Accepted && wh.Heavy.PendingSales == 1, "H3 sale keeps its undo right");
         Expect(P2(wh, Req(HeavyOp.Unsell, tv, seen, Hideout, true), 2.1) == ProposalCode.Accepted, "H3 undo unchanged");
-        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.38.4", "protocol 39 / mod 0.28.0");
+        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.1.0-alpha.1", "protocol 67 / mod 0.1.0-alpha.1");
     }
 
     static string Root()

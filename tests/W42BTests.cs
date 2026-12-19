@@ -4,7 +4,7 @@
 // the codecs, WorldHost dispatch ("objScene" / "objInit" / "objTxn"), the client-side apply rules, and a small simulated
 // scene per instance (doors / locks / windows as plain values) that runs the plugin's reconcile rule (committed state,
 // absent = default) through real registry snapshots and deltas. Unity behaviour (hooks, swings, minigames) is manual QA
-// (docs/TESTING.md §29); the plugin's side-effect rules are source-scanned.
+// (internal QA checklist §29); the plugin's side-effect rules are source-scanned.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -572,7 +572,7 @@ static class W42BTests
     // ---------------------------------------------------------------- 17
     static void CodecsAndScans()
     {
-        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.38.4", "protocol 32 / mod 0.21.1");
+        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.1.0-alpha.1", "protocol 67 / mod 0.1.0-alpha.1");
         var t = new ObjectTxnRequest { Txn = 5, Op = ObjectOp.Reserve, Kind = L, Ns = Madison, Hash = 7, State = 1, BaseVer = 3, Epoch = 9 }; ObjectTxnRequest t2;
         Expect(t.ToBytes().Length == ObjectTxnRequest.Bytes && ObjectTxnRequest.TryParse(t.ToBytes(), out t2) && t2.Op == ObjectOp.Reserve && t2.Epoch == 9 && t2.BaseVer == 3, "txn 19 B");
         var bad = t.ToBytes(); bad[4] = 9; Expect(!ObjectTxnRequest.TryParse(bad, out t2), "unknown op refused");

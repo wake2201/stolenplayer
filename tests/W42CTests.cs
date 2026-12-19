@@ -3,7 +3,7 @@
 // incremental committed-page cache and loot safety. Drives the SAME Unity-free pieces as the plugin: DoorTypes (which leaves
 // are shared), RegionStateBook through WorldHost ("objScene" / "objInit" / "objTxn"), the registry snapshot + delta wire
 // format to a client registry, ObjectPageCache (the plugin's committed-state view) and WorldDoorRules (the plugin's apply
-// decision) on simulated replica leaves. Swings, sounds and hooks in Unity are manual QA (docs/TESTING.md §34).
+// decision) on simulated replica leaves. Swings, sounds and hooks in Unity are manual QA (internal QA checklist §34).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -421,7 +421,7 @@ static class W42CTests
         foreach (var bad in new[] { "MakeNoise", "AlertNPC", "Mission_Complete", "AdvanceStory", "currentXPPoints", "item_amount", "SetActive(", "Destroy(", "SPrefs", "FBPP", "FindObjectsOfType", "GetComponentsInChildren" })
             Expect(sync.IndexOf(bad, StringComparison.Ordinal) < 0, "sync never calls " + bad);
         Expect(File.ReadAllText(Path.Combine(PluginDir(), "WorldObjectSync.cs")).Contains("if (region == Regions.None || !ObjectStateRules.SupportedNamespace(region)) return;   // no work elsewhere"), "no per-frame work outside shared regions");
-        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.38.4", "protocol 28 (furniture wire unchanged; 27 = W4.1B shared money) / mod 0.16.1 (both instances must match)");
+        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.1.0-alpha.1", "protocol 67 / mod 0.1.0-alpha.1");
         Expect(Validation.Check(new Hello { ModVersion = "0.15.0", ClientNonce = new byte[JoinAuth.NonceBytes], InstanceId = "x" }, null, null, "h", false) == RejectCode.ModVersionMismatch, "a 0.15.0 peer (personal Player-2 money) is rejected at the handshake");
         Expect(Validation.Check(new Hello { ModVersion = "0.14.4", ClientNonce = new byte[JoinAuth.NonceBytes], InstanceId = "x" }, null, null, "h", false) == RejectCode.ModVersionMismatch, "a 0.14.4 peer (furniture local) is rejected at the handshake");
     }

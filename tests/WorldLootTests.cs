@@ -5,7 +5,7 @@
 //   Mem  = FBPP save memory (SPrefs keys), Disk = the save on disk, File = the durable p2inv file, P1 = Player 1 live counts.
 //   OriginalPick = the original coroutine's irreversible step on the host (SetDayRespawn writes ItemDay_, Item_Picked +1 and
 //   Item_<name>); GameSave = SaveGameNewSystem (live -> keys, disk write); Reload = quit without saving + load + HostBind.
-// Unity, Harmony, the census in a real scene and the original coroutine run only in game (manual QA, docs/TESTING.md §25).
+// Unity, Harmony, the census in a real scene and the original coroutine run only in game (manual QA, internal QA checklist §25).
 using System;
 using System.Collections.Generic;
 using LiteNetLib.Utils;

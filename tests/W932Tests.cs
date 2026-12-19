@@ -39,7 +39,7 @@ static class W932Tests
         Run("18 jail rules: symmetric keep/move, candidates inside the cell, same floor, P1/P2 opposite sides, narrow cell", JailRules);
         Run("19 jail glue: no P2-only move, no A* snap, ground ray from 1 m, 0.8 m teammate clearance, reject diagnostics", JailGlue);
         Run("20 load episode timing per world loss; P2 death report carries the real region", LoadEpisodeAndDeathRegion);
-        Run("21 integration: 0.36.2 / protocol 48, release packaging never overwrites a published release", VersionAndPackaging);
+        Run("21 integration: current protocol and mod version, release packaging never overwrites a published release", VersionAndPackaging);
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         if (_failed > 0) Console.WriteLine("W9.3.2 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         else Console.WriteLine("W9.3.2 TESTS PASSED (" + _passed + ")");
@@ -438,7 +438,7 @@ static class W932Tests
     // ------------------------------------------------------------------ 8 integration
     static void VersionAndPackaging()
     {
-        Expect(ProtocolInfo.ModVersion == "0.38.4" && ProtocolInfo.ProtocolVersion == 67, "mod 0.36.2 / protocol 48 (new messages 21-23)");
+        Expect(ProtocolInfo.ModVersion == "0.1.0-alpha.1" && ProtocolInfo.ProtocolVersion == 67, "protocol 67 / mod 0.1.0-alpha.1");
         var pk = File.ReadAllText(Path.Combine(Root(), "tools", "package.ps1"));
         // QA packaging (0.38.4-QA): optional -Label for an intermediate release name; same refusal rules
         Expect(pk.Contains("param([switch]$Release, [string]$OutDir, [string]$Label)") && pk.Contains("Join-Path $BuildDir 'test-release'") && pk.Contains("RELEASE REFUSED") && pk.Contains("exit 3"), "test builds to build\test-release, -Release refuses existing artifacts");

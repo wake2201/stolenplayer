@@ -1,5 +1,5 @@
 // W6B.3 cooperative story missions (pure, Unity-free). Unity side: src/Plugin/StoryMissions.cs (StorySync partial).
-// Investigation: docs/research/STORY_SYSTEM.md section 4d.
+// Investigation: internal story notes section 4d.
 //
 // Original (ILSpy 1.27c + byte-exact scene decode, verified 2026-11-19):
 //   Mission_Item.Mission_Complete: if (SPrefs(<house>_mission_<i>) != 1) return; required_number_complete <= 0 -> MissionComplete1;

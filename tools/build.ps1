@@ -1,11 +1,11 @@
 ﻿# Builds launcher, plugin and tests with the .NET Framework C# compiler (no .NET SDK needed).
 #   tools\build.ps1 [-GamePath <folder>] [-Deploy] [-Test] [-Package] [-Release]
 #   -Deploy   copies plugin + LiteNetLib into <game>\BepInEx\plugins\TS2MP\ (requires BepInEx installed)
-#   -Package  stages build\test-release\TS2-Multiplayer-<ver>\ and writes a verified TEST ZIP there (tools\package.ps1)
+#   -Package  stages build\test-release\StolenPlayer-v<ver>\ and writes a verified TEST ZIP there (tools\package.ps1)
 #   -Test     runs all offline suites (implies -Package: the installer / package tests use the staged test package)
 #   -Release  (W9.3.2) after everything else (with -Test: only after all suites passed) writes the published
-#             build\release\TS2-Multiplayer-<ver>.zip + .sha256; refuses if that version was already released
-#   -Label    with -Release: TS2-Multiplayer-<ver>-<Label>.zip (e.g. QA = intermediate QA release of an unfinished milestone)
+#             build\release\StolenPlayer-v<ver>.zip + .sha256; refuses if that version was already released
+#   -Label    with -Release: StolenPlayer-v<ver>-<Label>.zip (e.g. QA = intermediate QA release of an unfinished milestone)
 param([string]$GamePath, [switch]$Deploy, [switch]$Test, [switch]$Package, [switch]$Release, [string]$Label)
 . "$PSScriptRoot\common.ps1"
 
@@ -42,7 +42,7 @@ Copy-Item $lnl $outPlugin -Force
 # Developer launcher (local two-instance tests; not part of the player release): plain .NET Framework 4.x console exe,
 # shares join-code / address validation with the plugin (src\Shared\JoinAuth.cs has no LiteNetLib dependency).
 Invoke-Csc 'TS2-Multiplayer-Launcher.exe' @('/target:exe', '/platform:anycpu', "/out:$BuildDir\TS2-Multiplayer-Launcher.exe",
-    "$src\Launcher\Launcher.cs", "$src\Shared\JoinAuth.cs")
+    "$src\Launcher\Launcher.cs", "$src\Shared\JoinAuth.cs", "$src\Shared\ReleaseVersion.cs")
 
 # Tests (offline). Each entry: exe name, test source.
 $suites = @(

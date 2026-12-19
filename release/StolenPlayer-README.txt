@@ -1,0 +1,32 @@
+StolenPlayer v0.1.0-alpha.1 | Thief Simulator 2 | Two-player Public Alpha
+
+Before you play
+Close the game. Both players should back up the following folders if present.
+  %USERPROFILE%\AppData\LocalLow\CookieDev\Thief Simulator 2
+  %LOCALAPPDATA%\TS2MP
+Use a spare campaign. Co-op changes the host's progress. Garage doors, vehicle theft,
+jewelry processing and later mission interactions may get out of sync.
+
+Installation on both Windows x64 PCs
+1. Use matching game builds (development build 1.27c) and the same mod ZIP.
+2. In Steam, open Thief Simulator 2 > Manage > Browse local files.
+3. Extract the contents beside Thief Simulator 2.exe. The ZIP includes BepInEx 5.4.23.5.
+   If you already use this loader version, back up your installation and copy only
+   BepInEx\plugins\TS2MP. Move any previous TS2MP folder out of plugins first.
+4. Start the game through Steam. Open F8 at the main menu before loading a save.
+
+Host
+Choose Spiel hosten > Sitzung vorbereiten. Select a LAN address for local play.
+For internet play use your router's public IPv4 address and forward UDP 27960 to
+the host PC. See BepInEx\plugins\TS2MP\DIRECT_CONNECT_SETUP_DE.md for details.
+Click Einladung kopieren and send the invitation privately. Traffic is unencrypted.
+Close F8 and load the campaign. Finish the prologue solo before Player 2 joins.
+
+Player 2
+Copy the invitation. Choose F8 > Spiel beitreten > Einfügen > Verbinden.
+Restart the game after joining before switching to single-player or hosting.
+
+To remove the mod, close the game and move BepInEx\plugins\TS2MP outside plugins.
+Third-party notices are in BepInEx\plugins\TS2MP\THIRD-PARTY-NOTICES.txt.
+Report problems at https://github.com/wake2201/stolenplayer/issues
+Redact addresses, invitations and personal information before sharing logs.

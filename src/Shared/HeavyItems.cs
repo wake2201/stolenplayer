@@ -1,5 +1,5 @@
 // H1 heavy world objects: host-authoritative ownership lease (pure logic, offline-tested in tests/H1Tests.cs).
-// Verified original model (ilspycmd decompile of Assembly-CSharp 1.27c, read-only; details docs/PROGRESS.md H1 §B):
+// Verified original model (ilspycmd decompile of Assembly-CSharp 1.27c, read-only; details internal progress notes H1 §B):
 //  - Pickup: PlayerScript.Update interact branch (tag "Pickupable", !isCarrying, !is_in_vehicle) plays SwitchWepSound, then
 //    Pickupable.PickUpHeavy(hit distance) - its only caller; codenameAI.PickHeavy instead while the associate's heavy mode is on.
 //    PickUpHeavy alone sets every carry field: parent null, tag "HeavyCarried", layer 11, trigger colliders, Rigidbody
@@ -564,7 +564,7 @@ namespace TS2MP.Shared
         }
     }
 
-    // W6B.2 mission-box unpacking. Original (IL 1.27c, docs/research/STORY_SYSTEM.md section 4c):
+    // W6B.2 mission-box unpacking. Original (IL 1.27c, internal story notes section 4c):
     //   hideout PlaceCardboard (TriggerSensor on the table) -> PlayerScript.cardboard_minigame_script.current_box = the box,
     //   knifeTrigger tagged "CardboardTrigger". PlayerScript.Update: ray on CardboardTrigger + interact ->
     //   CardboardMinigame.SkipMinigameWin(): SpawnItem() (Instantiate current_box Pickupable.itemScript.cardboard_spawn_item_ID

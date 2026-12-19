@@ -1,5 +1,5 @@
 // W6B.2 mission-box unpacking on the ORIGINAL CardboardMinigame (rules + verified IL: src/Shared/HeavyItems.cs UnpackRules,
-// docs/research/STORY_SYSTEM.md section 4c). Hooks (narrow):
+// internal story notes section 4c). Hooks (narrow):
 //   CardboardMinigame.SkipMinigameWin / MinigameWon   prefix: the box (current_box) is a shared heavy object -> the host
 //       consumes its record once (HeavyOp.Unpack). Host: commit, then its original runs (contents, fade, sound, box destroyed).
 //       Player 2: the original never runs; "heavyTxn" Unpack proposal; the HOST runs its original SpawnItem on its own copy

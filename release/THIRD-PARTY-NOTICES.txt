@@ -1,4 +1,4 @@
-TS2-Multiplayer - third-party components in this package
+StolenPlayer - third-party components in this package
 =========================================================
 
 Thief Simulator 2 is NOT included. No game files are distributed or modified; the mod is loaded at runtime by BepInEx.

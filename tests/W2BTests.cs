@@ -4,8 +4,8 @@
 // LootRules for the parcel loot. Each PC is a simulated ORIGINAL campaign that follows the verified IL (ReadNote.BeginRead,
 // ItemID.HackedElectronic, SaveGameNewSystem, GameManager.LoadParcels, ParcelMinigame.PressNumberButton, parcel pickup);
 // the host side implements IParcelHost exactly like src/Plugin/ParcelSync.cs, the client side runs its hook + apply rules.
-// The 14 codes and the code notes are the real 1.27c data (docs/research/PARCEL_SYSTEM.md). In-game behaviour (phone UI,
-// minigame, locker animation) is manual two-PC QA (docs/TESTING.md §48); the Unity glue is source-scanned (test 12).
+// The 14 codes and the code notes are the real 1.27c data (internal parcel notes). In-game behaviour (phone UI,
+// minigame, locker animation) is manual two-PC QA (internal QA checklist §48); the Unity glue is source-scanned (test 12).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -21,7 +21,7 @@ static class W2BTests
 
     static int Main()
     {
-        Run("01 wire + rules: parcelCode request / parcels state codecs, fuzz, size bound, original conditions, keys, protocol 37 / mod 0.26.0", Wire);
+        Run("01 wire + rules: parcelCode request / parcels state codecs, fuzz, size bound, original conditions, keys, current protocol and mod version", Wire);
         Run("02 first story code note (note_103, parcel1_madison): Player 2 reads it, the host campaign learns the code, Player 1 opens Madison locker1", FirstStoryNote);
         Run("03 independent code (note_201, parcel201 Hillville): Player 1 reads it, Player 2 opens the Hillville locker with 69999", IndependentCode);
         Run("04 across maps, saves, travel, reconnect, reload: shared codes stay available; reload without save = original loss on both", MapsAndReloads);
@@ -215,7 +215,7 @@ static class W2BTests
         Expect(ParcelRules.NoteDiscovers(false, 0) && !ParcelRules.NoteDiscovers(true, 0) && !ParcelRules.NoteDiscovers(false, 1) && !ParcelRules.NoteDiscovers(false, 2), "ReadNote condition IL_0081..IL_00a3");
         Expect(ParcelRules.HackQueues(0) && !ParcelRules.HackQueues(1) && !ParcelRules.HackQueues(2), "HackedElectronic condition IL_0039..IL_003f");
         Expect(WorldKeys.ParcelCode == "parcelCode" && WorldKeys.Parcels == "parcels", "keys");
-        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.38.4", "protocol 37 / mod 0.26.0 (W6A on top of W2B: both PCs need 0.26.0)");
+        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.1.0-alpha.1", "protocol 67 / mod 0.1.0-alpha.1");
     }
 
     // ---------------------------------------------------------------- 02

@@ -311,7 +311,7 @@ static class InteractionTests
         Expect(PassengerInteraction.ExitClearance >= 0.35f + 0.05f, "clearance keeps the 0.35 m player capsule outside the car body");
     }
 
-    // Permanent rule (AGENTS.md / CLAUDE.md, M4.3.2a): the mod never writes its own text into the game UI. The only allowed
+    // Permanent rule (M4.3.2a): the mod never writes its own text into the game UI. The only allowed
     // UI call is the game's own warning spawner with an original text key.
     static void NoGameplayNotices()
     {

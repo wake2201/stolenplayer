@@ -12,7 +12,7 @@ namespace TS2MP.Plugin
 {
     public static class PathRedirect
     {
-        // Callers of Application.persistentDataPath, verified in M1 by IL scan of all Managed assemblies (docs/CODEBASE_MAP.md §3.10).
+        // Callers of Application.persistentDataPath, verified in M1 by IL scan of all Managed assemblies (internal code map §3.10).
         public static readonly string[] Expected =
         {
             "FBPPConfig::GetSaveFilePath", "FBPP::BackupSaves", "InitializePrefs::Reinitialize",

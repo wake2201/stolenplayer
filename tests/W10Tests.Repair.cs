@@ -1,5 +1,5 @@
 // W10.1 regression tests (0.37.0 failed the real two-PC acceptance test). One case per root cause R1..R8 of
-// docs/milestones/W10.1_EXECUTION_PLAN.md: real Shared code (rules, codecs, ownership model with 10 repeated pursuits per
+// internal W10.1 plan: real Shared code (rules, codecs, ownership model with 10 repeated pursuits per
 // player), the Unity-side wiring, and - new - every reflection lookup of the W10 sync code resolved against the installed
 // Assembly-CSharp with Mono.Cecil (0.37.0's offline tests were source-text checks and missed a wrong FallAsleep signature).
 // Gameplay remains PENDING MANUAL TWO-PC QA (TESTING.md section 74).

@@ -1,4 +1,4 @@
-// W9.3 complete vehicle state on the ORIGINAL car objects (verified IL / assets: docs/milestones/W9.3_EXECUTION_PLAN.md §0).
+// W9.3 complete vehicle state on the ORIGINAL car objects (verified IL / assets: internal W9.3 plan §0).
 //   Continuous audio: the holder reads its original EVP.VehicleAudio sources (engine, turbo, transmission, tire skid / offroad,
 //     hard / soft body drag, wind: playing + pitch + volume, exactly what VehicleAudio.ProcessContinuousAudio computed) into the
 //     snapshot audio block; the observer (EVP paused) applies them to the SAME original sources: Play once when the holder's

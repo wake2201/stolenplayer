@@ -1,4 +1,4 @@
-// W6B.4 mission minimap blips on the ORIGINAL marker instances (verified 1.27c IL, docs/research/STORY_SYSTEM.md section 4e).
+// W6B.4 mission minimap blips on the ORIGINAL marker instances (verified 1.27c IL, internal story notes section 4e).
 //   Original: a story marker is a "STORY MARKER" child (StoryObject-gated) holding a bl_MiniMapItem (story icon) and a
 //   Diamond_Marker (3D diamond: its Update re-enables its SpriteRenderer every frame within 2.5..30 m). bl_MiniMapItem.OnEnable
 //   -> CreateIcon (one UI icon under the minimap, Target = own transform when unset) + RegisterItem; OnDisable -> HideItem

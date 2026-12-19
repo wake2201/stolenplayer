@@ -1,6 +1,6 @@
 // W4.2B: shared doors, locks (lockpicking) and windows of a supported region on the host-owned region-object registry
 // (W4.2C Phase B: Madison Street, Hillville and the hideout; furniture leaves - drawers, cupboards, fridges, file / glass
-// cabinets, containers - are original Door components and share the door path unchanged, only car doors stay local). Design, authority and lifetime rules: src/Shared/RegionState.cs; investigation: docs/research/*_SYSTEM.md; the
+// cabinets, containers - are original Door components and share the door path unchanged, only car doors stay local). Design, authority and lifetime rules: src/Shared/RegionState.cs; investigation: internal system notes; the
 // replica side lives in src/Plugin/WorldObjectBridge.cs (no gameplay side effects). Supersedes the Phase A WorldDoorSync.
 //
 // Per region visit (scene instance = Unity scene handle):

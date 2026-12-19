@@ -4,8 +4,6 @@
 # "Thief Simulator 2.exe" + placeholder mod files). Never touches the real game or real saves.
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
-$protocolSrc = Get-Content (Join-Path $repo 'src\Shared\Protocol.cs') -Raw
-$ver = [regex]::Match($protocolSrc, 'ModVersion = "([^"]+)"').Groups[1].Value
 $launcherExe = Join-Path $repo 'build\TS2-Multiplayer-Launcher.exe'
 $fakeExe = Join-Path $repo 'build\tests\FakeGame.exe'
 $root = Join-Path $env:TEMP ("ts2mp-launcher-dev-test-" + (Get-Date -Format yyyyMMdd-HHmmss))

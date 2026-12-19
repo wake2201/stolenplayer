@@ -4,7 +4,7 @@
 // messages (StateMessages codecs, proposal gate, registry snapshot/deltas) over an in-memory link. The host steps mirror
 // Player2Sync (HostReport / ApplyWallet / BindWallet / HostMoneyTake / OnMoneyKeyWritten / SavePostfix) and WorldLootSync
 // (HostDecide); the client steps mirror WalletSync (Observe / Mirror / Buy postfix) and Player2Sync (Apply / Capture).
-// Unity, Harmony and the original game methods run only in game (manual QA, docs/TESTING.md §33).
+// Unity, Harmony and the original game methods run only in game (manual QA, internal QA checklist §33).
 using System;
 using System.Collections.Generic;
 using System.IO;

@@ -1,8 +1,8 @@
 // W11.2 tests: dynamic NPC targeting, instant events & police pursuit continuity (0.38.2). Every case reproduces a defect of the
-// 0.38.1 two-PC run (host log of P1 + client plugin.log 20261213-000321_game_11920, quoted in docs/milestones/W11.2_EXECUTION_PLAN.md)
+// 0.38.1 two-PC run (host log of P1 + client plugin.log 20261213-000321_game_11920, quoted in internal W11.2 plan)
 // with the 0.38.1 rule as a negative control where the old rule still exists as code, and checks the original IL the fix is anchored
 // to (Mono.Cecil, Assembly-CSharp 1.27c). Boundary (stated, not hidden): the original AI / police objects only exist inside the
-// game; the fixes are verified there by the logs named in each case and the two-PC plan (docs/TESTING.md §82).
+// game; the fixes are verified there by the logs named in each case and the two-PC plan (internal QA checklist §82).
 using System;
 using System.Collections.Generic;
 using System.IO;

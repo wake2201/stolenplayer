@@ -1,5 +1,5 @@
 // W11.3 (G3 / G4 / G5) one decision for every police call that can reach a player, and the wanted-level diagnostics.
-// Rules: src/Shared/Encounters.cs (NpcEncounter, NpcStarMemory, WantedDiag). Plan: docs/milestones/W11.3_EXECUTION_PLAN.md.
+// Rules: src/Shared/Encounters.cs (NpcEncounter, NpcStarMemory, WantedDiag). Plan: internal W11.3 plan.
 //   NPC encounter owner (G3): an NPC's alarm belongs to the player that caused it - an offence the simulator perceived (seen in a
 //     possession / in its range, knocked out, a heard action of that player) re-owns it at once; an NPC that becomes busy without an
 //     owner belongs to its target at that moment; NPCs still engaged when this PC's player respawns belong to the ended life

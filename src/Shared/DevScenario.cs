@@ -100,7 +100,7 @@ namespace TS2MP.Shared
 
     public static class ScenarioActions
     {
-        // MadisonSt (level3) asset reads 2026-11-17 (tools/research/unity_reader.py, game 1.27c):
+        // MadisonSt (level3) asset reads 2026-11-17 (local Unity asset reader, game 1.27c):
         //   DOMY/Dom 103/Interior_103                          activeSelf False (AssignInteriors / OnPossesion: active only while the
         //                                                      local player stands in House 103's info trigger, on foot)
         //   .../Interior_103/story object 103 notka            activeSelf False - the ONLY story-keyed StoryObject serialized

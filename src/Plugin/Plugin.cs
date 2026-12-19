@@ -10,14 +10,9 @@ using HarmonyLib;
 using TS2MP.Shared;
 using UnityEngine;
 
-// W7: the DLL file version / product version carry the same mod version as BepInPlugin and PLUGIN_INIT (one source).
-[assembly: System.Reflection.AssemblyVersion(ProtocolInfo.ModVersion + ".0")]
-[assembly: System.Reflection.AssemblyFileVersion(ProtocolInfo.ModVersion + ".0")]
-[assembly: System.Reflection.AssemblyInformationalVersion(ProtocolInfo.ModVersion)]
-
 namespace TS2MP.Plugin
 {
-    [BepInPlugin(Guid, "TS2 Multiplayer", ProtocolInfo.ModVersion)]
+    [BepInPlugin(Guid, "TS2 Multiplayer", ReleaseVersion.Numeric)]
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Guid = "com.ts2mp.multiplayer";
@@ -822,7 +817,7 @@ namespace TS2MP.Plugin
                 }
                 catch { }
             }
-            // W9 heart HUD (UI.ShowHearts): approved exception to AGENTS.md rule 4, beside the original minimap only
+            // W9 heart HUD (UI.ShowHearts): beside the original minimap only
             if (_hearts != null && _life != null) { try { _hearts.OnGUI(_life); } catch { } }
             if (_node == null || !ShowDebugOverlay) return;
             if (_style == null) { _style = new GUIStyle(GUI.skin.label); _style.fontSize = 12; }

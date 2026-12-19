@@ -4,7 +4,7 @@
 // from the host campaign checkpoint with the original load rule, a live position survives only while the host world runs.
 // The tests drive the SAME Unity-free pieces as the plugin (LootRules / LootBook / LootDecision, MenuRules / Lifecycle,
 // HostCheckpoint / SpawnRules / CampaignSnapshot) plus source scans of the Unity glue (WorldLootSync, JoinLoadingScreen,
-// MultiplayerMenu, CampaignBootstrap). In-game behaviour is manual QA (docs/TESTING.md §36).
+// MultiplayerMenu, CampaignBootstrap). In-game behaviour is manual QA (internal QA checklist §36).
 using System;
 using System.Collections.Generic;
 using System.IO;

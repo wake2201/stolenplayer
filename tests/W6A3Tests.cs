@@ -1,7 +1,7 @@
 ﻿// W6A.3 offline tests: reliable isolated story-test startup. Drives DevScenario (plan, aside target, seed + world checks),
 // a model of the ORIGINAL MainMenu.StartNewGame skip-intro branch (IL 1.27c) and StoryManager.Start / BeginStory on prefs
 // dictionaries (genuine save, isolated copy, story seed), real LiteNetLib handshakes for the developer host readiness gate,
-// and source scans of the Unity glue (src/Plugin/MultiplayerMenu*.cs, SaveGuard.cs). In-game load + note_103: docs/TESTING.md §52.
+// and source scans of the Unity glue (src/Plugin/MultiplayerMenu*.cs, SaveGuard.cs). In-game load + note_103: internal QA checklist §52.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -29,7 +29,7 @@ static class W6A3Tests
         Run("05 setup failure, cancel, retry: every failure is a persistent F10 error + released sandbox; retry gets a fresh seed", FailureRetry);
         Run("06 developer host readiness: client waits (HostNotReady, retried) until the host world is ready, then connects without a code", Readiness);
         Run("07 no writes to genuine folders: seed paths, aside target, SaveGuard never copies for the seed, StartNewGame only inside the verified sandbox", NoGenuineWrites);
-        Run("08 normal F8 unaffected: public host / join paths, keys and routing unchanged; protocol 37 / mod 0.26.3", F8Unaffected);
+        Run("08 normal F8 unaffected: public host / join paths, keys and routing unchanged; current protocol and mod version", F8Unaffected);
         Console.WriteLine(_failed == 0 ? "W6A3 TESTS PASSED (" + _passed + ")" : "W6A3 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         return _failed == 0 ? 0 : 1;
     }
@@ -210,7 +210,7 @@ static class W6A3Tests
         Expect(code.Contains("else node.JoinKey = JoinAuth.DeriveKey(code);") && code.Contains(": _lc.RequestJoin(Context(), _isolationAvailable, _joinHost, _joinPort, _joinCode, out req, now);"), "F8 host / join keys and code validation unchanged");
         Expect(ui.Contains("StartHost(false);") && ui.Contains("StartJoin(JoinKind.Public);") && ui.IndexOf("DevPrepare", StringComparison.Ordinal) < 0 && ui.IndexOf("DevAutoLoad", StringComparison.Ordinal) < 0, "F8 never reaches the developer flow");
         Expect(MenuRouting.JoinMismatch(JoinKind.Public, true) != null && MenuRouting.JoinMismatch(JoinKind.Public, false) == null, "routing unchanged");
-        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.38.4", "protocol 37 / mod 0.26.4");
+        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.1.0-alpha.1", "protocol 67 / mod 0.1.0-alpha.1");
     }
 
     // ---------------------------------------------------------------- helpers

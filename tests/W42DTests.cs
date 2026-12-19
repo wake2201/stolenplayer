@@ -6,7 +6,7 @@
 //   Stage C  keys (unique), contract and parcel items (original side effects), LiveOnly objects; story / drone / special
 //            stay excluded with their dependency.
 // Usage: TS2MP.W42DTests.exe <game Managed folder>  (the real-file cases are skipped with a FAIL when the folder is missing).
-// In-game behaviour (pickup presentation, coroutine, registry delivery between two PCs) is manual QA (docs/TESTING.md §37).
+// In-game behaviour (pickup presentation, coroutine, registry delivery between two PCs) is manual QA (internal QA checklist §37).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -125,11 +125,11 @@ static class W42DTests
         // WORLD_CENSUS lines of the real 1.27c game (BepInEx LogOutput.log, 2026-11-14/15: MadisonSt 50D2F273/2511, PlayerHideout
         // C14C64A1/74 before W2A). W2A (0.24.0) adds the census kind Breakable (DestroyObject): exactly the research-doc counts
         // (Madison 64, Hillville 9, hideout 7) join the tables; the new digests below are computed from the real scene files
-        // and must reappear in the first 0.24.0 game log (docs/TESTING.md §47).
+        // and must reappear in the first 0.24.0 game log (internal QA checklist §47).
         // W11.4 (0.38.4): the safe kind moves from the scene's single SafeMaster (the stethoscope minigame) to the per-safe SafeCrack
         // and the kinds Garage_Switch / GarageDoor join (shared interactables). Exactly those objects join the 0.24.0 totals
         // (Madison 11 safes + 6 garage switches, hideout 2 safes, MainScene 1 SafeMaster -> 1 SafeCrack, Hillville 6 + 8); the new
-        // digests are computed from the real scene files and must reappear in the first 0.38.4 game log (docs/TESTING.md, W11.4).
+        // digests are computed from the real scene files and must reappear in the first 0.38.4 game log (internal QA checklist, W11.4).
         // 0.24.0 values (W2A): MadisonSt 711D4CF3/2575, PlayerHideout 4FB73DBB/81, MainScene 4A364B6F/217.
         var m = Real("MadisonSt"); Expect(m.Digest == 0x5E4BBAFB && m.Table.Count == 2511 + 64 + 11 + 6, "MadisonSt " + m.Digest.ToString("X8") + "/" + m.Table.Count);
         Expect(m.Table.CountOf(ObjectKind.Safe) == 11 && m.Table.CountOf(ObjectKind.GarageSwitch) == 6 && m.Table.Count - 11 - 6 == 2575, "Madison W11.4 kinds 11 / 6 on top of the 0.24.0 total 2575");

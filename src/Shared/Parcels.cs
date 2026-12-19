@@ -1,5 +1,5 @@
 // W2B: shared parcel-locker codes (pure, Unity-free). Unity side: src/Plugin/ParcelSync.cs; locker doors: region-object kind
-// ParcelLocker (src/Shared/RegionState.cs, src/Plugin/WorldObjectSync.cs). Investigation: docs/research/PARCEL_SYSTEM.md.
+// ParcelLocker (src/Shared/RegionState.cs, src/Plugin/WorldObjectSync.cs). Investigation: internal parcel notes.
 //
 // Original (Cecil IL 1.27c, verified 2026-11-17):
 //   ParcelStorage (MainScene "MANAGERS/PARCEL STORAGE", GameManager.ParcelStorag): List<ParcelCode> parcelCodes, 14 entries

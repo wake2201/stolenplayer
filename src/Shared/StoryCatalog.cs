@@ -1,7 +1,7 @@
 // W6A.1: original story steps (StoryManager.story_scripts, 81 entries, 1.27c) for the developer menu's test-step selector.
-// GENERATED from docs/game-atlas/data/mission_catalog.json (VERIFIED_ASSET byte-exact decode of MainScene
+// GENERATED from internal mission catalog (VERIFIED_ASSET byte-exact decode of MainScene
 // MANAGERS/STORY MANAGER) by a one-off script; the support classification and reasons are hand-checked against the
-// completion triggers / start effects in the same file (docs/research/STORY_SYSTEM.md §8).
+// completion triggers / start effects in the same file (internal story notes §8).
 //   Supported   - the step's own completion can be reached from the W6A.3 story seed loaded at this step (original
 //                 StartNewGame baseline, then BeginStory -> InitiateStory runs the step's start effects once).
 //   Limited     - loads like Supported, but the listed state is the new-game baseline or the step has a special start.
@@ -155,7 +155,7 @@ namespace TS2MP.Shared
         }
 
         static readonly int[,] StagedFrom = { { 1, 0 }, { 2, 0 }, { 20, 19 }, { 27, 26 }, { 28, 26 }, { 39, 38 }, { 47, 46 }, { 59, 58 }, { 73, 72 }, { 74, 72 } };
-        // index, item id, count - ITEM IDs (docs/game-atlas/data/item_catalog.json): 378 diamond_earrings, 17 bracelet_gold,
+        // index, item id, count - ITEM IDs (internal item catalog): 378 diamond_earrings, 17 bracelet_gold,
         // 229 conf_laptop_locked, 239 gold_bar (value 50,000: 7 bars = the 350k of step 73).
         static readonly int[,] Items = { { 35, 378, 1 }, { 42, 17, 1 }, { 52, 229, 1 }, { 75, 239, 7 } };
 

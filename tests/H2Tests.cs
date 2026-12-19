@@ -3,7 +3,7 @@
 // plugin uses: cargo list codec, synthetic ids, host validation (lease, vehicle, region, capacity), exactly-once transitions,
 // abandoned-carry restore, travel / region lifetime, host seed from the original save keys, save isolation rules.
 // In-game behaviour (original cargo sensor, PlacedInTrunk presentation, car following, original save / load) is manual two-PC
-// QA (docs/TESTING.md §39).
+// QA (internal QA checklist §39).
 using System;
 using System.Collections.Generic;
 using System.IO;

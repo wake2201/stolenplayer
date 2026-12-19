@@ -3,7 +3,7 @@
 // after the host's GameManager.LoadCheckpoint). Real Shared code: WorldHost.CompleteMission / AdvanceStory / ItemTransaction,
 // MissionRules, MissionState, WorldItemBook. The host plugin (IStoryHost + IMissionHost) is modelled from the IL of
 // Mission_Item.Mission_Complete / MissionComplete1 and StoryManager.AdvanceStory; the Unity glue (HeavyUnpackSync, WorldItemSync,
-// StoryMissions) is source-scanned. In-game: docs/TESTING.md section 57.
+// StoryMissions) is source-scanned. In-game: internal QA checklist section 57.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -19,7 +19,7 @@ static class W6B3Tests
 
     static int Main()
     {
-        Run("01 wire + tables: missionAct / missions codecs, fuzz, listed tasks 110 plant (story17) / 105 photo (story18), story16 Blackbay trigger, keys, protocol 40 / mod 0.29.0", Wire);
+        Run("01 wire + tables: missionAct / missions codecs, fuzz, listed tasks 110 plant (story17) / 105 photo (story18), story16 Blackbay trigger, keys, current protocol and mod version", Wire);
         Run("02 P2 plants at 110: host commits once (key 2, payout 250 once, story17 -> story18), replay / second request Stale, cached retransmission", P2Plant);
         Run("03 P2 photographs the 105 kitchen: one commit, story18 -> story19, payout once; P1 then gets nothing", P2Photo);
         Run("04 P1 completes first with the original: P2's request afterwards Stale (no second payout / story step); missions state follows", P1First);
@@ -120,7 +120,7 @@ static class W6B3Tests
             && StoryTriggers.Find("story16", StoryTriggerKind.BlackbaySale, ".../OTHERS/Viewport/Content/BRIEFCASE") == null && StoryTriggers.Find("story26", StoryTriggerKind.BlackbaySale, "OTHERS/Viewport/Content/BRIEFCASE") == null, "story16 PACKAGE listed, other listings not");
         var sr = new StoryAdvanceRequest { FromIndex = S16, StageKey = "story16", Kind = StoryTriggerKind.BlackbaySale, Path = "OTHERS/Viewport/Content/PACKAGE" }; StoryAdvanceRequest sb;
         Expect(StoryAdvanceRequest.TryParse(sr.ToBytes(), out sb) && sb.Kind == StoryTriggerKind.BlackbaySale, "storyAdvance kind 2 round trip");
-        Expect(WorldKeys.MissionAction == "missionAct" && WorldKeys.Missions == "missions" && ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.38.4", "keys / protocol 40 / mod 0.29.0");
+        Expect(WorldKeys.MissionAction == "missionAct" && WorldKeys.Missions == "missions" && ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.1.0-alpha.1", "protocol 67 / mod 0.1.0-alpha.1");
     }
 
     // ---------------------------------------------------------------- 02

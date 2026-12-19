@@ -1,6 +1,6 @@
 // W7: cooperative player-local respawn (Unity-free rules, unit-tested in tests/W7Tests.cs; Unity side src/Plugin/DeathSync.cs).
 //
-// Verified original facts (Assembly-CSharp 1.27c IL, scratch reflection dump, see docs/CODEBASE_MAP.md section 30):
+// Verified original facts (Assembly-CSharp 1.27c IL, scratch reflection dump, see internal code map section 30):
 //   - GameManager.GotCaught(r) IL_0000..IL_026c sets GameManager.caught (only a scene load clears it), Time.timeScale = 0,
 //     CaughtObject on, MainCanvas / StoryObject alpha 0, PlayerMotorBehavior / PlayerCameraBehavior disabled (GetComponent on
 //     GameManager.Player), PS.cursorLock = false, AudioListener.volume = 0.4, CodenameAI.SendOff, DisablePhoneCamera.

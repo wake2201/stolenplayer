@@ -2,7 +2,7 @@
 // rear hatch on the existing vdoor sync (VehicleDoors mask v2, door 2), plus source scans of the Unity glue (HeavySaleSync.cs,
 // HeavySync wiring, WalletSync.CountNow, VehicleSync.FindHatch). Reproduces the two-PC report (0.22.1: one cargo TV sold again
 // and again, +298 each time) at the host model level. In-game behaviour (original shop UI, original destroy, money display,
-// hatch animation) is manual two-PC QA (docs/TESTING.md section 46).
+// hatch animation) is manual two-PC QA (internal QA checklist section 46).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -20,7 +20,7 @@ static class H3Tests
 
     static int Main()
     {
-        Run("01 wire: heavyTxn Sell = 7 / Unsell = 8 round trip, op 9 refused; vdoor mask v2 (3 doors), door 3 refused; protocol 34 / mod 0.23.0", Wire);
+        Run("01 wire: heavyTxn Sell = 7 / Unsell = 8 round trip, op 9 refused; vdoor mask v2 (3 doors), door 3 refused; current protocol and mod version", Wire);
         Run("02 double selling (two-PC report): the cargo TV is sold once; repeated sale, other player's sale, release / drop / lease afterwards never bring it back", DoubleSell);
         Run("03 concurrent sales: host in place vs Player-2 proposal in both orders - exactly one sale; a retransmitted proposal is answered from the cache", Concurrent);
         Run("04 Player 1 / Player 2: untouched census sale via the host catalog, resting objects of the other player, moving / carried / other region / bad digest refused", Players);
@@ -140,7 +140,7 @@ static class H3Tests
         Expect(VehicleDoors.TryParseProposal(VehicleDoors.Proposal(2, true, DoorMode.Slow), out d, out open, out mode) && d == 2 && open && mode == DoorMode.Slow, "door 2 proposal");
         Expect(!VehicleDoors.TryParseProposal(new byte[] { 3, 1, 0 }, out d, out open, out mode), "door 3 refused");
         Expect(VehicleDoors.Name(2) == "rear hatch" && VehicleDoors.Name(0) == "L" && VehicleDoors.Name(1) == "R", "log names");
-        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.38.4", "protocol 34 / mod 0.23.0 (wire change: both PCs need 0.23.0)");
+        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.1.0-alpha.1", "protocol 67 / mod 0.1.0-alpha.1");
         Expect(Validation.Check(new Hello { ModVersion = "0.22.1", ClientNonce = new byte[JoinAuth.NonceBytes], InstanceId = "x" }, null, null, "h", false) == RejectCode.ModVersionMismatch, "0.22.1 client refused");
     }
 

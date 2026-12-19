@@ -6,7 +6,7 @@
 // minutes, and "PURSUIT police call by 'NPC' (1 star)" opened for P2 right after the gen4 takeover while P1 was the one seen.
 // Boundary (stated, not hidden): the original AI / SidewalkAI / AITrafficCar / police objects only exist inside the game; their
 // replication is verified by the in-game NER SELFTEST (NerWorld.SelfTest, every 30 s and F10) and the two-PC plan
-// (docs/TESTING.md section 80).
+// (internal QA checklist section 80).
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -42,7 +42,7 @@ static class W11Tests
         Run("09 codecs: round trip + malformed rejection for every NER message", Codecs);
         Run("10 original members / IL facts the NER adapters bind (Mono.Cecil, Assembly-CSharp 1.27c)", OriginalIl);
         Run("11 cost: 500-entity baseline assembly, 10k state applies, 100k interpolation samples, lease ticks", Cost);
-        Run("12 versions: protocol 60 / mod 0.38.2, entity channel 3, MsgType 37..44", Versions);
+        Run("12 versions: current protocol and mod version, entity channel 3, MsgType 37..44", Versions);
         Run("13 original-entity rules: engagement (first actor kept, consequence target), perception packing + pulses, indicator, collapse freeze, own pursuit entities (late arrivals removed)", Rules);
         Run("14 pedestrian / traffic rules: marker (icon < 140, sprite < 250, seen > 0.5 s), fleet ids outside the dynamic space, tilt packing, impact share, driver concern", TrafficRules);
         Console.WriteLine(_failed == 0 ? "W11 TESTS PASSED (" + _passed + ")" : "W11 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
@@ -667,7 +667,7 @@ static class W11Tests
     // ------------------------------------------------------------------ 12
     static void Versions()
     {
-        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.38.4", "protocol " + ProtocolInfo.ProtocolVersion + " mod " + ProtocolInfo.ModVersion);
+        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.1.0-alpha.1", "protocol " + ProtocolInfo.ProtocolVersion + " mod " + ProtocolInfo.ModVersion);
         Expect(SessionNode.ChannelEntity == 3, "entity channel 3");
         Expect((byte)MsgType.NerLease == 37 && (byte)MsgType.NerRelease == 44, "MsgType 37..44");
         foreach (var n in new[] { "NpcState", "NpcAuthority", "NpcBehaviour", "PoliceState", "EntityLife", "EntityHit", "NpcResync" })

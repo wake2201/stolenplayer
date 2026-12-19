@@ -2,7 +2,7 @@
 // the host's sleep coordination (WorldHost: sleepStart / sleep / UpdateSleepShows in src/Shared/WorldTime.cs) and source
 // scans of the Unity glue (SleepPresenter.cs, SleepControlIL.cs, WorldSync.cs). The real PassTime.Update IL rewrite is
 // checked by tests/RedirectTest.cs. In-game behaviour (original clock / fast-forward UI, Esc refused for the observer, both
-// presentations ending) is manual two-PC QA (docs/TESTING.md section 45).
+// presentations ending) is manual two-PC QA (internal QA checklist section 45).
 using System;
 using System.IO;
 using TS2MP.Shared;
@@ -27,7 +27,7 @@ static class S1Tests
         Run("09 observer reaches the target first: holds until the sleeper's end, bounded", Hold);
         Run("10 disconnect / reconnect: host drops the client's sleep and its event; client re-presents a still running sleep", Reconnect);
         Run("11 glue: control gate, own-sleep refusal, retries, disconnect stop, short cancel report, no mod UI", Glue);
-        Run("12 regressions: clock rules, sleepStart validation, wire unchanged by S1 (protocol 34 since H3), version 0.23.0", Regressions);
+        Run("12 regressions: clock rules, sleepStart validation, current protocol and mod version", Regressions);
         Console.WriteLine();
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         return _failed == 0 ? 0 : 1;
@@ -318,7 +318,7 @@ static class S1Tests
         Expect(SleepTransaction.MinAdvance == 0.05f && TimeMath.SleepCycleMinutes == 0.2f, "clock constants unchanged");
         Expect(WorldKeys.SleepShow == "sleepShow" && WorldKeys.SleepStart == "sleepStart" && WorldKeys.Sleep == "sleep", "keys unchanged (no new networking)");
         Expect(new SleepShowState { EventId = 1, Initiator = 1, TargetHour = 1, Active = true }.ToBytes().Length == 7 && SleepStart.WireSize == 5, "wire sizes unchanged");
-        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.38.4", "protocol 34 / mod 0.23.0 (H3 wire change; S1 itself changed no wire values)");
+        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.1.0-alpha.1", "protocol 67 / mod 0.1.0-alpha.1");
     }
 
     // ------------------------------------------------------------------------------------------------ source helpers

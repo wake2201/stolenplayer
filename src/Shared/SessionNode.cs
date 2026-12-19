@@ -469,7 +469,7 @@ namespace TS2MP.Shared
                 + " => " + ListenVerdict(ListenVerified, ConnectionRequests, PacketsIn - probeIn, HandshakesCompleted));
         }
 
-        // W7.2.1: one-word reading of the host counters for the two-PC checklist (TESTING.md §62).
+        // W7.2.1: one-word reading of the host counters for the two-PC checklist (internal QA checklist §62).
         public static string ListenVerdict(bool verified, int requests, long packetsIn, int handshakes)
         {
             if (!verified) return "LOCAL_RECEIVE_NOT_PROVEN";

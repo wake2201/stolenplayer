@@ -98,7 +98,7 @@ namespace TS2MP.Shared
         // Flags that change nothing about sharing an object by census id (see Classify). Everything else excludes it.
         public const LootFlags Neutral = LootFlags.SharedName | LootFlags.DestroyIfPicked | LootFlags.NoXp | LootFlags.NoDays | LootFlags.NeverDestroy
                                        | LootFlags.CantPick | LootFlags.DeleteIfPref | LootFlags.Contract | LootFlags.Parcel | LootFlags.RandomCabinet;
-        // Still excluded (W4.2D, precise reasons in docs/PROGRESS.md): heavy items (carry / trunk / van / shed / shop transaction
+        // Still excluded (W4.2D, precise reasons in internal progress notes): heavy items (carry / trunk / van / shed / shop transaction
         // family), story pickups (StoryManager.AdvanceStory needs story sync), dropped (W3 path), ids without a stable identity.
         public const LootFlags Blocking = LootFlags.Heavy | LootFlags.StoryPick | LootFlags.StoryCar | LootFlags.StoryName | LootFlags.Dropped
                                         | LootFlags.NumericName | LootFlags.Ambiguous | LootFlags.LongName;

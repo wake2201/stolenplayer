@@ -1,5 +1,5 @@
 // W6A: shared story progression on the ORIGINAL StoryManager (design + verified IL: src/Shared/Story.cs,
-// docs/research/STORY_SYSTEM.md).
+// internal story notes).
 //   - Host: its own StoryManager is the campaign. Every change of its live story index (own triggers, polls, loads, applied
 //     Player-2 triggers) is published as "story" (per-frame int compare, commit only on change and only while consistent:
 //     map loaded, currentStoryScript == story_scripts[story]).

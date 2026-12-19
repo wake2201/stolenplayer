@@ -1,4 +1,4 @@
-// W11 Native Entity Replication hub (design: docs/milestones/W11_EXECUTION_PLAN.md §3; wire / model: src/Shared/Ner*.cs).
+// W11 Native Entity Replication hub (design: internal W11 plan §3; wire / model: src/Shared/Ner*.cs).
 // Replaces the 0.37.x NpcWorld / NpcAuthoritySync / NpcSync / TrafficSync / PoliceReplica / HitRouter / EntityDiag writers with
 // ONE replication path for every NPC category on the ORIGINAL entities of both PCs.
 //   Region lease (host): NerLeaseBook per region from the host-committed WOBJ membership (members not away) + each PC's

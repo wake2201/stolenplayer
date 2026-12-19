@@ -1,5 +1,5 @@
 // W9.3 (WP5 / WP6) vehicle damage = the ORIGINAL ImpactDeformable state (rules + codecs: src/Shared/VehicleState.cs; evidence:
-// docs/milestones/W9.3_EXECUTION_PLAN.md §0.2). Supersedes the W9 EVP impact replay: EVP.VehicleDamage exists on no car, its
+// internal W9.3 plan §0.2). Supersedes the W9 EVP impact replay: EVP.VehicleDamage exists on no car, its
 // ProcessImpact never ran.
 //   Original: ImpactDeformable (car root, Car04 / Car05 body mesh) deforms its cumulative deformedVertices on the PC that runs
 //     the engine (work = true only between RunCar and ExitCar), applies them via ImmediateApplyChanges; colliders never deform

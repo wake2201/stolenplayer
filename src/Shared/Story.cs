@@ -1,5 +1,5 @@
 // W6A: shared story progression foundation (pure, Unity-free). Unity side: src/Plugin/StorySync.cs.
-// Investigation: docs/research/STORY_SYSTEM.md (mission-system map).
+// Investigation: internal story notes (mission-system map).
 //
 // Original (Cecil IL 1.27c, verified 2026-11-17):
 //   StoryManager.AdvanceStory IL_0000..IL_001d: if (isFreeMode) return; story++; InitiateStory().
@@ -45,7 +45,7 @@ namespace TS2MP.Shared
 
     public static class StoryTriggers
     {
-        // Supported Player-2 story actions (W6A slice). Each entry is VERIFIED_ASSET + VERIFIED_IL (docs/research/STORY_SYSTEM.md §4).
+        // Supported Player-2 story actions (W6A slice). Each entry is VERIFIED_ASSET + VERIFIED_IL (internal story notes §4).
         public static readonly StoryTrigger[] All =
         {
             new StoryTrigger("story14", StoryTriggerKind.ReadNote, "Interior_103/story object 103 notka/pPlane3",
@@ -179,7 +179,7 @@ namespace TS2MP.Shared
         public static bool ClientShouldFollow(int localIndex, bool localBegun, StoryState shared) { return localBegun && shared != null && shared.Index != localIndex; }
     }
 
-    // W6B cooperative story phone call. Original (IL 1.27c, docs/research/STORY_SYSTEM.md section 6):
+    // W6B cooperative story phone call. Original (IL 1.27c, internal story notes section 6):
     //   StoryManager.InitiateStory: call_sequence.PhoneCall() (tryToCall = true) unless call_only_once and <key>_Call >= 1.
     //   StorySequence.Update: tryToCall -> (player free) SPrefs <key>_Call = 1; bypassCall ? (pickUp.Play, Beginn) : PhoneCall1
     //     (caller id, ringtone, vibrate, isCalling, PlayerScript.StartPhoneCall). isCalling + accept_call -> isCalling = false,

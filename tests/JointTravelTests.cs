@@ -2,7 +2,7 @@
 // Host side = the real WorldHost (TravelDesk reservation + JointTravel trip + FleetBook seats + CarBox lease + clocks);
 // client side = the pure passenger decisions (JointRules.Passenger / ReadyToSeat) the plugin runs each frame, fed with
 // registry entries relayed through the real StateMessages codecs. Unity scene loading, cameras, the original Select*/
-// IsStartingCar methods and rendering are NOT exercised here - those remain manual QA (docs/TESTING.md, M4.3 Phase B).
+// IsStartingCar methods and rendering are NOT exercised here - those remain manual QA (internal QA checklist, M4.3 Phase B).
 using System;
 using System.Collections.Generic;
 using LiteNetLib.Utils;

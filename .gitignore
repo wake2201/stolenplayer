@@ -1,15 +1,39 @@
-build/
-*.user
-*.suo
-game-path.txt
-build/
+# Build output, dependency cache and test packages
+/build/
 bin/
 obj/
-logs/
-*.log
+*.tmp
 *.pdb
 *.exe
 *.dll
+!/lib/LiteNetLib.dll
+
+# Local installation, logs and environment
+/game-path.txt
+/logs/
+*.log
 .env
 .env.*
+
+# IDE and interpreter caches
 .vs/
+*.user
+*.suo
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+
+# Local project instructions, plans and research
+/.claude/
+/AGENTS.md
+/CLAUDE.md
+/docs/milestones/
+/docs/research/
+/docs/game-atlas/
+/docs/CODEBASE_MAP.md
+/docs/PROJECT_PLAN.md
+/docs/PROGRESS.md
+/docs/TESTING.md
+/docs/WORLD_SYNC_AUDIT.md
+/tools/research/

@@ -43,7 +43,7 @@ static class W9Tests
         Run("28 cat (WP12): owner rule (host preferred), anim / event bits, snapshot cat block round trip + validation", Cat);
         Run("29 vehicle damage: W9 EVP impact log retired by W9.3 (EVP.VehicleDamage on no car), ImpactDeformable instead", Damage);
         Run("30 glue: cat / damage (W9.3 ImpactDeformable) / drone policy", W9Glue2);
-        Run("26 versions: mod 0.34.0, protocol 44, W9 keys", Versions);
+        Run("26 versions: current protocol and mod version, W9 keys", Versions);
         Run("31 cash penalty: 5 % / 10 % of cash + bank, charged to the cash only (user example 80000 + 20000)", CashPenaltyRule);
         Run("32 cash penalty: capped at the available cash, never negative, never the bank", CashPenaltyCap);
         Run("33 cash penalty: exactly once (duplicate / retransmission / decoded ledger), journal kind 4 replay", CashPenaltyOnce);
@@ -389,7 +389,7 @@ static class W9Tests
         var p = Src("Plugin", "Plugin.cs");
         Expect(p.Contains("Config.Bind(\"UI\", \"ShowHearts\", true") && p.Contains("Config.Bind(\"UI\", \"ShowRegenTime\", false"), "config: hearts on, exact time off");
         Expect(Count(p, "new HeartHud(") == 1 && p.Contains("Release(ref _hearts, \"HEARTS\")"), "single instance, released");
-        Expect(Src("..", "AGENTS.md").Contains("W9 WP6"), "AGENTS.md rule 4 exception documented");
+        Expect(Src("..", "README.md").Contains("UI.ShowHearts"), "heart HUD option documented");
     }
 
     static void Dispatch()
@@ -512,7 +512,7 @@ static class W9Tests
 
     static void Versions()
     {
-        Expect(ProtocolInfo.ModVersion == "0.38.4" && ProtocolInfo.ProtocolVersion == 67, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
+        Expect(ProtocolInfo.ModVersion == "0.1.0-alpha.1" && ProtocolInfo.ProtocolVersion == 67, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
         Expect(WorldKeys.IsW9(WorldKeys.Death) && WorldKeys.IsW9(WorldKeys.Life) && WorldKeys.IsW9(WorldKeys.BankOp) && WorldKeys.IsW9(WorldKeys.Bank) && WorldKeys.IsW9(WorldKeys.Home) && !WorldKeys.IsW9("p2xp"), "W9 keys");
     }
 

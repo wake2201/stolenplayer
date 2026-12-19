@@ -5,8 +5,8 @@
 // skips and the once-keys, BeginStory, SaveStory, SaveGameNewSystem "only if higher", ReadNote.BeginRead story branch,
 // ReadNote.Start parcel hide); the host side implements IStoryHost exactly like src/Plugin/StorySync.cs, the client side runs
 // its AdvanceStory prefix, trigger context and follow rules. Stage keys / flags are the real 1.27c data (stages 0..40,
-// docs/game-atlas/data/mission_catalog.json). In-game behaviour (HUD, calls, StoryObject gates) is manual two-PC QA
-// (docs/TESTING.md §49); the Unity glue is source-scanned (test 11).
+// internal mission catalog). In-game behaviour (HUD, calls, StoryObject gates) is manual two-PC QA
+// (internal QA checklist §49); the Unity glue is source-scanned (test 11).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -22,7 +22,7 @@ static class W6ATests
 
     static int Main()
     {
-        Run("01 wire + rules: storyAdvance request / story state codecs, fuzz, size bound, trigger table, decisions, keys, protocol 37 / mod 0.26.0", Wire);
+        Run("01 wire + rules: storyAdvance request / story state codecs, fuzz, size bound, trigger table, decisions, keys, current protocol and mod version", Wire);
         Run("02 Player 2 reads note_103 at story14: host original AdvanceStory once, both PCs on story15, original stage start on both (call), no private copy", Player2Note);
         Run("03 Player 1 reads note_103: original host step, Player 2 follows; Player 2's later read finds the original condition false", Player1Note);
         Run("04 exactly once: retransmission (cache), replay with a new id, second read before / after the follow - one advance", ExactlyOnce);
@@ -220,7 +220,7 @@ static class W6ATests
             && StoryRules.Decide(true, false, S15, "story15", r, out why) == ProposalCode.Stale && StoryRules.Decide(true, false, S14, "story13", r, out why) == ProposalCode.Stale
             && StoryRules.Decide(true, false, S14, "story14", Req(S14, "story14", "pPlane3"), out why) == ProposalCode.Invalid, "decide: busy / free / stale index / stale key / unlisted");
         Expect(WorldKeys.StoryAdvance == "storyAdvance" && WorldKeys.Story == "story", "keys");
-        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.38.4", "protocol 37 / mod 0.26.0 (new proposal + state: both PCs need 0.26.0)");
+        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.1.0-alpha.1", "protocol 67 / mod 0.1.0-alpha.1");
     }
 
     // ---------------------------------------------------------------- 02

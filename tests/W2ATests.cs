@@ -5,7 +5,7 @@
 // ObjectPageCache. Each PC is a simulated scene instance that runs the plugin's rule: the original Destroy_Thing (actor
 // effects: NPC alert, fragments, sound) only after the host committed it; every other PC applies the replica (fragments,
 // sound unless silent, never an NPC alert or mission completion). Unity behaviour (crowbar hit, fragments, colliders,
-// passage) is manual two-PC QA (docs/TESTING.md §47); the Unity glue is source-scanned (test 11).
+// passage) is manual two-PC QA (internal QA checklist §47); the Unity glue is source-scanned (test 11).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -18,12 +18,12 @@ static class W2ATests
     const int Madison = 99, Hillville = 97, Hideout = 0;
     const uint Digest = 0x0B0A2D1E;
     const byte B = (byte)ObjectKind.Breakable, D = (byte)ObjectKind.Door;
-    // House 102 (docs/research/DESTRUCTIBLES_SYSTEM.md §2): two independent DestroyObject components
+    // House 102 (internal destructibles notes §2): two independent DestroyObject components
     const uint Plywood = 0x10200001, Planks = 0x10200002, Toilet = 0x0000700E, Chair = 0x0000C4A1, AcMission = 0x101AC000;
 
     static int Main()
     {
-        Run("01 rules + wire: kind Breakable = 26 (DestroyObject), state 0/1 terminal, registry wobj26, gate / apply tables, protocol 35 / mod 0.24.0", Rules);
+        Run("01 rules + wire: kind Breakable = 26 (DestroyObject), state 0/1 terminal, registry wobj26, gate / apply tables, current protocol and mod version", Rules);
         Run("02 House 102: stage 1 (plywood) and stage 2 (planks) are separate objects; P2 breaks one, the host the other; passage open on both PCs", House102);
         Run("03 either player breaks each stage (both orders); ordinary furniture / toilet use the same path", EitherPlayer);
         Run("04 exactly once: repeated swings while waiting, retransmitted / duplicated proposals, second hit on a broken object - one commit, one actor effect", ExactlyOnce);
@@ -238,7 +238,7 @@ static class W2ATests
         // wire round trip
         var t = new ObjectTxnRequest { Txn = 9, Op = ObjectOp.Set, Kind = B, Ns = Madison, Hash = Planks, State = 1, BaseVer = 0, Epoch = 3 };
         ObjectTxnRequest back; Expect(ObjectTxnRequest.TryParse(t.ToBytes(), out back) && back.Kind == B && back.Hash == Planks && back.State == 1 && back.Epoch == 3, "objTxn carries the new kind unchanged");
-        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.38.4", "protocol 35 / mod 0.24.0 (new kind: both PCs need 0.24.0)");
+        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.1.0-alpha.1", "protocol 67 / mod 0.1.0-alpha.1");
     }
 
     // ---------------------------------------------------------------- 02

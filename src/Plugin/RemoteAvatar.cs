@@ -1,5 +1,5 @@
 // Visual-only remote player. Reuses the game's own "associate" thief model (MainScene: Codename/anim) with its
-// legacy Animation clips (Idle, Walk, Run, Sneaking). Verified in M2 from level1 asset data (docs/CODEBASE_MAP.md §3.2).
+// legacy Animation clips (Idle, Walk, Run, Sneaking). Verified in M2 from level1 asset data (internal code map §3.2).
 // The clone keeps only Transform, Animation, SkinnedMeshRenderer, MeshRenderer, MeshFilter: no scripts, colliders,
 // rigidbodies, audio, cameras or AI, untagged, so no game system can mistake it for the player or an NPC.
 using System;

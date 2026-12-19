@@ -7,7 +7,7 @@
 //   GameSave = SaveGameNewSystem (Save_Item_Amount: live -> keys, then FBPP write); StraySave = an FBPP write without it;
 //   Reload = quit without saving + load (memory from disk, live from keys = ItemID.Start, then HostBind replay).
 // Verified IL behind the model: src/Shared/Player2Inventory.cs "W3.4 durability model". Unity, Harmony and the real save
-// file run only in game (manual QA, docs/TESTING.md section 24).
+// file run only in game (manual QA, internal QA checklist section 24).
 using System;
 using System.Collections.Generic;
 using LiteNetLib.Utils;

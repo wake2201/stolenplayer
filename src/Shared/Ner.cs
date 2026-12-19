@@ -1,6 +1,6 @@
 // W11 Native Entity Replication (NER) - wire layer. One replication system for every NPC category (residents, dogs,
 // pedestrians, traffic cars + drivers, police officers / cars / helicopter), on the ORIGINAL entities of both PCs.
-// Design and evidence: docs/milestones/W11_EXECUTION_PLAN.md §3. Model / rules: NerModel.cs. Unity side: src/Plugin/Ner*.cs.
+// Design and evidence: internal W11 plan §3. Model / rules: NerModel.cs. Unity side: src/Plugin/Ner*.cs.
 //   Entity channel (SessionNode.ChannelEntity, ReliableOrdered): lease, baseline, events, actions, consequences, resync.
 //   State stream (SessionNode.ChannelState, Unreliable): MTU-bounded parts planned on real bytes (SnapshotParts).
 // Every message carries the region; owner-sent messages carry the owner slot and the lease / stream epoch so a late packet of

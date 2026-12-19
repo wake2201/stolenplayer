@@ -32,7 +32,7 @@ static class W6BTests
         Run("10 Unity glue: drone hooks, camera prefix 999 only + OnEnable, original methods reused, call hooks mirror the IL branches", Glue);
         Run("12 W6B.1 Player-2 inventory during a flight: the flown drone stays owned (no 1 <-> 0 flip, no loss on a mid-flight disconnect); lost drone still reported", InventoryInFlight);
         Run("13 W6B.1 event diagnostics: drone start / end (body, drone, transform), remote shown, camera paths, P2 camera story step, ring start, answer", Diagnostics);
-        Run("11 regressions + versions: snapshot still 34 B on foot, existing kinds unchanged, protocol 38 / mod 0.27.0", Versions);
+        Run("11 regressions + versions: snapshot still 34 B on foot, existing kinds unchanged, current protocol and mod version", Versions);
         Console.WriteLine(_failed == 0 ? "W6B TESTS PASSED (" + _passed + ")" : "W6B TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         return _failed == 0 ? 0 : 1;
     }
@@ -409,7 +409,7 @@ static class W6BTests
         Expect(PlayerStateCodec.WireSize == 36, "on-foot snapshot size (W7: 34 + life + lean = 36 B)");
         foreach (var k in new[] { ObjectKind.Door, ObjectKind.Lockpick, ObjectKind.LockedWindow, ObjectKind.Breakable, ObjectKind.ParcelLocker }) Expect(ObjectStateRules.SupportedKind(k), k + " still shared");
         Expect(!ObjectStateRules.SupportedKind(ObjectKind.SecurityPanel), "security panels not shared (not in scope)");
-        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.38.4", "protocol 38 / mod 0.27.0");
+        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.1.0-alpha.1", "protocol 67 / mod 0.1.0-alpha.1");
     }
 
     // ---------------------------------------------------------------- helpers

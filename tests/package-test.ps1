@@ -5,9 +5,9 @@
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $protocolSrc = Get-Content (Join-Path $repo 'src\Shared\Protocol.cs') -Raw
-$ver = [regex]::Match($protocolSrc, 'ModVersion = "([^"]+)"').Groups[1].Value
+$ver = '0.1.0-alpha.1'
 $proto = [regex]::Match($protocolSrc, 'ProtocolVersion = (\d+);').Groups[1].Value
-$name = "TS2-Multiplayer-$ver"
+$name = "StolenPlayer-v$ver"
 $zip = Join-Path $repo "build\test-release\$name.zip"   # W9.3.2: tests never touch the published build\release
 $root = Join-Path $env:TEMP ("ts2mp-package-test-" + (Get-Date -Format yyyyMMdd-HHmmss))
 $script:fail = 0; $script:pass = 0
@@ -25,7 +25,7 @@ try {
     $za = [IO.Compression.ZipFile]::OpenRead($zip)
     $entries = @($za.Entries | ForEach-Object { $_.FullName }); $za.Dispose()
     Check 'ZIP has no wrapping folder (copy the contents into the game root)' (($entries -contains 'winhttp.dll') -and ($entries -contains 'BepInEx/plugins/TS2MP/TS2MP.Plugin.dll'))
-    $allowed = @($entries | Where-Object { $_ -in @('winhttp.dll', 'doorstop_config.ini', '.doorstop_version', 'TS2-Multiplayer-LIESMICH.txt') -or $_ -like 'BepInEx/core/*.dll' -or $_ -like 'BepInEx/plugins/TS2MP/*' })
+    $allowed = @($entries | Where-Object { $_ -in @('winhttp.dll', 'doorstop_config.ini', '.doorstop_version', 'StolenPlayer-README.txt', 'TS2-Multiplayer-LIESMICH.txt') -or $_ -like 'BepInEx/core/*.dll' -or $_ -like 'BepInEx/plugins/TS2MP/*' })
     Check "only release paths: bootstrap, BepInEx\core, BepInEx\plugins\TS2MP, LIESMICH ($($entries.Count) files)" ($allowed.Count -eq $entries.Count)
     $forbidden = @($entries | Where-Object { $_ -match '(?i)\.(exe|ps1|bat|cmd|thief|log|cfg|reg)$' -or $_ -match '(?i)launcher|client-sandbox|saveData|p2inv|fleet-' })
     Check 'no launcher, scripts, saves, logs, configs or records in the release' ($forbidden.Count -eq 0)
@@ -38,7 +38,15 @@ try {
     $bad = @($files | Where-Object { -not $m.ContainsKey($_) -or $m[$_] -ne (Sha "$x\$_") })
     Check "ZIP content = manifest ($($files.Count) files, all SHA-256 match, none extra)" ($bad.Count -eq 0 -and $files.Count -eq $m.Count)
     $hdr = Get-Content "$x\BepInEx\plugins\TS2MP\manifest.sha256" -TotalCount 1
-    Check "versions pinned: manifest $ver / protocol $proto, plugin 0.38.4 / 67" ($hdr -match "version=$([regex]::Escape($ver)) protocol=$proto " -and $ver -eq '0.38.4' -and $proto -eq '67')
+    Check "versions pinned: manifest $ver / protocol $proto, plugin $ver / 67" ($hdr -match "version=$([regex]::Escape($ver)) protocol=$proto " -and $proto -eq '67')
+    foreach ($binary in @("$x\BepInEx\plugins\TS2MP\TS2MP.Plugin.dll", "$repo\build\TS2-Multiplayer-Launcher.exe")) {
+        $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($binary)
+        Check "numeric assembly/file version and public product version in $binary" (
+            [Reflection.AssemblyName]::GetAssemblyName($binary).Version.ToString() -eq '0.1.0.0' -and
+            $info.FileVersion -eq '0.1.0.0' -and $info.ProductVersion -ceq $ver)
+    }
+    $english = Get-Content "$x\StolenPlayer-README.txt" -Raw -Encoding UTF8
+    Check 'English quick start matches the release and menu' ($english.Contains("v$ver") -and $english.Contains('Sitzung vorbereiten') -and $english.Contains('Spiel beitreten'))
     $bep = Join-Path $repo 'build\deps\BepInEx_5.4.23.5'
     $bootstrap = @('winhttp.dll', 'doorstop_config.ini', '.doorstop_version') | Where-Object { (Sha "$x\$_") -ne (Sha "$bep\$_") }
     $core = @(Get-ChildItem "$bep\BepInEx\core\*.dll" | Where-Object { -not (Test-Path "$x\BepInEx\core\$($_.Name)") -or (Sha "$x\BepInEx\core\$($_.Name)") -ne (Sha $_.FullName) })
@@ -48,9 +56,9 @@ try {
     Check 'license texts + third-party notice + German setup guide included' ($lic.Count -eq 0 -and (Test-Path "$x\BepInEx\plugins\TS2MP\THIRD-PARTY-NOTICES.txt") -and (Test-Path "$x\BepInEx\plugins\TS2MP\DIRECT_CONNECT_SETUP_DE.md"))
     $readme = Get-Content "$x\TS2-Multiplayer-LIESMICH.txt" -Raw -Encoding UTF8
     Check 'German README: copy into the game folder, Steam start, F8 only in the main menu, host prepared before loading, join from the main menu, unencrypted, saves untouched' (
-        $readme -match 'Spielordner' -and $readme -match 'Steam' -and $readme -match 'F8' -and $readme -match 'HAUPTMENÜ' -and $readme -match 'NICHT verschl' -and $readme -match 'Einzelspieler-Spielstände werden dabei nicht verändert' -and $readme -match 'DS-Lite' -and $readme -match 'Hosten vorbereiten' -and $readme -notmatch 'Hosten starten')
+        $readme -match 'Spielordner' -and $readme -match 'Steam' -and $readme -match 'F8' -and $readme -match 'HAUPTMENÜ' -and $readme -match 'NICHT verschl' -and $readme -match 'Einzelspieler-Spielstände werden dabei nicht verändert' -and $readme -match 'DS-Lite' -and $readme.Contains("v$ver") -and $readme -match 'Sitzung vorbereiten' -and $readme -notmatch 'Hosten starten')
     $guide = Get-Content "$x\BepInEx\plugins\TS2MP\DIRECT_CONNECT_SETUP_DE.md" -Raw -Encoding UTF8
-    Check 'setup guide: UDP 27960 only, DHCP reservation, firewall, CGNAT/DS-Lite, troubleshooting, no launcher references' ($guide -match 'UDP 27960' -and $guide -match 'DHCP-Reservierung' -and $guide -match 'Firewall' -and $guide -match 'CGNAT' -and $guide -match 'Fehlerbehebung' -and $guide -notmatch '(?i)launcher')
+    Check 'setup guide: UDP 27960 only, DHCP reservation, firewall, CGNAT/DS-Lite, troubleshooting, no launcher references' ($guide.Contains("v$ver") -and $guide -match 'UDP 27960' -and $guide -match 'DHCP-Reservierung' -and $guide -match 'Firewall' -and $guide -match 'CGNAT' -and $guide -match 'Fehlerbehebung' -and $guide -notmatch '(?i)launcher')
 
     # drag-and-drop into a game folder with an unrelated mod and an existing BepInEx config
     $g = Join-Path $root 'game'

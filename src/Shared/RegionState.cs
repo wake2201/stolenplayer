@@ -1,6 +1,6 @@
 // W4.2 Phase A + W4.2B: host-owned, region-independent world-object registry for doors, locks (Lockpick) and windows
 // (LockedWindow) in a supported region. Unity-free (unit-testable); the Unity side is src/Plugin/WorldObjectSync.cs (+ the
-// replica bridge src/Plugin/WorldObjectBridge.cs). Investigation: docs/research/{DOOR,LOCKPICKING,WINDOW}_SYSTEM.md.
+// replica bridge src/Plugin/WorldObjectBridge.cs). Investigation: internal door, lockpicking and window notes.
 //
 // Identity: WorldObjectId = (namespace = region id, 32-bit FNV hash of scene + census hierarchy path + kind) from the W1
 // census (src/Shared/WorldIdentity.cs); ambiguous ids never resolve -> never shared. A window is ONE network object: the
@@ -203,7 +203,7 @@ namespace TS2MP.Shared
 
     // W4.2C Phase B: which original Door leaves are shared. Door.Start reads the type flags only to pick the clips
     // ("drawer open", "file cabinet slow", ...) and the layer (disableCollisions -> 11); Use / Update / SlowFailed / TimeAdd /
-    // OpenOnStartt / Resett / ResetLock / OpenDestroyed never branch on them (IL, docs/research/FURNITURE_SYSTEM.md), so a
+    // OpenOnStartt / Resett / ResetLock / OpenDestroyed never branch on them (IL, internal furniture notes), so a
     // drawer / cupboard / fridge / file or glass cabinet / container leaf runs exactly the door state machine and uses the
     // same Door state bits. Car doors keep the vehicle path (M5.0 vdoor).
     [Flags]

@@ -2,7 +2,7 @@
 // presentation in the hideout after the purchase, and the Auto Shop travel-only proxy (PresentationRules.AutoShopProxyCar),
 // plus source scans of the Unity glue (TravelHooks.BuyVan, VehicleShopSync, WalletSync policy, HeavyCargoSync proxy rule).
 // In-game behaviour (original purchase window, sign, car placement, proxy interaction, travel menu) is manual two-PC QA
-// (docs/TESTING.md §40).
+// (internal QA checklist §40).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -356,7 +356,7 @@ static class V12Tests
         foreach (var bad in new[] { "OnGUI", "GUI.", "Time.timeScale =", "FindObjectsOfType", "SpawnMessage(" })
             Expect(!vs.Contains(bad), "VehicleShopSync contains no '" + bad + "' (no mod UI text, no scene-wide search)");
         Expect(Count(vs, "GameObject.Find(") == 1 && Body(vs, "void HideBuySign(object gm, bool once)").Contains("GameObject.Find(\"BUY VAN OBJ\")"), "the only lookup = the original sign name (Tutorial.BuyVan uses the same)");
-        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.38.4", "protocol 32 / mod 0.21.1");
+        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.1.0-alpha.1", "protocol 67 / mod 0.1.0-alpha.1");
         Expect(WorldKeys.VehicleBuy == "vbuy", "key");
     }
 

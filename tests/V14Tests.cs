@@ -3,7 +3,7 @@
 // SpawnHideoutCar, the other car at secondCarHideoutPos), the host's fleet records (PresentationRules.Decide) and the glue
 // rules of VehicleHideoutLayout.cs (roles Fixed / Arrange / Proxy), plus source scans of the Unity glue.
 // In-game behaviour (visible cars, renderers, travel interaction, no relocation while driving) is manual two-PC QA
-// (docs/TESTING.md §43).
+// (internal QA checklist §43).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -459,7 +459,7 @@ static class V14Tests
         Expect(PresentationRules.Decide(fleet[Ranger], Madison, 2) == CarPresentation.RemoteVisual && PresentationRules.Decide(fleet[GT], Madison, 1) == CarPresentation.Hidden, "other regions unchanged");
         var v = Src("Plugin", "VehicleSync.cs");
         Expect(Body(v, "void Activate(UnityEngine.Object gm, LocalCar lc, int region)").Contains("else if (!lc.Placed && region == TravelRules.Hideout) PlaceNewHideoutCar(gm, lc);"), "initial placement of an unplaced object kept (valid start pose before the layout)");
-        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.38.4", "protocol 34 / mod 0.23.0");
+        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.1.0-alpha.1", "protocol 67 / mod 0.1.0-alpha.1");
     }
 
     // ------------------------------------------------------------------------------------------------ V1.4.1 medkit

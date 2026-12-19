@@ -4,7 +4,7 @@
 //   attached (single player stays unpatched), removed with the session.
 //   While Loading (async loader integrating MainScene on Unity worker threads) NetRunner runs only transport, menu and the
 //   campaign bootstrap; every gameplay subsystem Update / LateUpdate / FixedUpdate and the HUD OnGUI are skipped. 2026-12-08
-//   crash evidence (docs/milestones/W9.3.1_EXECUTION_PLAN.md §0): the client died on a Unity worker thread during that load.
+//   crash evidence (internal W9.3.1 plan §0): the client died on a Unity worker thread during that load.
 //   Markers: CLIENT_* lines (plugin.log, flushed per line) + <logdir>\lifecycle.log (last 48 stages, rewritten only on a
 //   stage change: a crash leaves the last completed stage on disk).
 using System;

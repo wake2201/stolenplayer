@@ -3535,7 +3535,7 @@ namespace TS2MP.Plugin
             _openTravel(ps);
         }
 
-        // M4.3.2a permanent rule (AGENTS.md / CLAUDE.md): the mod never puts its own text into the gameplay UI. Routine
+        // M4.3.2a permanent rule: the mod never puts its own text into the gameplay UI. Routine
         // multiplayer feedback (refused seat, car moving, host not answering, ...) goes to the BepInEx log only, de-duplicated
         // for 2 s; the game itself shows nothing for an interaction that does nothing.
         string _lastQuiet; double _lastQuietAt = -100;

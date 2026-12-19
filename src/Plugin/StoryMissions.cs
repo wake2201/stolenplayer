@@ -1,5 +1,5 @@
 // W6B.3 cooperative story missions on the ORIGINAL residence-mission code (rules + verified IL: src/Shared/Missions.cs,
-// docs/research/STORY_SYSTEM.md section 4d). Hooks (narrow, event-only):
+// internal story notes section 4d). Hooks (narrow, event-only):
 //   Mission_Item.Mission_Complete      prefix (Player 2, listed task only): the original completion does not run yet; the action is
 //       proposed ("missionAct"); on acceptance the ORIGINAL Mission_Complete runs on Player 2 (UI, own XP, local objects; money
 //       reverted by the wallet, AdvanceStory suppressed - the host already paid and advanced). Refused: the original interaction is

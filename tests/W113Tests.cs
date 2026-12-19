@@ -1,8 +1,8 @@
 // W11.3 tests: wanted state, police targeting & respawn integrity (0.38.3). Every case reproduces a defect of the 0.38.2 two-PC run
-// (host log of P1 + client plugin.log 20261213-024242_game_22060, quoted in docs/milestones/W11.3_EXECUTION_PLAN.md §1) with the
+// (host log of P1 + client plugin.log 20261213-024242_game_22060, quoted in internal W11.3 plan §1) with the
 // 0.38.2 rule as a negative control where it still exists as code, checks the original IL the fix is anchored to (Mono.Cecil,
 // Assembly-CSharp 1.27c) and scans the production path that applies the rule. Boundary (stated, not hidden): the original AI / police
-// objects only exist inside the game; the gameplay is verified on two PCs (docs/TESTING.md §83).
+// objects only exist inside the game; the gameplay is verified on two PCs (internal QA checklist §83).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -101,7 +101,7 @@ static class W113Tests
         var c = new NerConsequence { Region = 2, Key = NerKinds.Key(NerKind.Resident, 9), Kind = NerConsequenceKind.PoliceCall, Target = 2, Arg = 2, Life = 4, Pursuit = 3 };
         var w = new NetDataWriter(); c.Write(w); Expect(w.Length == 1 + NerConsequence.Size && NerConsequence.Size == 19, "consequence size 19 (+ life / pursuit u16)");
         var r = Reader(w); r.GetByte(); NerConsequence d; Expect(NerConsequence.TryRead(r, out d) && d.Life == 4 && d.Pursuit == 3 && d.Arg == 2, "stamps round trip");
-        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.38.4", "protocol 61 / 0.38.3");
+        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.1.0-alpha.1", "protocol 67 / mod 0.1.0-alpha.1");
 
         var own = new EncounterState { Slot = 2, Life = 5, Pursuit = 3, Active = true, Stars = 1 };
         // E3 / E5: P2 was innocent - a PoliceCall decided for P1's ended alarm reaches P2 with P2's life? the owner is P1, so it is

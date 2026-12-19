@@ -1,12 +1,13 @@
 ﻿// W6A.1 offline tests: public F8 multiplayer menu vs developer F10 menu. Drives the Unity-free rules the plugin uses
 // (MenuRouting / MenuRules in src/Shared/MultiplayerLifecycle.cs, SaveIsolation.ResetDestination, StoryCatalog) and
 // source-scans the Unity glue (src/Plugin/MultiplayerMenu*.cs, Plugin.cs) for the routing / gating / isolation order.
-// In-game look, focus and click behaviour are manual QA (docs/TESTING.md §50).
+// In-game look, focus and click behaviour are manual QA (internal QA checklist §50).
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text.RegularExpressions;
+using System.Security.Cryptography;
+using System.Text;
 using TS2MP.Shared;
 
 static class W6A1Tests
@@ -19,10 +20,10 @@ static class W6A1Tests
         Run("02 session routing: F8 joins only normal hosts, F10 only test campaigns, DEV_AUTOJOIN any; F8 host / join refused in a test process", Routing);
         Run("03 developer menu gating: config default off, never in launcher mode, every developer action behind the gate, F8 code has no developer feature", Gating);
         Run("04 save isolation: Dev Host prepares + verifies the isolated copy before the story step and the session; reset moves the test folder aside only while unused", Isolation);
-        Run("05 story catalog: 81 original steps 0..80 (keys = mission_catalog.json), support classes, unsupported reasons + alternatives, selector refusals", Catalog);
+        Run("05 story catalog: 81 original steps 0..80 (key and text digest), support classes, unsupported reasons + alternatives, selector refusals", Catalog);
         Run("06 story step application: copy armed + verified, original keys only (Story / StoryBackup), no rewards / debt / teleport / XP writes, failure releases the copy", StoryApply);
         Run("07 public menu content + interaction safety: styled IMGUI only in menu files, cached strings, input block restored, loading screen hand-over, no new wire", PublicMenu);
-        Run("08 regressions: W6A story14 -> story15 path and W2B parcel fallback unchanged; protocol 37 / mod 0.26.1", Regressions);
+        Run("08 regressions: W6A story14 -> story15 path and W2B parcel fallback unchanged; current protocol and mod version", Regressions);
         Console.WriteLine(_failed == 0 ? "W6A1 TESTS PASSED (" + _passed + ")" : "W6A1 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         return _failed == 0 ? 0 : 1;
     }
@@ -136,14 +137,11 @@ static class W6A1Tests
     {
         Expect(StoryCatalog.Count == 81 && StoryCatalog.Steps.Length == 81, "81 steps");
         for (int i = 0; i < 81; i++) Expect(StoryCatalog.Steps[i].Index == i && !string.IsNullOrEmpty(StoryCatalog.Steps[i].Key) && !string.IsNullOrEmpty(StoryCatalog.Steps[i].Text), "step " + i + " present");
-        var json = File.ReadAllText(Path.Combine(Path.GetDirectoryName(Root()), "docs", "game-atlas", "data", "mission_catalog.json"));
-        var ms = Regex.Matches(json, "\"id\": \"story:(\\d+)\",\\s*\"index\": (\\d+),\\s*\"key\": \"([^\"]+)\",\\s*\"text_en\": \"([^\"]*)\"");
-        Expect(ms.Count == 81, "mission_catalog.json story entries: " + ms.Count);
-        foreach (Match m in ms)
-        {
-            int i = int.Parse(m.Groups[2].Value);
-            Expect(StoryCatalog.Steps[i].Key == m.Groups[3].Value && StoryCatalog.Steps[i].Text == m.Groups[4].Value.Replace("\\\"", "\""), "step " + i + " key / text = mission_catalog.json");
-        }
+        // SHA-256 of all 81 key/text pairs from the independent 1.27c story catalog, in index order.
+        // UTF-8, tab between fields, LF between records. No private research files needed at test time.
+        string rows = string.Join("\n", StoryCatalog.Steps.Select(step => step.Key + "\t" + step.Text));
+        using (var sha = SHA256.Create())
+            Expect(Convert.ToBase64String(sha.ComputeHash(Encoding.UTF8.GetBytes(rows))) == "HVre8PDKMI2c5BfOE63Dl7opu8xoFbq+dtFBNv69rOs=", "story keys and text match the 1.27c catalog");
         Expect(StoryCatalog.Steps[18].Key == "story14" && StoryCatalog.Steps[19].Key == "story15" && StoryCatalog.Steps[80].Key == "story73_freemode", "W6A anchors");
         var uns = StoryCatalog.Steps.Where(s => s.Support == StepSupport.Unsupported).Select(s => s.Index).ToArray();
         Expect(uns.SequenceEqual(Unsupported), "unsupported set: " + string.Join(",", uns.Select(x => x.ToString()).ToArray()));
@@ -194,7 +192,7 @@ static class W6A1Tests
         foreach (var bad in new[] { "FindObjectsOfType", "GameObject.Find(", "Resources.FindObjectsOfTypeAll" }) Expect(ui.IndexOf(bad, StringComparison.Ordinal) < 0, "no scene-wide search in the menu UI: " + bad);
         var dev = Strip(Src("Plugin", "MultiplayerMenu.Dev.cs"));
         Expect(dev.Contains("if (_devInfo != null && now < _devInfoAt) return _devInfo;") && dev.Contains("if (_stepLabels == null)"), "developer status / list strings cached");
-        Expect(ProtocolInfo.ProtocolVersion == 67, "no wire change in W6A.1 (protocol 37 then; current 44)");
+        Expect(ProtocolInfo.ProtocolVersion == 67, "current protocol 67");
     }
 
     // ---------------------------------------------------------------- 08
@@ -205,7 +203,7 @@ static class W6A1Tests
         Expect(StoryRules.Decide(true, false, 18, "story14", r, out why) == ProposalCode.Accepted && StoryRules.Decide(true, false, 19, "story15", r, out why) == ProposalCode.Stale, "W6A decision unchanged");
         var ps = Strip(Src("Plugin", "ParcelSync.cs"));
         Expect(ps.Contains("if (!i._host && !StorySync.ClientHandlesStory && _noteAdvance(__instance)) { _setNoteAdvance(__instance, false);"), "W2B fallback unchanged");
-        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.38.4", "protocol 37 / mod 0.26.1");
+        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.1.0-alpha.1", "protocol 67 / mod 0.1.0-alpha.1");
     }
 
     // ---------------------------------------------------------------- helpers

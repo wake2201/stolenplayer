@@ -3,7 +3,7 @@
 // (src/Plugin/CampaignBootstrap.cs, WorldDoorSync.cs, SaveGuard.cs): CampaignPolicy / CampaignSnapshot / SpawnRules /
 // P2SpawnRecord / P2PosReport, WorldHost dispatch (region objects: tests/W42BTests.cs),
 // SaveIsolation.IsSaveData, plus one real LiteNetLib UDP transfer of a large campaign snapshot. Unity scene behaviour (the
-// FBPP write + reload, Continue, placement, door swings) is manual QA (docs/TESTING.md §27).
+// FBPP write + reload, Continue, placement, door swings) is manual QA (internal QA checklist §27).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -298,7 +298,7 @@ static class W42Tests
 
     static void Transport()
     {
-        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.38.4", "protocol 32 / mod 0.21.1");
+        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.1.0-alpha.1", "protocol 67 / mod 0.1.0-alpha.1");
         Expect((byte)MsgType.CampaignSnapshot == 16 && (byte)MsgType.CampaignRequest == 17, "message ids");
         int port = _port++;
         string code = JoinAuth.NewCode();

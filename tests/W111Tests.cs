@@ -1,8 +1,8 @@
 // W11.1 tests: NER stabilization & unified police pursuits (0.38.1). Every case reproduces a defect of the 0.38.0 two-PC run
-// (client log 20261212-204726_game_18340, host facts quoted in docs/milestones/W11.1_EXECUTION_PLAN.md §1) with the 0.38.0 rule as
+// (client log 20261212-204726_game_18340, host facts quoted in internal W11.1 plan §1) with the 0.38.0 rule as
 // a negative control where the old rule still exists as code, and checks the original IL the fix is anchored to (Mono.Cecil,
 // Assembly-CSharp 1.27c). Boundary (stated, not hidden): the original AI / traffic / police objects only exist inside the game;
-// the fixes are verified there by the NER SELFTEST and the two-PC plan (docs/TESTING.md §81).
+// the fixes are verified there by the NER SELFTEST and the two-PC plan (internal QA checklist §81).
 using System;
 using System.Collections.Generic;
 using System.IO;

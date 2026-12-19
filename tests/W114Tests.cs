@@ -1,6 +1,6 @@
 // W11.4 tests: complete gameplay replication & vehicle stability (0.38.4). Every case reproduces a defect of the 0.38.3 two-PC run
 // (host LogOutput(20261213-191452) + client LogOutput(20261213-191508) / plugin.log 20261213-193813_game_472, quoted in
-// docs/milestones/W11.4_EXECUTION_PLAN.md §1) with the 0.38.3 rule as a negative control where it still exists as code, checks the
+// internal W11.4 plan §1) with the 0.38.3 rule as a negative control where it still exists as code, checks the
 // original IL the fix is anchored to (Mono.Cecil, Assembly-CSharp 1.27c) and scans the production path that applies the rule.
 // Boundary (stated, not hidden): the original Unity objects only exist inside the game; gameplay is verified on two PCs (TESTING §84).
 using System;

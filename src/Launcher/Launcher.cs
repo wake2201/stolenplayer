@@ -30,7 +30,7 @@ namespace TS2MP.Launcher
         const string IniName = "TS2-Multiplayer-Launcher.ini";
         internal const string GameExe = "Thief Simulator 2.exe";
         const string PluginRel = @"BepInEx\plugins\TS2MP\TS2MP.Plugin.dll";
-        const string Version = ProtocolText.ModVersion;
+        const string Version = ReleaseVersion.Public;
 
         enum Exit { Ok = 0, Config = 2, Unmanaged = 3, Full = 4, Backup = 5, StartFailed = 6, EarlyExit = 7, Locked = 8, Inconsistent = 9, Internal = 10, PortInUse = 11, Install = 12, Cancelled = 13 }
 
@@ -656,10 +656,6 @@ namespace TS2MP.Launcher
             catch { }
         }
     }
-
-    // The launcher does not link the LiteNetLib-dependent Protocol.cs; tests/installer-test.ps1 checks that this
-    // matches ProtocolInfo.ModVersion.
-    static class ProtocolText { public const string ModVersion = "0.12.0"; }
 
     sealed class SessionState
     {

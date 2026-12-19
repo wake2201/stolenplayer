@@ -1,7 +1,7 @@
 ﻿// W6A.5 offline tests: story-test join deadlock (real two-PC log 2026-11-17: index 18 seeded and published, HOST_READINESS
 // "ready: Player 2 may join", scenario check pending "Story-Objekt 'story object 103 notka' nicht aktiv", FAILED after 20 s,
 // client HostNotReady (13) forever). Uses the real DevScenario / ScenarioActions / JoinGate / ScenarioPrereqs rules, real
-// SessionNode UDP loopback joins, and source scans of the Unity glue. In-game: docs/TESTING.md §54.
+// SessionNode UDP loopback joins, and source scans of the Unity glue. In-game: internal QA checklist §54.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -26,7 +26,7 @@ static class W6A5Tests
         Run("06 client joins AFTER the host is ready and normal F8 host (no scenario): immediate join, no fatal gate (UDP)", JoinAfterReady);
         Run("07 drones: P1/P2 test prerequisites, Player-2 grant once per fresh isolated record, no duplicate on reconnect, never in normal campaigns", Drones);
         Run("08 Unity glue: network gate / HOST_READINESS / lifecycle / F8 chip / F10 all read _gateNow; scenario objects not in the gate", Glue);
-        Run("09 regressions: W6A story trigger, W2B note keep-visible hook, save isolation untouched; protocol 37 / mod 0.26.5", Regressions);
+        Run("09 regressions: W6A story trigger, W2B note keep-visible hook, save isolation untouched; current protocol and mod version", Regressions);
         Console.WriteLine(_failed == 0 ? "W6A5 TESTS PASSED (" + _passed + ")" : "W6A5 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         return _failed == 0 ? 0 : 1;
     }
@@ -252,7 +252,7 @@ static class W6A5Tests
         var dev = Strip(Src("Plugin", "MultiplayerMenu.Dev.cs"));
         foreach (var bad in new[] { "Directory.Delete", "File.Delete", "File.Copy" }) Expect(dev.IndexOf(bad, StringComparison.Ordinal) < 0, "developer menu never " + bad);
         Expect(dev.IndexOf(".SetActive(true)", StringComparison.Ordinal) < 0, "no story object is force-enabled");
-        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.38.4", "protocol 37 / mod 0.26.5");
+        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.1.0-alpha.1", "protocol 67 / mod 0.1.0-alpha.1");
     }
 
     // ---------------------------------------------------------------- helpers

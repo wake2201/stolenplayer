@@ -201,6 +201,7 @@ namespace TS2MP.Plugin
                 if (u != null && !_calls.Accept(u.GetInstanceID(), stars, Now)) { Repeated(u, stars, WantedOrigin.Replicated); return false; }
                 WantedGate.Reason = "replicated call by " + src;
                 _log.Info("WANTED call " + stars + " star(s) by " + src + " for P" + me + " accepted (origin Replicated, life " + WantedGate.Life(me) + ", decided by the region's simulator): original StartPoliceChase");
+                NpcVis.Call(NerResidents.KeyOf(ai), u != null ? u.name : "?", me, WantedGate.Life(me), NerVisStage.CallReceived, "replicated PoliceCall(" + stars + ") accepted: original StartPoliceChase");   // NPCVIS
                 return true;
             }
             if (u != null && w != null && NerWorld.IsObserved(ai)) { _observedRefused++; return false; }   // an observed NPC's simulator decides
@@ -222,6 +223,7 @@ namespace TS2MP.Plugin
             if (u != null && !_calls.Accept(u.GetInstanceID(), stars, Now)) { Repeated(u, stars, WantedOrigin.Original); WantedGate.MarkRefused(ai); return false; }
             WantedGate.MarkAccepted(ai); WantedGate.Reason = how + " by " + src;
             _log.Info("WANTED " + how + " " + stars + " star(s) by " + src + " for P" + me + " accepted (origin Original, encounter " + WantedGate.OwnerText(ai) + ", life " + life + (_armedAt >= 0 ? ", " + (Now - _armedAt).ToString("0") + " s after the last respawn" : "") + "): original StartPoliceChase");
+            NpcVis.Call(NerResidents.KeyOf(ai), u != null ? u.name : "?", me, life, NerVisStage.CallExecuted, how + " PoliceCall(" + stars + ") on this PC: original StartPoliceChase");   // NPCVIS
             return true;
         }
 

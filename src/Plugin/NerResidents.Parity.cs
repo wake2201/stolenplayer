@@ -353,7 +353,7 @@ namespace TS2MP.Plugin
         {
             var ps = _psObj as Component;
             byte flags = (byte)(NerPerception.Pack(_aiPoss(o), _aiPossRange(o), ps != null && _psInvis(ps)) | NerContext.LocalPsPossession(ps));
-            W.SendAction(e, k, 0, 0f, ps != null ? ps.transform.position : Vector3.zero, flags); _actionsSent++;
+            W.SendAction(e, k, k == NerActionKind.Seen ? SeenArg(o) : 0, 0f, ps != null ? ps.transform.position : Vector3.zero, flags); _actionsSent++;   // NPCVIS: vertical gates with a Seen
             x.Open = NerContactRefresh.Track(x.Open, k);
         }
 

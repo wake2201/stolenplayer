@@ -84,6 +84,7 @@ namespace TS2MP.Plugin
             if (_own.Active) return;
             _own.Active = true; _own.Pursuit = EncounterRules.Next(_own.Pursuit); _own.Stars = (byte)Mathf.Clamp(LocalStars(), 0, 3); _pursuits++; _dirty = true;
             W.Log.Info("ENCOUNTER P" + W.Me + " pursuit " + _own.Pursuit + " opened (" + why + ", life " + _own.Life + ", " + _own.Stars + " star(s))");
+            NpcVis.Pursuit(W.Me, _own.Life, "pursuit " + _own.Pursuit + " opened (" + why + ", " + _own.Stars + " star(s))");   // NPCVIS
             Flush();    // at once (reliable): the host decides shared seats from this report
             Notify();
         }

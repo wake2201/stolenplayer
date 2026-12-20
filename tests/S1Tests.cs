@@ -318,7 +318,7 @@ static class S1Tests
         Expect(SleepTransaction.MinAdvance == 0.05f && TimeMath.SleepCycleMinutes == 0.2f, "clock constants unchanged");
         Expect(WorldKeys.SleepShow == "sleepShow" && WorldKeys.SleepStart == "sleepStart" && WorldKeys.Sleep == "sleep", "keys unchanged (no new networking)");
         Expect(new SleepShowState { EventId = 1, Initiator = 1, TargetHour = 1, Active = true }.ToBytes().Length == 7 && SleepStart.WireSize == 5, "wire sizes unchanged");
-        Expect(ProtocolInfo.ProtocolVersion == 69 && ProtocolInfo.ModVersion == "0.1.0-alpha.4", "protocol 69 / mod 0.1.0-alpha.4");
+        Expect(ProtocolInfo.ProtocolVersion == 70 && ProtocolInfo.ModVersion == "0.1.0-alpha.5", "protocol 70 / mod 0.1.0-alpha.5");
     }
 
     // ------------------------------------------------------------------------------------------------ source helpers

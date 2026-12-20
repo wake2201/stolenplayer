@@ -87,6 +87,7 @@ namespace TS2MP.Plugin
         internal byte Other { get { return (byte)(_world.LocalSlot == 1 ? 2 : 1); } }
         internal int Region { get { return _region; } }
         internal NerRole Role { get { return _role; } }
+        internal ushort LeaseEpoch { get { return _leaseEpoch; } }   // NPCVIS diagnostics
         internal bool Live { get { return _node.IsConnected && _world.Synced && _world.LocalSlot != 0; } }
         internal InstanceLog Log { get { return _log; } }
         internal WorldSync World { get { return _world; } }

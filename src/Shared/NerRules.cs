@@ -440,3 +440,62 @@ namespace TS2MP.Shared
         public void SceneChanged() { _pre.Clear(); _cars.Clear(); _dead.Clear(); _deadOrder.Clear(); Active = false; ArrestPending = false; }
     }
 }
+
+namespace TS2MP.Shared
+{
+    // ---- NPCVIS: native visual perception of both players (docs/milestones/NPCVIS_EXECUTION_PLAN.md) ----
+    // The resident's sight RaySensor (AI.ray_sensor, pulsed at AI.Update IL_01a3..IL_0201) points wherever its LookAt component
+    // (AI.ray_look_at) turns it. AI.Update aims it every frame (IL_0fe3..IL_1391, after the isWorking return IL_0001..IL_0008 and the
+    // disabledOnDistance return IL_0fda..IL_0fe2): playerAbove / playerBelow of the local PlayerScript every second (checkIfAbove > 1,
+    // IL_101d..IL_10c1); then, unless associateClose, Angle(player - npc, npc.forward) within +-angleToPlayer1 and !playerAbove ->
+    // ray_look_at.ToLook = PS.transform, enabled = true, otherwise enabled = false (IL_11c7..IL_1301; the associateClose branch aims at
+    // PS.codenameAI the same way, IL_1306..IL_138c). LookAt.Update turns the sensor towards ToLook while enabled.
+    // An observing PC skips AI.Update, so alpha.4 never aimed the ray of an observed resident at that PC's player: the observer pulsed a
+    // sensor frozen in its last direction and Player 2 was (almost) never seen. These rules are the original ones, evaluated per player.
+    public static class NerSight
+    {
+        public const float AboveCheck = 1f;   // AI.checkIfAbove > 1 (IL_102f..IL_103a)
+        // NerAction.Arg of a Seen action: the perceiving PC's original playerAbove / playerBelow (Player_Is_Seen gates IL_0047..IL_0055)
+        public const int ArgKnown = 1, ArgAbove = 2, ArgBelow = 4;
+        public static bool AboveDue(ref float timer, float dt) { timer += dt; if (!(timer > AboveCheck)) return false; timer = 0f; return true; }
+        // IL_12af..IL_12cc: blt.un / bgt.un leave the ray disabled for an angle outside +-half (or NaN) and while the player is above
+        public static bool Aim(float angle, int halfAngle, bool above) { return angle >= -halfAngle && angle <= halfAngle && !above; }
+        public static int VertArg(bool above, bool below) { return ArgKnown | (above ? ArgAbove : 0) | (below ? ArgBelow : 0); }
+        public static bool Known(int arg) { return (arg & ArgKnown) != 0; }
+        public static bool Above(int arg) { return (arg & ArgAbove) != 0; }
+        public static bool Below(int arg) { return (arg & ArgBelow) != 0; }
+    }
+
+    // Stages of one NPC's reaction to one player life, logged once each (NPCVIS lines) with the time since the first contact.
+    public enum NerVisStage : byte { Hear = 0, Sight = 1, Illegal = 2, Target = 3, CallScheduled = 4, CallExecuted = 5, CallReceived = 6, Pursuit = 7 }
+
+    // Bounded timeline of (NPC key, player, life): every stage once, target changes up to MaxTargetLines, MaxLines per session.
+    public sealed class NerTimeline
+    {
+        public const int MaxEntries = 256, MaxLines = 400, MaxTargetLines = 6;
+        struct Entry { public double First; public int Stages; public int Targets; }
+        readonly Dictionary<ulong, Entry> _e = new Dictionary<ulong, Entry>();
+        public long Lines { get; private set; }
+        public long Suppressed { get; private set; }
+
+        public static ulong KeyOf(ulong npc, byte player, ushort life) { return (npc * 0x9E3779B97F4A7C15UL) ^ ((ulong)player << 56) ^ ((ulong)life << 40); }
+
+        // true = log this stage now; since = seconds after the first stage of that NPC / player / life on this PC
+        public bool Mark(ulong npc, byte player, ushort life, NerVisStage stage, double now, out double since)
+        {
+            since = 0;
+            ulong k = KeyOf(npc, player, life); Entry e;
+            if (!_e.TryGetValue(k, out e)) { if (_e.Count >= MaxEntries) _e.Clear(); e = new Entry { First = now }; }
+            since = now - e.First;
+            int bit = 1 << (int)stage; bool log;
+            if (stage == NerVisStage.Target) { log = e.Targets < MaxTargetLines; e.Targets++; }
+            else { log = (e.Stages & bit) == 0; e.Stages |= bit; }
+            _e[k] = e;
+            if (!log) return false;
+            if (Lines >= MaxLines) { Suppressed++; return false; }
+            Lines++; return true;
+        }
+        public bool Has(ulong npc, byte player, ushort life, NerVisStage stage) { Entry e; return _e.TryGetValue(KeyOf(npc, player, life), out e) && (e.Stages & (1 << (int)stage)) != 0; }
+        public void Clear() { _e.Clear(); }
+    }
+}

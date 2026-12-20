@@ -332,7 +332,7 @@ static class W6B4Tests
 
     static void Versions()
     {
-        Expect(ProtocolInfo.ProtocolVersion == 69 && ProtocolInfo.ModVersion == "0.1.0-alpha.4", "protocol 69 / mod 0.1.0-alpha.4");
+        Expect(ProtocolInfo.ProtocolVersion == 70 && ProtocolInfo.ModVersion == "0.1.0-alpha.5", "protocol 70 / mod 0.1.0-alpha.5");
         Expect(WorldKeys.StoryCall == "storyCall" && WorldKeys.StoryCallAnswer == "storyCallAnswer" && WorldKeys.Heavy == "wheavy", "keys unchanged");
         Expect(HeavyRules.Present(true, Rec(HeavyState.Removed, 0), 1, false) == HeavyRules.Show.Hidden && HeavyRules.Present(true, Rec(HeavyState.Carried, 2), 1, false) == HeavyRules.Show.Hidden
             && HeavyRules.Present(true, Rec(HeavyState.Carried, 1), 1, false) == HeavyRules.Show.Own, "heavy presentation unchanged");

@@ -49,6 +49,8 @@ namespace TS2MP.Plugin
             public bool BaseOk; public float BasePeace; public int BaseDisturb;
             // NPCPAR: last gate inputs sent (observer), contacts this PC forwarded (NerContactRefresh bits), due time of a contact refresh
             public byte GateSent, Open; public double AnnounceAt;
+            // NPCVIS: checkIfAbove of this PC's player on an observed AI (AI.Update IL_101d..IL_103a)
+            public float AboveT;
         }
         // W11.2 (T1): per NPC an independent perception record per player + the selected target (NerTargets); Perc = the perceiving
         // PC's gate flags of each player's last Seen / InHear (possession / invisibility, NerPerception)
@@ -60,6 +62,8 @@ namespace TS2MP.Plugin
             public bool Resel;   // NPCQA2: an own-sensor contact recorded inside the remote context, selection re-run after the exit
             // NPCPAR: each REMOTE player's original hearing state (player_in_hearing_range, isMovingTimer); this PC's player keeps the native fields
             public readonly bool[] HearField = new bool[NerTargets.Slots]; public readonly float[] MoveTimer = new float[NerTargets.Slots];
+            // NPCVIS: each REMOTE player's original playerAbove / playerBelow (NerSight arg bits); this PC's player keeps the native fields
+            public readonly byte[] Vert = new byte[NerTargets.Slots];
         }
         readonly Dictionary<object, uint> _delay = new Dictionary<object, uint>();   // D6 / W11.3: Delayed_Police_Call enumerator -> encounter owner (bits 16-23) + life (bits 0-15) at creation
         bool _mateOk, _ownOk; Vector3 _matePos, _ownPos;
@@ -151,6 +155,7 @@ namespace TS2MP.Plugin
                 InstallVisibility(ai, ps, upd); InstallSpray(ai, ps);
                 InstallMarking(ai); InstallVoice(ai);
                 InstallParity(ai, ps, upd);   // NPCPAR
+                InstallSight(ai, ps);         // NPCVIS (needs parity)
                 _inst = this;
             }
             catch { _h.UnpatchSelf(); _h = null; TranspileOk = false; throw; }
@@ -429,7 +434,7 @@ namespace TS2MP.Plugin
         // ---- scan / registry ----
         public override void LeaveRegion()
         {
-            _byIid.Clear(); _eng.Clear(); _bySource.Clear();
+            _byIid.Clear(); _eng.Clear(); _bySource.Clear(); NpcVis.Reset();
         }
 
         public override void Scan(int region, double now)
@@ -654,6 +659,7 @@ namespace TS2MP.Plugin
                     if (NerPerception.PulseHearing(_aiPossRange(o), ref x.HearT, dt)) { var s = _aiHearSensor(o); if (s != null) { _pulse(s); _pulsesHear++; } }
                 }
                 catch (Exception ex) { if (_pulseFailed++ < 3) W.Log.Warn("NER observer sensor pulse failed on '" + o.name + "': " + ex.Message); }
+                ObserverSight(e, x, o, dt);   // NPCVIS: the original aim of the ray at this PC's player (IL_0fe3..IL_1391)
             }
             if (_pulseOn && e.Go.activeInHierarchy) ObserverParity(e, x, o, Now);   // NPCPAR: live gates, contact refresh
         }
@@ -710,8 +716,14 @@ namespace TS2MP.Plugin
                 if (_obsOk) { try { flags = NerPerception.Pack(_aiPoss(ai), _aiPossRange(ai), ps != null && _psInvis(ps)); } catch { flags = 0; } }
                 flags |= NerContext.LocalPsPossession(ps);   // NPCQA2: this player's own possession triggers (AI.Update IL_0938 / IL_221b)
             }
-            W.SendAction(e, kind.Value, 0, f, p, flags); _actionsSent++;
+            int arg = kind == NerActionKind.Seen ? SeenArg(ai) : 0;   // NPCVIS: this PC's original playerAbove / playerBelow (Player_Is_Seen IL_0047..IL_0055)
+            W.SendAction(e, kind.Value, arg, f, p, flags); _actionsSent++;
             var fx = Xof(e); if (fx != null) fx.Open = NerContactRefresh.Track(fx.Open, kind.Value);   // NPCPAR
+            if (kind == NerActionKind.Seen || kind == NerActionKind.InHear)   // NPCVIS timeline: first contacts this observing PC reported
+            {
+                byte me = W.Me; ushort life = WantedGate.Life(me);
+                NpcVis.Mark(e.Key, c.name, me, life, kind == NerActionKind.Seen ? NerVisStage.Sight : NerVisStage.Hear, "observer sensor, forwarded to the simulating PC" + (kind == NerActionKind.Seen ? (NerPerception.Has(flags, NerPerception.OnPossession) || NerPerception.Has(flags, NerPerception.InPossessionRange) ? " (in / at a possession)" : "") + (NerSight.Above(arg) ? " above" : "") + (NerSight.Below(arg) ? " below" : "") : ""));
+            }
         }
 
         // Simulator: a local sensor callback of THIS PC's player (W11.2 T1). The stimulus is always recorded for this PC's player;
@@ -855,6 +867,14 @@ namespace TS2MP.Plugin
                 case NerActionKind.OutHear: g.T.OutHear(p); break;
                 case NerActionKind.Knockout: g.T.Attacked(p, now); WantedGate.Offence(g.E.Native, p, "knockout"); break;
             }
+            // NPCVIS timeline on the simulating PC (first hearing / sight / illegal recognition of that player life)
+            if (k == NerActionKind.Seen || k == NerActionKind.InHear)
+            {
+                string src = p == W.Me ? "own sensor" : "P" + p + "'s PC";
+                ushort life = WantedGate.Life(p); string nm = g.E.Native != null ? g.E.Native.name : "?";
+                NpcVis.Mark(g.E.Key, nm, p, life, k == NerActionKind.Seen ? NerVisStage.Sight : NerVisStage.Hear, src);
+                if (k == NerActionKind.Seen && Illegal(flags)) NpcVis.Mark(g.E.Key, nm, p, life, NerVisStage.Illegal, src + ", seen in or at a possession");
+            }
         }
 
         // availability / distance of both players (cached per poll) -> the arbiter
@@ -897,6 +917,7 @@ namespace TS2MP.Plugin
             if (prev != me || sel != me)
                 W.Log.Info("NPCACTOR '" + o.name + "' target " + (prev == 0 ? "-" : "P" + prev) + " -> " + (sel == 0 ? "-" : "P" + sel) + " (" + why + "; threat "
                     + (prev == 0 ? "-" : g.T.Threat(prev, now).ToString()) + " / " + (sel == 0 ? "-" : g.T.Threat(sel, now).ToString()) + ")");
+            if (sel != 0) NpcVis.Mark(g.E.Key, o != null ? o.name : "?", sel, WantedGate.Life(sel), NerVisStage.Target, "target " + (prev == 0 ? "-" : "P" + prev) + " -> P" + sel + " (" + why + ", threat " + g.T.Threat(sel, now) + ")");   // NPCVIS
             if (retrigger && sel != 0) Retrigger(g, sel);
         }
 
@@ -942,6 +963,7 @@ namespace TS2MP.Plugin
                     if (a.Kind != NerActionKind.Seen && a.Kind != NerActionKind.InHear) { _actionsIgnored++; return; }
                     g = new Eng { E = e }; _eng[e.Iid] = g;
                 }
+                if (a.Kind == NerActionKind.Seen && NerSight.Known(a.Arg) && a.Sender > 0 && a.Sender < NerTargets.Slots && a.Sender != W.Me) { g.Vert[a.Sender] = (byte)a.Arg; _seenVert++; }   // NPCVIS
                 Record(g, a.Sender, a.Kind, a.Flags, now);
                 if (g.Actor != 0 && Busy(g.E.Native)) WantedGate.Busy(g.E.Native, g.Actor);   // W11.3 (G3): an alarm without an offence belongs to the target it started with (before any switch)
                 byte prev = g.Actor, sel = Select(g, now);
@@ -1010,6 +1032,7 @@ namespace TS2MP.Plugin
             var u = __instance as UnityEngine.Object; Eng e = null;
             bool known = u != null && s._eng.TryGetValue(u.GetInstanceID(), out e);
             s.ExitContext(known ? e.E : null);
+            s.AimOwn(__instance);   // NPCVIS: the context aimed this PC's ray at the remote avatar (IL_12da); it serves this PC's player only
             if (known && e.Resel && NerContext.Depth == 0) { try { s.Reselect(e); } catch (Exception ex) { e.Resel = false; s.W.Log.Warn("NPCACTOR deferred own-sensor selection failed (" + ex.Message + ")"); } }
         }
 
@@ -1033,6 +1056,7 @@ namespace TS2MP.Plugin
             }
             NerContext.SwapInputs(ps, _rv, e.Perc[actor]);   // NPCQA2: the remote player's noise / footsteps / crouch / possession triggers
             SwapHearing(n.Native, e, actor);                  // NPCPAR: that player's own hearing flag / heard-movement timer
+            SwapVert(n.Native, e, actor, avatar);             // NPCVIS: that player's own playerAbove / playerBelow
             NerContext.Depth++; NerContext.Actor = actor; NerContext.Key = n.Key; NerContext.Avatar = avatar; _ctxRuns++;
             return true;
         }
@@ -1056,6 +1080,7 @@ namespace TS2MP.Plugin
                 if (_ctxPerc) { _aiSetPoss(n.Native, _savPoss); _aiSetPossRange(n.Native, _savPossRange); }
             }
             if (_ctxPerc && ps != null) _psSetInvis(ps, _savInvis);
+            RestoreVert();             // NPCVIS
             RestoreHearing(_ctxNpc);   // NPCPAR
             NerContext.RestoreInputs();
             _ctxPerc = false; _ctxPs = null; _ctxGm = null; _savPlayer = null; _ctxNpc = null;
@@ -1097,6 +1122,7 @@ namespace TS2MP.Plugin
             }
             s.W.SendConsequence(e.Key, NerConsequenceKind.PoliceCall, owner, stars, life);
             s._delayedRouted++;
+            NpcVis.Mark(e.Key, c.name, owner, life, NerVisStage.CallExecuted, how + " PoliceCall(" + stars + ") routed to P" + owner + "'s PC");   // NPCVIS
             s.W.Log.Info("NPCACTOR " + how + " PoliceCall(" + stars + ") of '" + c.name + "' routed to P" + owner + " (its encounter owner, life " + life + ": " + WantedGate.OwnerText(ai) + "; the original call runs on that PC)");
             return true;
         }
@@ -1114,6 +1140,7 @@ namespace TS2MP.Plugin
             if (owner == 0 || life == 0) return;
             if (s._delay.Count > 256) s._delay.Clear();
             s._delay[__result] = (uint)owner << 16 | life; s._delayCaptured++;
+            var dc = __instance as Component; NpcVis.Mark(KeyOf(__instance), dc != null ? dc.name : "?", owner, life, NerVisStage.CallScheduled, "original Delayed_Police_Call coroutine created");   // NPCVIS
         }
         static void DelayResume(object __instance)
         {
@@ -1201,7 +1228,7 @@ namespace TS2MP.Plugin
                 return "registered " + _registered + " updateSkipped " + _skipped + " refused " + _refused + " (" + Features + ") actions sent " + _actionsSent + " applied " + _actionsApplied + " ignored " + _actionsIgnored
                     + " targets " + _eng.Count + " (engaged " + _engaged + " / switches " + _switches + " / released " + _released + " / recordedOnly " + _recorded + " / reapplied " + _retriggers + " / lostGone " + _lostGone + ") ctxRuns " + _ctxRuns + " psRedirects " + NerContext.Redirects + " consequences queued " + _consQueued + " applied " + _consApplied + " callsRouted " + _delayedRouted + " delayedCaptured " + _delayCaptured + " callsDropped " + _delayDropped + " ownSensorRecordedOnly " + _localIgnored + " ownSensorInRemoteCtx " + _ctxDeferred + " voices " + (_voiceF == null ? "off" : "sites " + _voiceSites + " sent " + _voicesSent + " played " + _voicesPlayed + " missing " + _voicesMissing) + " lifeEndResets " + _lifeEndResets + " inputSwaps " + NerContext.InputSwaps + " ctxDenied " + _ctxDenied + " fwdDropped " + _fwdDropped + " mateWhy " + (_mateWhy == 255 ? "-" : MateWhy(_mateWhy)) + " mateChanges " + _mateChanges
                     + " takeovers " + _takeovers + " failed " + _takeoverFailed + " snaps " + _snaps + " crossfades " + _crossfades + " pulses ray " + _pulsesRay + " hear " + _pulsesHear + " failed " + _pulseFailed + " indicatorWrites " + _exclWrites + " knockdownFrozen " + _knockFrozen
-                    + " marks sent " + _marksSent + " applied " + _marksApplied + " | agentGate coroutine " + _coroutineGates + " frame " + _regates + " visibility evals " + _lodEvals + " writes " + _visWrites + " simulatorLodForTeammate " + _lodForMate + SprayStats + ParityStats;
+                    + " marks sent " + _marksSent + " applied " + _marksApplied + " | agentGate coroutine " + _coroutineGates + " frame " + _regates + " visibility evals " + _lodEvals + " writes " + _visWrites + " simulatorLodForTeammate " + _lodForMate + SprayStats + ParityStats + SightStats;
             }
         }
 

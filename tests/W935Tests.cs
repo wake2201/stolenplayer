@@ -202,7 +202,7 @@ static class W935Tests
         Expect((byte)RejectCode.HostInPrologue == 15 && (byte)RejectCode.HostNotReady == 13 && (byte)RejectCode.ScenarioInvalid == 14 && (byte)RejectCode.AuthFailed == 10, "wire values (old ones unchanged)");
         Expect(Validation.IsFatal(RejectCode.HostInPrologue) && !Validation.IsFatal(RejectCode.HostNotReady), "prologue: no retry loop; loading: retry");
         Expect(Lifecycle.Explain(null, RejectCode.HostInPrologue) == Lifecycle.PrologueJoinText && Lifecycle.PrologueJoinText.Contains("prologue") && SessionNode.RejectMeaning(RejectCode.HostInPrologue).Contains("prologue"), "explained on both sides");
-        Expect(ProtocolInfo.ProtocolVersion == 69 && ProtocolInfo.ModVersion == "0.1.0-alpha.4", "protocol 69 / mod 0.1.0-alpha.4");
+        Expect(ProtocolInfo.ProtocolVersion == 70 && ProtocolInfo.ModVersion == "0.1.0-alpha.5", "protocol 70 / mod 0.1.0-alpha.5");
     }
 
     static void PrologueUi()

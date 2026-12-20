@@ -23,7 +23,7 @@ static class W104Tests
         _logDir = Path.Combine(Path.GetTempPath(), "ts2mp-w104-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
         Directory.CreateDirectory(_logDir);
         Run("09 no cross-player changes on simultaneous pursuit or arrest", Independent);
-        Run("12 versions: protocol 68 / mod 0.1.0-alpha.3, message types 34..36 retired", Versions);
+        Run("12 versions: protocol 69 / mod 0.1.0-alpha.4, message types 34..36 retired", Versions);
         Console.WriteLine(_failed == 0 ? "W10.4 TESTS PASSED (" + _passed + ")" : "W10.4 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         Console.WriteLine("      logs: " + _logDir);
         return _failed == 0 ? 0 : 1;
@@ -138,7 +138,7 @@ static class W104Tests
 
     static void Versions()
     {
-        Expect(ProtocolInfo.ProtocolVersion == 68 && ProtocolInfo.ModVersion == "0.1.0-alpha.3", "protocol 68 / mod 0.1.0-alpha.3");
+        Expect(ProtocolInfo.ProtocolVersion == 69 && ProtocolInfo.ModVersion == "0.1.0-alpha.4", "protocol 69 / mod 0.1.0-alpha.4");
         var values = Enum.GetValues(typeof(MsgType)).Cast<byte>().ToList();
         Expect(values.Count == values.Distinct().Count(), "message types unique");
         Expect(!values.Any(v => v >= 34 && v <= 36), "34..36 retired with the 0.37.x traffic sync (W11)");

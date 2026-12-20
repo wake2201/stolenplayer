@@ -276,7 +276,7 @@ static class W721Tests
         Mismatch("mod", hl => hl.ModVersion = "0.33.0", RejectCode.ModVersionMismatch);
         string t1 = Lifecycle.Explain(null, RejectCode.ProtocolMismatch), t2 = Lifecycle.Explain(null, RejectCode.ModVersionMismatch);
         Expect(t1.Contains("mod version") && t1.Contains(ProtocolInfo.ModVersion) && t2.Contains("mod version") && t2.Contains(ProtocolInfo.ModVersion), "texts name this PC's version");
-        Expect(ProtocolInfo.ModVersion == "0.1.0-alpha.3" && ProtocolInfo.ProtocolVersion == 68, "protocol 68 / mod 0.1.0-alpha.3");
+        Expect(ProtocolInfo.ModVersion == "0.1.0-alpha.4" && ProtocolInfo.ProtocolVersion == 69, "protocol 69 / mod 0.1.0-alpha.4");
     }
 
     static void Mismatch(string tag, Action<Hello> tamper, RejectCode expected)

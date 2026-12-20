@@ -189,6 +189,11 @@ namespace TS2MP.Plugin
         static Func<object, float> _noiseGet, _extraGet; static Action<object, float> _noiseSet, _extraSet;
         static Func<object, bool> _stepsGet, _psPossGet, _psRangeGet, _crouchGet; static Action<object, bool> _stepsSet, _psPossSet, _psRangeSet, _crouchSet;
         static Func<object, object> _pmbGet; static bool _inputsResolved, _inputsSwapped;
+        // NPCPAR: PlayerMotorBehavior.isRunning (hearing drain IL_1f25: 80 instead of 50 per s while running) and the worn shoes
+        // (PlayerScript.shoes_itemID.item_amount > 0: footstep weight x 0.6, IL_1efd..IL_1f18) of the remote player; restored only if
+        // they were swapped (the shoes amount is the local player's inventory value and is written back exactly)
+        static Func<object, bool> _runGet; static Action<object, bool> _runSet; static Func<object, object> _shoesGet; static Func<object, int> _amountGet; static Action<object, int> _amountSet;
+        static bool _sRun, _sRunOn, _sShoesOn; static int _sAmount; static object _sShoes;
         static float _sNoise, _sExtra; static bool _sSteps, _sPoss, _sRange, _sCrouch; static object _sPs, _sPmb;
         internal static long InputSwaps;
 
@@ -202,7 +207,10 @@ namespace TS2MP.Plugin
             _psPossGet = Fast.Getter<bool>(ps, "isOnPossesion"); _psPossSet = Fast.Setter<bool>(ps, "isOnPossesion");
             _psRangeGet = Fast.Getter<bool>(ps, "isInPossesionRange"); _psRangeSet = Fast.Setter<bool>(ps, "isInPossesionRange");
             _pmbGet = Fast.Getter<object>(ps, "PMB");
-            if (pmb != null) { _crouchGet = Fast.Getter<bool>(pmb, "isCrouching"); _crouchSet = Fast.Setter<bool>(pmb, "isCrouching"); }
+            if (pmb != null) { _crouchGet = Fast.Getter<bool>(pmb, "isCrouching"); _crouchSet = Fast.Setter<bool>(pmb, "isCrouching"); _runGet = Fast.Getter<bool>(pmb, "isRunning"); _runSet = Fast.Setter<bool>(pmb, "isRunning"); }
+            var item = AccessTools.TypeByName("ItemID");
+            _shoesGet = Fast.Getter<object>(ps, "shoes_itemID");
+            if (item != null) { _amountGet = Fast.Getter<int>(item, "item_amount"); _amountSet = Fast.Setter<int>(item, "item_amount"); }
         }
 
         // this PC's player's PlayerScript.isOnPossesion / isInPossesionRange as NerPerception Ps bits (outside any remote context
@@ -231,6 +239,13 @@ namespace TS2MP.Plugin
                 if (_psRangeGet != null && _psRangeSet != null) { _sRange = _psRangeGet(ps); _psRangeSet(ps, NerPerception.Has(flags, NerPerception.PsInPossessionRange)); }
                 _sPmb = _pmbGet != null ? _pmbGet(ps) : null;
                 if (_sPmb != null && _crouchGet != null && _crouchSet != null) { _sCrouch = _crouchGet(_sPmb); _crouchSet(_sPmb, tv.Crouching); }
+                if (_sPmb != null && _runGet != null && _runSet != null) { _sRun = _runGet(_sPmb); _sRunOn = true; _runSet(_sPmb, tv.Running); }
+                _sShoes = _shoesGet != null ? _shoesGet(ps) : null;
+                if (_sShoes != null && _amountGet != null && _amountSet != null)
+                {
+                    _sAmount = _amountGet(_sShoes); bool worn = _sAmount > 0;
+                    if (worn != tv.Shoes) { _sShoesOn = true; _amountSet(_sShoes, tv.Shoes ? 1 : 0); }
+                }
                 _inputsSwapped = true; InputSwaps++;
             }
             catch { RestoreInputs(); }
@@ -247,9 +262,11 @@ namespace TS2MP.Plugin
                 if (_psPossSet != null) _psPossSet(ps, _sPoss);
                 if (_psRangeSet != null) _psRangeSet(ps, _sRange);
                 if (_sPmb != null && _crouchSet != null) _crouchSet(_sPmb, _sCrouch);
+                if (_sRunOn && _sPmb != null) _runSet(_sPmb, _sRun);
+                if (_sShoesOn && _sShoes != null) _amountSet(_sShoes, _sAmount);
             }
             catch { }
-            _sPs = null; _sPmb = null; _inputsSwapped = false;
+            _sPs = null; _sPmb = null; _sShoes = null; _sRunOn = _sShoesOn = false; _inputsSwapped = false;
         }
 
         // one saved frame (contexts do not nest: Enter refuses while Depth > 0)

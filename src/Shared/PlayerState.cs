@@ -105,7 +105,9 @@ namespace TS2MP.Shared
         // this player (hearing branch IL_19b4 / IL_1a76 / IL_209c MakeNoise, IL_1ce5 / IL_1cfa extraNoiseWeight, IL_1d2e makeFootsteps).
         // Noise / ExtraNoise = value x 100 clamped to 0..255 (QuantizeNoise); NoiseBits: NoiseFootsteps.
         public byte Noise, ExtraNoise, NoiseBits;
-        public const byte NoiseFootsteps = 1;
+        // NPCPAR: NoiseShoes = the sender wears shoes (PlayerScript.shoes_itemID.item_amount > 0, footstep weight x 0.6 at AI.Update
+        // IL_1efd..IL_1f18); a spare bit of the existing byte (wire size unchanged)
+        public const byte NoiseFootsteps = 1, NoiseShoes = 2;
 
         public bool Has(MoveFlags f) { return (Flags & f) != 0; }
     }

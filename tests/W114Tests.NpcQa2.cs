@@ -108,7 +108,7 @@ static partial class W114Tests
         Expect(Method(encs, "internal void LifeEnded(").Contains("NerResidents.PlayerLifeEnded(W.Me, was)"), "own life end");
         Expect(Method(encs, "internal void OnMessage(").Contains("if (life && before.Life != 0) NerResidents.PlayerLifeEnded(s.Slot, before.Life)"), "teammate life end (alpha.2: nothing on the simulating PC)");
         var res = Src("Plugin", "NerResidents.cs"); var le = Method(res, "internal void OnPlayerLifeEnded(");
-        foreach (var f in new[] { "!e.Local", "EncounterLifeEnd.Bound(WantedGate.EncounterOf(o), player, ended, g.Actor, busy, g.ContactLife[player])", "WantedGate.ArmEnded(o, player, ended)", "_setCalledCops(o, true)", "_setBelow70(o, 0f)", "_setDisturb(o, EncounterLifeEnd.MaxDisturb(", "_setPeace(o, EncounterLifeEnd.Peace(", "g.T.Forget(player)" })
+        foreach (var f in new[] { "!e.Local", "EncounterLifeEnd.Bound(WantedGate.EncounterOf(o), player, ended, g.Actor, busy, g.ContactLife[player])", "WantedGate.ArmEnded(o, player, ended)", "_setCalledCops(o, true)", "_setBelow70(o, 0f)", "_setDisturb(o, EncounterLifeEnd.MaxDisturb(", "_setPeace(o, EncounterLifeEnd.Peace(", "ForgetPlayer(g, player)" })
             Expect(le.Contains(f), "life end: " + f);
         Expect(!le.Contains("Offence(") && !le.Contains("Busy(o, "), "never re-owns an alarm with a new life");
         Expect(Method(res, "void Record(").Contains("g.ContactLife[p] = WantedGate.Life(p)"), "contact life recorded");
@@ -192,6 +192,6 @@ static partial class W114Tests
 
     static void NpcQa2Versions()
     {
-        Expect(ProtocolInfo.ProtocolVersion == 68 && ProtocolInfo.ModVersion == "0.1.0-alpha.3", "protocol 68 / mod 0.1.0-alpha.3");
+        Expect(ProtocolInfo.ProtocolVersion == 69 && ProtocolInfo.ModVersion == "0.1.0-alpha.4", "protocol 69 / mod 0.1.0-alpha.4");
     }
 }

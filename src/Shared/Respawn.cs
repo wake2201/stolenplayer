@@ -51,6 +51,8 @@ namespace TS2MP.Shared
         public double AgeSeconds; public float Speed; public Vec3 Feet;
         // NPCQA2: the teammate's original noise inputs (PlayerSnapshot noise block) and crouch state, for the remote NPC context
         public bool Crouching, Footsteps; public float Noise, ExtraNoise;
+        // NPCPAR: PlayerMotorBehavior.isRunning (MoveFlags.Running, AI.Update IL_1f25 drain 80 vs 50) and worn shoes (NoiseShoes)
+        public bool Running, Shoes;
     }
 
     public static class RespawnRules

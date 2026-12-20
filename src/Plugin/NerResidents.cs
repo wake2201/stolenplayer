@@ -47,6 +47,8 @@ namespace TS2MP.Plugin
             public float LodT; public bool LodOff; public int VisKey = -1; public bool RegateLogged; public CapsuleCollider Capsule; public bool CapsuleLooked;
             // NPCQA2: the scene values of the alarm memory captured at registration (calm NPC), restored when the life that raised them ends
             public bool BaseOk; public float BasePeace; public int BaseDisturb;
+            // NPCPAR: last gate inputs sent (observer), contacts this PC forwarded (NerContactRefresh bits), due time of a contact refresh
+            public byte GateSent, Open; public double AnnounceAt;
         }
         // W11.2 (T1): per NPC an independent perception record per player + the selected target (NerTargets); Perc = the perceiving
         // PC's gate flags of each player's last Seen / InHear (possession / invisibility, NerPerception)
@@ -56,6 +58,8 @@ namespace TS2MP.Plugin
             public byte Actor { get { return T.Target; } }
             public readonly ushort[] ContactLife = new ushort[NerTargets.Slots];   // NPCQA2: life of each player at its last recorded contact
             public bool Resel;   // NPCQA2: an own-sensor contact recorded inside the remote context, selection re-run after the exit
+            // NPCPAR: each REMOTE player's original hearing state (player_in_hearing_range, isMovingTimer); this PC's player keeps the native fields
+            public readonly bool[] HearField = new bool[NerTargets.Slots]; public readonly float[] MoveTimer = new float[NerTargets.Slots];
         }
         readonly Dictionary<object, uint> _delay = new Dictionary<object, uint>();   // D6 / W11.3: Delayed_Police_Call enumerator -> encounter owner (bits 16-23) + life (bits 0-15) at creation
         bool _mateOk, _ownOk; Vector3 _matePos, _ownPos;
@@ -146,6 +150,7 @@ namespace TS2MP.Plugin
                 InstallActors(ai, ps, gm, upd); InstallObserver(ai, ps, gm);
                 InstallVisibility(ai, ps, upd); InstallSpray(ai, ps);
                 InstallMarking(ai); InstallVoice(ai);
+                InstallParity(ai, ps, upd);   // NPCPAR
                 _inst = this;
             }
             catch { _h.UnpatchSelf(); _h = null; TranspileOk = false; throw; }
@@ -411,7 +416,13 @@ namespace TS2MP.Plugin
         static bool DecisionPrefix(object __instance, MethodBase __originalMethod, object[] __args)
         {
             var s = _inst; if (s == null) return true;
-            if (NerWorld.IsObserved(__instance)) { _refused++; try { s.Forward(__instance, __originalMethod.Name, __args); } catch { } return false; }
+            if (NerWorld.IsObserved(__instance))
+            {
+                _refused++; try { s.Forward(__instance, __originalMethod.Name, __args); } catch { }
+                // NPCPAR: Player_In_Hear_Range / Player_Out_Hear_Range only write this PC's player's hearing flag (IL_0000..IL_0017 /
+                // IL_0000..IL_0007): they run on the observer too, so a takeover and the contact refresh start from the true state
+                return s._parityOk && (__originalMethod.Name == "Player_In_Hear_Range" || __originalMethod.Name == "Player_Out_Hear_Range");
+            }
             return s.SimulatorAllows(__instance, __originalMethod.Name);
         }
 
@@ -493,6 +504,9 @@ namespace TS2MP.Plugin
             {
                 if (x.Agent != null) { x.AgentWas = x.Agent.enabled; x.Agent.enabled = false; }
                 x.Clip = 0; x.IndicatorKey = 0; x.VisKey = -1; x.LodT = 0f; x.RegateLogged = false;
+                // NPCPAR: the new simulator learns this player's contacts that produce no new sensor edge (own sight from the record)
+                Eng og; if (_eng.TryGetValue(e.Iid, out og) && og.T.InSight(W.Me)) x.Open |= NerContactRefresh.Sight;
+                x.GateSent = 0; x.AnnounceAt = Time.realtimeSinceStartup + NerContactRefresh.Delay;
                 return;
             }
             x.VisKey = -1;
@@ -575,6 +589,7 @@ namespace TS2MP.Plugin
             _mateFor = false;
             if (W.Role == NerRole.Owner && W.TeammateHere) { var av = W.Players.AvatarTransform; if (av != null) { _mate = av.position; _mateFor = true; } }
             if (W.Role == NerRole.Owner && _eng.Count > 0) TargetPoll(now);
+            ParityFrame(now, ps);   // NPCPAR
         }
         object _psObj; bool _closeUp;
 
@@ -640,6 +655,7 @@ namespace TS2MP.Plugin
                 }
                 catch (Exception ex) { if (_pulseFailed++ < 3) W.Log.Warn("NER observer sensor pulse failed on '" + o.name + "': " + ex.Message); }
             }
+            if (_pulseOn && e.Go.activeInHierarchy) ObserverParity(e, x, o, Now);   // NPCPAR: live gates, contact refresh
         }
 
         // R6: original IL_2f40..IL_2f8f on this PC's own clip state.
@@ -695,6 +711,7 @@ namespace TS2MP.Plugin
                 flags |= NerContext.LocalPsPossession(ps);   // NPCQA2: this player's own possession triggers (AI.Update IL_0938 / IL_221b)
             }
             W.SendAction(e, kind.Value, 0, f, p, flags); _actionsSent++;
+            var fx = Xof(e); if (fx != null) fx.Open = NerContactRefresh.Track(fx.Open, kind.Value);   // NPCPAR
         }
 
         // Simulator: a local sensor callback of THIS PC's player (W11.2 T1). The stimulus is always recorded for this PC's player;
@@ -722,6 +739,9 @@ namespace TS2MP.Plugin
                 // re-run after the context exit and a switch to this player re-applies the contact in the original context (Retrigger).
                 Record(g, me, k.Value, TruePerception(ai), now);
                 g.Resel = true; _ctxDeferred++;
+                // NPCPAR: the hearing flag of THIS PC's player is saved while the remote player's is swapped in: the callback writes the saved slot
+                if (_hearSwapped && ReferenceEquals(ai, _ctxNpc) && (k.Value == NerActionKind.InHear || k.Value == NerActionKind.OutHear))
+                { try { _savHear = k.Value == NerActionKind.InHear && NerParity.HearFlag(true, _asleep(ai)); } catch { } }
                 return false;
             }
             Record(g, me, k.Value, LocalPerception(ai), now);
@@ -730,6 +750,7 @@ namespace TS2MP.Plugin
             byte prev = g.Actor, sel = Select(g, now);
             if (sel != prev) Switched(g, prev, sel, "own sensor " + k.Value, false);
             if (sel == me || sel == 0) return true;
+            if (_parityOk && (k.Value == NerActionKind.InHear || k.Value == NerActionKind.OutHear)) return true;   // NPCPAR: only this player's own hearing flag
             _localIgnored++;   // recorded; the NPC keeps reacting to the selected (remote) player
             return false;
         }
@@ -788,13 +809,23 @@ namespace TS2MP.Plugin
                     _setBelow70(o, 0f);
                     _setDisturb(o, EncounterLifeEnd.MaxDisturb(x != null && x.BaseOk, x != null ? x.BaseDisturb : -1));
                     g.ContactLife[player] = 0;
-                    byte prev = g.Actor; g.T.Forget(player);
+                    byte prev = g.Actor; ForgetPlayer(g, player);
                     if (prev == player) { byte sel = Select(g, now); if (sel != prev) Switched(g, prev, sel, "life " + ended + " of P" + player + " ended", false); }
                     reset++; _lifeEndResets++;
                 }
                 catch (Exception ex) { W.Log.Warn("NPCACTOR life-end reset of '" + o.name + "' failed (" + ex.Message + ")"); }
             }
-            W.Log.Info("NPCACTOR life " + ended + " of P" + player + " ended: " + reset + " simulated NPC(s) back to their scene alarm memory (" + bound + " alarms stay bound to the ended life, " + escaping + " escaping NPC(s) return home without calling)");
+            // NPCPAR: every contact of the ended life is stale (the player was caught and respawns in place); valid contacts of the new
+            // life arrive as fresh perception (the observer's contact refresh after its respawn). Alarm memory above: bound NPCs only.
+            int forgotten = 0;
+            if (_parityOk)
+                foreach (var g in _eng.Values)
+                {
+                    if (g.E == null || !g.E.Alive || !g.E.Local || (g.T.Threat(player, now) == NerThreat.None && !g.HearField[player])) continue;
+                    byte was = g.Actor; ForgetPlayer(g, player); forgotten++;
+                    if (was == player) { byte sel = Select(g, now); if (sel != was) Switched(g, was, sel, "life " + ended + " of P" + player + " ended", false); }
+                }
+            W.Log.Info("NPCACTOR life " + ended + " of P" + player + " ended (" + forgotten + " further contact(s) of that life forgotten): " + reset + " simulated NPC(s) back to their scene alarm memory (" + bound + " alarms stay bound to the ended life, " + escaping + " escaping NPC(s) return home without calling)");
         }
 
         // NPCQA2: after the remote context of an NPC ended, a contact of this PC's player recorded inside it takes part in the
@@ -884,7 +915,7 @@ namespace TS2MP.Plugin
         void LostGone(Eng g, byte p)
         {
             var o = g.E.Native; bool sees; try { sees = _sees(o); } catch { sees = false; }
-            g.T.Forget(p);
+            ForgetPlayer(g, p);
             if (!sees) return;
             _lostGone++;
             if (W.Players.AvatarTransform != null && EnterContext(g.E, g, p))
@@ -914,7 +945,12 @@ namespace TS2MP.Plugin
                 Record(g, a.Sender, a.Kind, a.Flags, now);
                 if (g.Actor != 0 && Busy(g.E.Native)) WantedGate.Busy(g.E.Native, g.Actor);   // W11.3 (G3): an alarm without an offence belongs to the target it started with (before any switch)
                 byte prev = g.Actor, sel = Select(g, now);
-                if (sel != a.Sender) { _recorded++; if (sel != prev) Switched(g, prev, sel, "P" + a.Sender + " " + a.Kind, true); return; }
+                if (sel != a.Sender)
+                {
+                    _recorded++; if (sel != prev) Switched(g, prev, sel, "P" + a.Sender + " " + a.Kind, true);
+                    if (a.Kind == NerActionKind.InHear || a.Kind == NerActionKind.OutHear) HearCallback(e, g, a.Sender, a.Kind);   // NPCPAR
+                    return;
+                }
                 if (sel != prev) Switched(g, prev, sel, "P" + a.Sender + " " + a.Kind + " on that player's PC", false);
                 bool ctx = a.Sender != W.Me;
                 if (!EnterContext(e, g, a.Sender))
@@ -932,6 +968,8 @@ namespace TS2MP.Plugin
                 }
                 finally { _applying = false; if (ctx) ExitContext(e); }
             }
+            else if (a.Kind == NerActionKind.Gate) { ApplyGate(e, a); return; }     // NPCPAR
+            else if (a.Kind == NerActionKind.Alert) { ApplyAlert(e, a); return; }   // NPCPAR
             else
             {
                 // position-based hearing / knockout: one shared original reaction; a police call it starts belongs to the sender (D6)
@@ -967,6 +1005,7 @@ namespace TS2MP.Plugin
 
         static void UpdateFinalizer(object __instance, bool __state)
         {
+            var s0 = _inst; if (s0 != null && (s0._hpAi != null || s0._hpNoisyAi != null)) s0.HearingFinal(__instance);   // NPCPAR
             if (!__state) return; var s = _inst; if (s == null) return;
             var u = __instance as UnityEngine.Object; Eng e = null;
             bool known = u != null && s._eng.TryGetValue(u.GetInstanceID(), out e);
@@ -993,6 +1032,7 @@ namespace TS2MP.Plugin
                 _aiSetPoss(n.Native, NerPerception.Has(e.Perc[actor], NerPerception.OnPossession)); _aiSetPossRange(n.Native, NerPerception.Has(e.Perc[actor], NerPerception.InPossessionRange)); _psSetInvis(ps, NerPerception.Has(e.Perc[actor], NerPerception.Invisible));
             }
             NerContext.SwapInputs(ps, _rv, e.Perc[actor]);   // NPCQA2: the remote player's noise / footsteps / crouch / possession triggers
+            SwapHearing(n.Native, e, actor);                  // NPCPAR: that player's own hearing flag / heard-movement timer
             NerContext.Depth++; NerContext.Actor = actor; NerContext.Key = n.Key; NerContext.Avatar = avatar; _ctxRuns++;
             return true;
         }
@@ -1016,6 +1056,7 @@ namespace TS2MP.Plugin
                 if (_ctxPerc) { _aiSetPoss(n.Native, _savPoss); _aiSetPossRange(n.Native, _savPossRange); }
             }
             if (_ctxPerc && ps != null) _psSetInvis(ps, _savInvis);
+            RestoreHearing(_ctxNpc);   // NPCPAR
             NerContext.RestoreInputs();
             _ctxPerc = false; _ctxPs = null; _ctxGm = null; _savPlayer = null; _ctxNpc = null;
             Flush();
@@ -1160,7 +1201,7 @@ namespace TS2MP.Plugin
                 return "registered " + _registered + " updateSkipped " + _skipped + " refused " + _refused + " (" + Features + ") actions sent " + _actionsSent + " applied " + _actionsApplied + " ignored " + _actionsIgnored
                     + " targets " + _eng.Count + " (engaged " + _engaged + " / switches " + _switches + " / released " + _released + " / recordedOnly " + _recorded + " / reapplied " + _retriggers + " / lostGone " + _lostGone + ") ctxRuns " + _ctxRuns + " psRedirects " + NerContext.Redirects + " consequences queued " + _consQueued + " applied " + _consApplied + " callsRouted " + _delayedRouted + " delayedCaptured " + _delayCaptured + " callsDropped " + _delayDropped + " ownSensorRecordedOnly " + _localIgnored + " ownSensorInRemoteCtx " + _ctxDeferred + " voices " + (_voiceF == null ? "off" : "sites " + _voiceSites + " sent " + _voicesSent + " played " + _voicesPlayed + " missing " + _voicesMissing) + " lifeEndResets " + _lifeEndResets + " inputSwaps " + NerContext.InputSwaps + " ctxDenied " + _ctxDenied + " fwdDropped " + _fwdDropped + " mateWhy " + (_mateWhy == 255 ? "-" : MateWhy(_mateWhy)) + " mateChanges " + _mateChanges
                     + " takeovers " + _takeovers + " failed " + _takeoverFailed + " snaps " + _snaps + " crossfades " + _crossfades + " pulses ray " + _pulsesRay + " hear " + _pulsesHear + " failed " + _pulseFailed + " indicatorWrites " + _exclWrites + " knockdownFrozen " + _knockFrozen
-                    + " marks sent " + _marksSent + " applied " + _marksApplied + " | agentGate coroutine " + _coroutineGates + " frame " + _regates + " visibility evals " + _lodEvals + " writes " + _visWrites + " simulatorLodForTeammate " + _lodForMate + SprayStats;
+                    + " marks sent " + _marksSent + " applied " + _marksApplied + " | agentGate coroutine " + _coroutineGates + " frame " + _regates + " visibility evals " + _lodEvals + " writes " + _visWrites + " simulatorLodForTeammate " + _lodForMate + SprayStats + ParityStats;
             }
         }
 

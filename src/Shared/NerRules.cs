@@ -241,6 +241,93 @@ namespace TS2MP.Shared
         }
     }
 
+    // ---- NPCPAR: native perception parity of both players (docs/milestones/NPCPAR_EXECUTION_PLAN.md) ----
+    // The original resident AI is single-player: AI.Update reads ONE hearing flag (player_in_hearing_range, set by the hearing
+    // sensor callback of the local player), ONE heard-movement timer (isMovingTimer), the AI's possession gates of the local player
+    // (isOnPossesion / isOnPossesionRange, written by OnPossesion triggers for THAT player) and the local PlayerScript. These rules
+    // keep those inputs per player on the simulating PC and let the original code evaluate each player's own values.
+    public static class NerParity
+    {
+        // -- live gate inputs (observer -> simulator) --
+        public const byte AiGateBits = NerPerception.OnPossession | NerPerception.InPossessionRange;
+        // A Gate action is due when the AI's own possession gates of this player changed (an OnPossesion trigger fired), or while the
+        // player is in the NPC's possession range when any other gate input changed (PlayerScript possession / invisibility). Out of
+        // range the player-wide bits are not sent for every NPC of the region (they are irrelevant there: the original hearing / sight
+        // code is gated by isOnPossesionRange / isOnPossesion).
+        public static bool GateDue(byte last, byte now)
+        {
+            if (((last ^ now) & AiGateBits) != 0) return true;
+            return (now & NerPerception.InPossessionRange) != 0 && last != now;
+        }
+        // AI.Update IL_0090..IL_0102: while the AI is out of this player's possession range, its hearing sensor is not pulsed and
+        // player_in_hearing_range is cleared - the player's hearing contact ends (the observer's sensor never sends Out_Hear then).
+        public static bool RangeLost(byte last, byte now) { return (last & NerPerception.InPossessionRange) != 0 && (now & NerPerception.InPossessionRange) == 0; }
+
+        // -- per-player hearing flag: Player_In_Hear_Range IL_0000..IL_0017 / Player_Out_Hear_Range IL_0000..IL_0007 --
+        public static bool HearFlag(bool inHear, bool feelAsleep) { return inHear && !feelAsleep; }
+
+        // -- second hearing pass (AI.Update hearing block IL_1954..IL_2041 run once more in the other player's context) --
+        // primary = player whose context the frame runs in (this PC's player when no remote context is active). 0 = no second pass.
+        public static byte Secondary(byte primary, byte me, byte other, bool meAvailable, bool meHears, bool otherAvailable, bool otherHears)
+        {
+            if (other == 0 || other == me) return 0;
+            if (primary == me) return otherAvailable && otherHears ? other : (byte)0;
+            if (primary == other) return meAvailable && meHears ? me : (byte)0;
+            return 0;
+        }
+        // Peace regeneration IL_2089..IL_20bb (+40 / s) runs only while the context player's isMovingTimer <= 0.5 and MakeNoise <= 0.
+        // A player heard in the second pass blocks it as well (the regeneration would otherwise cancel that player's own drain).
+        public static bool BlocksRegen(float movingTimer, float makeNoise) { return movingTimer > 0.5f || makeNoise > 0f; }
+        public static float RegenNoise(float own, bool blocked) { return blocked && !(own > 0f) ? 0.01f : own; }
+        // AI.Update IL_104a..IL_10c1: playerAbove / playerBelow of the player whose hearing is evaluated
+        public static bool Above(float playerY, float npcY, float minBelow) { return playerY > npcY + minBelow; }
+        public static bool Below(float playerY, float npcY, float minBelow) { return playerY < npcY - minBelow; }
+        // a calm NPC that became busy (sees_player / Escape_Home / calling_cops / checkItOut) during the pass / alert of player p
+        // reacts to p: its alarm belongs to p, and p becomes its target unless the current target is more than a hearing contact
+        public static bool ReactedTo(bool busyBefore, bool busyAfter) { return !busyBefore && busyAfter; }
+        public static bool TakesTarget(NerThreat current) { return current <= NerThreat.InHear; }
+    }
+
+    // NPCPAR: original player-side alerts of the observing PC's player (PlayerMotorBehavior.OnControllerColliderHit IL_01aa / IL_023e
+    // landing, IL_026c / Pickupable.OnCollisionEnter / DestroyObject.Destroy_Thing / CrowbarBreakin / RunCar distance-based). The
+    // decrement is the original one (distance, agility_skill3, multiplier); the simulator re-checks the original NPC gates on its
+    // authoritative state before it applies it (an observed copy's isSleeping may be older than the simulator's).
+    public static class NerAlert
+    {
+        public const int Landing = 1, DistanceBased = 2;
+        // AlertNPCs_Landing IL_0027..IL_0035 / AlertNPCs_DistanceBased IL_0027..IL_004e
+        public static bool Applies(int source, bool outOfHouseAndDisabled, bool sickDay, bool sleeping, bool feelAsleep)
+        {
+            if (outOfHouseAndDisabled || sickDay) return false;
+            if (source == DistanceBased) return !sleeping && !feelAsleep;
+            return source == Landing;
+        }
+        public static float Decrement(float before, float after) { float d = before - after; return d > 0.001f && d < 1000f ? d : 0f; }
+    }
+
+    // NPCPAR: after this PC's player respawned, the contacts its sensors still hold (no new OnDetected while the player stayed in
+    // range) are announced once more for the new life; the simulator forgot them when the old life ended. Hearing only while the AI
+    // pulses its hearing sensor for this player (isOnPossesionRange, IL_0091), sight only while the ray sensor is pulsed
+    // (distance < detectDistance, IL_01a3); the sensors correct the contact on their next pulse.
+    public static class NerContactRefresh
+    {
+        public const byte Hear = 1, Sight = 2;
+        public const double Delay = 0.5;   // after the respawn: the encounter message of the new life reaches the simulator first
+        public static bool ResendHear(byte open, bool inPossessionRange) { return (open & Hear) != 0 && inPossessionRange; }
+        public static bool ResendSight(byte open, float distance, float detectDistance) { return (open & Sight) != 0 && distance < detectDistance; }
+        public static byte Track(byte open, NerActionKind k)
+        {
+            switch (k)
+            {
+                case NerActionKind.InHear: return (byte)(open | Hear);
+                case NerActionKind.OutHear: return (byte)(open & ~Hear);
+                case NerActionKind.Seen: return (byte)(open | Sight);
+                case NerActionKind.Lost: return (byte)(open & ~Sight);
+                default: return open;
+            }
+        }
+    }
+
     // ---- engagement: which player an NPC reacts to (persisted in NerState.Engaged; survives a takeover) ----
     public static class NerEngagement
     {

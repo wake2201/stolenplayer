@@ -42,7 +42,16 @@ static partial class W114Tests
         Run("NQ2.04 observer traffic wheels: steer in Aux bits 8..15, roll from travelled distance, controller stays off", TrafficWheels);
         Run("NQ2.05 observer traffic driver marker from the simulator's driver peace (alpha.2 permanent exclamation as negative control)", TrafficDriverMarker);
         Run("NQ2.06 original NPC voice clips mirrored to the observing PC (7 VoiceSource sites, Voice event 11)", NpcVoice);
-        Run("NQ2.07 versions: protocol 68 / mod 0.1.0-alpha.3", NpcQa2Versions);
+        Run("NQ2.07 versions: protocol 69 / mod 0.1.0-alpha.4", NpcQa2Versions);
+        Run("NPP.01 original AI is single-player: no registry, one player reference, hearing flag + possession gates for the local player (adapter decision)", SinglePlayerPerception);
+        Run("NPP.02 per-player hearing flag + move timer swapped with the remote context, teammate hearing callbacks in their context (alpha.3 shared flag as negative control)", PerPlayerHearing);
+        Run("NPP.03 second pass of the original hearing block IL_1954..IL_2041 for the other player, regeneration blocked while that player is noisy (alpha.3 masking as negative control)", SecondHearingPass);
+        Run("NPP.04 live possession gates per player (Gate action 10; alpha.3 latched flags as negative control), kinds 10 / 11 on the wire", LiveGates);
+        Run("NPP.05 original landing / distance-based alerts of the observing PC's player forwarded and applied with the original gates (Alert action 11; alpha.3 dropped them)", PlayerAlerts);
+        Run("NPP.06 contacts re-announced after a respawn in place and after a handover (alpha.3 inaudible respawned player as negative control)", ContactRefresh);
+        Run("NPP.07 every contact of a down / ended life forgotten with its hearing state", StaleContacts);
+        Run("NPP.08 running and shoes of the heard player (spare noise bit, 39 B kept)", RunShoes);
+        Run("NPP.09 versions: protocol 69 / mod 0.1.0-alpha.4", NpcParVersions);
         Run("QA3S.01 tri-state occupants: unknown blocks new seating but never evicts, confirmed pursuit releases (host fleet, every source combination)", SeatUnknown);
         Run("QA3S.02 holder standstill gate, stop pick, 10 Hz stop stream, release timeline (production path + EVP / Activate_Chase IL)", SeatRelease);
         Run("QA3S.03 driver lease retried until committed, entry while the record synchronizes, voluntary exit while waiting, event-driven wanted edge", SeatPaths);

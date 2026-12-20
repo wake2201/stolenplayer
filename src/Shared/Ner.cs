@@ -172,7 +172,10 @@ namespace TS2MP.Shared
     }
 
     // ---- actions (non-owner -> owner): the owner runs the original method on its native entity ----
-    public enum NerActionKind : byte { Seen = 1, Lost = 2, InHear = 3, OutHear = 4, Heard = 5, Knockout = 6, Ragdoll = 7, Impulse = 8, DogMeat = 9 }
+    // NPCPAR (protocol 69): Gate = the perceiving PC's CURRENT possession gate inputs of one NPC, sent on change (alpha.3 latched them
+    // at the last Seen / InHear); Alert = an original player-side alert (PlayerScript.AlertNPCs_Landing / AlertNPCs_DistanceBased) that
+    // lowered the NPC's peace_amount and called AI.HeardSound() on the observing PC: F = the original decrement, Arg = NerAlert source.
+    public enum NerActionKind : byte { Seen = 1, Lost = 2, InHear = 3, OutHear = 4, Heard = 5, Knockout = 6, Ragdoll = 7, Impulse = 8, DogMeat = 9, Gate = 10, Alert = 11 }
 
     public struct NerAction
     {
@@ -188,7 +191,7 @@ namespace TS2MP.Shared
             a = default(NerAction); if (r.AvailableBytes < Size) return false;
             a.Region = r.GetInt(); a.Sender = r.GetByte(); byte k = r.GetByte(); a.Kind = (NerActionKind)k; byte kind = r.GetByte(); uint id = r.GetUInt(); a.Key = NerKinds.Key((NerKind)kind, id);
             a.Life = r.GetUShort(); a.Arg = r.GetInt(); a.F = r.GetFloat(); a.X = r.GetFloat(); a.Y = r.GetFloat(); a.Z = r.GetFloat(); a.Flags = r.GetByte();
-            return k >= 1 && k <= 9 && NerKinds.Valid(kind) && a.Sender >= 1 && a.Sender <= 7 && !float.IsNaN(a.F) && !float.IsNaN(a.X);
+            return k >= 1 && k <= 11 && NerKinds.Valid(kind) && a.Sender >= 1 && a.Sender <= 7 && !float.IsNaN(a.F) && !float.IsNaN(a.X);
         }
     }
 

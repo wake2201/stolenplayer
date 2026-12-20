@@ -40,7 +40,7 @@ namespace TS2MP.Plugin
         float _walkRef = 2.5f, _runRef = 5f, _crouchRef = 1.5f;
         // W3C/W3D local presentation state (compiled accessors, read at the send rate only)
         Func<object, bool> _torch, _carrying; Func<object, int> _held, _pickItemId, _itemAmount; Func<object, object> _carryItem, _psItems2; Type _pickT;
-        Func<object, float> _makeNoise, _extraNoise; Func<object, bool> _footsteps;   // NPCQA2: original noise inputs for the remote NPC context
+        Func<object, float> _makeNoise, _extraNoise; Func<object, bool> _footsteps; Func<object, object> _shoesItem;   // NPCQA2: original noise inputs for the remote NPC context (NPCPAR: + shoes_itemID)
         static int _attacks;                    // W3.1: original attacks of the local player (PlayerScript.Attack postfix)
         Harmony _h;
         Transform _carryT; ushort _carryId;
@@ -126,6 +126,7 @@ namespace TS2MP.Plugin
             _makeNoise = Fast.Getter<float>(_psType, "MakeNoise"); _extraNoise = Fast.Getter<float>(_psType, "extraNoiseWeight"); _footsteps = Fast.Getter<bool>(_psType, "makeFootsteps");
             if (_makeNoise == null || _extraNoise == null || _footsteps == null) _log.Warn("SYNC PlayerScript MakeNoise / extraNoiseWeight / makeFootsteps not found: residents simulated here hear this player as silent");
             _psItems2 = Fast.Getter<object>(_psType, "item_IDs2"); _itemAmount = Fast.Getter<int>(AccessTools.TypeByName("ItemID"), "item_amount");
+            _shoesItem = Fast.Getter<object>(_psType, "shoes_itemID");   // NPCPAR (optional: missing -> never NoiseShoes)
             try
             {
                 var atk = AccessTools.Method(_psType, "Attack", Type.EmptyTypes);   // IEnumerator factory, called once per original attack (PlayerScript.Update IL_3994)
@@ -364,6 +365,7 @@ namespace TS2MP.Plugin
                 s.Noise = PlayerStateCodec.QuantizeNoise(_makeNoise(_ps));
                 s.ExtraNoise = PlayerStateCodec.QuantizeNoise(_extraNoise(_ps));
                 if (_footsteps(_ps)) s.NoiseBits |= PlayerSnapshot.NoiseFootsteps;
+                if (_shoesItem != null && _itemAmount != null) { var sh = _shoesItem(_ps); if (sh != null && _itemAmount(sh) > 0) s.NoiseBits |= PlayerSnapshot.NoiseShoes; }   // NPCPAR: AI.Update IL_1efd..IL_1f18
             }
             catch { }
         }
@@ -383,6 +385,7 @@ namespace TS2MP.Plugin
             v.Feet = n.Pos;
             v.Crouching = (n.Flags & MoveFlags.Crouching) != 0; v.Footsteps = (n.NoiseBits & PlayerSnapshot.NoiseFootsteps) != 0;
             v.Noise = PlayerStateCodec.DequantizeNoise(n.Noise); v.ExtraNoise = PlayerStateCodec.DequantizeNoise(n.ExtraNoise);
+            v.Running = (n.Flags & MoveFlags.Running) != 0; v.Shoes = (n.NoiseBits & PlayerSnapshot.NoiseShoes) != 0;   // NPCPAR
             RemoteSample s; if (_buffer.TrySample(Now, out s)) v.Speed = s.HorizontalSpeed;
             return v;
         }

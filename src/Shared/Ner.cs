@@ -142,7 +142,7 @@ namespace TS2MP.Shared
     }
 
     // ---- events (owner -> other PC, ordered per owner + region by Seq) ----
-    public enum NerEventKind : byte { Spawn = 1, Despawn = 2, Knockout = 3, Wake = 4, Ragdoll = 5, Alert = 6, Engage = 7, Release = 8, Impulse = 9, Discover = 10 }
+    public enum NerEventKind : byte { Spawn = 1, Despawn = 2, Knockout = 3, Wake = 4, Ragdoll = 5, Alert = 6, Engage = 7, Release = 8, Impulse = 9, Discover = 10, Voice = 11 }   // NPCQA2: Voice = an original voice clip the simulating PC played on the NPC (Arg = clip name hash, F = 1 PlayOneShot / 0 Play)
 
     public struct NerEvent
     {
@@ -150,7 +150,7 @@ namespace TS2MP.Shared
         public NerEventKind Kind; public ulong Key; public ushort Life; public int Arg; public float F; public float X, Y, Z;
         public NerRecord Record;   // Spawn only
         public const int HeaderSize = 4 + 1 + 2 + 4;
-        public const byte NerEventMax = 10;
+        public const byte NerEventMax = 11;
         public const int BodySize = 1 + 1 + 4 + 2 + 4 + 4 + 12;
         public void Write(NetDataWriter w)
         {

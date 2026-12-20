@@ -44,7 +44,7 @@ static partial class W114Tests
             Expect(!a.Active && !a.ArrestPending && b.Active && b.IsCar(5), "no adoption, other pursuit continues");
         }
         b.Terminate(false);
-        Expect(!b.Active && !a.Active && NerEvent.NerEventMax == 10, "independent escape, no handover event");
+        Expect(!b.Active && !a.Active && NerEvent.NerEventMax == 11 && NerEventKind.Voice == (NerEventKind)11, "independent escape, no handover event (NPCQA2: only the Voice presentation event added)");
         var rep = Src("Plugin", "NerPolice.Replication.cs");
         Expect(rep.Contains("NerKinds.DynamicId(W.Me") && !rep.Contains("NerAction.Perception") && !rep.Contains("ApplyConsequence"), "no remote police targeting");
         Expect(rep.Contains("p.Lights[0].activeSelf") && rep.Contains("p.Lights[1].activeSelf") && rep.Contains("p.Lights[i].SetActive(on)"), "native lamp states");

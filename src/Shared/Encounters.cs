@@ -117,6 +117,29 @@ namespace TS2MP.Shared
         public bool Stale(ushort currentLifeOfOwner) { return Owner != 0 && currentLifeOfOwner != Life; }
     }
 
+    // NPCQA2: the end of a player's life on the PC that SIMULATES the NPC. In single player the arrest reloads the scene, so every
+    // resident starts the next life with its scene values; with an in-place respawn the simulator keeps the NPC object, and its
+    // alarm memory of the ended encounter (peace_amount, peaceBelow70SecondsTime > 6 s, maxTimesDisturb < 0 - the disturbance
+    // branch of HeardSoundAction IL_011f..IL_015b calls the police on the next mere noise) produced a new call against the respawned
+    // player (alpha.2 NPCQA1 host log: delayed PoliceCall(1) routed to P2 life 2 right after the respawn). Only NPCs whose alarm
+    // belongs to the ended life are reset (an NPC that a new offence of the other player re-owned is left alone).
+    public static class EncounterLifeEnd
+    {
+        // original scene values (AI..ctor IL_0085 peace_amount = 248, IL_00c7 maxTimesDisturb = 4; peaceBelow70SecondsTime 0)
+        public const float CtorPeace = 248f; public const int CtorMaxDisturb = 4;
+        // actor = the player the NPC reacts to now (0 none); contactLife = that player's life at the NPC's last contact with him
+        public static bool Bound(NpcEncounter enc, byte player, ushort endedLife, byte actor, bool busy, ushort contactLife)
+        {
+            if (player == 0 || endedLife == 0) return false;
+            if (enc != null && enc.Open) return enc.Owner == player && enc.Life == endedLife;   // the alarm's owner decides
+            if (actor != 0 && actor != player) return false;   // reacting to the other player now: that encounter's memory
+            return contactLife == endedLife || (busy && actor == player);
+        }
+        // the scene value captured when the NPC was registered calm, else the constructor value
+        public static float Peace(bool captured, float capturedPeace) { return captured && capturedPeace > 0f && !float.IsNaN(capturedPeace) ? capturedPeace : CtorPeace; }
+        public static int MaxDisturb(bool captured, int capturedValue) { return captured && capturedValue >= 0 ? capturedValue : CtorMaxDisturb; }
+    }
+
     // G4: AI.policeStarsAmount (AI..ctor IL_00f6 = 1; <Delayed_Police_Call>d__277.MoveNext IL_0093..IL_00a5 +1 up to 3 after each call)
     // kept per NPC, player and life instead of once per NPC object: the original memory lives until the scene reloads (= the
     // arrest in single player), so a new life starts at the constructor value again and one player's calls never raise the other's.

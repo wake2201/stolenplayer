@@ -94,6 +94,7 @@ namespace TS2MP.Plugin
             _own.Life = EncounterRules.Next(_own.Life); _own.Active = false; _own.Stars = 0; _lifeEnds++; _dirty = true;
             W.Log.Info("ENCOUNTER P" + W.Me + " life " + was + " -> " + _own.Life + " (" + why + "): every alarm, delayed call, taser decision and pursuit step of life " + was + " is stale from now on");
             Flush();   // at once: the teammate's PC must stop deciding against the ended encounter
+            NerResidents.PlayerLifeEnded(W.Me, was);   // NPCQA2: the NPCs this PC simulates forget the ended encounter
         }
 
         // ---- per frame (NerWorld.Update) ----
@@ -130,6 +131,7 @@ namespace TS2MP.Plugin
             if (!_book.Apply(s, out life, out pursuit)) return;
             if (life || pursuit || before.Active != s.Active) W.Log.Info("ENCOUNTER teammate " + s + (life ? " (life " + before.Life + " ended)" : "") + (pursuit ? " (pursuit " + before.Pursuit + " -> " + s.Pursuit + ")" : ""));
             if (life || pursuit || before.Active != s.Active || before.Stars != s.Stars || before.Life == 0) Notify();
+            if (life && before.Life != 0) NerResidents.PlayerLifeEnded(s.Slot, before.Life);   // NPCQA2: the teammate's life ended - reset the NPCs simulated HERE
         }
 
         internal string Stats { get { return "encounters own " + Own + " | teammate " + _book.Get(W.Other) + " | sent " + _sent + " recv " + _recv + " ignored " + _book.Ignored + " lifeEnds " + _lifeEnds + " pursuitsOpened " + _pursuits; } }

@@ -210,7 +210,7 @@ static class W6A3Tests
         Expect(code.Contains("else node.JoinKey = JoinAuth.DeriveKey(code);") && code.Contains(": _lc.RequestJoin(Context(), _isolationAvailable, _joinHost, _joinPort, _joinCode, out req, now);"), "F8 host / join keys and code validation unchanged");
         Expect(ui.Contains("StartHost(false);") && ui.Contains("StartJoin(JoinKind.Public);") && ui.IndexOf("DevPrepare", StringComparison.Ordinal) < 0 && ui.IndexOf("DevAutoLoad", StringComparison.Ordinal) < 0, "F8 never reaches the developer flow");
         Expect(MenuRouting.JoinMismatch(JoinKind.Public, true) != null && MenuRouting.JoinMismatch(JoinKind.Public, false) == null, "routing unchanged");
-        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.1.0-alpha.2", "protocol 67 / mod 0.1.0-alpha.2");
+        Expect(ProtocolInfo.ProtocolVersion == 68 && ProtocolInfo.ModVersion == "0.1.0-alpha.3", "protocol 68 / mod 0.1.0-alpha.3");
     }
 
     // ---------------------------------------------------------------- helpers

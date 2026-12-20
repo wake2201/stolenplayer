@@ -38,13 +38,17 @@ namespace TS2MP.Plugin
         {
             public Rigidbody Rb; public bool KinWas, Gated; public Component Driver; public GameObject Lights; public int Index = -1; public bool Pooled; public ushort Variant;
             public Vector3 P; public Quaternion R; public bool HasTarget; public double LastImpulse;
+            // NPCQA2: original wheel meshes (observer roll / steer) and the driver's marker key (observer, written on change)
+            public Component Car; public TWheel[] Wheels; public bool WheelsBound; public Vector3 WheelLast; public bool WheelHasPos; public float Steer, SteerTarget; public int MarkKey = -1;
         }
         struct Wp { public Vector3 Pos, Dir; public object Settings; }
+        sealed class TWheel { public Transform T; public WheelCollider Col; public Quaternion RestRel; public Vector3 AxleL, UpL; public float Radius, Spin; public bool Front; }
 
         Harmony _h;
         Type _ctrlT, _carT, _routeT, _swT; FieldInfo _instF, _isDisabledF;
         Func<object, object> _carList, _carRoutes, _pool, _rbList, _startRoute, _routeWps, _poolPrefab; Func<object, bool> _usePooling, _isCar, _sitting; Func<object, int> _assigned, _poolIndex;
         Func<object, GameObject> _carLights; Action<object> _playAngry;
+        Func<object, object> _wheelsOf, _drvSprite, _drvGm, _gmEx, _gmQ; Func<object, Transform> _wMesh; Func<object, WheelCollider> _wCol; Func<object, float> _drvPeace; bool _wheelOk, _markOk; long _wheelFrames, _marks;   // NPCQA2
         MethodInfo _setDriving, _setProcess, _enableCar, _moveToPool, _mSpeed, _mCount, _mRoute, _mInfo, _mProgress, _mIndex, _mPos;
         FieldInfo _wpSettingsF, _infoTransformF, _infoWaypointF, _setRouteF, _setIdxF, _setWpF, _setSpeedF, _routeInfoF;
         object _ctrl; bool _pooled; uint _serial; static bool _own;   // _own: this adapter calls an original pool method itself
@@ -72,6 +76,12 @@ namespace TS2MP.Plugin
             _routeWps = Fast.Getter<object>(_routeT, "waypointDataList"); _routeInfoF = AccessTools.Field(_routeT, "routeInfo");
             _poolIndex = Fast.Getter<int>(poolT, "assignedIndex"); _poolPrefab = Fast.Getter<object>(poolT, "trafficPrefab");
             _isCar = Fast.Getter<bool>(_swT, "isCar"); _carLights = Fast.Getter<GameObject>(_swT, "car_lights"); _playAngry = Fast.Call0(_swT, "PlayAngry");
+            // NPCQA2 (optional): wheel meshes of the car, the driver's peace / original marker sprite (SidewalkAI.Update IL_00ae / IL_0e5f)
+            _wheelsOf = Fast.Getter<object>(_carT, "_wheels"); var wT = AccessTools.TypeByName(ns + "AITrafficCarWheels");
+            if (wT != null) { _wMesh = Fast.Getter<Transform>(wT, "meshTransform"); _wCol = Fast.Getter<WheelCollider>(wT, "collider"); }
+            _drvPeace = Fast.Getter<float>(_swT, "peace_amount"); _drvSprite = Fast.Getter<object>(_swT, "exclamation_sprite"); _drvGm = Fast.Getter<object>(_swT, "GM");
+            var gmT = AccessTools.TypeByName("GameManager"); if (gmT != null) { _gmEx = Fast.Getter<object>(gmT, "exclamationIcon"); _gmQ = Fast.Getter<object>(gmT, "exclamationQuestion"); }
+            _wheelOk = _wheelsOf != null && _wMesh != null && _wCol != null; _markOk = _drvPeace != null && _drvSprite != null && _drvGm != null && _gmEx != null && _gmQ != null;
             _setDriving = AccessTools.Method(_ctrlT, "Set_IsDrivingArray", new[] { typeof(int), typeof(bool) }); _setProcess = AccessTools.Method(_ctrlT, "Set_CanProcess", new[] { typeof(int), typeof(bool) });
             _enableCar = AccessTools.Method(_ctrlT, "EnableCar", new[] { typeof(int), _routeT }); _moveToPool = AccessTools.Method(_ctrlT, "MoveCarToPool", new[] { typeof(int) });
             if (_instF == null || _carList == null || _carRoutes == null || _pool == null || _rbList == null || _usePooling == null || _startRoute == null || _assigned == null || _routeWps == null || _routeInfoF == null
@@ -212,7 +222,7 @@ namespace TS2MP.Plugin
             var x = e.Ext as X;
             if (x == null)
             {
-                x = new X { Rb = car.GetComponent<Rigidbody>(), Pooled = pooled, Index = index, Variant = VariantOf(car) };
+                x = new X { Rb = car.GetComponent<Rigidbody>(), Pooled = pooled, Index = index, Variant = VariantOf(car), Car = car };
                 foreach (var sw in car.GetComponentsInChildren(_swT, true)) { bool d; try { d = _isCar(sw); } catch { d = false; } if (d) { x.Driver = sw; x.Lights = _carLights(sw); break; } }
                 e.Ext = x;
             }
@@ -277,7 +287,9 @@ namespace TS2MP.Plugin
             float speed = x.Rb != null ? x.Rb.velocity.magnitude : 0f;
             ushort f = 0; if (e.Go.activeInHierarchy) f |= NerFlags.Active; if (speed > 0.5f) f |= NerFlags.Moving;
             ushort aux = 0; if (x.Lights != null && x.Lights.activeSelf) aux |= NerTrafficBits.AuxLights; if (x.Pooled) aux |= NerTrafficBits.AuxPooled; if (speed > 0.5f) aux |= NerTrafficBits.AuxDriving;
-            s = new NerState { Kind = e.Kind, Id = NerKinds.IdOf(e.Key), Flags = f, X = p.x, Y = p.y, Z = p.z, Yaw = NerInterp.PackYaw(a.y), Clip = NerTrafficRules.PackTilt(a.x, a.z), ClipTime = NerTrafficRules.Speed(speed), Aux = aux };
+            aux = NerTrafficBits.PackSteer(aux, SimSteer(x));   // NPCQA2
+            byte peace = 255; if (_markOk && x.Driver != null) { try { peace = NerConvert.Peace(_drvPeace(x.Driver)); } catch { } }
+            s = new NerState { Kind = e.Kind, Id = NerKinds.IdOf(e.Key), Flags = f, X = p.x, Y = p.y, Z = p.z, Yaw = NerInterp.PackYaw(a.y), Clip = NerTrafficRules.PackTilt(a.x, a.z), ClipTime = NerTrafficRules.Speed(speed), Aux = aux, Peace = peace };
             return true;
         }
 
@@ -379,6 +391,8 @@ namespace TS2MP.Plugin
         {
             var x = Xof(e); if (x == null) return;
             if (x.Lights != null) { bool on = (s.Aux & NerTrafficBits.AuxLights) != 0; if (x.Lights.activeSelf != on) x.Lights.SetActive(on); }
+            if (_markOk && x.Driver != null) DriverMarker(x, s.Peace);   // NPCQA2
+            x.SteerTarget = NerTrafficBits.Steer(s.Aux);
             if (!first) return;
             NerRecord rec; if (!x.Pooled && W.TryRecord(e.Key, out rec) && rec.Variant != 0 && rec.Variant != x.Variant && _mismatchKeys.Add(e.Key)) { _modelMismatch++; W.Log.Warn("NER traffic: fleet car " + e + " is model " + x.Variant.ToString("X4") + " here but " + rec.Variant.ToString("X4") + " on the simulating PC (route spawned before the seeded roll; pose and collisions follow the simulator)"); }
             var pos = new Vector3(s.X, s.Y, s.Z); var rot = Rot(s);
@@ -391,6 +405,78 @@ namespace TS2MP.Plugin
             var x = Xof(e); if (x == null) return;
             x.P = pos; x.R = Quaternion.Euler(NerTrafficRules.Pitch(e.Rx.Clip), yawDeg, NerTrafficRules.Roll(e.Rx.Clip)); x.HasTarget = true;
             if (x.Rb == null) e.T.SetPositionAndRotation(x.P, x.R);
+            if (_wheelOk) WheelFrame(x, dt);   // NPCQA2
+        }
+
+        // ---- NPCQA2: observer wheels and driver marker ----
+        // AITrafficCarWheelJob.Execute IL_0000..IL_000c places a car's wheel meshes only while its canProcess is on; the observer
+        // turns it off (the controller must not drive the car) and the kinematic body gives the WheelColliders no rotation, so in
+        // alpha.2 the wheels stood still on the observing PC. Same mirror as the observed player car (VehicleSync.WheelFrame):
+        // roll from the forward distance the shown car travelled, front wheels steered to the simulator's collider angle.
+        void BindWheels(X x)
+        {
+            x.WheelsBound = true;
+            if (!_wheelOk || x.Car == null) return;
+            var list = new List<TWheel>(4);
+            try
+            {
+                var arr = _wheelsOf(x.Car) as IList; if (arr == null) return;
+                var car = x.Car.transform; var inv = Quaternion.Inverse(car.rotation);
+                foreach (var w in arr)
+                {
+                    if (w == null) continue;
+                    var t = _wMesh(w); var col = _wCol(w); if (t == null || col == null) continue;
+                    var ct = col.transform;
+                    list.Add(new TWheel { T = t, Col = col, RestRel = inv * t.rotation, AxleL = inv * ct.right, UpL = inv * ct.up, Radius = Mathf.Max(0.05f, col.radius * Mathf.Abs(ct.lossyScale.y)), Front = car.InverseTransformPoint(ct.position).z > 0f });
+                }
+            }
+            catch { list.Clear(); }
+            x.Wheels = list.Count > 0 ? list.ToArray() : null;
+        }
+
+        // the simulator's steer: the angle the controller gave the steering (front) WheelColliders (FixedUpdate IL_0d60 / IL_0e0f)
+        float SimSteer(X x)
+        {
+            if (!x.WheelsBound) BindWheels(x);
+            var ws = x.Wheels; if (ws == null) return 0f;
+            float best = 0f;
+            for (int i = 0; i < ws.Length; i++) { var c = ws[i].Col; if (c == null) continue; float a = c.steerAngle; if (Mathf.Abs(a) > Mathf.Abs(best)) best = a; }
+            return best;
+        }
+
+        void WheelFrame(X x, float dt)
+        {
+            if (!x.WheelsBound) BindWheels(x);
+            var ws = x.Wheels; if (ws == null) return;
+            var rot = x.R; float d = x.WheelHasPos ? Vector3.Dot(x.P - x.WheelLast, rot * Vector3.forward) : 0f;
+            x.WheelLast = x.P; x.WheelHasPos = true;
+            x.Steer = NerWheelRules.SteerToward(x.Steer, x.SteerTarget, dt);
+            for (int i = 0; i < ws.Length; i++)
+            {
+                var w = ws[i]; if (w.T == null) continue;
+                w.Spin = NerWheelRules.Roll(w.Spin, d, w.Radius);
+                w.T.rotation = rot * (Quaternion.AngleAxis(w.Front ? x.Steer : 0f, w.UpL) * Quaternion.AngleAxis(w.Spin, w.AxleL) * w.RestRel);
+            }
+            _wheelFrames++;
+        }
+
+        // The driver's SidewalkAI.Update is gated on the observer (NerPedestrians), so its marker block (IL_00ae icon: exclamation
+        // below 140 peace, question mark otherwise; IL_0e5f..IL_0eae sprite on with colour (204, peace, 0) below 250, off above) never
+        // ran and the sprite kept whatever state it had - in alpha.2 every observed traffic driver showed a permanent "!". The same
+        // original rule (NerPedestrianRules.Marker) on the simulator's driver peace, written only when it changes.
+        void DriverMarker(X x, byte peace)
+        {
+            var m = NerPedestrianRules.Marker(peace);
+            if (m.Key == x.MarkKey) return;
+            x.MarkKey = m.Key;
+            try
+            {
+                var o = x.Driver; var sr = _drvSprite(o) as SpriteRenderer; if (sr == null) return;
+                var gm = _drvGm(o); var icon = gm != null ? (m.Alert ? _gmEx(gm) : _gmQ(gm)) as Sprite : null; if (icon != null && sr.sprite != icon) sr.sprite = icon;
+                sr.enabled = m.SpriteOn; if (m.SpriteOn) sr.color = new Color32(204, m.Green, 0, 255);
+                _marks++;
+            }
+            catch { }
         }
 
         public override void FixedFrame(float dt)
@@ -483,7 +569,7 @@ namespace TS2MP.Plugin
             {
                 return "traffic " + _mine.Count + " car(s) (" + (_pooled ? "pooled controller" : "route fleet") + "; fleet " + _fleet + " pooled " + _pooledCars + ", fleet rolls seeded " + _fleetSeeded + ", model mismatches " + _modelMismatch + ") drivers gated " + _drivers.Count + " gates " + _gated + " released " + _released
                     + " spawnsSkipped " + _spawnsSkipped + " poolRefused " + _poolRefused + " fromPool " + _spawnedFromPool + " poolMissing " + _poolMissing + " despawned " + _despawned + " strays " + _strays
-                    + " takeovers " + _takeovers + " routed " + _routed + " impulses sent " + _impulsesSent + " applied " + _impulsesApplied;
+                    + " takeovers " + _takeovers + " routed " + _routed + " impulses sent " + _impulsesSent + " applied " + _impulsesApplied + " wheelFrames " + _wheelFrames + " driverMarks " + _marks + (_wheelOk ? "" : " (wheel members missing)") + (_markOk ? "" : " (driver marker members missing)");
             }
         }
 

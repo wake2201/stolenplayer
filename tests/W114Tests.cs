@@ -36,6 +36,13 @@ static partial class W114Tests
         Run("QA4.01 ordered NER release, mixed baselines and native navigation", WorldTransfer);
         Run("NPC.01 no lease keeps the original NPC code, bounded takeover, release of a departed holder", NpcRoleWithoutLease);
         Run("NPC.02 teammate perception delivery: drop reasons, unchanged QA3SEAT chain, free navigation bits", NpcActionDelivery);
+        Run("NQ2.01 resident hears Player 2 with Player 2's original noise / footsteps / crouch / possession inputs (39 B snapshot noise block, swap + restore in both contexts; alpha.2 36 B refused)", NoiseInputs);
+        Run("NQ2.02 own-sensor contact inside the remote context: true inputs, never run in the wrong context, deferred selection re-applies it (alpha.2 recorded the swapped inputs)", OwnSensorInRemoteContext);
+        Run("NQ2.03 life end on the simulating PC: alarm memory of the ended life back to the scene values, bound alarms stay stale (no relabel), other player untouched; alpha.2 re-owned residual alarm as negative control", LifeEndReset);
+        Run("NQ2.04 observer traffic wheels: steer in Aux bits 8..15, roll from travelled distance, controller stays off", TrafficWheels);
+        Run("NQ2.05 observer traffic driver marker from the simulator's driver peace (alpha.2 permanent exclamation as negative control)", TrafficDriverMarker);
+        Run("NQ2.06 original NPC voice clips mirrored to the observing PC (7 VoiceSource sites, Voice event 11)", NpcVoice);
+        Run("NQ2.07 versions: protocol 68 / mod 0.1.0-alpha.3", NpcQa2Versions);
         Run("QA3S.01 tri-state occupants: unknown blocks new seating but never evicts, confirmed pursuit releases (host fleet, every source combination)", SeatUnknown);
         Run("QA3S.02 holder standstill gate, stop pick, 10 Hz stop stream, release timeline (production path + EVP / Activate_Chase IL)", SeatRelease);
         Run("QA3S.03 driver lease retried until committed, entry while the record synchronizes, voluntary exit while waiting, event-driven wanted edge", SeatPaths);

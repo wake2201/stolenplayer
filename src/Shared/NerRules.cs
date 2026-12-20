@@ -79,6 +79,30 @@ namespace TS2MP.Shared
     {
         // NerState.Aux of a traffic car: driver's car_lights active, driving (controller isDriving), pooled car
         public const ushort AuxLights = 0x0001, AuxDriving = 0x0002, AuxPooled = 0x0004;
+        // NPCQA2 (protocol 68): bits 8..15 = the simulator's front wheel steer angle (WheelCollider.steerAngle the controller wrote at
+        // FixedUpdate IL_0d60 from moveSteerNL), signed degrees; NerState.Peace of a traffic car = its driver's SidewalkAI.peace_amount.
+        public const int SteerShift = 8; public const ushort SteerMask = 0xFF00;
+        public static ushort PackSteer(ushort aux, float deg)
+        {
+            int d = float.IsNaN(deg) ? 0 : (int)Math.Round(deg); if (d > 127) d = 127; if (d < -127) d = -127;
+            return (ushort)((aux & ~SteerMask) | ((byte)(sbyte)d << SteerShift));
+        }
+        public static float Steer(ushort aux) { return (sbyte)(byte)((aux & SteerMask) >> SteerShift); }
+    }
+
+    // NPCQA2: observer wheel presentation of a traffic car (the controller's wheel job skips cars whose canProcess is off -
+    // AITrafficCarWheelJob.Execute IL_0000..IL_000c - and the kinematic observer body gives the WheelColliders no rotation).
+    // Same mirror as the observed player car (VehicleSync.WheelFrame): roll angle from the distance travelled along the car's
+    // forward axis, steer from the simulator's stream, a jump of more than MaxRollStep metres is a teleport, not rolling.
+    public static class NerWheelRules
+    {
+        public const float MaxRollStep = 5f, SteerRate = 180f;
+        public static float Roll(float spinDeg, float forwardDistance, float radius)
+        {
+            if (radius < 0.05f || float.IsNaN(forwardDistance) || Math.Abs(forwardDistance) > MaxRollStep) return spinDeg;
+            return (spinDeg + forwardDistance / radius * 57.29578f) % 360f;
+        }
+        public static float SteerToward(float current, float target, float dt) { float step = SteerRate * dt; return Math.Abs(target - current) <= step ? target : current + Math.Sign(target - current) * step; }
     }
 
     public static class NerTrafficRules
@@ -188,6 +212,9 @@ namespace TS2MP.Shared
         public const byte OnPossession = 1, InPossessionRange = 2, Invisible = 4;
         // W11.2: further inputs of the perceiving PC's PlayerScript read by SidewalkAI / PolicemanAI / CopCar (illegal, recognized, isInside)
         public const byte Illegal = 8, Recognized = 16, Inside = 32;
+        // NPCQA2: the perceiving PC's PlayerScript.isOnPossesion / isInPossesionRange (written by PossesionEntered / the residence
+        // triggers for THAT player; AI.Update IL_0938 / IL_221b / IL_223b read them for wasSeenIllegal and the possession reaction)
+        public const byte PsOnPossession = 64, PsInPossessionRange = 128;
         public static byte Pack(bool onPossession, bool inRange, bool invisible) { return (byte)((onPossession ? OnPossession : 0) | (inRange ? InPossessionRange : 0) | (invisible ? Invisible : 0)); }
         public static bool Has(byte flags, byte f) { return (flags & f) != 0; }
 

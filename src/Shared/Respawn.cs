@@ -49,6 +49,8 @@ namespace TS2MP.Shared
     {
         public bool Connected, HasData, SameScene, Present, Down, InVehicle, Hiding, Drone, Pursued;   // Pursued: W10 (LifeFlags.Pursuit of the snapshot)
         public double AgeSeconds; public float Speed; public Vec3 Feet;
+        // NPCQA2: the teammate's original noise inputs (PlayerSnapshot noise block) and crouch state, for the remote NPC context
+        public bool Crouching, Footsteps; public float Noise, ExtraNoise;
     }
 
     public static class RespawnRules

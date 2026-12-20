@@ -81,6 +81,8 @@ namespace TS2MP.Plugin
             x.E.Offence(me, endedLife); x.Why = "engaged at the respawn of P" + me; ArmedEnded++; Dirty(Sid(ai));
         }
 
+        internal static NpcEncounter EncounterOf(object ai) { Entry x; return ai != null && _enc.TryGetValue(Sid(ai), out x) ? x.E : null; }   // NPCQA2
+
         internal static bool OwnedByEnded(object ai)
         {
             Entry x; return ai != null && _enc.TryGetValue(Sid(ai), out x) && x.E.Open && x.E.Stale(Life(x.E.Owner));

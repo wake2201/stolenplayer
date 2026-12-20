@@ -40,6 +40,7 @@ namespace TS2MP.Plugin
         float _walkRef = 2.5f, _runRef = 5f, _crouchRef = 1.5f;
         // W3C/W3D local presentation state (compiled accessors, read at the send rate only)
         Func<object, bool> _torch, _carrying; Func<object, int> _held, _pickItemId, _itemAmount; Func<object, object> _carryItem, _psItems2; Type _pickT;
+        Func<object, float> _makeNoise, _extraNoise; Func<object, bool> _footsteps;   // NPCQA2: original noise inputs for the remote NPC context
         static int _attacks;                    // W3.1: original attacks of the local player (PlayerScript.Attack postfix)
         Harmony _h;
         Transform _carryT; ushort _carryId;
@@ -122,6 +123,8 @@ namespace TS2MP.Plugin
             _headTiltT = AccessTools.TypeByName("HeadTilt"); _leaning = Fast.Getter<bool>(_psType, "leaning");
             _headT = _headTiltT != null ? Fast.Getter<Transform>(_headTiltT, "headT") : null; _headNormal = _headTiltT != null ? Fast.Getter<Vector3>(_headTiltT, "position_normal") : null;
             if (_headTiltT == null || _leaning == null || _headT == null || _headNormal == null) _log.Warn("SYNC lean fields not found (HeadTilt.headT / position_normal / PlayerScript.leaning): lean not replicated");
+            _makeNoise = Fast.Getter<float>(_psType, "MakeNoise"); _extraNoise = Fast.Getter<float>(_psType, "extraNoiseWeight"); _footsteps = Fast.Getter<bool>(_psType, "makeFootsteps");
+            if (_makeNoise == null || _extraNoise == null || _footsteps == null) _log.Warn("SYNC PlayerScript MakeNoise / extraNoiseWeight / makeFootsteps not found: residents simulated here hear this player as silent");
             _psItems2 = Fast.Getter<object>(_psType, "item_IDs2"); _itemAmount = Fast.Getter<int>(AccessTools.TypeByName("ItemID"), "item_amount");
             try
             {
@@ -265,6 +268,7 @@ namespace TS2MP.Plugin
                 ReadGear(ref s, cam);
                 s.Life = (LifeFlags)(LifeSync.LocalBits | (DeathSync.LocalDown ? (byte)LifeFlags.Down : (byte)0));   // W9: bit 0 Down (W7) + regeneration eligibility bits (LifeBits)
                 s.Lean = ReadLean(flags);
+                ReadNoise(ref s);
                 var ner = NerWorld.Instance;
                 s.Stars = ner != null ? ner.Enc.Own.Stars : (byte)0;
                 // W6B: while the original DroneManager flies the drone, PS.transform rides the drone (DroneManager.Update
@@ -351,6 +355,19 @@ namespace TS2MP.Plugin
             catch { return 0; }
         }
 
+        // NPCQA2: this player's original noise values as PlayerScript calculated them this frame (no own noise model)
+        void ReadNoise(ref PlayerSnapshot s)
+        {
+            if (_makeNoise == null || _ps == null) return;
+            try
+            {
+                s.Noise = PlayerStateCodec.QuantizeNoise(_makeNoise(_ps));
+                s.ExtraNoise = PlayerStateCodec.QuantizeNoise(_extraNoise(_ps));
+                if (_footsteps(_ps)) s.NoiseBits |= PlayerSnapshot.NoiseFootsteps;
+            }
+            catch { }
+        }
+
         // W7: the teammate as seen from here (latest snapshot, not the delayed render sample) for the respawn decision.
         public TeammateView Teammate()
         {
@@ -364,6 +381,8 @@ namespace TS2MP.Plugin
             v.Pursued = (n.Life & LifeFlags.Pursuit) != 0;   // W10: respawn never next to a chased teammate
             v.InVehicle = (n.Flags & MoveFlags.InVehicle) != 0; v.Hiding = (n.Flags & MoveFlags.Hidden) != 0; v.Drone = (n.Flags & MoveFlags.Drone) != 0;
             v.Feet = n.Pos;
+            v.Crouching = (n.Flags & MoveFlags.Crouching) != 0; v.Footsteps = (n.NoiseBits & PlayerSnapshot.NoiseFootsteps) != 0;
+            v.Noise = PlayerStateCodec.DequantizeNoise(n.Noise); v.ExtraNoise = PlayerStateCodec.DequantizeNoise(n.ExtraNoise);
             RemoteSample s; if (_buffer.TrySample(Now, out s)) v.Speed = s.HorizontalSpeed;
             return v;
         }

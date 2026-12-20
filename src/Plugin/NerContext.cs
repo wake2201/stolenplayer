@@ -173,11 +173,84 @@ namespace TS2MP.Plugin
                 if (_get[4] != null && _get[4](ps)) f |= NerPerception.Illegal;
                 if (_get[6] != null && _get[6](ps)) f |= NerPerception.Recognized;
                 if (_get[7] != null && _get[7](ps)) f |= NerPerception.Inside;
+                f |= LocalPsPossession(ps);   // NPCQA2
             }
             catch { }
             return f;
         }
         internal static bool LocalPursued(NerWorld w) { Resolve(); var ps = LocalPs(w); try { return ps != null && _get[5] != null && _get[5](ps); } catch { return false; } }
+
+        // ---- NPCQA2: the remote player's ORIGINAL noise / possession inputs ----
+        // AI.Update's hearing branch reads PlayerScript.MakeNoise (IL_19b4 > 0.7, IL_1a76 > 0.4, regeneration IL_209c), the footstep
+        // branch PlayerScript.makeFootsteps / extraNoiseWeight / PlayerMotorBehavior.isCrouching (IL_1ce5..IL_1d2e) and the
+        // wasSeenIllegal / possession reaction PlayerScript.isOnPossesion / isInPossesionRange (IL_0938, IL_221b, IL_223b). In alpha.2
+        // none was swapped, so a resident reacting to Player 2 heard Player 1's noise (or silence) and judged Player 1's possession
+        // triggers. The values come from the remote player's own PlayerScript (PlayerSnapshot noise block, NerPerception Ps bits).
+        static Func<object, float> _noiseGet, _extraGet; static Action<object, float> _noiseSet, _extraSet;
+        static Func<object, bool> _stepsGet, _psPossGet, _psRangeGet, _crouchGet; static Action<object, bool> _stepsSet, _psPossSet, _psRangeSet, _crouchSet;
+        static Func<object, object> _pmbGet; static bool _inputsResolved, _inputsSwapped;
+        static float _sNoise, _sExtra; static bool _sSteps, _sPoss, _sRange, _sCrouch; static object _sPs, _sPmb;
+        internal static long InputSwaps;
+
+        static void ResolveInputs()
+        {
+            if (_inputsResolved) return; _inputsResolved = true;
+            var ps = AccessTools.TypeByName("PlayerScript"); var pmb = AccessTools.TypeByName("PlayerMotorBehavior"); if (ps == null) return;
+            _noiseGet = Fast.Getter<float>(ps, "MakeNoise"); _noiseSet = Fast.Setter<float>(ps, "MakeNoise");
+            _extraGet = Fast.Getter<float>(ps, "extraNoiseWeight"); _extraSet = Fast.Setter<float>(ps, "extraNoiseWeight");
+            _stepsGet = Fast.Getter<bool>(ps, "makeFootsteps"); _stepsSet = Fast.Setter<bool>(ps, "makeFootsteps");
+            _psPossGet = Fast.Getter<bool>(ps, "isOnPossesion"); _psPossSet = Fast.Setter<bool>(ps, "isOnPossesion");
+            _psRangeGet = Fast.Getter<bool>(ps, "isInPossesionRange"); _psRangeSet = Fast.Setter<bool>(ps, "isInPossesionRange");
+            _pmbGet = Fast.Getter<object>(ps, "PMB");
+            if (pmb != null) { _crouchGet = Fast.Getter<bool>(pmb, "isCrouching"); _crouchSet = Fast.Setter<bool>(pmb, "isCrouching"); }
+        }
+
+        // this PC's player's PlayerScript.isOnPossesion / isInPossesionRange as NerPerception Ps bits (outside any remote context
+        // the live values; inside one the saved originals - a sensor callback of this PC's player can fire during the swap)
+        internal static byte LocalPsPossession(object ps)
+        {
+            ResolveInputs(); if (ps == null || _psPossGet == null || _psRangeGet == null) return 0;
+            try
+            {
+                bool poss = _inputsSwapped && ps == _sPs ? _sPoss : _psPossGet(ps), range = _inputsSwapped && ps == _sPs ? _sRange : _psRangeGet(ps);
+                return (byte)((poss ? NerPerception.PsOnPossession : 0) | (range ? NerPerception.PsInPossessionRange : 0));
+            }
+            catch { return 0; }
+        }
+
+        internal static void SwapInputs(object ps, TeammateView tv, byte flags)
+        {
+            ResolveInputs(); if (_inputsSwapped || ps == null) return;
+            try
+            {
+                _sPs = ps;
+                if (_noiseGet != null && _noiseSet != null) { _sNoise = _noiseGet(ps); _noiseSet(ps, tv.Noise); }
+                if (_extraGet != null && _extraSet != null) { _sExtra = _extraGet(ps); _extraSet(ps, tv.ExtraNoise); }
+                if (_stepsGet != null && _stepsSet != null) { _sSteps = _stepsGet(ps); _stepsSet(ps, tv.Footsteps); }
+                if (_psPossGet != null && _psPossSet != null) { _sPoss = _psPossGet(ps); _psPossSet(ps, NerPerception.Has(flags, NerPerception.PsOnPossession)); }
+                if (_psRangeGet != null && _psRangeSet != null) { _sRange = _psRangeGet(ps); _psRangeSet(ps, NerPerception.Has(flags, NerPerception.PsInPossessionRange)); }
+                _sPmb = _pmbGet != null ? _pmbGet(ps) : null;
+                if (_sPmb != null && _crouchGet != null && _crouchSet != null) { _sCrouch = _crouchGet(_sPmb); _crouchSet(_sPmb, tv.Crouching); }
+                _inputsSwapped = true; InputSwaps++;
+            }
+            catch { RestoreInputs(); }
+        }
+
+        internal static void RestoreInputs()
+        {
+            var ps = _sPs; if (ps == null) { _inputsSwapped = false; return; }
+            try
+            {
+                if (_noiseSet != null) _noiseSet(ps, _sNoise);
+                if (_extraSet != null) _extraSet(ps, _sExtra);
+                if (_stepsSet != null) _stepsSet(ps, _sSteps);
+                if (_psPossSet != null) _psPossSet(ps, _sPoss);
+                if (_psRangeSet != null) _psRangeSet(ps, _sRange);
+                if (_sPmb != null && _crouchSet != null) _crouchSet(_sPmb, _sCrouch);
+            }
+            catch { }
+            _sPs = null; _sPmb = null; _inputsSwapped = false;
+        }
 
         // one saved frame (contexts do not nest: Enter refuses while Depth > 0)
         static readonly bool[] _sav = new bool[PsNames.Length]; static bool _savStealth; static object _ps, _gm, _npc; static GameObject _savPlayer; static Action<object, GameObject> _setPlayer;
@@ -212,6 +285,7 @@ namespace TS2MP.Plugin
             if (_gmStealth != null && _gmSetStealth != null) { _savStealth = _gmStealth(gm); _gmSetStealth(gm, false); }
             _ps = ps; _gm = gm; _npc = e.Native; _setPlayer = null;
             if (getPlayer != null && setPlayer != null) { _savPlayer = getPlayer(e.Native); setPlayer(e.Native, avatar.gameObject); _setPlayer = setPlayer; }
+            SwapInputs(ps, tv, flags);   // NPCQA2
             Depth++; Actor = actor; Key = e.Key; Avatar = avatar;
             return true;
         }
@@ -227,6 +301,7 @@ namespace TS2MP.Plugin
                 if (_get[IllegalSeenIdx] != null && _get[IllegalSeenIdx](ps)) Queue(NerConsequenceKind.SeenIllegal, 0);
                 if (gm != null && _gmStealth != null && _gmStealth(gm)) Queue(NerConsequenceKind.StealthSeen, 0);
                 for (int i = 0; i < PsNames.Length; i++) if (_set[i] != null) _set[i](ps, _sav[i]);
+                RestoreInputs();
                 if (gm != null && _gmSetStealth != null) _gmSetStealth(gm, _savStealth);
             }
             if (_setPlayer != null && _npc != null) { try { _setPlayer(_npc, _savPlayer); } catch { } }

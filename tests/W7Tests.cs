@@ -152,7 +152,7 @@ static class W7Tests
         var s = new PlayerSnapshot { Slot = 2, Seq = 9, TimeMs = 450, SceneHash = 77, Pos = new Vec3(1, 2, 3), Yaw = 90, Flags = MoveFlags.Present | MoveFlags.Grounded, Held = 3, CarryItem = 12, Life = LifeFlags.Down, Lean = -73 };
         int len; PlayerSnapshot d;
         var r = Bytes(s, out len);
-        Expect(len == 36 && PlayerStateCodec.WireSize == 36, "36 bytes incl. type (34 + life + lean)");
+        Expect(len == 39 && PlayerStateCodec.WireSize == 39, "39 bytes incl. type (34 + life + lean + NPCQA2 noise block)");
         Expect(PlayerStateCodec.TryRead(r, out d) && d.Life == LifeFlags.Down && d.Lean == -73 && d.Held == 3 && d.CarryItem == 12 && d.Pos.Z == 3, "round trip");
         var w = new NetDataWriter(); PlayerStateCodec.Write(w, s); var raw = w.CopyData();
         raw[34] = 0xEF; raw[35] = unchecked((byte)(sbyte)-128);
@@ -160,7 +160,7 @@ static class W7Tests
         Expect(PlayerStateCodec.TryRead(rr, out d) && d.Life == (LifeFlags)0x0F && d.Lean == 0, "W9: low 4 life bits (Down / Paused / Pursuit / Busy) kept, unknown high bits masked, out-of-range lean -> neutral");
         var dr = s; dr.Flags |= MoveFlags.Drone; dr.DroneItem = 400; dr.DronePos = new Vec3(5, 6, 7);
         r = Bytes(dr, out len);
-        Expect(len == 36 + PlayerStateCodec.DroneBlockSize && PlayerStateCodec.TryRead(r, out d) && d.DroneItem == 400 && d.DronePos.Y == 6 && d.Lean == -73, "drone block after life + lean");
+        Expect(len == 39 + PlayerStateCodec.DroneBlockSize && PlayerStateCodec.TryRead(r, out d) && d.DroneItem == 400 && d.DronePos.Y == 6 && d.Lean == -73, "drone block after life + lean");
         var shortPkt = new byte[35]; Array.Copy(raw, shortPkt, 35);
         var sr = new NetDataReader(shortPkt); sr.GetByte();
         Expect(!PlayerStateCodec.TryRead(sr, out d), "34 B payload (old protocol 41 sender) refused - the version check keeps mismatched peers apart anyway");
@@ -266,8 +266,8 @@ static class W7Tests
     static void Perf()
     {
         Expect(RespawnRules.MaxCandidates <= 400 && CheckpointRing.Capacity <= 8, "bounded respawn search, bounded memory");
-        Expect(PlayerStateCodec.WireSize * 20 == 720, "player state 720 B/s at 20 Hz (+40 B/s for life + lean)");
-        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.1.0-alpha.2", "protocol 67 / mod 0.1.0-alpha.2");
+        Expect(PlayerStateCodec.WireSize * 20 == 780, "player state 780 B/s at 20 Hz (+40 B/s for life + lean, NPCQA2 +60 B/s noise block)");
+        Expect(ProtocolInfo.ProtocolVersion == 68 && ProtocolInfo.ModVersion == "0.1.0-alpha.3", "protocol 68 / mod 0.1.0-alpha.3");
     }
 
     // ---------------------------------------------------------------- 13

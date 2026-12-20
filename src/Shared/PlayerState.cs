@@ -101,13 +101,18 @@ namespace TS2MP.Shared
         // W9.1 (WP13): the sender's own original wanted level (Police_Manager.current_stars while PlayerScript.isPoliceChase,
         // 0..3) in life byte bits 5-6 (no extra bytes on the wire). Personal level only, used to guard shared seats.
         public byte Stars;
+        // NPCQA2 (protocol 68): the sender's ORIGINAL noise inputs that AI.Update reads from PlayerScript while a resident reacts to
+        // this player (hearing branch IL_19b4 / IL_1a76 / IL_209c MakeNoise, IL_1ce5 / IL_1cfa extraNoiseWeight, IL_1d2e makeFootsteps).
+        // Noise / ExtraNoise = value x 100 clamped to 0..255 (QuantizeNoise); NoiseBits: NoiseFootsteps.
+        public byte Noise, ExtraNoise, NoiseBits;
+        public const byte NoiseFootsteps = 1;
 
         public bool Has(MoveFlags f) { return (Flags & f) != 0; }
     }
 
     public static class PlayerStateCodec
     {
-        public const int WireSize = 36;
+        public const int WireSize = 39;   // NPCQA2: 36 B (W7) + noise block (MakeNoise, extraNoiseWeight, footstep bit)
         public const int DroneBlockSize = 18;   // W6B: 2 item + 12 pos + 2 yaw + 1 pitch + 1 roll, only when Flags has Drone
         public const int CatBlockSize = 16;     // W9: 12 pos + 2 yaw + 1 anim + 1 events, only when the life byte has CatBit
         public const byte CatBit = 0x10;        // W9: life byte bit 4 (bits 0-3 = LifeFlags / LifeBits)
@@ -125,6 +130,7 @@ namespace TS2MP.Shared
             w.Put((byte)s.Flags);
             w.Put(s.Pitch); w.Put((byte)(((byte)s.Gear & 0x0F) | ((s.Swing & 0x0F) << 4))); w.Put(s.Held); w.Put(s.CarryItem);
             w.Put((byte)(((byte)s.Life & 0x0F) | (s.Cat ? CatBit : 0) | ((Math.Min(s.Stars, (byte)3) << StarsShift) & StarsMask))); w.Put(s.Lean);
+            w.Put(s.Noise); w.Put(s.ExtraNoise); w.Put(s.NoiseBits);
             if (s.Has(MoveFlags.Drone))
             {
                 w.Put(s.DroneItem); w.Put(s.DronePos.X); w.Put(s.DronePos.Y); w.Put(s.DronePos.Z);
@@ -147,6 +153,7 @@ namespace TS2MP.Shared
             s.Flags = (MoveFlags)r.GetByte();
             s.Pitch = r.GetSByte(); byte g = r.GetByte(); s.Gear = (GearFlags)(g & 7); s.Swing = (byte)(g >> 4); s.Held = r.GetByte(); s.CarryItem = r.GetUShort();
             byte lb = r.GetByte(); s.Life = (LifeFlags)(lb & 0x0F); s.Cat = (lb & CatBit) != 0; s.Stars = (byte)((lb & StarsMask) >> StarsShift); s.Lean = r.GetSByte(); if (s.Lean < -100 || s.Lean > 100) s.Lean = 0;   // W9: + LifeBits Paused / Pursuit / Busy
+            s.Noise = r.GetByte(); s.ExtraNoise = r.GetByte(); s.NoiseBits = r.GetByte();
             if (s.Has(MoveFlags.Drone))
             {
                 if (r.AvailableBytes < DroneBlockSize) return false;
@@ -176,6 +183,10 @@ namespace TS2MP.Shared
         }
 
         public static float DequantizeYaw(ushort q) { return q / 65535f * 360f; }
+
+        // NPCQA2: original PlayerScript noise floats on the wire (x 100, 0..2.55; the original thresholds are 0.4 / 0.7)
+        public static byte QuantizeNoise(float v) { return (byte)(float.IsNaN(v) || v <= 0f ? 0 : v >= 2.55f ? 255 : (int)(v * 100f + 0.5f)); }
+        public static float DequantizeNoise(byte q) { return q / 100f; }
     }
 
     // Reliable: sent on connect and whenever the sender's scene key or presence changes (for logs/overlay).

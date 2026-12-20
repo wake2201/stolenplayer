@@ -243,7 +243,7 @@ static class W6B2Tests
         ushort seen = Rec(wh, tv, Hideout).Lease;
         Expect(P2(wh, Req(HeavyOp.Sell, tv, seen, Hideout, true), 2) == ProposalCode.Accepted && wh.Heavy.PendingSales == 1, "H3 sale keeps its undo right");
         Expect(P2(wh, Req(HeavyOp.Unsell, tv, seen, Hideout, true), 2.1) == ProposalCode.Accepted, "H3 undo unchanged");
-        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.1.0-alpha.1", "protocol 67 / mod 0.1.0-alpha.1");
+        Expect(ProtocolInfo.ProtocolVersion == 67 && ProtocolInfo.ModVersion == "0.1.0-alpha.2", "protocol 67 / mod 0.1.0-alpha.2");
     }
 
     static string Root()

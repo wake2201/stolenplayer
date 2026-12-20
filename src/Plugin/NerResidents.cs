@@ -596,7 +596,7 @@ namespace TS2MP.Plugin
         {
             var kind = NerPerception.ActionOf(method);
             var c = ai as Component; if (kind == null || c == null || !_actorsOk) return;
-            NerEntity e; if (!_byIid.TryGetValue(c.GetInstanceID(), out e) || !e.HasState) return;
+            NerEntity e; if (!_byIid.TryGetValue(c.GetInstanceID(), out e) || !e.HasState) { if (_fwdDropped++ < 5 || _fwdDropped % 100 == 0) W.Log.Info("NPCDIAG observer perception " + kind.Value + " of this PC's player on '" + c.name + "' not forwarded: " + (e == null ? "native not registered" : "no state from the simulator yet") + " (#" + _fwdDropped + ")"); return; }
             double now = Now; long key = ((long)e.Iid << 8) | (byte)kind.Value; double at;
             if (NerAction.Perception(kind.Value) && _evAt.TryGetValue(key, out at) && now - at < 0.25) return;   // sensor repeats
             if (_evAt.Count > 256) _evAt.Clear(); _evAt[key] = now;
@@ -676,7 +676,17 @@ namespace TS2MP.Plugin
             _ownOk = ps != null && !DeathSync.LocalDown; if (ps != null) _ownPos = ps.transform.position;
             var tv = W.Players.Teammate(); var av = W.Players.AvatarTransform;
             _mateOk = tv.Connected && tv.HasData && !tv.Down && av != null && W.TeammateHere; if (_mateOk) _matePos = av.position;
+            // NPCFIX diagnostics: the teammate's availability as an NPC target, logged on change only
+            byte why = _mateOk ? (byte)0 : !tv.Connected ? (byte)1 : !tv.HasData ? (byte)2 : tv.Down ? (byte)3 : av == null ? (byte)4 : (byte)5;
+            if (why != _mateWhy)
+            {
+                _mateWhy = why; _mateChanges++;
+                if (_mateChanges <= 40 || _mateChanges % 100 == 0)
+                    W.Log.Info("NPCDIAG P" + W.Other + " as resident target on this simulating PC: " + (why == 0 ? "available" : "unavailable (" + MateWhy(why) + ")") + " (#" + _mateChanges + ")");
+            }
         }
+        byte _mateWhy = 255; long _mateChanges, _ctxDenied, _fwdDropped;
+        static string MateWhy(byte w) { switch (w) { case 1: return "not connected"; case 2: return "no snapshot"; case 3: return "down"; case 4: return "no avatar"; case 5: return "not in this region (host membership)"; default: return "-"; } }
 
         // The selected target changed. A target that became unavailable (left / down / disconnected) while the NPC saw it ends like
         // the original Player_Lost; the new target's open contact is re-applied with the original callback in its context.
@@ -739,7 +749,13 @@ namespace TS2MP.Plugin
                 if (sel != a.Sender) { _recorded++; if (sel != prev) Switched(g, prev, sel, "P" + a.Sender + " " + a.Kind, true); return; }
                 if (sel != prev) Switched(g, prev, sel, "P" + a.Sender + " " + a.Kind + " on that player's PC", false);
                 bool ctx = a.Sender != W.Me;
-                if (!EnterContext(e, g, a.Sender)) { _actionsIgnored++; return; }
+                if (!EnterContext(e, g, a.Sender))
+                {
+                    _actionsIgnored++; _ctxDenied++;
+                    if (_ctxDenied <= 5 || _ctxDenied % 100 == 0)
+                        W.Log.Info("NPCDIAG resident '" + o.name + "' could not run " + a.Kind + " of P" + a.Sender + " in its context (" + (NerContext.Depth > 0 ? "another context active" : W.Players.AvatarTransform == null ? "no avatar" : "no PlayerScript") + ", #" + _ctxDenied + ")");
+                    return;
+                }
                 _applying = true;
                 try
                 {
@@ -970,7 +986,7 @@ namespace TS2MP.Plugin
             get
             {
                 return "registered " + _registered + " updateSkipped " + _skipped + " refused " + _refused + " (" + Features + ") actions sent " + _actionsSent + " applied " + _actionsApplied + " ignored " + _actionsIgnored
-                    + " targets " + _eng.Count + " (engaged " + _engaged + " / switches " + _switches + " / released " + _released + " / recordedOnly " + _recorded + " / reapplied " + _retriggers + " / lostGone " + _lostGone + ") ctxRuns " + _ctxRuns + " psRedirects " + NerContext.Redirects + " consequences queued " + _consQueued + " applied " + _consApplied + " callsRouted " + _delayedRouted + " delayedCaptured " + _delayCaptured + " callsDropped " + _delayDropped + " ownSensorRecordedOnly " + _localIgnored
+                    + " targets " + _eng.Count + " (engaged " + _engaged + " / switches " + _switches + " / released " + _released + " / recordedOnly " + _recorded + " / reapplied " + _retriggers + " / lostGone " + _lostGone + ") ctxRuns " + _ctxRuns + " psRedirects " + NerContext.Redirects + " consequences queued " + _consQueued + " applied " + _consApplied + " callsRouted " + _delayedRouted + " delayedCaptured " + _delayCaptured + " callsDropped " + _delayDropped + " ownSensorRecordedOnly " + _localIgnored + " ctxDenied " + _ctxDenied + " fwdDropped " + _fwdDropped + " mateWhy " + (_mateWhy == 255 ? "-" : MateWhy(_mateWhy)) + " mateChanges " + _mateChanges
                     + " takeovers " + _takeovers + " failed " + _takeoverFailed + " snaps " + _snaps + " crossfades " + _crossfades + " pulses ray " + _pulsesRay + " hear " + _pulsesHear + " failed " + _pulseFailed + " indicatorWrites " + _exclWrites + " knockdownFrozen " + _knockFrozen
                     + " marks sent " + _marksSent + " applied " + _marksApplied + " | agentGate coroutine " + _coroutineGates + " frame " + _regates + " visibility evals " + _lodEvals + " writes " + _visWrites + " simulatorLodForTeammate " + _lodForMate + SprayStats;
             }

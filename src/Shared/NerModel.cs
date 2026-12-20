@@ -48,6 +48,44 @@ namespace TS2MP.Shared
         {
             return (flags & AgentKnown) == 0 ? previous : (flags & AgentEnabled) != 0;
         }
+
+        // NPCFIX: a takeover from a final baseline waits only for natives that exist on the new simulator and still lack the final
+        // state, and never longer than HandoverWaitSeconds (QA4WORLD: forever, also for keys without a native on that PC).
+        public const double HandoverWaitSeconds = 3.0;
+        public static bool HandoverReady(int existingWithoutState, double waitedSeconds)
+        {
+            return existingWithoutState <= 0 || waitedSeconds >= HandoverWaitSeconds;
+        }
+    }
+
+    // NPCFIX diagnostics: why a perception / hit action of the other player did not reach the original AI on the simulating PC.
+    // Same checks and order as NerWorld.OnAction before (region, own echo, entity, native, simulated here, encounter life).
+    public static class NerActionDrop
+    {
+        public const byte None = 0, OtherRegion = 1, OwnAction = 2, UnknownEntity = 3, NoNative = 4, NotSimulatedHere = 5, StaleLife = 6, Count = 7;
+        static readonly string[] _names = { "-", "other region", "own action", "unknown entity", "no native", "not simulated here", "stale life" };
+
+        public static byte Classify(bool sameRegion, bool fromMe, bool known, bool alive, bool local, bool lifeOk)
+        {
+            if (!sameRegion) return OtherRegion;
+            if (fromMe) return OwnAction;
+            if (!known) return UnknownEntity;
+            if (!alive) return NoNative;
+            if (!local) return NotSimulatedHere;
+            return lifeOk ? None : StaleLife;
+        }
+
+        public static string Name(byte reason) { return reason < _names.Length ? _names[reason] : "r" + reason; }
+
+        public static string Summary(long[] counts)
+        {
+            long total = 0; for (int i = 1; i < counts.Length; i++) total += counts[i];
+            if (total == 0) return "0";
+            var sb = new System.Text.StringBuilder(); sb.Append(total).Append(" (");
+            bool first = true;
+            for (int i = 1; i < counts.Length; i++) if (counts[i] != 0) { if (!first) sb.Append(", "); sb.Append(Name((byte)i)).Append(' ').Append(counts[i]); first = false; }
+            return sb.Append(')').ToString();
+        }
     }
 
     public sealed class NerLeaseBook

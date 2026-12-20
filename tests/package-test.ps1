@@ -5,7 +5,7 @@
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $protocolSrc = Get-Content (Join-Path $repo 'src\Shared\Protocol.cs') -Raw
-$ver = '0.1.0-alpha.1'
+$ver = '0.1.0-alpha.2'
 $proto = [regex]::Match($protocolSrc, 'ProtocolVersion = (\d+);').Groups[1].Value
 $name = "StolenPlayer-v$ver"
 $zip = Join-Path $repo "build\test-release\$name.zip"   # W9.3.2: tests never touch the published build\release

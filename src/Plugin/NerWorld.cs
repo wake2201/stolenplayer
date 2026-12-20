@@ -46,7 +46,11 @@ namespace TS2MP.Plugin
         WorldCensus.InteractionMap _scannedMap;
         bool _scanComplete;
         ushort _finalEpoch;
+        double _finalAt;
         readonly HashSet<ulong> _handover = new HashSet<ulong>();
+        // NPC regression diagnostics (log only): why a teammate's perception action did not reach the original AI here
+        readonly long[] _actionDrops = new long[NerActionDrop.Count];
+        long _actionsDelivered, _gatedNoSimulator, _handoverUnbound;
         readonly NerLeaseBook _book = new NerLeaseBook();
         readonly Dictionary<int, NerLease> _leases = new Dictionary<int, NerLease>();
         readonly NerPlayer[] _pl = new NerPlayer[8];
@@ -193,10 +197,10 @@ namespace TS2MP.Plugin
             DropDead();
             if (_retryRelease.Owner != 0 && now >= _retryReleaseAt)
             {
-                NerLease pending;
-                if (Live && _region == _retryRelease.Region && _leases.TryGetValue(_region, out pending) &&
-                    NerTransfer.Matches(pending, _retryRelease.Epoch, Me, true)) Release(pending);
-                else _retryRelease = default(NerLease);
+                // Still revoked from this PC: retry. After this PC left the region the release goes out without a final baseline
+                // (it simulates nothing there any more); QA4WORLD dropped it and the region kept waiting for this PC.
+                NerLease pending; var retry = _retryRelease; _retryRelease = default(NerLease);
+                if (Live && _leases.TryGetValue(retry.Region, out pending) && NerTransfer.Matches(pending, retry.Epoch, Me, true)) Release(pending);
             }
             UpdateRole(now);
             if (now >= _nextAskCheck) { _nextAskCheck = now + 0.5; AskIfNeeded(now); }
@@ -341,17 +345,34 @@ namespace TS2MP.Plugin
                 // A revocation keeps both PCs gated until a complete release.
                 else { want = NerRole.Observer; owner = l.Owner == Me ? (byte)0 : l.Owner; }   // revoking from this PC: gated, waiting for the grant
             }
-            if (Live && want == NerRole.Free) want = NerRole.Observer;
+            // No lease for this region (nobody present yet, or the host has not committed this PC's membership): the natives stay
+            // with the ORIGINAL code of this PC, as in QA3SEAT. QA4WORLD gated them here as observers of nobody - every NPC of the
+            // region froze on this PC and refused its player's perception until a grant arrived (alpha client 02:36:28 / 02:37:16:
+            // "OBSERVES the region (handover in progress); 110 native(s) gated" with lease None).
             if (want == NerRole.Owner && _finalEpoch != 0)
             {
+                // Takeover from a final baseline: wait (bounded) only for natives of THIS PC that exist and still lack the final
+                // state. A handed-over key without a native here never gets one; QA4WORLD waited for it forever and left the region
+                // with no simulating PC.
+                int waiting = 0, unbound = 0;
                 foreach (var key in _handover)
                 {
                     NerEntity entity;
-                    if (!_ents.TryGetValue(key, out entity) || !entity.Alive || !entity.HasState)
-                    { want = NerRole.Observer; break; }
+                    if (!_ents.TryGetValue(key, out entity) || !entity.Alive) unbound++;
+                    else if (!entity.HasState) waiting++;
                 }
-                if (want == NerRole.Owner) { _finalEpoch = 0; _handover.Clear(); }
+                if (!NerTransfer.HandoverReady(waiting, now - _finalAt)) want = NerRole.Observer;
+                else
+                {
+                    if (unbound > 0 || waiting > 0)
+                    {
+                        _handoverUnbound += unbound;
+                        _log.Info("NER " + Regions.Name(_region) + ": takeover of epoch " + epoch + " with " + unbound + " handed-over record(s) without a native here and " + waiting + " native(s) still without the final state after " + (now - _finalAt).ToString("0.0") + " s");
+                    }
+                    _finalEpoch = 0; _handover.Clear();
+                }
             }
+            if (Live && want == NerRole.Observer && owner == 0 && (_role != NerRole.Observer || _simOwner != 0)) _gatedNoSimulator++;
             if (want == _role && owner == _simOwner && epoch == _leaseEpoch) return;
             var was = _role; byte wasOwner = _simOwner;
             _role = want; _simOwner = owner; _leaseEpoch = epoch;
@@ -649,7 +670,7 @@ namespace TS2MP.Plugin
                     case MsgType.Encounter: { EncounterState s; if (!EncounterCodec.TryRead(r, out s)) { _malformed++; return; } Enc.OnMessage(s); return; }
                     case MsgType.NpcAlarm: { NpcAlarm a; if (!NpcAlarm.TryRead(r, out a, _alarmStars)) { _malformed++; return; } WantedGate.OnAlarm(this, a); return; }
                     case MsgType.NerLease: { NerLease l; if (!NerLease.TryRead(r, out l)) { _malformed++; return; } _leaseMsgs++; if (!_host) ApplyLease(l); return; }
-                    case MsgType.NerRelease: { NerRelease x; if (!NerRelease.TryRead(r, out x)) { _malformed++; return; } NerLease g; if (_host && x.Slot == Other && (x.Region != _region || _finalEpoch == x.Epoch) && _book.OnRelease(x, Now, out g)) HostCommit(g, "released by P" + x.Slot); return; }
+                    case MsgType.NerRelease: { NerRelease x; if (!NerRelease.TryRead(r, out x)) { _malformed++; return; } NerLease g; if (_host && x.Slot == Other && (x.Region != _region || _finalEpoch == x.Epoch || !Present(x.Region, x.Slot)) && _book.OnRelease(x, Now, out g)) HostCommit(g, "released by P" + x.Slot); return; }
                     case MsgType.NerResync: { NerResync x; if (!NerResync.TryRead(r, out x)) { _malformed++; return; } OnResync(x); return; }
                     case MsgType.NerBaseline: OnBaseline(r); return;
                     case MsgType.NerEvent: { NerEvent e; if (!NerEvent.TryRead(r, out e)) { _malformed++; return; } OnEvent(e); return; }
@@ -702,7 +723,7 @@ namespace TS2MP.Plugin
                     { _in[h.Owner] = null; Ask(h.Owner, NerResync.ReasonGap, Now, false); return; }
                 if (final)
                 {
-                    _finalEpoch = h.Epoch; _handover.Clear();
+                    _finalEpoch = h.Epoch; _finalAt = Now; _handover.Clear();
                     foreach (var rec in _complete) if (NerKinds.Regional(rec.State.Kind)) _handover.Add(rec.State.Key);
                 }
             }
@@ -838,13 +859,23 @@ namespace TS2MP.Plugin
         void OnAction(NerAction a)
         {
             _actionsRecv++;
-            if (a.Region != _region || a.Sender == Me) return;
-            NerEntity e; if (!_ents.TryGetValue(a.Key, out e) || !e.Local || !e.Alive) return;   // not simulated here (any more): the new owner decides
-            if (a.Life != 0 && a.Life != e.Life) return;
+            NerEntity e; _ents.TryGetValue(a.Key, out e);
+            byte drop = NerActionDrop.Classify(a.Region == _region, a.Sender == Me, e != null, e != null && e.Alive, e != null && e.Local, a.Life == 0 || (e != null && a.Life == e.Life));
+            if (drop != NerActionDrop.None) { ActionDropped(a, drop); return; }   // not simulated here (any more): the new owner decides
+            _actionsDelivered++;
             _replaying = true;
             try { e.A.OnAction(e, a); }
             catch (Exception ex) { _log.Warn("NER action " + a.Kind + " on " + e + " failed: " + ex.Message); }
             finally { _replaying = false; }
+        }
+
+        // NPC diagnostics: the first drops of every reason, then every 100th, with this PC's role and lease (log only).
+        void ActionDropped(NerAction a, byte reason)
+        {
+            long n = ++_actionDrops[reason];
+            if (n > 5 && n % 100 != 0) return;
+            NerLease l; string lease = _leases.TryGetValue(_region, out l) ? l.ToString() : "no lease";
+            _log.Info("NPCDIAG action " + a.Kind + " of P" + a.Sender + " on " + NerKinds.Name(a.Key) + " not run: " + NerActionDrop.Name(reason) + " (#" + n + "; this PC " + _role + " in " + Regions.Name(_region) + ", action region " + Regions.Name(a.Region) + ", " + lease + ")");
         }
 
         // W11.3 (G1): stamped with the target's encounter as this PC knows it now (life 0 = use the current one); an NPC alarm passes
@@ -940,7 +971,7 @@ namespace TS2MP.Plugin
                     + " | baselines sent " + _baselinesSent + " recv " + _baselinesRecv + " regionalIgnored " + _recordsDropped + " missingNative " + _missingNative + " scansBeforeBind " + _scansBeforeBind + " | events sent " + _eventsSent + " applied " + _eventsApplied
                     + (ib != null ? " inbound live " + ib.Live + " buffered " + ib.Buffered + " dup " + ib.Duplicates + " gaps " + ib.Gaps + " overflows " + ib.Overflows + " droppedByBaseline " + ib.DroppedByBaseline : " inbound none")
                     + " | states sent " + _statesSent + " parts " + _statePartsSent + " (~" + (_stateBytes / 1024) + " KB, largest " + _largest + " B, refused " + _refusedParts + ") applied " + _statesApplied + " refused " + _stateRefused + " (stale life " + _rx.StaleLives + ", old snapshot " + _rx.OldSnapshots + ", wrong owner " + _rx.WrongOwner + ")"
-                    + " | actions sent " + _actionsSent + " recv " + _actionsRecv + " consequences sent " + _consSent + " recv " + _consRecv + " resync asked " + _resyncAsked + " served " + _resyncServed + " malformed " + _malformed + " collisions " + _collisions + " tick " + _lastTickMs.ToString("0.00") + " ms";
+                    + " | actions sent " + _actionsSent + " recv " + _actionsRecv + " delivered " + _actionsDelivered + " dropped " + NerActionDrop.Summary(_actionDrops) + " gatedNoSimulator " + _gatedNoSimulator + " handoverUnbound " + _handoverUnbound + " consequences sent " + _consSent + " recv " + _consRecv + " resync asked " + _resyncAsked + " served " + _resyncServed + " malformed " + _malformed + " collisions " + _collisions + " tick " + _lastTickMs.ToString("0.00") + " ms";
             }
         }
 

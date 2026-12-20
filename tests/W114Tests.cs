@@ -34,6 +34,8 @@ static partial class W114Tests
         Run("QA4.03 arrest interruption and native controls", WorldRespawn);
         Run("QA4.02 original laptop, garage gate and camera paths plus host arbitration for both players", WorldInteractions);
         Run("QA4.01 ordered NER release, mixed baselines and native navigation", WorldTransfer);
+        Run("NPC.01 no lease keeps the original NPC code, bounded takeover, release of a departed holder", NpcRoleWithoutLease);
+        Run("NPC.02 teammate perception delivery: drop reasons, unchanged QA3SEAT chain, free navigation bits", NpcActionDelivery);
         Run("QA3S.01 tri-state occupants: unknown blocks new seating but never evicts, confirmed pursuit releases (host fleet, every source combination)", SeatUnknown);
         Run("QA3S.02 holder standstill gate, stop pick, 10 Hz stop stream, release timeline (production path + EVP / Activate_Chase IL)", SeatRelease);
         Run("QA3S.03 driver lease retried until committed, entry while the record synchronizes, voluntary exit while waiting, event-driven wanted edge", SeatPaths);

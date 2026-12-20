@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.1
+
+- **Continue** after getting caught now respawns you beside your own parked car in the current area. Player 2 is only used as the respawn point when no own car is nearby.
+
 ## v0.1.0-alpha.1 — Public Alpha
 
 First public alpha prepared for two players on Windows with Thief Simulator 2 build 1.27c.

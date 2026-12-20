@@ -42,7 +42,7 @@ static partial class W114Tests
         Run("NQ2.04 observer traffic wheels: steer in Aux bits 8..15, roll from travelled distance, controller stays off", TrafficWheels);
         Run("NQ2.05 observer traffic driver marker from the simulator's driver peace (alpha.2 permanent exclamation as negative control)", TrafficDriverMarker);
         Run("NQ2.06 original NPC voice clips mirrored to the observing PC (7 VoiceSource sites, Voice event 11)", NpcVoice);
-        Run("NQ2.07 versions: protocol 70 / mod 0.1.0-alpha.5", NpcQa2Versions);
+        Run("NQ2.07 versions: protocol 70 / mod 0.1.1", NpcQa2Versions);
         Run("NPP.01 original AI is single-player: no registry, one player reference, hearing flag + possession gates for the local player (adapter decision)", SinglePlayerPerception);
         Run("NPP.02 per-player hearing flag + move timer swapped with the remote context, teammate hearing callbacks in their context (alpha.3 shared flag as negative control)", PerPlayerHearing);
         Run("NPP.03 second pass of the original hearing block IL_1954..IL_2041 for the other player, regeneration blocked while that player is noisy (alpha.3 masking as negative control)", SecondHearingPass);
@@ -51,7 +51,7 @@ static partial class W114Tests
         Run("NPP.06 contacts re-announced after a respawn in place and after a handover (alpha.3 inaudible respawned player as negative control)", ContactRefresh);
         Run("NPP.07 every contact of a down / ended life forgotten with its hearing state", StaleContacts);
         Run("NPP.08 running and shoes of the heard player (spare noise bit, 39 B kept)", RunShoes);
-        Run("NPP.09 versions: protocol 70 / mod 0.1.0-alpha.5", NpcParVersions);
+        Run("NPP.09 versions: protocol 70 / mod 0.1.1", NpcParVersions);
         Run("NVS.01 sight ray aimed by ray_look_at in AI.Update IL_0fe3..IL_1391, skipped on the observed AI; observer runs the original aim for its player (alpha.4 never aimed it: negative control)", SightAimFacts);
         Run("NVS.02 sustained sight contact + recognition gates: Player_Is_Seen above / below per player (Seen Arg, Eng.Vert swapped with the context; alpha.4 shared flag as negative control)", SightRecognition);
         Run("NVS.03 hearing -> sight transition for either player, a heard P1 never masks a seen P2", HearToSight);
@@ -64,7 +64,7 @@ static partial class W114Tests
         Run("NVS.10 independent police and the wanted seat interlock untouched (log-only additions)", PoliceUntouched);
         Run("NVS.11 NPCPAR hearing parity kept (vertical swap nested in the hearing swap, second pass model)", HearingKept);
         Run("NVS.12 traffic adapter untouched", TrafficUntouched);
-        Run("NVS.13 versions: protocol 70 / mod 0.1.0-alpha.5", NpcVisVersions);
+        Run("NVS.13 versions: protocol 70 / mod 0.1.1", NpcVisVersions);
         Run("QA3S.01 tri-state occupants: unknown blocks new seating but never evicts, confirmed pursuit releases (host fleet, every source combination)", SeatUnknown);
         Run("QA3S.02 holder standstill gate, stop pick, 10 Hz stop stream, release timeline (production path + EVP / Activate_Chase IL)", SeatRelease);
         Run("QA3S.03 driver lease retried until committed, entry while the record synchronizes, voluntary exit while waiting, event-driven wanted edge", SeatPaths);

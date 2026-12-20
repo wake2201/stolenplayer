@@ -3337,6 +3337,28 @@ namespace TS2MP.Plugin
             if (h.HasValue) output.Add(new Vec3(h.Value.x, h.Value.y, h.Value.z));
         }
 
+        // Continue after getting caught: the player's own car in this scene to respawn beside (DeathSync anchor OwnVehicle).
+        // The car the player last used (current_vehicle) when it is one of the own cars, else the nearest own car; only an
+        // active, unlocked, stopped car (a car the teammate is driving away is no anchor). what = car name for the log.
+        internal bool RespawnVehicle(UnityEngine.Object ps, Vector3 near, out Vector3 pos, out string what)
+        {
+            pos = Vector3.zero; what = null;
+            var cur = ps != null && _psVehicle != null ? _psVehicle(ps) : null;
+            LocalCar best = null; float bd = float.MaxValue; double now = Now;
+            foreach (var lc in _local)
+            {
+                if (lc.Car == null || lc.T == null || !lc.Active || !lc.Unlocked) continue;
+                bool moving = lc.Observed ? !lc.Remote.Stopped(now) : (lc.Rb != null && !lc.Rb.isKinematic && lc.Rb.velocity.magnitude > RespawnRules.MaxVehicleSpeed);
+                if (moving) continue;
+                if (cur != null && ReferenceEquals(lc.Car, cur)) { best = lc; break; }
+                float d = Flat(lc.T.position, near);
+                if (d < bd) { bd = d; best = lc; }
+            }
+            if (best == null) return false;
+            pos = best.T.position; what = best.Field + ":" + best.Go.name + "#" + best.Id;
+            return true;
+        }
+
         internal Vector3? RegionSpawnPoint(Vector3 near)
         {
             var lp = SpawnLeavePoint(near);

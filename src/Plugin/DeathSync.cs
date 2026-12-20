@@ -556,7 +556,9 @@ namespace TS2MP.Plugin
             var mateState = RespawnRules.Teammate(mate);
             _vehicles.RegionSpawnPoints(here, _spawns);
             _ring.NewestFirst(_ringScene, _cps);
-            RespawnRules.Anchors(mate, _cps, _spawns, _ring.HasSceneStart, _ring.SceneStart, _anchors);
+            Vector3 carPos; string carWhat;
+            bool hasCar = _vehicles.RespawnVehicle(ps as UnityEngine.Object, here, out carPos, out carWhat);
+            RespawnRules.Anchors(hasCar, new Vec3(carPos.x, carPos.y, carPos.z), mate, _cps, _spawns, _ring.HasSceneStart, _ring.SceneStart, _anchors);
             CollectPolice(ps);
             Vector3 feet = Vector3.zero; RespawnAnchor used = default(RespawnAnchor); int tested = 0; bool found = false, policeRelaxed = false;
             for (int pass = 0; pass < 2 && !found; pass++)
@@ -581,7 +583,7 @@ namespace TS2MP.Plugin
                 why = "no validated position in " + Regions.Name(_world.LocalRegion) + " (" + _anchors.Count + " anchor(s), " + tested + " candidate(s), teammate " + mateState + ", " + ms.ToString("0.00") + " ms)";
                 return false;
             }
-            _log.Info("RESPAWN begin " + Slot + " episode #" + _ep.Id + ": in place, " + used.Kind + " (teammate " + mateState + ", " + _cps.Count + " own checkpoint(s), "
+            _log.Info("RESPAWN begin " + Slot + " episode #" + _ep.Id + ": in place, " + used.Kind + " (own car " + (hasCar ? carWhat : "none") + ", teammate " + mateState + ", " + _cps.Count + " own checkpoint(s), "
                 + _police.Count + " police" + (policeRelaxed ? ", police clearance relaxed" : "") + ") -> " + Fmt(feet) + ", " + Vector3.Distance(here, feet).ToString("0.0") + " m from the capture point; "
                 + tested + " candidate(s) in " + ms.ToString("0.00") + " ms | before: " + Diag());
             Restore(gm, ps, caughtObj);

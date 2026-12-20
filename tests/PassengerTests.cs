@@ -350,7 +350,7 @@ static class PassengerTests
         Expect(VehicleRecord.TryParse(b, out p) && p.ReleaseRider && p.Unlocked, "committed release round trip");
         b[1] = 0x40;
         Expect(!VehicleRecord.TryParse(b, out p), "unknown record flag bits rejected");
-        Expect(ProtocolInfo.ProtocolVersion == 70 && ProtocolInfo.ModVersion == "0.1.0-alpha.5", "protocol 70 / mod 0.1.0-alpha.5");
+        Expect(ProtocolInfo.ProtocolVersion == 70 && ProtocolInfo.ModVersion == "0.1.1", "protocol 70 / mod 0.1.1");
         Expect(WorldKeys.VehicleRide == "vehicleRide", "key");
     }
 

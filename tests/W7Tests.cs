@@ -86,6 +86,11 @@ static class W7Tests
         car.Speed = 9f;
         RespawnRules.Anchors(car, cps, false, default(Vec3), false, default(Vec3), a);
         Expect(a.Count == 2 && a[0].Kind == AnchorKind.Checkpoint, "moving car: own checkpoint instead");
+        RespawnRules.Anchors(true, new Vec3(7, 0, 7), Mate(), cps, null, false, default(Vec3), a);
+        Expect(a.Count == 4 && a[0].Kind == AnchorKind.OwnVehicle && a[0].Pos.X == 7 && !a[0].TryCenter && a[0].Radii == RespawnRules.CarRadii
+            && a[1].Kind == AnchorKind.Teammate && a[2].Kind == AnchorKind.Checkpoint, "Continue: beside the own car first (never inside), teammate only as the fallback");
+        RespawnRules.Anchors(false, default(Vec3), Mate(), cps, null, false, default(Vec3), a);
+        Expect(a.Count == 3 && a[0].Kind == AnchorKind.Teammate, "no own car in this scene: teammate as before");
     }
 
     // ---------------------------------------------------------------- 03
@@ -267,7 +272,7 @@ static class W7Tests
     {
         Expect(RespawnRules.MaxCandidates <= 400 && CheckpointRing.Capacity <= 8, "bounded respawn search, bounded memory");
         Expect(PlayerStateCodec.WireSize * 20 == 780, "player state 780 B/s at 20 Hz (+40 B/s for life + lean, NPCQA2 +60 B/s noise block)");
-        Expect(ProtocolInfo.ProtocolVersion == 70 && ProtocolInfo.ModVersion == "0.1.0-alpha.5", "protocol 70 / mod 0.1.0-alpha.5");
+        Expect(ProtocolInfo.ProtocolVersion == 70 && ProtocolInfo.ModVersion == "0.1.1", "protocol 70 / mod 0.1.1");
     }
 
     // ---------------------------------------------------------------- 13

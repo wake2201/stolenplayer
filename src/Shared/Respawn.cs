@@ -20,7 +20,7 @@
 //     "may save here" test CheckIfCanSave = not in a chase, not seen by an NPC, not trespassing (isOnPossesion), not passing
 //     time, not bleeding, no drone, story not block_saving, not hiding (and the car door not blocked when seated).
 // Multiplayer rule (W7): a caught / dead player respawns IN PLACE (same scene, no load, no save, no checkpoint reload) at a
-// validated position: near the teammate when the teammate is alive, present, in the same scene and not in a moving car;
+// validated position: beside the player's own parked car in this scene first (Continue after getting caught), else near the teammate when the teammate is alive, present, in the same scene and not in a moving car;
 // otherwise at its own most recent safe checkpoint in this region (positions where the original CheckIfCanSave allowed a
 // save), then the original regional spawn (leave point / the position the original placed it at on scene load). The
 // original hideout transition is only the fallback when no in-scene position validates.
@@ -35,7 +35,7 @@ namespace TS2MP.Shared
     // Why the teammate is not a respawn anchor (diagnostics + tests).
     public enum TeammateState : byte { Available = 0, Disconnected = 1, NoData = 2, OtherScene = 3, NotPresent = 4, Down = 5, Hiding = 6, Drone = 7, MovingVehicle = 8, NoLocalRegion = 9, Pursued = 10 }   // 10: W10 (respawn never next to a chased teammate)
 
-    public enum AnchorKind : byte { Teammate = 0, TeammateVehicle = 1, Checkpoint = 2, RegionSpawn = 3, SceneStart = 4 }
+    public enum AnchorKind : byte { Teammate = 0, TeammateVehicle = 1, Checkpoint = 2, RegionSpawn = 3, SceneStart = 4, OwnVehicle = 5 }   // 5: Continue respawns beside the player's own car first
 
     public struct RespawnAnchor
     {
@@ -97,7 +97,15 @@ namespace TS2MP.Shared
         // W7.1: every original regional spawn of THIS scene (leave points nearest first, or the hideout spawn), bounded.
         public static void Anchors(TeammateView t, IList<Vec3> checkpointsNewestFirst, IList<Vec3> regionSpawnsNearestFirst, bool hasSceneStart, Vec3 sceneStart, List<RespawnAnchor> output)
         {
+            Anchors(false, default(Vec3), t, checkpointsNewestFirst, regionSpawnsNearestFirst, hasSceneStart, sceneStart, output);
+        }
+
+        // Continue on the caught screen: beside the player's own (parked, same-scene) car first, then the teammate, then the
+        // own checkpoints / regional spawns / scene start as before.
+        public static void Anchors(bool hasVehicle, Vec3 vehicle, TeammateView t, IList<Vec3> checkpointsNewestFirst, IList<Vec3> regionSpawnsNearestFirst, bool hasSceneStart, Vec3 sceneStart, List<RespawnAnchor> output)
+        {
             output.Clear();
+            if (hasVehicle) output.Add(new RespawnAnchor { Kind = AnchorKind.OwnVehicle, Pos = vehicle, Radii = CarRadii });
             if (Teammate(t) == TeammateState.Available)
                 output.Add(t.InVehicle ? new RespawnAnchor { Kind = AnchorKind.TeammateVehicle, Pos = t.Feet, Radii = CarRadii }
                                        : new RespawnAnchor { Kind = AnchorKind.Teammate, Pos = t.Feet, Radii = FootRadii });

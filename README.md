@@ -4,7 +4,7 @@
 
 Scout a house together, split up to collect loot, then meet at the car for the getaway. StolenPlayer lets a second player join the host’s campaign over a direct connection. It’s an unofficial mod, and some actions can still leave the two players seeing different things.
 
-[Download](https://github.com/wake2201/stolenplayer/releases) · [What's changed](CHANGELOG.md) · [Report a bug](https://github.com/wake2201/stolenplayer/issues/new/choose) · [Support on Ko-fi](https://ko-fi.com/wakee)
+[Download](https://github.com/wake2201/stolenplayer/releases) · [Watch Gameplay](https://streamable.com/rjtx5x) · [What's changed](CHANGELOG.md) · [Report a bug](https://github.com/wake2201/stolenplayer/issues/new/choose) · [Support on Ko-fi](https://ko-fi.com/wakee)
 
 > **Back up your saves before playing.** Co-op can change the host’s campaign. With the game closed, both players should copy `%USERPROFILE%\AppData\LocalLow\CookieDev\Thief Simulator 2` and, if present, `%LOCALAPPDATA%\TS2MP` to a separate location. Use a campaign you can afford to lose.
 

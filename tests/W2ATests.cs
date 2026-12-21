@@ -238,7 +238,7 @@ static class W2ATests
         // wire round trip
         var t = new ObjectTxnRequest { Txn = 9, Op = ObjectOp.Set, Kind = B, Ns = Madison, Hash = Planks, State = 1, BaseVer = 0, Epoch = 3 };
         ObjectTxnRequest back; Expect(ObjectTxnRequest.TryParse(t.ToBytes(), out back) && back.Kind == B && back.Hash == Planks && back.State == 1 && back.Epoch == 3, "objTxn carries the new kind unchanged");
-        Expect(ProtocolInfo.ProtocolVersion == 70 && ProtocolInfo.ModVersion == "0.1.1", "protocol 70 / mod 0.1.1");
+        Expect(ProtocolInfo.ProtocolVersion == 71 && ProtocolInfo.ModVersion == "0.1.2", "protocol 71 / mod 0.1.2");
     }
 
     // ---------------------------------------------------------------- 02

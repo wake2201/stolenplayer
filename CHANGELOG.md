@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.1.2
+
+Campaign progression and multiplayer integrity fixes. Both players must use v0.1.2 (protocol 71); v0.1.1 cannot join.
+
+- **Starter car and items:** after the prologue the campaign gets its starter car once, and Player 2 receives the original prologue starter items (crowbar, flashlight) once.
+- **First hideout journey:** Player 2 can travel on foot like Player 1.
+- **Story pickups (drone):** either player can pick up the mission item. The story advances once, and each player ends up with their own drone. Ordinary loot stays shared as before.
+- **Heavy objects:** a sold or loaded computer / TV stays consumed. It can no longer reappear in the car, in a save or after leaving the area, and it can no longer be sold twice.
+- **Wanted posters:** recognition works for both players through the original mechanic. The location alert is shared, and each player is judged on their own posters and ski mask.
+- **Jail:** freeing the associate works from either player's game, and the story advances once. Jail guards no longer re-arrest a player who is sitting in the closed cell (this ended the endless "Load Save → arrested again" loop).
+- **Hearts:** audited against the 0.1.1 logs with no changes needed: 2 hearts per player, −5% / −10%, one charge per death.
+
+Known limitations: the jail associate follows each player's own game (her position is not shared between the two PCs). Poster objects taken down on one PC are not removed on the other; the shared alert still ends for both.
+
 ## v0.1.1
 
 - **Continue** after getting caught now respawns you beside your own parked car in the current area. Player 2 is only used as the respawn point when no own car is nearby.

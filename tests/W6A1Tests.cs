@@ -192,7 +192,7 @@ static class W6A1Tests
         foreach (var bad in new[] { "FindObjectsOfType", "GameObject.Find(", "Resources.FindObjectsOfTypeAll" }) Expect(ui.IndexOf(bad, StringComparison.Ordinal) < 0, "no scene-wide search in the menu UI: " + bad);
         var dev = Strip(Src("Plugin", "MultiplayerMenu.Dev.cs"));
         Expect(dev.Contains("if (_devInfo != null && now < _devInfoAt) return _devInfo;") && dev.Contains("if (_stepLabels == null)"), "developer status / list strings cached");
-        Expect(ProtocolInfo.ProtocolVersion == 70, "current protocol 70");
+        Expect(ProtocolInfo.ProtocolVersion == 71, "current protocol 70");
     }
 
     // ---------------------------------------------------------------- 08
@@ -203,7 +203,7 @@ static class W6A1Tests
         Expect(StoryRules.Decide(true, false, 18, "story14", r, out why) == ProposalCode.Accepted && StoryRules.Decide(true, false, 19, "story15", r, out why) == ProposalCode.Stale, "W6A decision unchanged");
         var ps = Strip(Src("Plugin", "ParcelSync.cs"));
         Expect(ps.Contains("if (!i._host && !StorySync.ClientHandlesStory && _noteAdvance(__instance)) { _setNoteAdvance(__instance, false);"), "W2B fallback unchanged");
-        Expect(ProtocolInfo.ProtocolVersion == 70 && ProtocolInfo.ModVersion == "0.1.1", "protocol 70 / mod 0.1.1");
+        Expect(ProtocolInfo.ProtocolVersion == 71 && ProtocolInfo.ModVersion == "0.1.2", "protocol 71 / mod 0.1.2");
     }
 
     // ---------------------------------------------------------------- helpers

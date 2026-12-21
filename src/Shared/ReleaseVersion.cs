@@ -10,7 +10,7 @@ namespace TS2MP.Shared
 {
     internal static class ReleaseVersion
     {
-        public const string Public = "0.1.1";
-        public const string Numeric = "0.1.1.0";
+        public const string Public = "0.1.2";
+        public const string Numeric = "0.1.2.0";
     }
 }

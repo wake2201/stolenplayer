@@ -127,8 +127,10 @@ static class WorldMirrorTests
         Expect(KeyPolicy.OwnerOf("Storage_Item_7") == KeyOwner.MultiplayerOwned && KeyPolicy.OwnerOf("CurrentCar") == KeyOwner.MultiplayerOwned, "mod-owned");
         Expect(KeyPolicy.OwnerOf("Totally_Unknown") == KeyOwner.Unknown, "unknown");
         Expect(KeyPolicy.OwnerOf("ItemDay_Laptop") == KeyOwner.HostWorld, "world");
-        int mirrored = 0; foreach (var f in KeyPolicy.Families) { if (f.Mirrored) { mirrored++; Expect(f.Id != 0 && f.Owner == KeyOwner.HostWorld && !string.IsNullOrEmpty(f.Evidence), "mirrored family " + f.Prefix + " documented"); } }
-        Expect(mirrored == 6, "six mirrored families");
+        string key0; int mirrored = 0; foreach (var f in KeyPolicy.Families) { if (f.Mirrored) { mirrored++; Expect(f.Id != 0 && f.Owner == KeyOwner.HostWorld && !string.IsNullOrEmpty(f.Evidence), "mirrored family " + f.Prefix + " documented"); } }
+        Expect(mirrored == 8, "eight mirrored families (0.1.2: + the location police alerts madison / hillville, W115Tests R5)");
+        Expect(KeyPolicy.MirroredFamily("madison") == KeyPolicy.FamAlertMadison && KeyPolicy.MirroredFamily("hillville") == KeyPolicy.FamAlertHillville, "location alert families");
+        Expect(!KeyPolicy.TryCompose(KeyPolicy.FamAlertMadison, "x", out key0) && KeyPolicy.TryCompose(KeyPolicy.FamAlertMadison, "", out key0) && key0 == "madison", "exact alert keys");
         string key; Expect(KeyPolicy.TryCompose(KeyPolicy.FamItemDay, "Vase", out key) && key == "ItemDay_Vase", "compose");
         Expect(!KeyPolicy.TryCompose(KeyPolicy.FamEventDay, "x", out key) && !KeyPolicy.TryCompose(99, "x", out key), "compose refuses bad suffix / family");
     }

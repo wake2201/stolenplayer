@@ -776,6 +776,7 @@ namespace TS2MP.Plugin
                 if (ProposalResultHook17 != null && ProposalResultHook17(id, code)) return; // W9.3.3 shared missions / routines / RobTips (W933Router)
                 if (ProposalResultHook18 != null && ProposalResultHook18(id, code)) return; // W11.4 shared interactables (InteractSync)
                 if (ProposalResultHook19 != null && ProposalResultHook19(id, code)) return; // W11.4 shop transactions (ShopSync)
+                if (ProposalResultHook20 != null && ProposalResultHook20(id, code)) return; // 0.1.2 location alert calls (RecognitionSync)
                 if (_sleep.IsStart(id))
                 {
                     _sleep.StartResult(ok);
@@ -862,6 +863,7 @@ namespace TS2MP.Plugin
         internal Func<uint, ProposalCode, bool> ProposalResultHook17;  // W9.3.3 W933Router (w93acc / w93step / w93hab / w93tip)
         internal Func<uint, ProposalCode, bool> ProposalResultHook18;  // W11.4 InteractSync (wactTxn)
         internal Func<uint, ProposalCode, bool> ProposalResultHook19;  // W11.4 ShopSync (w114buy)
+        internal Func<uint, ProposalCode, bool> ProposalResultHook20;  // 0.1.2 RecognitionSync (w115alert)
         internal Func<uint, ProposalCode, bool> ProposalResultHook15;  // W9.1 SharedXpSync (w9xp)
         internal Func<uint, ProposalCode, bool> ProposalResultHook14;  // W9 LifeSync (w9death / w9bankOp / w9home)
         // M4.3.3 hotfix: bounded recovery when an expected entry (Player-2 record) is missing on the client.

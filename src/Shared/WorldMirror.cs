@@ -51,7 +51,7 @@ namespace TS2MP.Shared
     public static class KeyPolicy
     {
         public const int MaxSuffixChars = 120;
-        public const byte FamItemDay = 1, FamDailyEvent = 2, FamEventDay = 3, FamGeneratedEvents = 4, FamHotItem = 5, FamHotItemDay = 6;
+        public const byte FamItemDay = 1, FamDailyEvent = 2, FamEventDay = 3, FamGeneratedEvents = 4, FamHotItem = 5, FamHotItemDay = 6, FamAlertMadison = 7, FamAlertHillville = 8;
 
         static bool Digits(string k, int from, int max)
         {
@@ -84,6 +84,11 @@ namespace TS2MP.Shared
                 "HotItemManager.NewRandomItem (Random) -> HotItemManager.InitializeThis", null),
             new KeyFamily(FamHotItemDay, "CurrentDayHotItem", true, KeyOwner.HostWorld, true, "W2",
                 "HotItemManager.NewRandomItem -> HotItemManager.InitializeThis", null),
+            // 0.1.2: location police alert (wanted posters) - one shared world value (Recognition.cs)
+            new KeyFamily(FamAlertMadison, "madison", true, KeyOwner.HostWorld, true, "0.1.2 RecognitionSync",
+                "Location_Manager.SetAlert (Police_Manager.Activate_Chase / SpawnNewPoliceCar) / RemoveAlert (GameManager.RemoveOnePoster) -> CheckIfPoliceAlerted (Location_Check.OnEnable: posters + PS.recognized)", null),
+            new KeyFamily(FamAlertHillville, "hillville", true, KeyOwner.HostWorld, true, "0.1.2 RecognitionSync",
+                "same as madison (GameManager.location_scripts[1])", null),
 
             // ---- classified, NOT mirrored (documented owner) ----
             new KeyFamily(0, "Storage_Item_", false, KeyOwner.MultiplayerOwned, false, "M4.3.2b CarBoxSync", "ItemID.Save_Item_Amount; shared CarBox is host-authoritative", null),

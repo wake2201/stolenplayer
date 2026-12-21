@@ -453,6 +453,8 @@ namespace TS2MP.Shared
         public Func<byte, StateEntry, ProposalCode> XpHook;          // W9.1 host plugin: shared XP reports / acks (SharedXpSync)
         public Func<byte, StateEntry, ProposalCode> W9Hook;          // W9 host plugin: death / bank / home proposals (LifeSync)
         public Func<byte, StateEntry, ProposalCode> W933Hook;        // W9.3.3 host plugin: shared missions / routines / RobTips proposals (W933Router)
+        public Func<byte, LocAlertRequest, ProposalCode> LocAlertHook;   // 0.1.2 host plugin: Player 2's location alert calls (RecognitionSync)
+        public readonly LocAlertBook LocAlerts = new LocAlertBook();
         public Func<byte, StateEntry, ProposalCode> ShopHook;        // W11.4 phase 7 host plugin: shop transactions "w114buy" (ShopSync)
         public void CommitShop(int page, byte[] value) { if (value == null || page < 0 || page >= ShopBook.MaxPages) return; var e = Reg.Commit(StateScope.Session, 0, ShopBook.PageKey(page), value); if (e != null) Outbox.Add(e); }
         public Func<StorageTxnRequest, ProposalCode> StorageTxnHook;
@@ -1335,6 +1337,18 @@ namespace TS2MP.Shared
                 if (vid == VehicleIds.None || p.Value == null || p.Value.Length != 1 || p.Value[0] != 1) code = ProposalCode.Invalid;
                 else code = UseMedkit(senderSlot, vid, out why);
                 LastNote = "medkit car#" + vid + " by P" + senderSlot + " -> " + code + (why != null ? " (" + why + ")" : "");
+            }
+            else if (p.Scope == StateScope.Session && p.Key == WorldKeys.LocAlert)
+            {
+                LocAlertRequest la;
+                if (p.ScopeArg != senderSlot || senderSlot != 2) code = ProposalCode.NotAuthorized;
+                else if (!LocAlertRequest.TryDecode(p.Value, out la)) code = ProposalCode.Invalid;
+                else
+                {
+                    code = LocAlerts.Decide(senderSlot, la);
+                    if (code == ProposalCode.Accepted) code = LocAlertHook != null ? LocAlertHook(senderSlot, la) : ProposalCode.NotAuthorized;
+                }
+                LastNote = p.Key + " by P" + senderSlot + " -> " + code;
             }
             else if (p.Scope == StateScope.Session && p.Key == WorldKeys.ShopBuy)
             {

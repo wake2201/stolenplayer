@@ -39,6 +39,9 @@ namespace TS2MP.Plugin
         Func<object, float> _peace; Func<object, object> _agent, _sprite, _mini, _gm; Func<object, Animation> _anim; Func<object, object> _gmEx, _gmQ;
         Action<object, bool> _setEsc, _setSees, _setCall, _setSurprised, _setChasing, _setWalking, _setIdling, _setBack, _setIllegal; Action<object, float> _setPeace;
         FieldInfo _miniColor; MethodInfo _ragdoll, _teleport;
+        // 0.1.2 recognition (Recognition.cs (A)): the other player's recognizePlayer slot per pedestrian
+        static Func<object, bool> _recog; static Action<object, bool> _setRecog; static Action<object> _checkRecog;
+        internal static readonly RecognitionArm Arm = new RecognitionArm();
         bool _markOk;
         long _registered, _cars, _ragdollLocal, _ragdollSent, _ragdollReplayed, _ragdollStale, _takeovers, _marks, _snaps;
         static double Now { get { return Time.realtimeSinceStartup; } }
@@ -76,6 +79,11 @@ namespace TS2MP.Plugin
                 if (_ragdoll == null) throw new Exception("SidewalkAI.ActivateRagdoll(Transform) not found");
                 _h.Patch(_ragdoll, new HarmonyMethod(AccessTools.Method(typeof(NerPedestrians), "RagdollPrefix")), new HarmonyMethod(AccessTools.Method(typeof(NerPedestrians), "RagdollPostfix")));
                 _psSites = NerContext.Patch(_h, sw, "Update"); NerContext.InstallPlayerCalls(_h);
+                _recog = Fast.Getter<bool>(sw, "recognizePlayer"); _setRecog = Fast.Setter<bool>(sw, "recognizePlayer"); _checkRecog = Fast.Call0(sw, "CheckRecognize");
+                var onEnable = AccessTools.Method(sw, "OnEnable", Type.EmptyTypes);
+                if (_recog != null && _setRecog != null && _checkRecog != null && onEnable != null)
+                    _h.Patch(onEnable, null, new HarmonyMethod(AccessTools.Method(typeof(NerPedestrians), "EnablePostfix")));
+                else { _recog = null; if (NerWorld.Instance != null) NerWorld.Instance.Log.Warn("NERPED SidewalkAI.recognizePlayer / CheckRecognize / OnEnable not found: wanted-poster recognition of the other player keeps one shared slot (0.1.1 behaviour)"); }
                 var seen = Fast.Call0(sw, "IsSeen"); var lost = Fast.Call0(sw, "IsNotSeen");
                 if (seen != null && lost != null)
                     _binding = new NerActors.Binding { Name = "pedestrian", Seen = seen, Lost = lost, SeenNames = new[] { "IsSeen" }, LostNames = new[] { "IsNotSeen" },
@@ -101,9 +109,36 @@ namespace TS2MP.Plugin
             if (Gated(__instance)) { _skipped++; return false; }
             var s = _inst; if (s == null || s._actors == null || NerContext.Depth > 0) return true;
             var e = s.Entity(__instance); if (e != null && e.Local) __state = s._actors.UpdateEnter(e);
+            if (__state) ArmEnter(__instance);
             return true;
         }
-        static void UpdateFinalizer(bool __state) { if (!__state) return; var s = _inst; if (s != null && s._actors != null) s._actors.UpdateExit(); }
+        static void UpdateFinalizer(object __instance, bool __state)
+        {
+            if (!__state) return;
+            ArmExit(__instance);
+            var s = _inst; if (s != null && s._actors != null) s._actors.UpdateExit();
+        }
+
+        // 0.1.2 (A): a new pedestrian life (pooled spawn): the original OnEnable rolled the local slot; the other player's rolls anew
+        static void EnablePostfix(object __instance) { var c = __instance as Component; if (c != null) Arm.Spawned(c.GetInstanceID()); }
+        // inside the remote context (PS.recognized = the target's own flag): the target's slot replaces the field; first time per
+        // spawn the ORIGINAL CheckRecognize rolls it (Random.Range(0, 10) > 6 && PS.recognized)
+        static void ArmEnter(object o)
+        {
+            var c = o as Component; if (_recog == null || c == null) return;
+            try
+            {
+                bool remote;
+                if (Arm.Enter(c.GetInstanceID(), _recog(o), out remote)) { _setRecog(o, false); _checkRecog(o); }
+                else _setRecog(o, remote);
+            }
+            catch { }
+        }
+        static void ArmExit(object o)
+        {
+            var c = o as Component; if (_recog == null || c == null || !Arm.Inside) return;
+            try { _setRecog(o, Arm.Exit(c.GetInstanceID(), _recog(o))); } catch { }
+        }
 
         static bool DecisionPrefix(object __instance, MethodBase __originalMethod)
         {
@@ -282,7 +317,7 @@ namespace TS2MP.Plugin
             Forget(e);
         }
 
-        void Forget(NerEntity e) { if (e.Iid != 0) { _gone.Add(e.Iid); _byIid.Remove(e.Iid); } W.Unregister(e); }
+        void Forget(NerEntity e) { if (e.Iid != 0) { _gone.Add(e.Iid); _byIid.Remove(e.Iid); Arm.Forget(e.Iid); } W.Unregister(e); }
 
         // Observer hit an observed pedestrian: the simulator replays the original method (player-side calls skipped).
         public override void OnAction(NerEntity e, NerAction a)

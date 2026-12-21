@@ -227,6 +227,7 @@ namespace TS2MP.Plugin
         InteractSync _interact;  // W11.4 shared security panels, light switches, fuse boxes, garages, safes
         GasSync _gas;            // W11.4 teammate sleeping gas (original particle + fog clouds)
         ShopSync _shop;          // W11.4 host shop transactions (car / tool / drone upgrades, paint, drone restore, shares)
+        RecognitionSync _recog;  // 0.1.2 shared location police alert (wanted posters) for the original recognition
         StorySync _story;        // W6A shared story progression
         MissionSync _missions;   // W9.3.3 shared residence missions (all original missions, host campaign) + original stars
         KnowledgeSync _knowledge; // W9.3.3 shared resident routines + RobTips
@@ -379,6 +380,7 @@ namespace TS2MP.Plugin
             try { _missions = new MissionSync(node, log, _world); if (!_missions.Ready) { _missions.Dispose(); _missions = null; } } catch (Exception ex) { log.Error("MISSION init failed (missions stay per PC)", ex); _missions = null; }
             try { _knowledge = new KnowledgeSync(node, log, _world); if (!_knowledge.Ready) { _knowledge.Dispose(); _knowledge = null; } } catch (Exception ex) { log.Error("KNOW init failed (routines / RobTips stay per PC)", ex); _knowledge = null; }
             try { _shop = new ShopSync(node, log, _world); if (!_shop.Ready) { _shop.Dispose(); _shop = null; } } catch (Exception ex) { log.Error("SHOP init failed (those purchases stay refused on Player 2)", ex); _shop = null; }   // before WalletSync: claims its HostTxn rows
+            try { _recog = new RecognitionSync(node, log, _world); if (!_recog.Ready) { _recog.Dispose(); _recog = null; } } catch (Exception ex) { log.Error("RECOGNITION init failed (location alerts stay per PC)", ex); _recog = null; }
             try { if (_sync != null && (ShowPlayerNames || ShowPlayerBlip)) _labels = new PlayerLabels(log, _sync, _world, node.Role == Role.Host, ShowPlayerNames, ShowPlayerBlip); }
             catch (Exception ex) { log.Error("LABELS init failed (no name tag / blip)", ex); _labels = null; }
             try { _drone = new DroneRecovery(log, node.Role == Role.Host); if (!_drone.Ready) { _drone.Dispose(); _drone = null; } }
@@ -462,7 +464,7 @@ namespace TS2MP.Plugin
         void DisposeSystems()
         {
             Release(ref _doors, "WOBJ"); Release(ref _campaign, "CAMPAIGN"); Release(ref _cargo, "CARGO"); Release(ref _heavy, "HEAVY"); Release(ref _loot, "WLOOT"); Release(ref _mirror, "MIRROR");
-            Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _lootMarkers, "MARKER"); Release(ref _throw, "THROW"); Release(ref _ner, "NER"); Release(ref _camSweep, "CAMSWEEP"); Release(ref _damage, "VDAMAGE"); Release(ref _progress, "PROGRESS"); Release(ref _xpShare, "XP"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _interact, "INTERACT"); Release(ref _gas, "GAS"); Release(ref _shop, "SHOP"); Release(ref _story, "STORY"); Release(ref _missions, "MISSION"); Release(ref _knowledge, "KNOW"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
+            Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _lootMarkers, "MARKER"); Release(ref _throw, "THROW"); Release(ref _ner, "NER"); Release(ref _camSweep, "CAMSWEEP"); Release(ref _damage, "VDAMAGE"); Release(ref _progress, "PROGRESS"); Release(ref _xpShare, "XP"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _interact, "INTERACT"); Release(ref _gas, "GAS"); Release(ref _shop, "SHOP"); Release(ref _recog, "RECOGNITION"); Release(ref _story, "STORY"); Release(ref _missions, "MISSION"); Release(ref _knowledge, "KNOW"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
             Release(ref _vehicles, "VEHICLE"); Release(ref _world, "WORLD"); Release(ref _sync, "SYNC");
         }
 
@@ -529,6 +531,7 @@ namespace TS2MP.Plugin
             if (_interact != null) _log.Info("PERF " + _interact.Stats);
             if (_gas != null) _log.Info("PERF " + _gas.Stats);
             if (_shop != null) _log.Info("PERF " + _shop.Stats);
+            if (_recog != null) _log.Info("PERF " + _recog.Stats);
             if (_story != null) _log.Info("PERF " + _story.Stats);
             if (_missions != null) _log.Info("PERF " + _missions.Stats);
             if (_knowledge != null) _log.Info("PERF " + _knowledge.Stats);
@@ -674,6 +677,11 @@ namespace TS2MP.Plugin
             {
                 try { _shop.Update(); }
                 catch (Exception ex) { _log.Error("SHOP update exception (shop transactions disabled)", ex); _shop.Dispose(); _shop = null; }
+            }
+            if (_recog != null)
+            {
+                try { _recog.Update(); }
+                catch (Exception ex) { _log.Error("RECOGNITION update exception (shared alert disabled)", ex); _recog.Dispose(); _recog = null; }
             }
             if (_story != null)
             {

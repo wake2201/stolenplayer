@@ -84,7 +84,7 @@ namespace TS2MP.Plugin
                 _node.RemoteDisconnected += OnDisconnected;
                 SceneManager.sceneLoaded += OnSceneLoaded;
                 _ok = true; Instance = this;
-                _log.Info("MIRROR ready (" + (_host ? "host: epoch " + _hm.Header.Epoch.ToString("X8") + ", publishes" : "client: applies") + " families: ItemDay_*, DailyEvent*, EventDay, GeneratedEvents, CurrentHotItem, CurrentDayHotItem + live day count)");
+                _log.Info("MIRROR ready (" + (_host ? "host: epoch " + _hm.Header.Epoch.ToString("X8") + ", publishes" : "client: applies") + " families: ItemDay_*, DailyEvent*, EventDay, GeneratedEvents, CurrentHotItem, CurrentDayHotItem, madison, hillville + live day count)");
             }
             catch (Exception ex) { _log.Error("MIRROR init failed (world-key mirror disabled)", ex); _ok = false; }
         }
@@ -100,6 +100,8 @@ namespace TS2MP.Plugin
             Hook("DailyEventManager", "GenerateMonthEvents", "DailyPostfix");
             Hook("DailyEventManager", "SetTodayAsBurglarDay", "DailyPostfix");
             Hook("HotItemManager", "NewRandomItem", "HotPostfix");
+            Hook("Location_Manager", "SetAlert", "AlertPostfix");      // 0.1.2: location police alert ("madison" / "hillville")
+            Hook("Location_Manager", "RemoveAlert", "AlertPostfix");
         }
 
         void Hook(string type, string method, string postfix)
@@ -135,6 +137,7 @@ namespace TS2MP.Plugin
 
         static void DailyPostfix() { var s = Instance; if (s != null) { s._hookCalls++; s._dirtyFams |= Bit(KeyPolicy.FamDailyEvent) | Bit(KeyPolicy.FamEventDay) | Bit(KeyPolicy.FamGeneratedEvents); } }
         static void HotPostfix() { var s = Instance; if (s != null) { s._hookCalls++; s._dirtyFams |= Bit(KeyPolicy.FamHotItem) | Bit(KeyPolicy.FamHotItemDay); } }
+        static void AlertPostfix() { var s = Instance; if (s != null && s._host) { s._hookCalls++; s._dirtyFams |= Bit(KeyPolicy.FamAlertMadison) | Bit(KeyPolicy.FamAlertHillville); } }
         static int Bit(byte fam) { return 1 << fam; }
 
         // ---------------------------------------------------------------- FBPP memory access

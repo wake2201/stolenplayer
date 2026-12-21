@@ -107,6 +107,12 @@ namespace TS2MP.Plugin
                 int ns; var e = Resolve(pick, out ns); uint hash = e != null ? e.Hash : 0u; bool cargo = false;
                 if (e == null && HeavyCargoSync.Instance != null && HeavyCargoSync.Instance.TryCargoObject(pick, out hash)) { cargo = true; ns = _world.LocalRegion; }
                 if (e != null) name = e.Name;
+                if (e == null && !cargo && !HeavyIdentityRules.UntrackedSaleAllowed(WasConsumed(pick)))
+                {   // 0.1.2: a stale replica of a consumed object (loaded / sold / unpacked) never pays a second time
+                    _salesRefused++; _consumedSaleRefused++;
+                    _log.Info("HEAVY sale of '" + name + "' refused: this object was already consumed by a committed transaction (stale replica) - nothing happens, no money");
+                    return false;
+                }
                 if (e == null && !cargo)
                 {
                     if (_host) { _salesUntracked++; LogOnce("untracked:" + name, "HEAVY Player-1 sale of '" + name + "': not a shared heavy object (MainScene / runtime / ambiguous) - the original local sale runs"); return true; }

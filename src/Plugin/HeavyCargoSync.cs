@@ -60,7 +60,11 @@ namespace TS2MP.Plugin
         readonly List<ushort> _drop = new List<ushort>();
         uint _seenHead = uint.MaxValue, _seenEpoch, _cargoRev = uint.MaxValue, _heavyRev = uint.MaxValue; int _seenRegion = int.MinValue; bool _dirty = true, _seenProxy;
         readonly HashSet<string> _logged = new HashSet<string>();
-        long _spawned, _placed, _destroyed, _adopted, _saves, _seeded, _loadSkipped, _saveSkipped, _refrozen, _scaleFixes;
+        long _spawned, _placed, _destroyed, _adopted, _saves, _seeded, _loadSkipped, _saveSkipped, _refrozen, _scaleFixes, _consumedNotSaved;
+        // 0.1.2: objects the original BlockHeavyFromMoving must not adopt (HeavySync presents them hidden: consumed / elsewhere)
+        sealed class Kept { public Component Pick; public Transform T, Parent; public Rigidbody Rb; public bool Kin; public Collider Box, Mesh; public bool BoxTrig, MeshTrig; public float Weight; }
+        readonly List<Kept> _kept = new List<Kept>();
+        Func<object, object> _pickItemScript; Func<object, float> _itemWeight; Func<object, Rigidbody> _vanRigid;
         double _nextStats, _costMaxMs;
         const double DestroyGrace = 3.0;   // an object unreferenced this long (no entry, no record) is gone everywhere
         static double Now { get { return Time.realtimeSinceStartup; } }
@@ -87,6 +91,8 @@ namespace TS2MP.Plugin
                 if (sf != null) _setFloat = (Action<string, float>)Delegate.CreateDelegate(typeof(Action<string, float>), sf);
                 var load = AccessTools.Method(_vanT, "LoadItems", Type.EmptyTypes); var save = AccessTools.Method(_vanT, "SaveItems", Type.EmptyTypes);
                 var unblock = AccessTools.Method(_vanT, "UnblockHeavy", Type.EmptyTypes); var saveAll = AccessTools.Method(_vmT, "SaveAllCarsTrunks", Type.EmptyTypes);
+                var block = AccessTools.Method(_vanT, "BlockHeavyFromMoving", Type.EmptyTypes);
+                _pickItemScript = Fast.Getter<object>(_pickT, "itemScript"); _itemWeight = Fast.Getter<float>(it, "item_weight"); _vanRigid = Fast.Getter<Rigidbody>(_vanT, "carRigid");
                 if (_gmPs == null || _psItems2 == null || _vmFirst == null || _carVan == null || _carNr == null || _vanSensor == null || _vanLoaded == null || _pickId == null || _pickHeavy == null
                     || _setX10 == null || _setAnyXp == null || _placedInTrunk == null || _itemId == null || _itemDrop == null || _getInt == null || _setInt == null || _getFloat == null || _setFloat == null
                     || load == null || save == null || unblock == null || saveAll == null || world.LocalSlot == 0)
@@ -94,6 +100,9 @@ namespace TS2MP.Plugin
                 _h = new Harmony("com.ts2mp.multiplayer.cargo");
                 _h.Patch(load, new HarmonyMethod(AccessTools.Method(typeof(HeavyCargoSync), "LoadPrefix")));
                 _h.Patch(unblock, null, new HarmonyMethod(AccessTools.Method(typeof(HeavyCargoSync), "UnblockPostfix")));
+                if (block != null && _pickItemScript != null && _itemWeight != null && _vanRigid != null)
+                    _h.Patch(block, new HarmonyMethod(AccessTools.Method(typeof(HeavyCargoSync), "BlockPrefix")), new HarmonyMethod(AccessTools.Method(typeof(HeavyCargoSync), "BlockPostfix")));
+                else _log.Warn("CARGO VanHeavyItems.BlockHeavyFromMoving / carRigid / item_weight not found: a hidden (consumed) heavy object could be adopted by the car");
                 // the original SaveItems writes only what the sensor sees (nothing of the shared list, which LoadItems no longer
                 // spawns from the keys): skipped on both instances; the host writes the committed list in the same format instead
                 _h.Patch(save, new HarmonyMethod(AccessTools.Method(typeof(HeavyCargoSync), "SavePrefix")));
@@ -415,6 +424,13 @@ namespace TS2MP.Plugin
                         var p = g.GetComponent(_pickT);
                         if (p == null || !_pickHeavy(p) || _byInstance.ContainsKey(p.GetInstanceID())) continue;
                         if (HeavySync.Instance != null && HeavySync.Instance.Knows(p)) continue;   // shared object: its record decides
+                        bool consumed = HeavySync.Instance != null && HeavySync.Instance.WasConsumed(p);
+                        if (!HeavyIdentityRules.SaveHostLocal(false, true, false, false, consumed))
+                        {   // 0.1.2: a stale replica of a consumed object never reaches the original save keys
+                            _consumedNotSaved++;
+                            LogOnce("nosave:" + g.GetInstanceID(), "CARGO '" + g.name + "' in the bed was consumed by a committed transaction: not written to the HeavyVan_ keys (stale replica)");
+                            continue;
+                        }
                         extra.Add(new KeyValuePair<int, Transform>(_pickId(p), g.transform));
                     }
             }
@@ -490,6 +506,57 @@ namespace TS2MP.Plugin
             }
             catch (Exception ex) { i._log.Error("CARGO host cargo save failed", ex); }
         }
+        // 0.1.2 identity: the original BlockHeavyFromMoving (CarController.RunCar, VanDoor.UseDoors = closing the rear hatch) parents
+        // EVERY object its sensor lists to the car (IL_0090-009b), sets it kinematic + trigger colliders and adds item_weight x 10 to
+        // the car mass. A hidden heavy object (record consumed by a car load / sale / unpack, or carried / resting elsewhere) stays
+        // listed (disabling its colliders fires no trigger exit): after the original it gets its own parent, kinematic flag,
+        // collider trigger flags and mass share back, so it never rides into MainScene (0.1.1 duplication: HeavyCargo.cs).
+        static void BlockPrefix(object __instance)
+        {
+            var i = Instance; if (i == null || !i._ok) return;
+            i._kept.Clear();
+            try
+            {
+                var hs = HeavySync.Instance; if (hs == null) return;
+                var sensor = i._vanSensor(__instance) as Component;
+                var prop = sensor != null ? (i._detected ?? AccessTools.Property(sensor.GetType(), "DetectedObjects")) : null;
+                var det = prop != null ? prop.GetValue(sensor, null) as List<GameObject> : null;
+                if (det == null) return;
+                foreach (var g in det)
+                {
+                    if (g == null) continue;
+                    var p = g.GetComponent(i._pickT);
+                    if (p == null || !HeavyIdentityRules.KeepOutOfCar(hs.Knows(p), hs.HiddenHere(p))) continue;
+                    var item = i._pickItemScript(p);
+                    i._kept.Add(new Kept { Pick = p, T = g.transform, Parent = g.transform.parent, Rb = g.GetComponent<Rigidbody>(), Kin = g.GetComponent<Rigidbody>() != null && g.GetComponent<Rigidbody>().isKinematic,
+                        Box = g.GetComponent<BoxCollider>(), Mesh = g.GetComponent<MeshCollider>(), BoxTrig = g.GetComponent<BoxCollider>() != null && g.GetComponent<BoxCollider>().isTrigger,
+                        MeshTrig = g.GetComponent<MeshCollider>() != null && g.GetComponent<MeshCollider>().isTrigger, Weight = item != null ? i._itemWeight(item) : 0f });
+                }
+            }
+            catch (Exception ex) { i._kept.Clear(); i._log.Error("CARGO BlockHeavyFromMoving guard failed (prefix)", ex); }
+        }
+        static void BlockPostfix(object __instance)
+        {
+            var i = Instance; if (i == null || !i._ok || i._kept.Count == 0) return;
+            try
+            {
+                var rigid = i._vanRigid(__instance);
+                foreach (var k in i._kept)
+                {
+                    if (k.T == null) continue;
+                    if (k.T.parent != k.Parent) k.T.SetParent(k.Parent, true);
+                    if (k.Rb != null) k.Rb.isKinematic = k.Kin;
+                    if (k.Box != null) k.Box.isTrigger = k.BoxTrig;
+                    if (k.Mesh != null) k.Mesh.isTrigger = k.MeshTrig;
+                    if (rigid != null) rigid.mass -= k.Weight * 10f;
+                    if (HeavySync.Instance != null) HeavySync.Instance.NoteKeptOutOfCar();
+                    i.LogOnce("kept:" + k.T.name, "CARGO hidden heavy object '" + k.T.name + "' kept out of the car by the original BlockHeavyFromMoving (consumed / not here: never adopted, never saved)");
+                }
+            }
+            catch (Exception ex) { i._log.Error("CARGO BlockHeavyFromMoving guard failed (postfix)", ex); }
+            finally { i._kept.Clear(); }
+        }
+
         // Original CarController exit -> UnblockHeavy makes every sensed object dynamic and unparented. Committed cargo stays the
         // car's: back to its committed bed pose (kinematic, parented) so both instances keep showing the same state.
         static void UnblockPostfix(object __instance)
@@ -519,7 +586,7 @@ namespace TS2MP.Plugin
             {
                 var b = _host && _world.Host != null ? _world.Host.Cargo : null;
                 return "CARGO_STATS vehicle " + _vid + " entries " + _entries.Count + " objects " + _objs.Count + " spawned " + _spawned + " placed " + _placed + " destroyed " + _destroyed + " adopted " + _adopted
-                    + " refrozen " + _refrozen + " scaleFixes " + _scaleFixes + " loadSkipped " + _loadSkipped + " saveSkipped " + _saveSkipped + " saves " + _saves + " seeded " + _seeded
+                    + " refrozen " + _refrozen + " scaleFixes " + _scaleFixes + " loadSkipped " + _loadSkipped + " saveSkipped " + _saveSkipped + " saves " + _saves + " seeded " + _seeded + " consumedNotSaved " + _consumedNotSaved
                     + (b != null ? " | book loads " + b.Loads + " unloads " + b.Unloads + " restores " + b.Restores + " refused " + b.Refused : "") + " frameMax " + _costMaxMs.ToString("0.00") + "ms";
             }
         }

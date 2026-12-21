@@ -215,4 +215,57 @@ namespace TS2MP.Shared
             if (e != null) outbox.Add(e);
         }
     }
+    // 0.1.2 heavy object identity (W115 stage 4). 0.1.1 duplication path (host log: "CARGO host save ... (1 shared + 1 host-local)"
+    // right after 'tv110' was loaded as cargo #3, "(0 shared + 1 host-local)" after Player 2 sold cargo #3):
+    //  1. a loaded census object's record becomes Removed; HeavySync hides it in place (renderers / colliders off - the original
+    //     TriggerSensor keeps listing it: disabling a collider fires no trigger exit);
+    //  2. the original VanHeavyItems.BlockHeavyFromMoving (callers CarController.RunCar and VanDoor.UseDoors - closing the rear
+    //     hatch) parents EVERY listed object to the car: the consumed object moves into the persistent MainScene car;
+    //  3. the region change restores it (RestoreAll: Unhide + original parent null = root of MainScene) and forgets it: an
+    //     untracked visible duplicate at its old pose in the bed, saved by the host as "host-local" cargo (HeavyVan_ keys: seeded
+    //     as shared cargo at the next host start) and sellable by Player 1 as an "untracked host original" - a second payment.
+    // Rules: a consumed object never rides in a car, never leaves its home scene visible, is never written to the save and never
+    // pays again.
+    public enum ExitAction : byte { Unhide = 0, Destroy = 1 }
+
+    public static class HeavyIdentityRules
+    {
+        // Region exit (HeavySync.Restore) of a census object: only inside its home scene does the original scene pose exist;
+        // outside it (adopted by a car / moved to MainScene) it is a stale replica of a consumed record.
+        // Inside its home scene the original scene state comes back (that scene is the one unloading / reloading it).
+        public static ExitAction OnExit(bool synthetic, bool inHomeScene)
+        {
+            if (synthetic) return ExitAction.Unhide;           // cargo objects: HeavyCargoSync decides (car list / removal)
+            return inHomeScene ? ExitAction.Unhide : ExitAction.Destroy;
+        }
+        // BlockHeavyFromMoving: an object this instance presents as hidden (consumed / carried elsewhere / not here) stays out of
+        // the car; only visible objects the original sees in its bed are blocked as before.
+        public static bool KeepOutOfCar(bool tracked, bool hidden) { return tracked && hidden; }
+        // Host save (HeavyVan_ keys): besides the committed list, only genuinely host-local heavy objects in the bed.
+        public static bool SaveHostLocal(bool carried, bool heavy, bool committedCargo, bool shared, bool consumed)
+        {
+            return !carried && heavy && !committedCargo && !shared && !consumed;
+        }
+        // Player 1's original heavy shop sale of an untracked object: refused when that object was ever consumed in this session.
+        public static bool UntrackedSaleAllowed(bool consumed) { return !consumed; }
+    }
+
+    // Instance ids of heavy objects whose record was consumed (loaded into a car, sold, unpacked) in this session. Bounded:
+    // the oldest ids go first (an object consumed long ago was destroyed with its scene).
+    public sealed class ConsumedObjects
+    {
+        public const int Max = 4096;
+        readonly HashSet<int> _set = new HashSet<int>();
+        readonly Queue<int> _order = new Queue<int>();
+        public int Count { get { return _set.Count; } }
+        public bool Add(int instanceId)
+        {
+            if (!_set.Add(instanceId)) return false;
+            _order.Enqueue(instanceId);
+            while (_set.Count > Max) _set.Remove(_order.Dequeue());
+            return true;
+        }
+        public bool Contains(int instanceId) { return _set.Contains(instanceId); }
+        public void Clear() { _set.Clear(); _order.Clear(); }
+    }
 }

@@ -55,6 +55,7 @@ namespace TS2MP.Plugin
         sealed class Obj
         {
             public uint Hash; public int ItemId; public Component Pick; public GameObject Go; public Rigidbody Rb;
+            public UnityEngine.SceneManagement.Scene Home;   // 0.1.2: the scene of the census object (its only legitimate scene)
             public bool Captured; public Transform OrigParent; public Vector3 OrigLocalPos; public Quaternion OrigLocalRot; public Vector3 OrigLocalScale; public bool OrigKin, OrigGrav;
             public readonly List<Renderer> HiddenRenderers = new List<Renderer>(); public readonly List<Collider> HiddenColliders = new List<Collider>();
             public HeavyRules.Show Shown = HeavyRules.Show.ScenePose; public Vector3 ShownPos; public Quaternion ShownRot;
@@ -663,10 +664,24 @@ namespace TS2MP.Plugin
             if (cat == null) return null;
             LootEntry le; if (!cat.TryGet(hash, out le)) return null;
             var pick = le.Target as Component; if (pick == null) return null;
-            o = new Obj { Hash = hash, ItemId = le.ItemId, Pick = pick, Go = pick.gameObject, Rb = pick.GetComponent<Rigidbody>() };
+            o = new Obj { Hash = hash, ItemId = le.ItemId, Pick = pick, Go = pick.gameObject, Rb = pick.GetComponent<Rigidbody>(), Home = pick.gameObject.scene };
             _objs[hash] = o;
             return o;
         }
+
+        // 0.1.2 identity: instance ids of objects whose record was consumed in this session (car load, sale, unpack)
+        readonly ConsumedObjects _consumed = new ConsumedObjects();
+        long _staleRemoved, _keptOutOfCar, _consumedSaleRefused;
+        public bool WasConsumed(Component pick) { return pick != null && _consumed.Contains(pick.GetInstanceID()); }
+
+        // A detached census object stays a root of ITS scene (SetParent(null) keeps the current scene: after a car adopted it
+        // that would be MainScene, which never unloads).
+        static void KeepHome(Obj o)
+        {
+            if (o.Synthetic || o.Go == null || o.Go.transform.parent != null || !o.Home.IsValid() || !o.Home.isLoaded || o.Go.scene == o.Home) return;
+            UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(o.Go, o.Home);
+        }
+        bool InHome(Obj o) { return o.Synthetic || (o.Go != null && o.Home.IsValid() && o.Go.scene == o.Home && o.Home.isLoaded); }
 
         void Capture(Obj o)
         {
@@ -695,13 +710,16 @@ namespace TS2MP.Plugin
                 case HeavyRules.Show.Hidden:
                     Capture(o);
                     if (t.parent != null) t.SetParent(null, true);
+                    KeepHome(o);
                     Freeze(o);
                     Hide(o, Carrier(show, r), MarkerWhy(r)); _hidden++;
+                    if (r.State == HeavyState.Removed && o.Pick != null) _consumed.Add(o.Pick.GetInstanceID());   // never saved / paid again
                     break;
                 case HeavyRules.Show.AtPose:
                 {
                     Capture(o);
                     if (t.parent != null) t.SetParent(null, true);
+                    KeepHome(o);
                     bool reveal = o.Shown != HeavyRules.Show.AtPose;
                     Unhide(o); Freeze(o);
                     // H1.1: a followed object keeps its interpolated pose (MotionFrame ends exactly at the committed rest pose);
@@ -857,10 +875,18 @@ namespace TS2MP.Plugin
                 if (o.HiddenRenderers.Count == 0 && o.HiddenColliders.Count == 0) Hide(o);
                 return;
             }
+            if (HeavyIdentityRules.OnExit(false, InHome(o)) == ExitAction.Destroy)
+            {   // 0.1.2: outside its home scene (adopted by a car / moved to MainScene) it is a stale replica of its record
+                _staleRemoved++; if (o.Pick != null) _consumed.Add(o.Pick.GetInstanceID());
+                _log.Info("HEAVY '" + o.Go.name + "' (" + o.Hash.ToString("X8") + ") is outside its scene '" + (o.Home.IsValid() ? o.Home.name : "?") + "' (now '" + o.Go.scene.name + "'): stale replica removed, never shown again");
+                UnityEngine.Object.Destroy(o.Go);
+                return;
+            }
             Unhide(o);
             if (!o.Captured) return;
             var t = o.Go.transform;
             if (t.parent != o.OrigParent) t.SetParent(o.OrigParent, false);
+            KeepHome(o);
             t.localPosition = o.OrigLocalPos; t.localRotation = o.OrigLocalRot; t.localScale = o.OrigLocalScale;
             if (o.Rb != null) { o.Rb.isKinematic = o.OrigKin; o.Rb.useGravity = o.OrigGrav; }
         }
@@ -968,6 +994,15 @@ namespace TS2MP.Plugin
             return false;
         }
         // The object has (or had) shared heavy state here (host save: such objects are saved through their record, not the sensor).
+        // 0.1.2: an object this instance presents as hidden (its record is consumed, carried elsewhere or not here)
+        public bool HiddenHere(Component pick)
+        {
+            if (pick == null) return false;
+            foreach (var o in _objs.Values) if (ReferenceEquals(o.Pick, pick)) return o.Shown == HeavyRules.Show.Hidden;
+            return false;
+        }
+        internal void NoteKeptOutOfCar() { _keptOutOfCar++; }
+
         public bool Knows(Component pick)
         {
             if (pick == null) return false;
@@ -1017,6 +1052,7 @@ namespace TS2MP.Plugin
                     + " | motion sent " + _motionSent + " (" + _motionSentBytes + " B) recv " + _motionRecv + " (" + _motionRecvBytes + " B) stale " + _filter.Stale + " rejected " + _filter.Rejected + " malformed " + _motionMalformed + " unknown " + _motionUnknown
                     + " following " + _motions.Count + " followed " + _followed + " maxCorrection " + _correctionMax.ToString("0.000") + "m adopted " + _adopted
                     + " | cargo loads sent " + _loadsSent + " done " + _loadsDone + " refused " + _loadsRefused + " picks " + _cargoPicks
+                    + " | identity consumed " + _consumed.Count + " keptOutOfCar " + _keptOutOfCar + " staleRemoved " + _staleRemoved + " consumedSaleRefused " + _consumedSaleRefused
                     + (b != null ? " | book total " + b.Total + " leases " + b.Leases + " drops " + b.Drops + " settles " + b.Settles + " releases " + b.Releases + " removes " + b.Removes + " refused " + b.Refused + " cleared " + b.Cleared + " slotReleases " + b.SlotReleases + " handovers " + b.Handovers + " stowed " + b.Stowed + " sold " + b.Sold + " saleRefused " + b.SaleRefused + " unsold " + b.Unsold + " pendingSales " + b.PendingSales : "") + SaleStats + UnpackStats
                     + " frameMax " + _costMaxMs.ToString("0.00") + "ms";
             }

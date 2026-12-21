@@ -284,6 +284,15 @@ namespace TS2MP.Shared
 
         ushort NextLease() { _nextLease++; if (_nextLease == 0) _nextLease = 1; return _nextLease; }
 
+        // 0.1.2 identity: census objects consumed by a committed transaction in this region lifetime (loaded into a car = it is
+        // a cargo entry with its own id now; sold). Their Removed record is terminal: no player leases it again (0.1.1: the host's
+        // own original could re-lease any Removed record, so a stale replica became a second live object / a second sale).
+        // Ends with the region records (ClearRegion: the original scene reload, as in single player).
+        readonly HashSet<long> _consumedIds = new HashSet<long>();
+        public long ConsumedRefused;
+        static long CK(int ns, uint hash) { return ((long)ns << 32) | hash; }
+        public bool IsConsumed(int ns, uint hash) { return _consumedIds.Contains(CK(ns, hash)); }
+
         // slotRegion = the requester's committed region. known = the object is a supported census heavy object (host check).
         public ProposalCode Lease(byte slot, int slotRegion, int ns, uint hash, bool known, StateRegistry reg, List<StateEntry> outbox, out ushort lease, out string why)
         {
@@ -299,6 +308,7 @@ namespace TS2MP.Shared
                 if (r.State == HeavyState.Carried) { Refused++; why = "carried by P" + r.Actor; return ProposalCode.Stale; }
                 // Removed = the host's original moved it into host-local storage (trunk / shop / cargo); only the host's own
                 // original can take it out again (deposit sync is a later milestone)
+                if (r.State == HeavyState.Removed && IsConsumed(ns, hash)) { Refused++; ConsumedRefused++; why = "consumed (loaded into a car / sold): stale replica"; return ProposalCode.Stale; }
                 if (r.State == HeavyState.Removed && slot != 1) { Refused++; why = "in host-local storage"; return ProposalCode.Stale; }
                 r.State = HeavyState.Carried; r.Actor = slot; r.Lease = NextLease(); r.Moving = false;   // Removed already has no pose
                 l[i] = r; lease = r.Lease;
@@ -409,6 +419,7 @@ namespace TS2MP.Shared
             DropPending(ns, 0);
             if (!_byRegion.TryGetValue(ns, out l) || l.Count == 0) return 0;
             int n = l.Count; l.Clear(); Cleared += n;
+            _consumedIds.RemoveWhere(k => (int)(k >> 32) == ns);
             Commit(ns, l, reg, outbox);
             return n;
         }
@@ -445,6 +456,7 @@ namespace TS2MP.Shared
                 if (seen != 0) { SaleRefused++; why = "seller saw lease " + seen + " but the record is gone (already sold or region reset)"; return ProposalCode.Stale; }
                 if (l.Count >= HeavyList.MaxPerRegion) { SaleRefused++; why = "region heavy-object limit " + HeavyList.MaxPerRegion + " reached"; return ProposalCode.Busy; }
                 l.Add(new HeavyRecord { Hash = hash, State = HeavyState.Removed, Lease = NextLease(), Rot = new Quat16 { W = 32767 } });
+                _consumedIds.Add(CK(ns, hash));
             }
             else
             {
@@ -456,7 +468,7 @@ namespace TS2MP.Shared
                 if (r.Moving && r.Actor != slot) { SaleRefused++; why = "still moving (simulated by P" + r.Actor + ")"; return ProposalCode.Busy; }
                 p.Before = r;
                 if (cargo) l.RemoveAt(i);
-                else { r.State = HeavyState.Removed; r.Actor = 0; r.HasPose = false; r.Moving = false; r.Lease = NextLease(); l[i] = r; }
+                else { r.State = HeavyState.Removed; r.Actor = 0; r.HasPose = false; r.Moving = false; r.Lease = NextLease(); l[i] = r; _consumedIds.Add(CK(ns, hash)); }
             }
             Sold++;
             if (slot == 2 && undoable)
@@ -490,6 +502,7 @@ namespace TS2MP.Shared
             else
             {
                 if (i < 0 || l[i].State != HeavyState.Removed) { why = "record changed since the sale"; return ProposalCode.Stale; }
+                _consumedIds.Remove(CK(ns, hash));   // the sale never ran (no money): the object is back
                 if (p.HadRecord) { var r = p.Before; r.Actor = 0; r.Moving = false; r.Lease = NextLease(); l[i] = r; }
                 else l.RemoveAt(i);
             }
@@ -516,7 +529,7 @@ namespace TS2MP.Shared
             var l = List(ns); int i = Find(l, hash);
             if (i < 0) return;
             if (l[i].Cargo) l.RemoveAt(i);
-            else { var r = l[i]; r.State = HeavyState.Removed; r.Actor = 0; r.HasPose = false; r.Moving = false; l[i] = r; }
+            else { var r = l[i]; r.State = HeavyState.Removed; r.Actor = 0; r.HasPose = false; r.Moving = false; l[i] = r; _consumedIds.Add(CK(ns, hash)); }
             Stowed++;
             Commit(ns, l, reg, outbox);
         }

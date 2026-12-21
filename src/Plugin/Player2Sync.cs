@@ -257,6 +257,13 @@ namespace TS2MP.Plugin
             {
                 _book = LoadBook(profile, mark);                             // another save of this profile was loaded in this process
             }
+            if (_book.DecideStarter(_get("CurrentLocation"), _get("FreeMode") == 1))
+            {   // 0.1.2: decided once per record, persisted with the next write
+                _dirtyFile = true;
+                _log.Info("P2INV prologue starter items for Player 2: " + (_book.Starter == StarterState.Pending
+                    ? "owed (record bound during the original intro; crowbar + flashlight once the intro is over)"
+                    : "not owed (record bound outside the original intro: skip-intro / free mode / existing campaign)"));
+            }
             // W3.4: the live counts of this scene come from the keys (ItemID.Start): unsaved Player-1 deposits of a previous scene
             // are gone with the reload (travel saved them first) -> nothing left to attribute
             if (_ledger.Entries > 0) { _ledger.Clear(); _ledgerClears++; }
@@ -657,6 +664,21 @@ namespace TS2MP.Plugin
             ApplyWallet(wseq, amount, "Player 2 collected world money " + take);
             _world.Host.CommitP2(_book.Rec);
             return ProposalCode.Accepted;
+        }
+
+        // 0.1.2: the original intro's tools for Player 2, exactly once per save history (P2Book.Starter, persisted in p2inv v7).
+        // Called by the campaign bootstrap right before a snapshot is built, so the first join after the intro restores them
+        // with the record; a durable write must succeed before the record is published, otherwise nothing changed.
+        internal void HostStarterGrant(string why)
+        {
+            if (!_host || _book == null || _book.Starter != StarterState.Pending) return;
+            var mark = _book.Mark(); byte prev = _book.Starter;
+            var granted = _book.GrantStarter(_get("Story"));
+            if (_book.Starter == prev) return;                               // intro not over yet
+            if (!WriteNow()) { _book.Restore(mark); _book.Starter = prev; _log.Warn("P2INV prologue starter grant not committed (durable write failed): retried with the next snapshot"); return; }
+            _dirtyFile = false;
+            _world.Host.CommitP2(_book.Rec); _world.FlushOutbox();
+            _log.Info("P2INV prologue starter grant committed once (" + why + "): " + (granted.Count == 0 ? "Player 2 already owns crowbar and flashlight" : "items [" + string.Join(",", granted.ConvertAll(i => i.ToString()).ToArray()) + "] (crowbar 0 / flashlight 3)") + " -> " + _book.Rec);
         }
 
         public int P2Count(int itemId) { return _book != null ? _book.Rec.CountOf(itemId) : 0; }

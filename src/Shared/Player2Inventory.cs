@@ -273,8 +273,36 @@ namespace TS2MP.Shared
         public uint CheckpointSeq;
         public readonly NonceWindow RollbackNonces = new NonceWindow();
         public long Checkpoints, Rollbacks, RollbacksRefused, StaleXp;
+        // 0.1.2 (p2inv v7): original prologue starter items for Player 2 (see StarterGrant). Decided once per record.
+        public byte Starter;   // StarterState
 
         public P2Book(P2Inventory rec, uint savedTxn) { Rec = rec; LastSavedTxn = savedTxn; }
+
+        // 0.1.2: bind-time decision (host). A record first bound while the host save is in the original prologue (IntroHouse,
+        // CurrentLocation -1) belongs to a history that plays the intro: Player 2 is owed the intro's tools once the intro is
+        // over. Bound anywhere else (skip-intro new game, free mode, an existing campaign from before 0.1.2) = never owed:
+        // nothing is guessed for histories the mod did not see start. Returns true when the state changed (persist).
+        public bool DecideStarter(int hostLocation, bool freeMode)
+        {
+            if (Starter != StarterState.Undecided) return false;
+            Starter = hostLocation == StarterGrant.IntroLocation && !freeMode ? StarterState.Pending : StarterState.NotOwed;
+            return true;
+        }
+
+        // 0.1.2: the exactly-once grant itself. Due only while Pending and once the host story has left the prologue; each
+        // item is raised to at least one unit (never stacked: Player 2 may already own a crowbar from a world pickup). Rev+1,
+        // AppliedTxn untouched (client transfer ids stay in sequence). The caller persists the book before publishing; on a
+        // failed write it restores Mark(). Returns the granted item ids (empty = nothing due / nothing missing).
+        public List<int> GrantStarter(int hostStory)
+        {
+            var granted = new List<int>();
+            if (Starter != StarterState.Pending || hostStory < StarterGrant.FirstStoryAfterIntro || Rec == null) return granted;
+            var n = Rec.Clone();
+            foreach (var id in StarterGrant.Items) if (n.CountOf(id) < 1) { n.Set(id, 1); granted.Add(id); }
+            if (granted.Count > 0) { n.Rev = Rec.Rev + 1; Rec = n; foreach (var id in granted) NoteShared(id, +1); }
+            Starter = StarterState.Granted;
+            return granted;
+        }
 
         // A personal checkpoint of the COMMITTED record: the client names the revision its local state equals (its report
         // is committed); any other revision is Stale (the client reports first and asks again).
@@ -622,7 +650,7 @@ namespace TS2MP.Shared
             // v5 (W4.1B): record v3 (Wallet, Spend) + WalletSeq, LastSavedWallet and the wallet journal after the world list.
             // v6 (W7.2): + personal checkpoint, Player-2 XP, rollback nonces. v1 - v5 files stay readable (migrated on write).
             var w = new NetDataWriter();
-            w.Put((uint)0x32504D54); w.Put((byte)6); w.Put(profile); w.Put(LastSavedTxn); w.Put(HistoryId); w.Put(HistoryConfirmed);
+            w.Put((uint)0x32504D54); w.Put((byte)7); w.Put(profile); w.Put(LastSavedTxn); w.Put(HistoryId); w.Put(HistoryConfirmed);
             w.Put(HostSeq); w.Put(LastSavedHost);
             Rec.Write(w);
             w.Put(Journal.Count);
@@ -636,6 +664,7 @@ namespace TS2MP.Shared
             w.Put(Checkpoint != null); if (Checkpoint != null) Checkpoint.Write(w);
             w.Put(Xp != null); if (Xp != null) Xp.Write(w);
             w.Put((byte)RollbackNonces.Items.Count); foreach (var x in RollbackNonces.Items) w.Put(x);
+            w.Put(Starter);   // v7 (0.1.2)
             var body = w.CopyData();
             var o = new NetDataWriter(); o.Put(body.Length); o.Put(body); o.Put(Fnv(body));
             return o.CopyData();
@@ -654,7 +683,7 @@ namespace TS2MP.Shared
                 var b = new NetDataReader(body);
                 if (b.GetUInt() != 0x32504D54) { err = "not a p2inv file"; return false; }
                 byte ver = b.GetByte();
-                if (ver < 1 || ver > 6) { err = "unknown p2inv version " + ver; return false; }
+                if (ver < 1 || ver > 7) { err = "unknown p2inv version " + ver; return false; }
                 if (b.GetInt() != profile) { err = "other profile"; return false; }
                 uint seen = b.GetUInt(); int hist = b.GetInt(); bool conf = b.GetBool();
                 uint hostSeq = 0, hostSaved = 0;
@@ -716,6 +745,11 @@ namespace TS2MP.Shared
                     int nn = b.GetByte();
                     if (nn > NonceWindow.Capacity) { err = "rollback nonces"; return false; }
                     for (int i = 0; i < nn; i++) bk.RollbackNonces.Add(b.GetUInt());
+                }
+                if (ver >= 7)
+                {
+                    bk.Starter = b.GetByte();
+                    if (bk.Starter > StarterState.Max) { err = "starter state"; return false; }
                 }
                 if (b.AvailableBytes != 0) { err = "trailing data"; return false; }
                 book = bk; return true;
@@ -845,5 +879,20 @@ namespace TS2MP.Shared
         public static bool HostSaleBlocked(byte leaseOwner, int backpack, int locker, int storage, int need) { return leaseOwner == 2 && backpack < need && locker < need && storage >= need; }
         // W3: the original takes from the locker when the backpack lacks the items; refused while Player 2 holds the locker lease.
         public static bool HostLockerSaleBlocked(byte lockerOwner, int backpack, int locker, int need) { return lockerOwner == 2 && backpack < need && locker >= need; }
+    }
+    // 0.1.2: Player 2's share of the original prologue. The intro (IntroHouse) is host-only (HostReadiness.IsPrologue), so
+    // Player 2 never walks through it, but the original intro hands its player the two tools of the campaign start:
+    // IntroHouse loot catalog (host scene file, LOOT_CATALOG IntroHouse) crowbar_drop item 0 and flashlight_drop item 3.
+    // Key_IntroGate (item 126, NoXp) only opens the IntroHouse back gate (Door.key_item_ID; Door.Unlock_Key never consumes
+    // it) and is not part of the grant; neither is the intro's money (shared wallet) nor any other loot (shared world). The
+    // skip-intro New Game (MainMenu.StartNewGame IL_001a-002c) and free mode set no Item_ keys: no grant there either.
+    public static class StarterState { public const byte Undecided = 0, Pending = 1, Granted = 2, NotOwed = 3, Max = 3; }
+
+    public static class StarterGrant
+    {
+        public const int Crowbar = 0, Flashlight = 3;
+        public static readonly int[] Items = { Crowbar, Flashlight };
+        public const int IntroLocation = -1;            // SPrefs CurrentLocation of the intro (MainMenu.StartNewGame IL_000d-0013)
+        public const int FirstStoryAfterIntro = 3;       // StoryCatalog index 3 = first regular stage (= HostReadiness.FirstCoopStoryIndex)
     }
 }

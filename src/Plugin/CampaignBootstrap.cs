@@ -167,6 +167,7 @@ namespace TS2MP.Plugin
                 _snapshotDeferred = true; _deferredWhy = why; return;
             }
             _snapshotDeferred = false;
+            p2.HostStarterGrant(why);   // 0.1.2: original intro tools, exactly once, before the record goes into the snapshot
             int hostRegion = _world.LocalRegion;
             CampaignData model; string err;
             if (!FbppApi.ReadModel(out model, out err)) { _log.Error("CAMPAIGN snapshot NOT sent (" + why + "): host FBPP model unreadable (" + err + ")"); return; }

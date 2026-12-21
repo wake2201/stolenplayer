@@ -687,7 +687,7 @@ namespace TS2MP.Plugin
                 if (_store.TryLoad(out fs, out info))
                 {
                     if (info != "loaded") _log.Warn("FLEET " + info);
-                    string stale = fs.StaleReason(profile, story, day);
+                    string stale = fs.StaleReason(profile, story, day, Pref("CurrentLocation"), Pref(Player2Sync.HistoryKey));
                     if (stale != null) { var q = _store.Quarantine("stale"); _log.Warn("FLEET record for profile " + profile + " ignored: " + stale + " (kept as " + q + ")"); fs = null; }
                 }
                 else if (info != "missing") { var q = _store.Quarantine("invalid"); _log.Warn("FLEET record for profile " + profile + " " + info + " (kept as " + q + ")"); }
@@ -741,7 +741,7 @@ namespace TS2MP.Plugin
         {
             var fleet = _world.Host.Fleet;
             var gm = _world.GameManagerObject;
-            var fs = new FleetSave { Profile = _fleetProfile, Story = Pref("Story"), DayIndex = gm != null ? _gmWeek(gm) * 7 + _gmDay(gm) : Pref("Week") * 7 + Pref("Day"), SavedUtcTicks = DateTime.UtcNow.Ticks };
+            var fs = new FleetSave { Profile = _fleetProfile, Story = Pref("Story"), DayIndex = gm != null ? _gmWeek(gm) * 7 + _gmDay(gm) : Pref("Week") * 7 + Pref("Day"), SavedUtcTicks = DateTime.UtcNow.Ticks, HistoryId = Pref(Player2Sync.HistoryKey) };
             foreach (var id in fleet.Ids())
             {
                 VehicleRecord r; ParkRecord p;

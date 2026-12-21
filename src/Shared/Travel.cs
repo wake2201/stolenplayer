@@ -20,6 +20,7 @@ namespace TS2MP.Shared
     {
         public const int Hideout = 0;
         public const int Jail = 93;
+        public const int IntroRegion = -1;   // IntroHouse (original prologue, CurrentLocation -1)
         // V1.2: the Auto Shop scene (level5) has no MapBorder / LeavePoint / ExitMapDoor (scene scan): its only original travel
         // opener is the car (GameManager.Start sets open_town_selection_on_car for CurrentLocation 3, car at SpawnGarageCar).
         public const int AutoShop = 3;
@@ -465,7 +466,22 @@ namespace TS2MP.Shared
         {
             if (!TravelRules.IsFleetRegion(req.Dest) || req.Dest == origin) return false;
             if (TravelRules.OneCarRegion(req.Dest) && _fleet.AssignedTo(req.Dest) != VehicleIds.None) return false;
-            return Carriable(req.Car, slot, origin, regionOf);
+            return Carriable(req.Car, slot, origin, regionOf) || StarterCarriable(req.Car, slot, origin);
+        }
+
+        // 0.1.2 PROLOGUE: the original intro (IntroHouse, CurrentLocation -1) ends with the player walking out to the city.
+        // The original VehiclesManager.InitiateMainCar (IL_0000-0074) then activates SPrefs CurrentCar (firstCar = Ranger) at
+        // the arrival region: the starter car is always where the player starts. The fleet placed it in the hideout without a
+        // pose while the save was still in the prologue (FLEET_INIT: CurrentLocation -1 is no fleet region), so leaving
+        // IntroHouse must hand the never-used starter car over to the destination exactly like a carried car. Only from the
+        // intro region, only an unlocked car that was never parked (no pose), not reserved and not held by the other player.
+        public bool StarterCarriable(ushort car, byte slot, int origin)
+        {
+            VehicleRecord r; ParkRecord p;
+            if (origin != TravelRules.IntroRegion || car == VehicleIds.None || !_fleet.TryGet(car, out r)) return false;
+            if (!r.Unlocked || r.Reserved || r.Region != TravelRules.Hideout || r.Driver != 0 || (r.Holder != 0 && r.Holder != slot)) return false;
+            if (_fleet.TryGetPark(car, out p) && p.HasPose) return false;
+            return true;
         }
 
         public bool Carriable(ushort car, byte slot, int origin, Func<byte, int> regionOf)
@@ -499,6 +515,7 @@ namespace TS2MP.Shared
             else if (!TravelRules.OneCarRegion(req.Dest))
             {
                 if (Carriable(req.Car, slot, origin, regionOf)) { Reserve(slot, id, req.Dest, origin, TravelOutcome.Carry, req.Car, now, outbox); g.Outcome = TravelOutcome.Carry; g.Car = req.Car; why = "car stored in the garage"; }
+                else if (StarterCarriable(req.Car, slot, origin)) { why = "original prologue starter car stays in the garage"; }
                 else why = req.Car == VehicleIds.None ? "no car" : "car #" + req.Car + " not available to carry";
             }
             else
@@ -512,6 +529,7 @@ namespace TS2MP.Shared
                     else { Reserve(slot, id, req.Dest, origin, TravelOutcome.Parked, x, now, outbox); g.Outcome = TravelOutcome.Parked; g.Car = x; why = "destination car parked there"; }
                 }
                 else if (Carriable(req.Car, slot, origin, regionOf)) { Reserve(slot, id, req.Dest, origin, TravelOutcome.Carry, req.Car, now, outbox); g.Outcome = TravelOutcome.Carry; g.Car = req.Car; why = "empty destination"; }
+                else if (StarterCarriable(req.Car, slot, origin)) { Reserve(slot, id, req.Dest, origin, TravelOutcome.Carry, req.Car, now, outbox); g.Outcome = TravelOutcome.Carry; g.Car = req.Car; why = "original prologue starter car (InitiateMainCar activates CurrentCar at the arrival)"; }
                 else why = req.Car == VehicleIds.None ? "empty destination, no car" : "empty destination, car #" + req.Car + " stays (not available to carry)";
             }
             HandOverStaying(slot, origin, g, regionOf, outbox);
@@ -931,18 +949,19 @@ namespace TS2MP.Shared
 
     public sealed class FleetSave
     {
-        public const int Version = 1;
+        public const int Version = 2;   // v2 (0.1.2): + save-history id after SavedUtcTicks; v1 files stay readable
         static readonly byte[] Magic = Encoding.ASCII.GetBytes("TS2MPFLT");
         public int Profile;          // PlayerPrefs "Profile" (InitializePrefs.Reinitialize: 0 -> saveData.thief, 1..4 -> saveData2..5)
         public int Story;            // SPrefs "Story" when written
         public int DayIndex;         // GameManager.currentWeek * 7 + currentDayInt when written
         public long SavedUtcTicks;
+        public int HistoryId;        // host SPrefs "TS2MP_P2History" when written (0 = unknown / v1 file)
         public readonly List<FleetSaveCar> Cars = new List<FleetSaveCar>();
 
         public byte[] Serialize()
         {
             var w = new NetDataWriter();
-            w.Put(Magic); w.Put((ushort)Version); w.Put(Profile); w.Put(Story); w.Put(DayIndex); w.Put(SavedUtcTicks);
+            w.Put(Magic); w.Put((ushort)Version); w.Put(Profile); w.Put(Story); w.Put(DayIndex); w.Put(SavedUtcTicks); w.Put(HistoryId);
             w.Put((byte)Cars.Count);
             foreach (var c in Cars) { w.Put(c.Id); w.Put(c.Kind); w.Put(c.Unlocked); w.Put(c.Region); c.Park.Write(w); }
             var body = w.CopyData();
@@ -963,8 +982,9 @@ namespace TS2MP.Shared
             for (int i = 0; i < 8; i++) if (b[i] != Magic[i]) { error = "bad magic"; return false; }
             var r = new NetDataReader(b, 8, b.Length - 4);
             ushort ver = r.GetUShort();
-            if (ver != Version) { error = "unsupported version " + ver; return false; }
+            if (ver != 1 && ver != Version) { error = "unsupported version " + ver; return false; }
             var x = new FleetSave { Profile = r.GetInt(), Story = r.GetInt(), DayIndex = r.GetInt(), SavedUtcTicks = r.GetLong() };
+            if (ver >= 2) { if (r.AvailableBytes < 5) { error = "too short"; return false; } x.HistoryId = r.GetInt(); }
             int n = r.GetByte();
             if (n > FleetBook.MaxVehicles || r.AvailableBytes != n * (2 + 1 + 1 + 4 + ParkRecord.WireSize)) { error = "bad vehicle count/length"; return false; }
             var seen = new HashSet<ushort>();
@@ -990,6 +1010,18 @@ namespace TS2MP.Shared
             if (story < Story) return "save story " + story + " < recorded " + Story;
             if (dayIndex + 1 < DayIndex) return "save day " + dayIndex + " < recorded " + DayIndex;
             return null;
+        }
+
+        // 0.1.2: + the loaded save's location and save-history id. A save still in the original prologue (IntroHouse,
+        // CurrentLocation -1) cannot own a fleet record: no car has moved yet in that history, and the starter car must come
+        // from the original rule (new game in a slot whose old record had parked the Ranger in the hideout = the reported
+        // missing starter car). A record written for another save history (TS2MP_P2History) is stale as well; a v1 record or
+        // a record without an id falls back to the story / day heuristic above.
+        public string StaleReason(int profile, int story, int dayIndex, int location, int saveHistoryId)
+        {
+            if (location == TravelRules.IntroRegion) return "save is in the original prologue (IntroHouse): no fleet history yet";
+            if (HistoryId != 0 && saveHistoryId != HistoryId) return "save history " + saveHistoryId + " != recorded " + HistoryId;
+            return StaleReason(profile, story, dayIndex);
         }
     }
 

@@ -305,13 +305,14 @@ namespace TS2MP.Plugin
         // in the original per-PC code (JailCellTrigger.isInJailCell = own sensor + the shared door). Only the story associate
         // (ActivateAssociateJail: its door tag + the current story -> AdvanceStory) stays local, or Player 2's replica of a
         // Player-1 opening would run a private story step. A fresh arrest re-imprisons: WorldObjectSync.Reimprison.
-        readonly HashSet<int> _personal = new HashSet<int>();
+        readonly HashSet<int> _personal = new HashSet<int>();   // 0.1.2: empty (kept as the census exclusion hook)
+        readonly HashSet<int> _assoc = new HashSet<int>(); int _assocLocks;
         readonly List<Component> _cellObjs = new List<Component>();   // player cell doors + their locks (this scene instance)
         internal List<Component> JailCellObjects { get { return _cellObjs; } }
         Func<object, object> _lpUnlockDoors;
         void PersonalJailObjects(Scene scene)
         {
-            _personal.Clear(); _cellObjs.Clear();
+            _personal.Clear(); _cellObjs.Clear(); _assoc.Clear(); _assocLocks = 0;
             if (scene.name != "Jail") return;
             var doorT = AccessTools.TypeByName("Door"); var cellT = AccessTools.TypeByName("JailCellTrigger"); var assocT = AccessTools.TypeByName("ActivateAssociateJail"); var lpT = AccessTools.TypeByName("Lockpick");
             if (doorT == null) return;
@@ -321,9 +322,11 @@ namespace TS2MP.Plugin
             for (int r = 0; r < _roots.Count; r++)
             {
                 if (cellT != null && cellDoor != null) foreach (var c in _roots[r].GetComponentsInChildren(cellT, true)) AddDoors(cellDoor(c) as Component, doorT, cell, _cellObjs);
-                if (assocT != null) foreach (var c in _roots[r].GetComponentsInChildren(assocT, true)) { if (aDoor != null) AddDoors(aDoor(c) as Component, doorT, _personal, null); if (aBail != null) AddDoors(aBail(c) as Component, doorT, _personal, null); }
+                // 0.1.2: the associate cell is a shared world object (its door / lock / bail); the story step it unlocks is a listed
+                // shared trigger (StoryTriggers AssociateJail), so each PC's original ActivateAssociateJail fires on the shared state
+                if (assocT != null) foreach (var c in _roots[r].GetComponentsInChildren(assocT, true)) { if (aDoor != null) AddDoors(aDoor(c) as Component, doorT, _assoc, null); if (aBail != null) AddDoors(aBail(c) as Component, doorT, _assoc, null); }
             }
-            cell.ExceptWith(_personal);
+            cell.ExceptWith(_assoc);
             _cellObjs.RemoveAll(c => !cell.Contains(c.GetInstanceID()));
             if (lpT != null && _lpUnlockDoors != null)
                 for (int r = 0; r < _roots.Count; r++)
@@ -333,12 +336,12 @@ namespace TS2MP.Plugin
                         foreach (var o in arr)
                         {
                             var d = o as Component; if (d == null) continue;
-                            if (_personal.Contains(d.GetInstanceID())) { _personal.Add(lp.GetInstanceID()); break; }
+                            if (_assoc.Contains(d.GetInstanceID())) { _assocLocks++; break; }
                             if (cell.Contains(d.GetInstanceID())) { _cellObjs.Add(lp); break; }
                         }
                     }
             _log.Info("WORLD_CENSUS Jail: player cell = " + _cellObjs.Count + " shared object(s) (" + string.Join(", ", _cellObjs.ConvertAll(c => c.GetType().Name + " '" + c.name + "'" + (c.GetType().Name == "Lockpick" && StoryCritical(ObjectKind.Lockpick, c) ? " [story lock: Player 1 only]" : "")).ToArray())
-                + "); " + _personal.Count + " story-associate object(s) stay local");
+                + "); story-associate cell = " + _assoc.Count + " door object(s) + " + _assocLocks + " lock(s), shared (0.1.2)");
         }
 
         static void AddDoors(Component c, Type doorT, HashSet<int> set, List<Component> list)

@@ -94,9 +94,9 @@ namespace TS2MP.Shared
         public static bool SupportedKind(ObjectKind k) { return k == ObjectKind.Door || k == ObjectKind.Lockpick || k == ObjectKind.LockedWindow || k == ObjectKind.Breakable || k == ObjectKind.ParcelLocker || k == ObjectKind.SecurityCamera; }
         // W4.2C Phase B: Madison Street (99), Hillville (97) and the hideout (0). Every rule below is per namespace; the scene
         // digest gate (OnScene) still refuses a region whose census differs between the instances (it then stays local).
-        // W9 (WP11.2): + Jail (93); the personal imprisonment objects there stay local (WorldCensus.PersonalJailObjects).
+        // W9 (WP11.2): + Jail (93); 0.1.2: the associate cell is shared too (WorldCensus.PersonalJailObjects).
         public static bool SupportedNamespace(int ns) { return ns == 99 || ns == 97 || ns == 0 || ns == 93; }
-        public const string SharedRegionNames = "Madison Street, Hillville, hideout, Jail (player cell shared, story associate cell local)";
+        public const string SharedRegionNames = "Madison Street, Hillville, hideout, Jail (player cell and story associate cell shared)";
         public static bool SupportedNamespace(ObjectKind k, int ns) { return SupportedKind(k) && SupportedNamespace(ns); }
         public static ObjectLifetime Lifetime(ObjectKind k) { return SupportedKind(k) ? ObjectLifetime.RegionLife : ObjectLifetime.Campaign; }
 

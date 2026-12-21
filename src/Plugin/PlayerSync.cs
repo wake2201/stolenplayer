@@ -40,6 +40,7 @@ namespace TS2MP.Plugin
         float _walkRef = 2.5f, _runRef = 5f, _crouchRef = 1.5f;
         // W3C/W3D local presentation state (compiled accessors, read at the send rate only)
         Func<object, bool> _torch, _carrying; Func<object, int> _held, _pickItemId, _itemAmount; Func<object, object> _carryItem, _psItems2; Type _pickT;
+        Func<object, object> _psGm; Func<object, bool> _inJailCell;   // 0.1.2: GameManager.isInJailCell of this PC's player
         Func<object, float> _makeNoise, _extraNoise; Func<object, bool> _footsteps; Func<object, object> _shoesItem;   // NPCQA2: original noise inputs for the remote NPC context (NPCPAR: + shoes_itemID)
         static int _attacks;                    // W3.1: original attacks of the local player (PlayerScript.Attack postfix)
         Harmony _h;
@@ -127,6 +128,8 @@ namespace TS2MP.Plugin
             if (_makeNoise == null || _extraNoise == null || _footsteps == null) _log.Warn("SYNC PlayerScript MakeNoise / extraNoiseWeight / makeFootsteps not found: residents simulated here hear this player as silent");
             _psItems2 = Fast.Getter<object>(_psType, "item_IDs2"); _itemAmount = Fast.Getter<int>(AccessTools.TypeByName("ItemID"), "item_amount");
             _shoesItem = Fast.Getter<object>(_psType, "shoes_itemID");   // NPCPAR (optional: missing -> never NoiseShoes)
+            _psGm = Fast.Getter<object>(_psType, "GM"); var gmT = AccessTools.TypeByName("GameManager"); _inJailCell = gmT != null ? Fast.Getter<bool>(gmT, "isInJailCell") : null;   // 0.1.2
+            if (_psGm == null || _inJailCell == null) _log.Warn("SYNC GameManager.isInJailCell not found: a jail guard simulated on the other PC judges this player as outside the cell");
             try
             {
                 var atk = AccessTools.Method(_psType, "Attack", Type.EmptyTypes);   // IEnumerator factory, called once per original attack (PlayerScript.Update IL_3994)
@@ -366,6 +369,7 @@ namespace TS2MP.Plugin
                 s.ExtraNoise = PlayerStateCodec.QuantizeNoise(_extraNoise(_ps));
                 if (_footsteps(_ps)) s.NoiseBits |= PlayerSnapshot.NoiseFootsteps;
                 if (_shoesItem != null && _itemAmount != null) { var sh = _shoesItem(_ps); if (sh != null && _itemAmount(sh) > 0) s.NoiseBits |= PlayerSnapshot.NoiseShoes; }   // NPCPAR: AI.Update IL_1efd..IL_1f18
+                if (_psGm != null && _inJailCell != null) { var gm = _psGm(_ps); if (gm != null && _inJailCell(gm)) s.NoiseBits |= PlayerSnapshot.NoiseInJailCell; }   // 0.1.2: AI.Player_Is_Seen IL_0000..IL_0021
             }
             catch { }
         }
@@ -386,6 +390,7 @@ namespace TS2MP.Plugin
             v.Crouching = (n.Flags & MoveFlags.Crouching) != 0; v.Footsteps = (n.NoiseBits & PlayerSnapshot.NoiseFootsteps) != 0;
             v.Noise = PlayerStateCodec.DequantizeNoise(n.Noise); v.ExtraNoise = PlayerStateCodec.DequantizeNoise(n.ExtraNoise);
             v.Running = (n.Flags & MoveFlags.Running) != 0; v.Shoes = (n.NoiseBits & PlayerSnapshot.NoiseShoes) != 0;   // NPCPAR
+            v.InJailCell = (n.NoiseBits & PlayerSnapshot.NoiseInJailCell) != 0;   // 0.1.2
             RemoteSample s; if (_buffer.TrySample(Now, out s)) v.Speed = s.HorizontalSpeed;
             return v;
         }

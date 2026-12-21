@@ -198,7 +198,7 @@ static class W6A1Tests
     // ---------------------------------------------------------------- 08
     static void Regressions()
     {
-        Expect(StoryTriggers.All.Length == 2 && StoryTriggers.Find("story14", StoryTriggerKind.ReadNote, "DOMY/Dom 103/Interior_103/story object 103 notka/pPlane3") != null, "W6A trigger table unchanged");
+        Expect(StoryTriggers.All.Length == 3 && StoryTriggers.All[0].StageKey == "story14" && StoryTriggers.Find("story14", StoryTriggerKind.ReadNote, "DOMY/Dom 103/Interior_103/story object 103 notka/pPlane3") != null, "W6A entry unchanged (0.1.2 appended the jail associate cell)");
         string why; var r = new StoryAdvanceRequest { FromIndex = 18, StageKey = "story14", Kind = StoryTriggerKind.ReadNote, Path = "Interior_103/story object 103 notka/pPlane3" };
         Expect(StoryRules.Decide(true, false, 18, "story14", r, out why) == ProposalCode.Accepted && StoryRules.Decide(true, false, 19, "story15", r, out why) == ProposalCode.Stale, "W6A decision unchanged");
         var ps = Strip(Src("Plugin", "ParcelSync.cs"));

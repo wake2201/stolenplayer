@@ -33,7 +33,7 @@ using System.Text;
 
 namespace TS2MP.Shared
 {
-    public enum StoryTriggerKind : byte { ReadNote = 1, BlackbaySale = 2 }   // BlackbaySale: W6B.3
+    public enum StoryTriggerKind : byte { ReadNote = 1, BlackbaySale = 2, AssociateJail = 3 }   // BlackbaySale: W6B.3; AssociateJail: 0.1.2
 
     // One verified external story trigger: the stage key it advances, the original class, and the object path suffix
     // (scene hierarchy below the scene root, matched as a suffix of the client's transform path).
@@ -53,7 +53,18 @@ namespace TS2MP.Shared
             // W6B.3: Player 2 may hold the shared mission-box contents (91 black_package) -> its original Blackbay sale advances story16.
             new StoryTrigger("story16", StoryTriggerKind.BlackbaySale, "OTHERS/Viewport/Content/PACKAGE",
                 "stage 20 story16; MainScene .../blackbay.xyz/blackbay/BG/WINDOW RIGHT/OTHERS/Viewport/Content/PACKAGE BlackBay_Object on_sell_advance_story, story_name story16, value 250, xp 50; BlackBay_Object.SellIt: sold latch, money (wallet Count), items removed, on_sell_advance_story && current story == story_name -> AdvanceStory"),
+            // 0.1.2: the associate's jail cell. Jail scene file: exactly ONE ActivateAssociateJail (storyName story23), so the class
+            // name is its identity. ActivateAssociateJail.Update IL_0000..IL_006b: cellDoor tag "Door" (unlocked: Lockpick.DoorUnlock /
+            // the shared lock state) && !activatedHer && current story_description == storyName -> AdvanceStory, bailCellObject
+            // untagged, PS.codenameAI active at spawnPosition. Its cell objects are shared world objects (no Jail Lockpick is a story
+            // lock: on_unlock_advance_story false / story_name empty), so the trigger fires on each PC in the Jail; the host's own
+            // copy advances natively, Player 2's proposes from story23 (Stale once the host moved on, Accepted when the host is not in
+            // the Jail).
+            new StoryTrigger("story23", StoryTriggerKind.AssociateJail, AssociateJailPath,
+                "stage 27 story23; Jail ActivateAssociateJail storyName story23 (only instance); ActivateAssociateJail.Update IL_0000..IL_006b cellDoor tag Door + current story -> AdvanceStory"),
         };
+
+        public const string AssociateJailPath = "ActivateAssociateJail";   // class identity (single instance in the Jail scene)
 
         // The listed trigger for (stage key, kind, client path), or null. Path: the client's transform path (any depth),
         // must end with "/" + entry path or equal it.
@@ -94,7 +105,7 @@ namespace TS2MP.Shared
         public static bool TryParse(byte[] b, out StoryAdvanceRequest r)
         {
             r = default(StoryAdvanceRequest);
-            if (b == null || b.Length < 8 || b[0] != Version || (b[3] != (byte)StoryTriggerKind.ReadNote && b[3] != (byte)StoryTriggerKind.BlackbaySale)) return false;
+            if (b == null || b.Length < 8 || b[0] != Version || (b[3] != (byte)StoryTriggerKind.ReadNote && b[3] != (byte)StoryTriggerKind.BlackbaySale && b[3] != (byte)StoryTriggerKind.AssociateJail)) return false;
             int kl = b[4]; if (kl < 1 || kl > MaxKeyChars || 5 + kl >= b.Length) return false;
             int pl = b[5 + kl]; if (pl < 1 || pl > MaxPathChars || 6 + kl + pl != b.Length) return false;
             string k, p;

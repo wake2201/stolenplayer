@@ -148,6 +148,10 @@ namespace TS2MP.Plugin
         static readonly Src[] PsSrc = { Src.InVehicle, Src.Hiding, Src.Moving, Src.Invisible, Src.Illegal, Src.Pursued, Src.Recognized, Src.Inside, Src.Clear, Src.Clear, Src.Clear, Src.Clear };
         const int SeenIdx = 8, IllegalSeenIdx = 9;
         static Func<object, bool>[] _get; static Action<object, bool>[] _set; static Func<object, bool> _gmStealth; static Action<object, bool> _gmSetStealth; static Func<object, object> _gmPS;
+        // 0.1.2: GameManager.isInJailCell (JailCellTrigger of THIS PC's player) - AI.Player_Is_Seen IL_0000..IL_0021 / AI.Update IL_1d03:
+        // a jail guard ignores a player in the closed cell; inside the remote context it is the target's own value
+        static Func<object, bool> _gmInCell; static Action<object, bool> _gmSetInCell; static bool _savInCell, _inCellSwapped;
+        internal static long CellSwaps;
         static bool _psResolved;
 
         static void Resolve()
@@ -158,6 +162,7 @@ namespace TS2MP.Plugin
             if (ps == null || gm == null) return;
             for (int i = 0; i < PsNames.Length; i++) { _get[i] = Fast.Getter<bool>(ps, PsNames[i]); _set[i] = Fast.Setter<bool>(ps, PsNames[i]); }
             _gmStealth = Fast.Getter<bool>(gm, "was_seen_stealth"); _gmSetStealth = Fast.Setter<bool>(gm, "was_seen_stealth"); _gmPS = Fast.Getter<object>(gm, "PS");
+            _gmInCell = Fast.Getter<bool>(gm, "isInJailCell"); _gmSetInCell = Fast.Setter<bool>(gm, "isInJailCell");
         }
 
         internal static object LocalPs(NerWorld w) { Resolve(); var gm = w.World.GameManagerObject; return gm != null && _gmPS != null ? _gmPS(gm) : null; }
@@ -300,6 +305,7 @@ namespace TS2MP.Plugin
                 _set[i](ps, v);
             }
             if (_gmStealth != null && _gmSetStealth != null) { _savStealth = _gmStealth(gm); _gmSetStealth(gm, false); }
+            if (_gmInCell != null && _gmSetInCell != null) { _savInCell = _gmInCell(gm); _gmSetInCell(gm, tv.InJailCell); _inCellSwapped = true; CellSwaps++; }
             _ps = ps; _gm = gm; _npc = e.Native; _setPlayer = null;
             if (getPlayer != null && setPlayer != null) { _savPlayer = getPlayer(e.Native); setPlayer(e.Native, avatar.gameObject); _setPlayer = setPlayer; }
             SwapInputs(ps, tv, flags);   // NPCQA2
@@ -321,6 +327,8 @@ namespace TS2MP.Plugin
                 RestoreInputs();
                 if (gm != null && _gmSetStealth != null) _gmSetStealth(gm, _savStealth);
             }
+            if (_inCellSwapped && gm != null) { try { _gmSetInCell(gm, _savInCell); } catch { } }
+            _inCellSwapped = false;
             if (_setPlayer != null && _npc != null) { try { _setPlayer(_npc, _savPlayer); } catch { } }
             _ps = null; _gm = null; _npc = null; _savPlayer = null; _setPlayer = null;
             if (Depth == 0) Avatar = null;

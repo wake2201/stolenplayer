@@ -249,7 +249,7 @@ static class W6B3Tests
     // ---------------------------------------------------------------- 10
     static void Regressions()
     {
-        Expect(StoryTriggers.Find("story14", StoryTriggerKind.ReadNote, "DOMY/Dom 103/Interior_103/story object 103 notka/pPlane3") != null && StoryTriggers.All.Length == 2, "story14 note still listed");
+        Expect(StoryTriggers.Find("story14", StoryTriggerKind.ReadNote, "DOMY/Dom 103/Interior_103/story object 103 notka/pPlane3") != null && StoryTriggers.All.Length == 3 && StoryTriggers.All[1].Kind == StoryTriggerKind.BlackbaySale, "story14 note still listed (0.1.2: + the jail associate cell)");
         Expect((byte)HeavyOp.Unpack == 9 && WorldKeys.StoryCall == "storyCall" && WorldKeys.StoryCallAnswer == "storyCallAnswer" && WorldKeys.StoryAdvance == "storyAdvance", "W6B / W6B.2 wire unchanged");
     }
 

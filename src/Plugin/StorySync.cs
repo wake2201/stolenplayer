@@ -100,6 +100,10 @@ namespace TS2MP.Plugin
                 _h.Patch(advance, prefix: new HarmonyMethod(AccessTools.Method(typeof(StorySync), "AdvancePre")));
                 _h.Patch(beginRead, prefix: new HarmonyMethod(AccessTools.Method(typeof(StorySync), "NoteReadPre")), postfix: new HarmonyMethod(AccessTools.Method(typeof(StorySync), "NoteReadPost")));
                 _h.Patch(noteStart, postfix: new HarmonyMethod(AccessTools.Method(typeof(StorySync), "NoteStartPost")));
+                // 0.1.2: the associate's jail cell (StoryTriggers AssociateJail): its original Update is the trigger context
+                var assocT = AccessTools.TypeByName("ActivateAssociateJail"); var assocUpd = assocT != null ? AccessTools.Method(assocT, "Update", Type.EmptyTypes) : null;
+                if (assocUpd != null) _h.Patch(assocUpd, prefix: new HarmonyMethod(AccessTools.Method(typeof(StorySync), "AssocPre")), finalizer: new HarmonyMethod(AccessTools.Method(typeof(StorySync), "AssocFin")));
+                else _log.Warn("STORY ActivateAssociateJail.Update not found: Player 2 freeing the jail associate stays a local step");
                 PatchCalls(gm);
                 PatchMissions();   // W6B.3 (src/Plugin/StoryMissions.cs)
                 // W7 (WP8): remember the `Story` value of the host's last original save (the value the next scene starts from)
@@ -306,6 +310,8 @@ namespace TS2MP.Plugin
             catch (Exception ex) { _ctxPath = null; Instance._log.Error("STORY hook ReadNote (prefix)", ex); }
         }
         static void NoteReadPost() { _ctxPath = null; }
+        static void AssocPre() { if (Instance != null) { _ctxKind = StoryTriggerKind.AssociateJail; _ctxPath = StoryTriggers.AssociateJailPath; } }
+        static Exception AssocFin(Exception __exception) { if (_ctxKind == StoryTriggerKind.AssociateJail) _ctxPath = null; return __exception; }
 
         // ReadNote.Start IL_0062..IL_007f hid the note (parcel taken). Keep it while its own story step is current.
         static void NoteStartPost(object __instance)

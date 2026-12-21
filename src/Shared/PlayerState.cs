@@ -107,7 +107,10 @@ namespace TS2MP.Shared
         public byte Noise, ExtraNoise, NoiseBits;
         // NPCPAR: NoiseShoes = the sender wears shoes (PlayerScript.shoes_itemID.item_amount > 0, footstep weight x 0.6 at AI.Update
         // IL_1efd..IL_1f18); a spare bit of the existing byte (wire size unchanged)
-        public const byte NoiseFootsteps = 1, NoiseShoes = 2;
+        // 0.1.2: NoiseInJailCell = the sender's own GameManager.isInJailCell (JailCellTrigger.Update: its sensor sees THAT PC's
+        // player and the cell door is closed). AI.Player_Is_Seen IL_0000..IL_0021 / AI.Update IL_1d03: a jail guard (isJailMan)
+        // ignores a player sitting in the cell; read from the simulating PC's GameManager, so it must be the target's own value.
+        public const byte NoiseFootsteps = 1, NoiseShoes = 2, NoiseInJailCell = 4;
 
         public bool Has(MoveFlags f) { return (Flags & f) != 0; }
     }

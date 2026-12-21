@@ -53,6 +53,8 @@ namespace TS2MP.Shared
         public bool Crouching, Footsteps; public float Noise, ExtraNoise;
         // NPCPAR: PlayerMotorBehavior.isRunning (MoveFlags.Running, AI.Update IL_1f25 drain 80 vs 50) and worn shoes (NoiseShoes)
         public bool Running, Shoes;
+        // 0.1.2: the teammate's own GameManager.isInJailCell (PlayerSnapshot.NoiseInJailCell)
+        public bool InJailCell;
     }
 
     public static class RespawnRules

@@ -275,6 +275,34 @@ namespace TS2MP.Shared
         public long Checkpoints, Rollbacks, RollbacksRefused, StaleXp;
         // 0.1.2 (p2inv v7): original prologue starter items for Player 2 (see StarterGrant). Decided once per record.
         public byte Starter;   // StarterState
+        // 0.1.2 (p2inv v7): mission-item units owed to Player 2 (MissionItems: personal equipment Player 1 picked up), claimed by
+        // Player 2 through an exactly-once LootTxn (GrantNamespace). Durable until claimed.
+        public readonly List<MissionGrant> Grants = new List<MissionGrant>();
+        public uint GrantSeq;
+
+        // Host: Player 1 committed a personal-equipment mission pickup. A unit is owed when Player 2 owns none and none is
+        // already owed for that item type. Returns the new grant (Id 0 = nothing owed).
+        public MissionGrant OfferGrant(int itemId)
+        {
+            if (Rec == null || Rec.CountOf(itemId) > 0 || Grants.Count >= MissionItems.MaxGrants) return default(MissionGrant);
+            foreach (var g in Grants) if (g.ItemId == itemId) return default(MissionGrant);
+            var n = new MissionGrant { Id = ++GrantSeq, ItemId = itemId };
+            Grants.Add(n);
+            return n;
+        }
+
+        // Host: Player 2 claims grant 'id' with its next transfer id. Exactly once: a retransmission (txn already applied) is
+        // Unchanged, an unknown / already claimed grant is Stale; otherwise the unit is added (ItemTxn) and the grant removed.
+        public ProposalCode ClaimGrant(uint txn, uint id, int itemId)
+        {
+            if (txn != 0 && txn <= Rec.AppliedTxn) return ProposalCode.Unchanged;
+            int k = Grants.FindIndex(g => g.Id == id);
+            if (k < 0) return ProposalCode.Stale;
+            if (Grants[k].ItemId != itemId) return ProposalCode.Invalid;
+            var code = ItemTxn(txn, itemId, +1);
+            if (code == ProposalCode.Accepted) Grants.RemoveAt(k);
+            return code;
+        }
 
         public P2Book(P2Inventory rec, uint savedTxn) { Rec = rec; LastSavedTxn = savedTxn; }
 
@@ -516,16 +544,18 @@ namespace TS2MP.Shared
         public long Prerequisites;
 
         // Undo point for a failed durable write (journal tail, record, host sequence, counters).
-        public struct BookMark { public P2Inventory Rec; public int Journal, World, Wallet; public uint HostSeq, WalletSeq; public long Transfers, Prerequisites, ItemTxns; public PersonalCheckpoint Cp; public PersonalXp Xp; public uint CpSeq; public uint[] Nonces; }
+        public struct BookMark { public P2Inventory Rec; public int Journal, World, Wallet; public uint HostSeq, WalletSeq; public long Transfers, Prerequisites, ItemTxns; public PersonalCheckpoint Cp; public PersonalXp Xp; public uint CpSeq; public uint[] Nonces; public byte Starter; public uint GrantSeq; public MissionGrant[] Grants; }
         public BookMark Mark()
         {
             var n = new uint[RollbackNonces.Items.Count]; RollbackNonces.Items.CopyTo(n, 0);
             return new BookMark { Rec = Rec, Journal = Journal.Count, World = World.Count, Wallet = WalletLog.Count, HostSeq = HostSeq, WalletSeq = WalletSeq, Transfers = Transfers, Prerequisites = Prerequisites, ItemTxns = ItemTxns,
-                Cp = Checkpoint != null ? Checkpoint.Clone() : null, Xp = Xp != null ? Xp.Clone() : null, CpSeq = CheckpointSeq, Nonces = n };
+                Cp = Checkpoint != null ? Checkpoint.Clone() : null, Xp = Xp != null ? Xp.Clone() : null, CpSeq = CheckpointSeq, Nonces = n,
+                Starter = Starter, GrantSeq = GrantSeq, Grants = Grants.ToArray() };
         }
         public void Restore(BookMark m)
         {
             Checkpoint = m.Cp; Xp = m.Xp; CheckpointSeq = m.CpSeq;
+            Starter = m.Starter; GrantSeq = m.GrantSeq; if (m.Grants != null) { Grants.Clear(); Grants.AddRange(m.Grants); }
             if (m.Nonces != null) { RollbackNonces.Clear(); foreach (var x in m.Nonces) RollbackNonces.Add(x); }
             Rec = m.Rec; if (Journal.Count > m.Journal) Journal.RemoveRange(m.Journal, Journal.Count - m.Journal);
             if (World.Count > m.World) World.RemoveRange(m.World, World.Count - m.World);
@@ -665,6 +695,7 @@ namespace TS2MP.Shared
             w.Put(Xp != null); if (Xp != null) Xp.Write(w);
             w.Put((byte)RollbackNonces.Items.Count); foreach (var x in RollbackNonces.Items) w.Put(x);
             w.Put(Starter);   // v7 (0.1.2)
+            w.Put(GrantSeq); w.Put((byte)Grants.Count); foreach (var g in Grants) { w.Put(g.Id); w.Put(g.ItemId); }
             var body = w.CopyData();
             var o = new NetDataWriter(); o.Put(body.Length); o.Put(body); o.Put(Fnv(body));
             return o.CopyData();
@@ -750,6 +781,15 @@ namespace TS2MP.Shared
                 {
                     bk.Starter = b.GetByte();
                     if (bk.Starter > StarterState.Max) { err = "starter state"; return false; }
+                    bk.GrantSeq = b.GetUInt();
+                    int gn = b.GetByte();
+                    if (gn > MissionItems.MaxGrants) { err = "mission grants"; return false; }
+                    for (int i = 0; i < gn; i++)
+                    {
+                        var g = new MissionGrant { Id = b.GetUInt(), ItemId = b.GetInt() };
+                        if (g.Id == 0 || g.Id > bk.GrantSeq) { err = "mission grant"; return false; }
+                        bk.Grants.Add(g);
+                    }
                 }
                 if (b.AvailableBytes != 0) { err = "trailing data"; return false; }
                 book = bk; return true;

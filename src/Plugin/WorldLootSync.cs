@@ -44,6 +44,8 @@ namespace TS2MP.Plugin
         Func<object, int> _itemId, _itemAmount, _itemMax, _pickId; Func<object, float> _itemValue, _itemAddXp;
         Func<object, bool> _itemHeavy, _itemCar, _itemDrone, _itemStory, _itemMission, _itemTool, _itemSpecial, _itemKey, _pickPicking, _pickHeavy, _pickMoney, _pickDropped;
         Action<object> _pickUp, _destroyMarker; MethodInfo _itemPicked; Func<string, int> _get;
+        Func<object, object> _psDrone; MethodInfo _dronePicked;   // 0.1.2 mission items: PlayerScript.droneManager, DroneManager.DronePickedUp(ItemID)
+        long _missionTakes, _missionStory, _grantOffers, _grantClaims, _p1Equipped; double _nextGrantTry; uint _grantTried;
 
         // host: Player-1 claims pending until the original reached SetDayRespawn (key = Pickupable instance id)
         sealed class Claim { public int Ns; public uint Hash; public Component Pick; public string Name; public double At, InactiveSince; public bool Shadow, Family; public LootClass Cls; public uint Group; public int Outcome; }
@@ -51,11 +53,14 @@ namespace TS2MP.Plugin
         readonly List<int> _scratch = new List<int>();
 
         // client: one Player-2 world pickup at a time (shares the Player-2 transaction id with storage / dropped items)
-        sealed class Txn { public uint Id, Txn_; public int Ns; public uint Hash; public Component Pick; public object Item, Gm; public string Name; public double At; public bool Lost; public LootClass Cls; public int Money; }
+        sealed class Txn { public uint Id, Txn_; public int Ns; public uint Hash; public Component Pick; public object Item, Gm; public string Name; public double At; public bool Lost; public LootClass Cls; public int Money; public bool Mission, Grant; }
         Txn _txn;
         object _awaitItem; int _awaitAmount; uint _awaitTxn; Component _awaitPick; string _awaitName; double _awaitInactive;
         // W4.1B money pickup: the original coroutine adds add_money; the wallet mirror counts it (await counter target)
         bool _awaitMoney, _awaitCovered; int _awaitMoneyAmount;
+        bool _awaitGrant, _awaitMission;   // 0.1.2: the awaited unit is a mission grant (equip after counting) / a mission pickup
+        // 0.1.2: Player 2's resumed original mission pickup reaches AdvanceStory: the host already advanced once (StorySync).
+        internal static bool MissionPickupRunning { get { var i = Instance; return i != null && !i._host && i._awaitMission; } }
         bool Awaiting { get { return _awaitItem != null || _awaitMoney; } }
         Component _resume;
 
@@ -89,6 +94,9 @@ namespace TS2MP.Plugin
                 _pickHeavy = Fast.Getter<bool>(pk, "is_heavy_item"); _pickMoney = Fast.Getter<bool>(pk, "is_money"); _pickDropped = Fast.Getter<bool>(pk, "wasDropped");
                 _pickUp = Fast.Call0(pk, "PickUp"); _destroyMarker = Fast.Call0(pk, "DestroyMarker");
                 _itemPicked = AccessTools.Method(it, "Item_Picked", new[] { typeof(string), typeof(float), typeof(bool), typeof(bool) });
+                var dm = AccessTools.TypeByName("DroneManager");
+                _psDrone = Fast.Getter<object>(ps, "droneManager"); _dronePicked = dm != null ? AccessTools.Method(dm, "DronePickedUp", new[] { it }) : null;
+                if (_psDrone == null || _dronePicked == null) _log.Warn("WLOOT PlayerScript.droneManager / DroneManager.DronePickedUp not found: a granted mission drone is counted but not equipped (equip it in the inventory)");
                 var gi = sp != null ? AccessTools.Method(sp, "GetInt", new[] { typeof(string) }) : null;
                 if (gi != null) _get = (Func<string, int>)Delegate.CreateDelegate(typeof(Func<string, int>), gi);
                 var respawn = pk != null ? AccessTools.Method(pk, "SetDayRespawn", Type.EmptyTypes) : null;
@@ -283,7 +291,7 @@ namespace TS2MP.Plugin
             if (!p2.PrepareTransfer()) return false;
             uint txn = p2.AppliedTxn + 1;
             var req = new LootTxnRequest { Txn = txn, Ns = ns, Hash = e.Hash, ItemId = e.ItemId, Digest = cat.Digest };
-            _txn = new Txn { Txn_ = txn, Ns = ns, Hash = e.Hash, Pick = pick, Item = money ? null : ItemOf(e.ItemId), Gm = _world.GameManagerObject, Name = e.Name, At = Now, Cls = cls, Money = money ? e.Money : 0 };
+            _txn = new Txn { Txn_ = txn, Ns = ns, Hash = e.Hash, Pick = pick, Item = money ? null : ItemOf(e.ItemId), Gm = _world.GameManagerObject, Name = e.Name, At = Now, Cls = cls, Money = money ? e.Money : 0, Mission = MissionItems.IsMission(e) };
             _txn.Id = _world.SendProposal(new StateEntry { Scope = StateScope.Session, ScopeArg = 0, Key = WorldKeys.LootTxn, Value = req.Encode() });
             _p2Requests++;
             _log.Info("WLOOT pickup #" + txn + " of '" + e.Name + "' (" + IdentityNamespace.Name(ns) + ":" + e.Hash.ToString("X8") + ", " + cls + (money ? " $" + e.Money : ", item " + e.ItemId) + ") requested (proposal " + _txn.Id + ")");
@@ -308,6 +316,11 @@ namespace TS2MP.Plugin
                 var code = _world.Host.Loot.Commit(c.Ns, c.Hash, _world.Host.Reg, _world.Host.Outbox); _world.FlushOutbox();
                 _world.Host.Loot.Cabinets.Take(c.Ns, c.Group, c.Outcome);
                 if (c.Shadow) _shadowCommits++; else _p1Commits++;
+                if (!c.Shadow && code == ProposalCode.Accepted)
+                {   // 0.1.2: Player 1 picked a personal mission item (drone): Player 2 is owed its own unit (durable grant)
+                    var he = HostEntry(c.Ns, c.Hash); var p2g = Player2Sync.Instance;
+                    if (he != null && p2g != null && MissionItems.PersonalEquipment(he, Facts(he.ItemId))) { _grantOffers++; p2g.HostOfferGrant(he.ItemId, "'" + c.Name + "' picked by Player 1"); }
+                }
                 _log.Info("WLOOT Player 1 took '" + c.Name + "' (" + IdentityNamespace.Name(c.Ns) + ":" + c.Hash.ToString("X8") + ", " + (c.Shadow ? "not shared, original local pickup" : c.Cls.ToString()) + (c.Family ? ", shared-name family" : "") + (c.Group != 0 ? ", cabinet outcome " + c.Outcome : "")
                     + ") -> " + code + " after " + ((Now - c.At) * 1000).ToString("0") + " ms: the original granted it once on this PC; listed as taken (Player 2's copy is removed)");
             }
@@ -338,6 +351,13 @@ namespace TS2MP.Plugin
                 why = null;
                 var p2 = Player2Sync.Instance;
                 if (p2 == null || !p2.HostBookReady) { why = "host Player-2 book not ready"; return ProposalCode.Busy; }
+                if (t.Ns == MissionItems.GrantNamespace)
+                {   // 0.1.2: Player 2 claims a mission unit owed to it (exactly once, P2Book.ClaimGrant)
+                    var gc = p2.HostClaimGrant(t.Txn, t.Hash, t.ItemId, out why);
+                    if (gc == ProposalCode.Accepted) _grantClaims++;
+                    else if (gc != ProposalCode.Unchanged) _log.Info("WLOOT Player-2 claim #" + t.Txn + " of mission grant #" + t.Hash + " (item " + t.ItemId + ") -> " + gc + " (" + why + ")");
+                    return gc;
+                }
                 var ps = Ps(); var inv = ps != null ? _psInv(ps) : null;
                 var book = _world.Host.Loot;
                 bool fresh = t.Txn > p2.P2AppliedTxn;   // retransmissions are answered by DecideP2 before anything else
@@ -377,7 +397,7 @@ namespace TS2MP.Plugin
                     _hostDecided++; if (money) _moneyTakes++; else if (cls == LootClass.UniqueValuable) _uniqueTakes++; else if (cls == LootClass.LiveOnly) _liveOnlyTakes++;
                     bool family = (e.Flags & LootFlags.SharedName) != 0; if (family) _sharedNameTakes++;
                     book.Cabinets.Take(t.Ns, e.Group, e.Outcome); if (e.Group != 0) _cabinetTakes++;
-                    string side = HostSideEffects(e);
+                    string side = HostSideEffects(e) + HostMissionEffects(e, facts);
                     var live = WorldCensus.Instance != null ? WorldCensus.Instance.Loot(t.Ns) : null; LootEntry le = null;
                     var obj = live != null && live.TryGet(t.Hash, out le) ? le.Target as Component : null;
                     _log.Info("WLOOT Player-2 pickup #" + t.Txn + " of '" + e.Name + "' (" + IdentityNamespace.Name(t.Ns) + ":" + t.Hash.ToString("X8") + ", " + cls + (family ? ", shared-name family" : "") + (e.Group != 0 ? ", cabinet outcome " + e.Outcome : "") + ") ACCEPTED by the host: "
@@ -405,6 +425,51 @@ namespace TS2MP.Plugin
             mission.Add(e.Pref); parcels.Remove(e.Pref); _parcelEffects++;
             return ", parcel '" + e.Pref + "' locked in the host campaign (original mission_strings_to_set / parcel_strings_to_set)";
         }
+        // 0.1.2 MISSION ITEMS, Player 2's accepted pickup (host, once per accepted transaction):
+        //   story  the original condition of <PickingItem> IL_0426-0464 evaluated on the HOST campaign (advance_story_if_picked
+        //          && current story_description == story_name) -> the host's original AdvanceStory, once.
+        //   drone  Player 1 receives its own unit when it owns none (original ItemID.Item_Picked without XP + DronePickedUp).
+        string HostMissionEffects(LootEntry e, ItemFacts facts)
+        {
+            if (!MissionItems.IsMission(e)) return "";
+            _missionTakes++;
+            string s = ", mission item";
+            if ((e.Flags & LootFlags.StoryPick) != 0)
+            {
+                var st = StorySync.Instance; int idx; string key; bool free;
+                if (st == null || !st.TryCurrent(out idx, out key, out free)) s += ", story NOT advanced (host story unavailable)";
+                else if (free) s += ", free mode (original AdvanceStory does nothing)";
+                else if (!MissionItems.AdvancesStory(e, key)) s += ", story not advanced (host stage '" + key + "' is not '" + e.Story + "': original condition false)";
+                else if (st.Advance(idx)) { _missionStory++; s += ", story '" + key + "' advanced once by the host's original AdvanceStory"; }
+                else s += ", story advance refused (host index moved)";
+            }
+            if (MissionItems.PersonalEquipment(e, facts)) s += ", " + EquipLocal(e.ItemId, e.Name, "Player 1's own unit");
+            return s;
+        }
+
+        // Adds one unit of a personal mission item to THIS PC's player like the original pickup's count step
+        // (ItemID.Item_Picked(name, 0, true, false): no XP / stats, same call the counted-directly path uses) and equips a drone
+        // with the original DroneManager.DronePickedUp (assigns it only when no drone is assigned yet).
+        string EquipLocal(int itemId, string name, string who)
+        {
+            var item = ItemOf(itemId);
+            if (item == null) return who + " NOT granted (item " + itemId + " not in this PC's item list)";
+            if (_itemAmount(item) >= 1) return who + ": already owned";
+            try { _itemPicked.Invoke(item, new object[] { name, 0f, true, false }); }
+            catch (Exception ex) { _log.Error("WLOOT mission unit count failed", ex); return who + " NOT granted (original count failed)"; }
+            if (_host) _p1Equipped++;
+            return who + " counted" + Equip(item);
+        }
+
+        string Equip(object item)
+        {
+            if (!_itemDrone(item) || _psDrone == null || _dronePicked == null) return "";
+            var dm = Ps() != null ? _psDrone(Ps()) : null;
+            if (dm == null) return " (no DroneManager to equip)";
+            try { _dronePicked.Invoke(dm, new[] { item }); return " and equipped (original DroneManager.DronePickedUp)"; }
+            catch (Exception ex) { _log.Error("WLOOT DronePickedUp failed", ex); return " (equip failed)"; }
+        }
+
         // 2x per second: a pending claim whose object is gone (scene unloaded) or deactivated (coroutine stopped) before the
         // irreversible step is released; nothing was granted.
         void CheckClaims(double now)
@@ -420,6 +485,26 @@ namespace TS2MP.Plugin
                 if (why != null) { _scratch.Add(kv.Key); _world.Host.Loot.Release(c.Ns, c.Hash, kv.Key); _p1Released++; _log.Info("WLOOT Player-1 claim on '" + c.Name + "' released: " + why + " - available again"); }
             }
             foreach (var k in _scratch) _claims.Remove(k);
+        }
+
+        // 0.1.2 (client): a mission unit owed to Player 2 (host book, "p2grants") is claimed with the next transfer id through the
+        // same exactly-once LootTxn channel; on acceptance it is counted like a pickup whose object is gone and a drone is equipped.
+        void ClaimGrants(double now)
+        {
+            if (now < _nextGrantTry || !Live || _txn != null || Awaiting) return;
+            _nextGrantTry = now + 2.0;
+            var e = _world.Registry.Get(StateScope.Session, 2, WorldKeys.P2Grants); List<MissionGrant> l;
+            if (e == null || !MissionItems.TryDecode(e.Value, out l) || l.Count == 0) return;
+            var p2 = Player2Sync.Instance; var cb = CarBoxSync.Instance; var wi = WorldItemSync.Instance;
+            if (p2 == null || !p2.Restored || (cb != null && cb.TransferPending) || (wi != null && wi.TxnPending)) return;
+            var g = l[0]; var item = ItemOf(g.ItemId);
+            if (item == null) return;                                  // scene loading: item list not there yet
+            if (!p2.PrepareTransfer()) return;
+            uint txn = p2.AppliedTxn + 1;
+            var req = new LootTxnRequest { Txn = txn, Ns = MissionItems.GrantNamespace, Hash = g.Id, ItemId = g.ItemId, Digest = 0 };
+            _txn = new Txn { Txn_ = txn, Ns = req.Ns, Hash = g.Id, Item = item, Gm = _world.GameManagerObject, Name = "TS2MP_mission_grant", At = now, Cls = LootClass.Valuable, Grant = true };
+            _txn.Id = _world.SendProposal(new StateEntry { Scope = StateScope.Session, ScopeArg = 0, Key = WorldKeys.LootTxn, Value = req.Encode() });
+            if (_grantTried != g.Id) { _grantTried = g.Id; _log.Info("WLOOT mission " + g + " owed to Player 2: claim #" + txn + " requested (proposal " + _txn.Id + ")"); }
         }
 
         // ======================================================================== client results
@@ -442,7 +527,7 @@ namespace TS2MP.Plugin
                 return;
             }
             _awaitItem = t.Item; _awaitAmount = t.Item != null ? _itemAmount(t.Item) + 1 : 0; _awaitTxn = t.Txn_; _awaitPick = t.Pick; _awaitName = t.Name; _awaitInactive = 0;
-            _awaitMoney = false;
+            _awaitMoney = false; _awaitGrant = t.Grant; _awaitMission = t.Mission;
             if (t.Cls == LootClass.Money)
             {
                 // the host already credited the shared balance and the record counter; the original coroutine's add_money is
@@ -466,12 +551,14 @@ namespace TS2MP.Plugin
         {
             if (_awaitMoney) { FinishMoney(why, true); return; }   // never started / interrupted: the original did not add it
             var item = _awaitItem; uint txn = _awaitTxn; _awaitItem = null; _awaitPick = null;
+            bool grant = _awaitGrant; _awaitGrant = false; _awaitMission = false;
             if (item == null) return;
             if (_itemAmount(item) < _awaitAmount)
             {
                 try { _itemPicked.Invoke(item, new object[] { _awaitName, 0f, true, false }); _directCounts++; } catch (Exception ex) { _log.Error("WLOOT direct pickup count failed", ex); }
                 why += " (original Item_Picked called directly)";
             }
+            if (grant) why += " - mission grant" + Equip(item);
             var p2 = Player2Sync.Instance; if (p2 != null && p2.AppliedTxn < txn) p2.AppliedTxn = txn;
             _log.Info("WLOOT pickup #" + txn + " applied locally: item " + _itemId(item) + " now " + _itemAmount(item) + " - " + why);
         }
@@ -537,6 +624,7 @@ namespace TS2MP.Plugin
                 }
             }
             if (_host && now >= _nextClaimCheck) { _nextClaimCheck = now + 0.5; CheckClaims(now); }
+            if (!_host) ClaimGrants(now);
 
             var gm = _world.GameManagerObject;
             if (!ReferenceEquals(gm, _seenGm)) { _seenGm = gm; _dirty = true; _itemById.Clear(); _itemsGm = null; }

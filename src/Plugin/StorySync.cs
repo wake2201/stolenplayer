@@ -341,6 +341,12 @@ namespace TS2MP.Plugin
                 _log.Info("STORY Player-2 story step '" + key + "' (" + idx + ") from the committed task completion: not advanced here (the host advanced once, this PC follows)");
                 return;
             }
+            if (WorldLootSync.MissionPickupRunning)
+            {   // 0.1.2: the resumed original mission pickup (advance_story_if_picked) - the host evaluated the same condition on
+                // its campaign and advanced once when it accepted the pickup; this PC follows the host index
+                _log.Info("STORY Player-2 story step '" + key + "' (" + idx + ") from the committed mission pickup: not advanced here (the host advanced once, this PC follows)");
+                return;
+            }
             var t = _ctxPath != null ? StoryTriggers.Find(key, _ctxKind, _ctxPath) : null;
             if (t == null && WorldObjectSync.InCameraDisable)
             {   // W6B.1: SecurityCamera.DisableCamera onDisableAdvanceStory on Player 2 - the shared camera commit decides on the host

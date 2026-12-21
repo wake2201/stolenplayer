@@ -672,9 +672,10 @@ static class WalletTests
         var flags = new[] { LootFlags.StoryPick, LootFlags.StoryName, LootFlags.StoryCar, LootFlags.Heavy, LootFlags.Dropped };   // W4.2D: contract / parcel / cabinet / no-key flags are shared (WorldLootTests 16, W42DTests)
         foreach (var f in flags)
         {
-            Expect(LootRules.Classify(new LootEntry { Name = "x", Flags = f }, new ItemFacts { Known = true, Value = 100, AddXp = 5 }, out why) == LootClass.Excluded, f + " item excluded");
+            bool mission = f == LootFlags.StoryPick || f == LootFlags.StoryName;   // 0.1.2: mission items (W115Tests M3) - shared, money still excluded
+            Expect((LootRules.Classify(new LootEntry { Name = "x", Flags = f }, new ItemFacts { Known = true, Value = 100, AddXp = 5 }, out why) == LootClass.Excluded) != mission, f + (mission ? " item shared (mission item)" : " item excluded"));
             Expect(LootRules.Classify(new LootEntry { Name = "m", Flags = f | LootFlags.Money, Money = 50 }, new ItemFacts(), out why) == LootClass.Excluded, f + " money excluded");
-            Expect(LootRules.Classify(new LootEntry { Name = "u", Flags = f | LootFlags.DestroyIfPicked }, new ItemFacts { Known = true, Value = 100, AddXp = 5 }, out why) == LootClass.Excluded, f + " unique excluded");
+            Expect((LootRules.Classify(new LootEntry { Name = "u", Flags = f | LootFlags.DestroyIfPicked }, new ItemFacts { Known = true, Value = 100, AddXp = 5 }, out why) == LootClass.UniqueValuable) == mission, f + (mission ? " unique shared (mission item)" : " unique excluded"));
         }
         foreach (var fx in new[] { new ItemFacts { Known = true, Drone = true, Value = 1, AddXp = 5 }, new ItemFacts { Known = true, Special = true, Value = 1, AddXp = 5 }, new ItemFacts { Known = true, Mission = true, Value = 1, AddXp = 5 }, new ItemFacts { Known = true, Story = true, Value = 1, AddXp = 5 } })
             Expect(LootRules.Classify(new LootEntry { Name = "s", Flags = LootFlags.DestroyIfPicked }, fx, out why) == LootClass.Excluded, "special/story/mission/drone unique excluded: " + why);

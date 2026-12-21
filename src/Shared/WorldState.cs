@@ -245,6 +245,7 @@ namespace TS2MP.Shared
         public const string Missions = "missions";      // Session scope (arg 0): MissionState, host-committed mission keys of the listed cooperative tasks (W6B.3)
         public const string VehicleBuy = "vbuy";       // Session scope (arg = vehicle id): 1 byte 1 = buy this car (client proposal, V1.2 protocol 31), never stored
         public const string VehicleRide = "vehicleRide"; // Session scope (arg = vehicle id): 1 byte 1 = reserve passenger seat, 2 = seated (confirm), 0 = leave (M4.3, protocol 10)
+        public const string P2Grants = "p2grants";       // Session scope (arg 2): mission-item units owed to Player 2 (MissionItems.Encode), host-committed only (0.1.2, protocol 71)
         public const string P2Inv = "p2inv";             // Session scope (arg 2): committed Player-2 inventory (P2Inventory), host-owned (M4.3.3, protocol 13)
         public const string P2Report = "p2report";       // Session scope (arg 2): client proposal, Player-2 inventory after local changes (base = AppliedTxn)
         public const string PersonalReq = "pcp";         // Session scope (arg 2): client proposal, Player-2 personal checkpoint create / rollback (PersonalRequest 12 B, W7.2 protocol 43), never stored

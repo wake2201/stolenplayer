@@ -173,10 +173,15 @@ static class V161Tests
     static void UnsupportedRefused()
     {
         string why;
-        foreach (var f in new[] { LootFlags.Heavy, LootFlags.StoryPick, LootFlags.StoryName, LootFlags.StoryCar, LootFlags.NumericName, LootFlags.Ambiguous, LootFlags.LongName })   // W4.2D remaining exclusions
+        foreach (var f in new[] { LootFlags.Heavy, LootFlags.StoryCar, LootFlags.NumericName, LootFlags.Ambiguous, LootFlags.LongName })   // W4.2D remaining exclusions (0.1.2: StoryPick / StoryName are mission items)
         {
             var cls = LootRules.Classify(new LootEntry { Name = "x", Flags = f }, Facts(), out why);
             Expect(cls == LootClass.Excluded && LootRules.ClientPolicy(true, true, cls, false) == P2PickPolicy.Refuse, f + " -> refused for Player 2 (no local pickup)");
+        }
+        foreach (var f in new[] { LootFlags.StoryPick, LootFlags.StoryName })
+        {
+            var cls = LootRules.Classify(new LootEntry { Name = "x", Flags = f }, Facts(), out why);
+            Expect(cls != LootClass.Excluded && LootRules.ClientPolicy(true, true, cls, false) == P2PickPolicy.Shared, f + " -> host transaction for Player 2 (0.1.2 mission item), never a local pickup");
         }
         foreach (var fx in new[] { new ItemFacts { Known = true, Drone = true, Value = 5, AddXp = 5 }, new ItemFacts { Known = true, Story = true, Value = 5, AddXp = 5 }, new ItemFacts { Known = true, Mission = true, Value = 5, AddXp = 5 },
                                    new ItemFacts { Known = true, Special = true, Value = 5, AddXp = 5 }, new ItemFacts { Known = true, Heavy = true, Value = 5, AddXp = 5 }, new ItemFacts { Known = false } })

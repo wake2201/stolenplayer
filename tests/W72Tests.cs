@@ -266,9 +266,10 @@ static class W72Tests
     // re-encode a v6 book file with an empty personal block as v5 (strip the 7-byte block, fix version + checksum)
     static byte[] AsV5(byte[] v7)
     {
-        // empty personal block of an unused book = 7 bytes (seq 4 + 2 flags + nonce count 1), + 1 byte v7 starter state (0.1.2)
+        // empty personal block of an unused book = 7 bytes (seq 4 + 2 flags + nonce count 1), + 6 bytes v7 tail (0.1.2: starter
+        // state 1, grant sequence 4, grant count 1)
         var rd = new NetDataReader(v7); int len = rd.GetInt(); var body = new byte[len]; rd.GetBytes(body, len);
-        var b5 = new byte[len - 8]; Array.Copy(body, b5, b5.Length); b5[4] = 5;
+        var b5 = new byte[len - 13]; Array.Copy(body, b5, b5.Length); b5[4] = 5;
         uint h = 2166136261; foreach (var c in b5) { h ^= c; h *= 16777619; }
         var w = new NetDataWriter(); w.Put(b5.Length); w.Put(b5); w.Put(h); return w.CopyData();
     }

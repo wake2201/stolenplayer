@@ -410,10 +410,17 @@ static class WorldLootTests
     // tools are shared (LiveOnly = no respawn key); every census region is supported (host scene-file catalog).
     static void Exclusions()
     {
-        foreach (var f in new[] { LootFlags.Heavy, LootFlags.Money, LootFlags.StoryPick, LootFlags.StoryName, LootFlags.StoryCar, LootFlags.Dropped })
+        foreach (var f in new[] { LootFlags.Heavy, LootFlags.Money, LootFlags.StoryCar, LootFlags.Dropped, LootFlags.StoryPick | LootFlags.Money, LootFlags.StoryName | LootFlags.Heavy })
         {
             var c = new LootCatalog(Ns); c.Add(1, "Thing_" + f, 9, f, null, 0); c.Seal(null); c.Digest = 1; string why;
             Expect(LootDecision.DecideP2(1, 0, true, c, 1, 1, 9, Sim.Facts(9), LootState.Available, true, 0, out why) == ProposalCode.Invalid, f + " excluded");
+        }
+        // 0.1.2: story pickups are mission items (W115Tests M3): one exactly-once host transaction for either player
+        foreach (var f in new[] { LootFlags.StoryPick, LootFlags.StoryName })
+        {
+            var c = new LootCatalog(Ns); c.Add(1, "Thing_" + f, 9, f, null, 0); c.Seal(null); c.Digest = 1; string why;
+            Expect(LootDecision.DecideP2(1, 0, true, c, 1, 1, 9, Sim.Facts(9), LootState.Available, true, 0, out why) == ProposalCode.Accepted, f + " shared as a mission item since 0.1.2: " + why);
+            Expect(LootDecision.DecideP2(1, 0, true, c, 1, 1, 9, Sim.Facts(9), LootState.Taken, true, 0, out why) == ProposalCode.Stale, f + " taken once only");
         }
         foreach (var f in new[] { LootFlags.Contract, LootFlags.Parcel, LootFlags.RandomCabinet, LootFlags.DeleteIfPref, LootFlags.NoXp, LootFlags.NoDays, LootFlags.NeverDestroy, LootFlags.CantPick })
         {

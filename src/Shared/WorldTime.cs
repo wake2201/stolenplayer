@@ -941,6 +941,13 @@ namespace TS2MP.Shared
             if (e != null) Outbox.Add(e);
         }
 
+        // 0.1.2: mission-item units owed to Player 2 (MissionItems), host-committed only; Player 2 claims each through a LootTxn.
+        public void CommitP2Grants(List<MissionGrant> grants)
+        {
+            var e = Reg.Commit(StateScope.Session, 2, WorldKeys.P2Grants, MissionItems.Encode(grants));
+            if (e != null) Outbox.Add(e);
+        }
+
         public void CommitP2(P2Inventory rec)
         {
             byte[] d;
@@ -1036,6 +1043,7 @@ namespace TS2MP.Shared
             int at = RegionOfSlot(slot);
             var code = LootTxnHook(slot, t, t.Ns == IdentityNamespace.MainScene ? at != Regions.None : at == t.Ns, out why);
             if (code != ProposalCode.Accepted) return code;
+            if (t.Ns == MissionItems.GrantNamespace) return code;   // 0.1.2: a mission-grant claim has no world object to list as taken
             var c = Loot.Commit(t.Ns, t.Hash, Reg, Outbox);
             if (c == ProposalCode.Busy) why = "registry chunk full after the durable commit (should not happen: room checked first)";
             return ProposalCode.Accepted;

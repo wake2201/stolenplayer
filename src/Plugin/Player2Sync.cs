@@ -295,7 +295,8 @@ namespace TS2MP.Plugin
             // LoadGame already ran (SaveGame.Start; loadedMap is set later), so moneyAm = the saved shared balance here.
             _walletGm = null; BindWallet();
             _prov.Reset();                                                   // the loaded save + replays = the recoverable state
-            _world.Host.CommitP2(_book.Rec); _world.FlushOutbox();
+            _world.Host.CommitP2(_book.Rec); _world.Host.CommitP2Grants(_book.Grants); _world.FlushOutbox();
+            if (_book.Grants.Count > 0) _log.Info("P2INV " + _book.Grants.Count + " mission-item unit(s) still owed to Player 2 (claimed by Player 2 once it is restored): " + string.Join(", ", _book.Grants.ConvertAll(g => g.ToString()).ToArray()));
             _log.Info("P2INV host book profile " + profile + " watermark " + mark + " host watermark " + hmark + ": " + _book.Rec + ", journal " + _book.Journal.Count + ", wallet journal " + _book.WalletLog.Count);
         }
 
@@ -679,6 +680,35 @@ namespace TS2MP.Plugin
             _dirtyFile = false;
             _world.Host.CommitP2(_book.Rec); _world.FlushOutbox();
             _log.Info("P2INV prologue starter grant committed once (" + why + "): " + (granted.Count == 0 ? "Player 2 already owns crowbar and flashlight" : "items [" + string.Join(",", granted.ConvertAll(i => i.ToString()).ToArray()) + "] (crowbar 0 / flashlight 3)") + " -> " + _book.Rec);
+        }
+
+        // 0.1.2 MISSION ITEMS (host): Player 1 committed a personal-equipment mission pickup (drone) -> Player 2 is owed its own
+        // unit once (P2Book.OfferGrant: none owned, none owed). Durable before it is published.
+        internal void HostOfferGrant(int itemId, string what)
+        {
+            if (!_host || _book == null) return;
+            var mark = _book.Mark();
+            var g = _book.OfferGrant(itemId);
+            if (g.Id == 0) { _log.Info("P2INV mission item " + what + ": Player 2 already owns / is owed item " + itemId + " (no second unit)"); return; }
+            if (!WriteNow()) { _book.Restore(mark); _log.Warn("P2INV mission item " + what + ": " + g + " for Player 2 not committed (durable write failed)"); return; }
+            _dirtyFile = false;
+            _world.Host.CommitP2Grants(_book.Grants); _world.FlushOutbox();
+            _log.Info("P2INV mission item " + what + ": " + g + " owed to Player 2 (its own unit, claimed exactly once through the loot transaction)");
+        }
+
+        // 0.1.2 (host): Player 2 claims a grant with its next transfer id (P2Book.ClaimGrant, exactly once), ONE durable write.
+        internal ProposalCode HostClaimGrant(uint txn, uint id, int itemId, out string why)
+        {
+            why = null;
+            if (_book == null) { why = "no Player-2 book yet"; return ProposalCode.Busy; }
+            var mark = _book.Mark();
+            var code = _book.ClaimGrant(txn, id, itemId);
+            if (code != ProposalCode.Accepted) { why = code == ProposalCode.Stale ? "grant #" + id + " not owed (already claimed / unknown)" : code == ProposalCode.Unchanged ? null : "record " + code; return code; }
+            if (!WriteNow()) { _book.Restore(mark); why = "durable write failed"; return ProposalCode.Busy; }
+            _dirtyFile = false;
+            _world.Host.CommitP2(_book.Rec); _world.Host.CommitP2Grants(_book.Grants);
+            _log.Info("P2INV mission grant #" + id + " claimed by Player 2 (txn " + txn + "): item " + itemId + " -> Player 2 now " + _book.Rec.CountOf(itemId));
+            return ProposalCode.Accepted;
         }
 
         public int P2Count(int itemId) { return _book != null ? _book.Rec.CountOf(itemId) : 0; }

@@ -75,6 +75,7 @@ namespace TS2MP.Shared
         // W4.2D host catalog (SceneCatalogBuilder) only: Pickupable.parcel_pref, and the RandomFileCabinet slot this object
         // belongs to (Group 0 = none; Outcome 0 = the slot's default contents "<x>CabinetDisable", k + 1 = list element k).
         public string Pref; public uint Group; public int Outcome;
+        public string Story;    // 0.1.2: Pickupable.story_name (host catalog; compared with the host's current story_description)
     }
 
     // Shared-loot classes (LootRules.Classify).
@@ -99,8 +100,10 @@ namespace TS2MP.Shared
         public const LootFlags Neutral = LootFlags.SharedName | LootFlags.DestroyIfPicked | LootFlags.NoXp | LootFlags.NoDays | LootFlags.NeverDestroy
                                        | LootFlags.CantPick | LootFlags.DeleteIfPref | LootFlags.Contract | LootFlags.Parcel | LootFlags.RandomCabinet;
         // Still excluded (W4.2D, precise reasons in internal progress notes): heavy items (carry / trunk / van / shed / shop transaction
-        // family), story pickups (StoryManager.AdvanceStory needs story sync), dropped (W3 path), ids without a stable identity.
-        public const LootFlags Blocking = LootFlags.Heavy | LootFlags.StoryPick | LootFlags.StoryCar | LootFlags.StoryName | LootFlags.Dropped
+        // family), the car-placement story path (StoryCar: WasPlacedInCar), dropped (W3 path), ids without a stable identity.
+        // 0.1.2: StoryPick / StoryName pickups are MISSION ITEMS (MissionItems): shared through the same exactly-once transaction,
+        // the host runs the original AdvanceStory once for a Player-2 pickup (Pickupable.<PickingItem> IL_0426-0464).
+        public const LootFlags Blocking = LootFlags.Heavy | LootFlags.StoryCar | LootFlags.Dropped
                                         | LootFlags.NumericName | LootFlags.Ambiguous | LootFlags.LongName;
 
         public static bool IsNumeric(string s) { int v; return !string.IsNullOrEmpty(s) && int.TryParse(s, out v); }
@@ -131,10 +134,11 @@ namespace TS2MP.Shared
             if (block != LootFlags.None) { why = Exclusion(block); return LootClass.Excluded; }
             if ((e.Flags & LootFlags.Money) != 0)
             {
+                if (MissionItems.IsMission(e)) { why = "story money (no original object; not a mission item)"; return LootClass.Excluded; }
                 if (e.Money <= 0 || e.Money > WalletRules.MaxLootMoney) { why = "money amount " + e.Money; return LootClass.Excluded; }
                 return LootClass.Money;   // SetDayRespawn writes the money key regardless of XP (IL_0000-0061)
             }
-            why = Exclusion(it);
+            why = Exclusion(it, MissionItems.IsMission(e));
             if (why != null) return LootClass.Excluded;
             if ((e.Flags & LootFlags.DestroyIfPicked) != 0) return LootClass.UniqueValuable;   // removal by Item_<name>, independent of XP / value
             if ((e.Flags & (LootFlags.NoXp | LootFlags.NoDays | LootFlags.NeverDestroy)) != 0 || it.Tool || RespawnDays(it.Value, false) <= 0 || XpAdd(it.AddXp) < 1)
@@ -191,14 +195,19 @@ namespace TS2MP.Shared
         }
 
         // W4.2D: tools and keys are shared inventory units (unlocking stays the W4.2B lock sync).
-        public static string Exclusion(ItemFacts it)
+        public static string Exclusion(ItemFacts it) { return Exclusion(it, false); }
+
+        // 0.1.2: a mission pickup (story-flagged scene object) is by nature a drone / story / mission item type: those types are
+        // shared for it (the picker's own original pickup equips a drone through DroneManager.DronePickedUp). Heavy, car and
+        // special-skill item types stay excluded for every object.
+        public static string Exclusion(ItemFacts it, bool mission)
         {
             if (!it.Known) return "unknown item type";
             if (it.Heavy) return "heavy item type";
             if (it.Car) return "car item";
-            if (it.Drone) return "drone (DroneManager.DronePickedUp equips the picker's drone)";
-            if (it.Story) return "story item";
-            if (it.Mission) return "mission item";
+            if (!mission && it.Drone) return "drone (DroneManager.DronePickedUp equips the picker's drone)";
+            if (!mission && it.Story) return "story item";
+            if (!mission && it.Mission) return "mission item";
             if (it.Special) return "special item (special-skill reward)";
             return null;
         }
@@ -558,5 +567,57 @@ namespace TS2MP.Shared
             else Unattributed--;
         }
         public void UndoGained(int item) { int d; _delta.TryGetValue(item, out d); _delta[item] = d - 1; }
+    }
+    // 0.1.2 MISSION ITEMS: story-flagged pre-placed pickups (Pickupable.advance_story_if_picked / story_name; heavy and
+    // car-placement objects stay outside). Audit of every scene file (host catalogs): MadisonSt + MainScene 'flyby drone
+    // pickup' (item 89, StoryPick), Hillville 'ConfLaptop' (229, StoryPick + DestroyIfPicked), Warehouse 'skyeye pickup' (185,
+    // story_name only - no effect on the pickup itself, it only matters for WasPlacedInCar). One exactly-once transaction for
+    // either player (the world object disappears for both), the story advances once on the host:
+    //   Player 1  original pickup on the host (its AdvanceStory is the host's) -> claim / commit like any shared object.
+    //   Player 2  LootTxn -> host record +1 + durable world take; the host runs its original AdvanceStory once when its current
+    //             stage is the pickup's story_name (the same condition the original evaluates); Player 2's own coroutine
+    //             AdvanceStory is suppressed (StorySync), it follows the host index.
+    // Personal equipment (drone item types only): the OTHER player receives its own unit once, so both can fly their own drone
+    // (original DroneManager.DronePickedUp equips it). Player 1 gets it from the host directly; Player 2 gets a durable grant
+    // in its host record book that it claims through the same LootTxn channel (GrantNamespace, exactly-once txn). No other
+    // mission item (laptop, story objects) is ever duplicated.
+    public struct MissionGrant
+    {
+        public uint Id; public int ItemId;
+        public override string ToString() { return "grant #" + Id + " item " + ItemId; }
+    }
+
+    public static class MissionItems
+    {
+        public const int GrantNamespace = -2000;           // LootTxnRequest.Ns of a grant claim (Hash = grant id); -1000 = MainScene
+        public const int MaxGrants = 16;
+        public const LootFlags Flags = LootFlags.StoryPick | LootFlags.StoryName;
+
+        public static bool IsMission(LootEntry e) { return e != null && (e.Flags & Flags) != 0; }
+        // The original condition (<PickingItem> IL_0426-0452): advance_story_if_picked && current story_description == story_name.
+        public static bool AdvancesStory(LootEntry e, string hostStage)
+        {
+            return e != null && (e.Flags & LootFlags.StoryPick) != 0 && !string.IsNullOrEmpty(e.Story) && string.Equals(e.Story, hostStage, StringComparison.Ordinal);
+        }
+        // Each player owns its own unit: drones (ItemID.isDrone) only.
+        public static bool PersonalEquipment(LootEntry e, ItemFacts it) { return IsMission(e) && it.Known && it.Drone; }
+        // The other player is owed a unit when it owns none yet (never stacked; max_amount respected).
+        public static bool OwedToOther(LootEntry e, ItemFacts it, int otherCount) { return PersonalEquipment(e, it) && otherCount < 1 && (it.MaxAmount <= 0 || it.MaxAmount >= 1); }
+
+        public static byte[] Encode(List<MissionGrant> l)
+        {
+            var w = new NetDataWriter(); int n = Math.Min(l != null ? l.Count : 0, MaxGrants);
+            w.Put((byte)n); for (int i = 0; i < n; i++) { w.Put(l[i].Id); w.Put(l[i].ItemId); }
+            return w.CopyData();
+        }
+        public static bool TryDecode(byte[] v, out List<MissionGrant> l)
+        {
+            l = new List<MissionGrant>();
+            if (v == null || v.Length < 1) return false;
+            int n = v[0];
+            if (n > MaxGrants || v.Length != 1 + n * 8) return false;
+            for (int i = 0; i < n; i++) l.Add(new MissionGrant { Id = BitConverter.ToUInt32(v, 1 + i * 8), ItemId = BitConverter.ToInt32(v, 5 + i * 8) });
+            return true;
+        }
     }
 }

@@ -308,15 +308,16 @@ static class W42DTests
         var parcels = Real("MadisonSt").Loot.Entries.Where(e => (e.Flags & LootFlags.Parcel) != 0).ToList();
         Expect(parcels.Count == 10 && parcels.All(e => !string.IsNullOrEmpty(e.Pref)), "all 10 Madison parcels carry their parcel_pref from the scene file");
         var s = Src("Plugin", "WorldLootSync.cs");
-        Expect(s.Contains("mission.Add(e.Pref); parcels.Remove(e.Pref);") && s.Contains("string side = HostSideEffects(e);"), "host applies the original list mutation for the accepted take only");
-        int dec = s.IndexOf("ProposalCode HostDecide(", StringComparison.Ordinal), side = s.IndexOf("string side = HostSideEffects(e);", StringComparison.Ordinal), take = s.IndexOf("p2.HostLootTake(t.Txn, take, out why)", StringComparison.Ordinal);
+        Expect(s.Contains("mission.Add(e.Pref); parcels.Remove(e.Pref);") && s.Contains("string side = HostSideEffects(e) + HostMissionEffects(e, facts);"), "host applies the original list mutation for the accepted take only");
+        int dec = s.IndexOf("ProposalCode HostDecide(", StringComparison.Ordinal), side = s.IndexOf("string side = HostSideEffects(e) + HostMissionEffects(e, facts);", StringComparison.Ordinal), take = s.IndexOf("p2.HostLootTake(t.Txn, take, out why)", StringComparison.Ordinal);
         Expect(dec > 0 && take > dec && side > take, "side effect after the durable take succeeded");
     }
 
     static void StoryDroneSpecial()
     {
         string why;
-        foreach (var f in new[] { LootFlags.StoryPick, LootFlags.StoryCar, LootFlags.StoryName }) Expect(LootRules.Classify(new LootEntry { Name = "s", Flags = f }, Item(), out why) == LootClass.Excluded, f + " excluded (StoryManager.AdvanceStory)");
+        Expect(LootRules.Classify(new LootEntry { Name = "s", Flags = LootFlags.StoryCar }, Item(), out why) == LootClass.Excluded, "StoryCar excluded (WasPlacedInCar)");
+        foreach (var f in new[] { LootFlags.StoryPick, LootFlags.StoryName }) Expect(LootRules.Classify(new LootEntry { Name = "s", Flags = f }, Item(), out why) != LootClass.Excluded, f + " shared as a mission item (0.1.2: the host runs AdvanceStory once, W115Tests M3): " + why);
         var drone = Item(); drone.Drone = true; Expect(LootRules.Classify(new LootEntry { Name = "d" }, drone, out why) == LootClass.Excluded && why.Contains("DronePickedUp"), "drone excluded: " + why);
         var sp = Item(); sp.Special = true; Expect(LootRules.Classify(new LootEntry { Name = "x" }, sp, out why) == LootClass.Excluded, "special excluded");
         var mi = Item(); mi.Mission = true; Expect(LootRules.Classify(new LootEntry { Name = "x" }, mi, out why) == LootClass.Excluded, "mission item excluded");

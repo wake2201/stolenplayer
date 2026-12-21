@@ -436,6 +436,7 @@ namespace TS2MP.Shared
                                         LootEntry le; if (cat.TryGet(hash, out le))
                                         {
                                             object pp; le.Pref = pv.TryGetValue("parcel_pref", out pp) ? pp as string : null;
+                                            le.Story = sn as string;   // 0.1.2 mission items: Pickupable.story_name
                                             for (long x = tp; x != 0; x = trs[x].Father) { KeyValuePair<uint, int> sl; if (cabSlot.TryGetValue(x, out sl)) { le.Group = sl.Key; le.Outcome = sl.Value; break; } }
                                         }
                                     }

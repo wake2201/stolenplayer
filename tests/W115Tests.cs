@@ -229,9 +229,9 @@ static partial class W115Tests
         Expect(P2Book.TryDeserialize(b.Serialize(0), 0, out o, out err) && o.Starter == StarterState.Granted && o.Rec.CountOf(3) == 1, "granted survives (reload never re-grants)");
         Expect(o.GrantStarter(3).Count == 0, "reloaded record: no second grant");
         var v6 = b.Serialize(0);
-        // rebuild as a v6 file: drop the trailing state byte, version 6, fix length + checksum
+        // rebuild as a v6 file: drop the 6-byte v7 tail (starter state, grant sequence, grant count), version 6, fix length + checksum
         var rd = new NetDataReader(v6); int len = rd.GetInt(); var body = new byte[len]; rd.GetBytes(body, len);
-        var body6 = new byte[len - 1]; Buffer.BlockCopy(body, 0, body6, 0, len - 1); body6[4] = 6;
+        var body6 = new byte[len - 6]; Buffer.BlockCopy(body, 0, body6, 0, len - 6); body6[4] = 6;
         uint h = 2166136261; foreach (var x in body6) { h ^= x; h *= 16777619; }
         var w = new NetDataWriter(); w.Put(body6.Length); w.Put(body6); w.Put(h);
         Expect(P2Book.TryDeserialize(w.CopyData(), 0, out o, out err) && o.Starter == StarterState.Undecided, "v6 file: undecided (decided at its next bind) " + err);

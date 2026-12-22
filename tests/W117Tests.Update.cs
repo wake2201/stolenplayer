@@ -31,7 +31,7 @@ static partial class W117Tests
             Run("U3.05 files in use by another game instance: nothing touched, installed at a later start", InUse);
             Run("U3.06 staged files changed after the approval / game updated meanwhile: refused, nothing touched, no retry loop", TamperedStage);
             Run("U3.07 without an approval nothing happens; discard removes the staged files", NoApproval);
-            Run("U4.01 glue: no silent update, no process start, no scripts, no elevation, runs only in the main menu, bounded", UpdateGlue);
+            Run("U4.01 glue: no silent update, restart only on click, installer starts no process, no elevation, runs only in the main menu, bounded", UpdateGlue);
             Run("U4.02 the real package of this build passes the same checks", RealPackage);
         }
         finally { try { Directory.Delete(_tmp, true); } catch { } }
@@ -76,7 +76,7 @@ static partial class W117Tests
     {
         var r = F(Rel("v0.1.5", "", null, "protocol 74"))[0]; Expect(UpdateRules.Compatibility(r, 73).Contains("73 to 74") && UpdateRules.Compatibility(r, 74).StartsWith("Same") && UpdateRules.Compatibility(F(Rel("v0.1.5"))[0], 73).StartsWith("Both players"), "texts");
         Expect(UpdateRules.TrustedHost("https://release-assets.githubusercontent.com/x?y=1") && UpdateRules.TrustedHost(r.ZipUrl), "GitHub"); foreach (var bad in new[] { "http://github.com/x", "https://github.com.evil.com/x", "https://evilgithubusercontent.com/x", "https://github.com:8443/x", "https://a@github.com/x", "file:///c:/x", "" }) Expect(!UpdateRules.TrustedHost(bad), bad);
-        Expect(UpdateRules.Project == "https://github.com/wake2201/stolenplayer" && UpdateRules.Nexus == "https://www.nexusmods.com/thiefsimulator2/mods/10" && UpdateRules.CacheSeconds >= 3600 && UpdateRules.MaxTries <= 3, "links and pacing");
+        Expect(UpdateRules.Project == "https://github.com/wake2201/stolenplayer" && UpdateRules.Nexus == "https://www.nexusmods.com/thiefsimulator2/mods/10" && UpdateRules.MaxTries <= 3, "links and pacing");
         var s = Src("src", "Plugin", "UpdateService.cs"); Expect(!s.Contains("Authorization") && !s.Contains("token") && !s.Contains("UserName") && !s.Contains("InstanceId"), "request content");
     }
 
@@ -214,6 +214,10 @@ static partial class W117Tests
         string s = Src("src", "Plugin", "UpdateService.cs"), m = Src("src", "Plugin", "MultiplayerMenu.Update.cs"), u = Src("src", "Updater", "Updater.cs"), i = Src("src", "Shared", "UpdateInstall.cs");
         foreach (var x in new[] { s, m, u, i }) Expect(!x.Contains("Process.Start") && !x.Contains("runas") && !x.Contains("Assembly.Load") && !x.Contains("cmd.exe") && !x.Contains("ServerCertificate") && !x.Contains("certificateHandler"), "no process, elevation or TLS override");
         Expect(System.Text.RegularExpressions.Regex.Matches(m, @"u\.Approve\(\)").Count == 1 && m.Contains("GUILayout.Button(\"Download and install\"") && !s.Contains(" Approve();"), "only the player's click starts a download");
+        Expect(!s.Contains("CacheBody") && !s.Contains("ETag") && !s.Contains("If-None-Match") && !s.Contains("cached answer"), "a fresh check at every launch");
+        Expect(System.Text.RegularExpressions.Regex.Matches(m, @"u\.RestartNow\(\)").Count == 1 && m.Contains("GUILayout.Button(\"Restart Now\"") && m.Contains("GUILayout.Button(\"Later\"") && System.Text.RegularExpressions.Regex.Matches(s, @"Application\.Quit\(\)").Count == 1, "only the player's click restarts");
+        string r = Src("src", "Shared", "GameRestart.cs"); Expect(r.Contains("'DOORSTOP_*'") && r.Contains("-Timeout " + GameRestart.WaitSeconds + " ") && !r.Contains("runas") && !r.Contains(".Kill("), "restart helper: loader variables removed, never ends the game");
+        Expect(GameRestart.Arguments(null) == "" && GameRestart.Arguments(new[] { "g.exe" }) == "" && GameRestart.Arguments(new[] { "g.exe", "-w", "a b", "", "q\"x", @"c:\d e\" }) == "-w \"a b\" \"\" \"q\\\"x\" " + @"""c:\d e\\""", "argument quoting");
         Expect(m.Contains("if (!_menuSceneLoaded || _worldSceneLoaded || _lc.Busy()) { u.Suspend(); return; }"), "main menu only"); Expect(s.Contains("_req.timeout = UpdateRules.RequestTimeout"), "bounded"); Expect(u.Contains("return new string[0]"), "patches nothing");
         foreach (var label in new[] { "New Update Available", "Installed version", "Available version", "Release notes", "GitHub", "Nexus Mods", "\"Update\"", "\"Download\"" }) Expect(m.Contains(label), label);
     }

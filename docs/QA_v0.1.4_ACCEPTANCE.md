@@ -51,9 +51,12 @@ Rows 3.1 to 3.3 can be tested now. Rows 3.4 to 4.6 need a public release that is
 | 4.1 | Update, Download and install, restart | "Update installed", footer shows the new version; config, saves and other mods unchanged | |
 | 4.2 | Cancel during the download | back to the offer, nothing changed | |
 | 4.3 | Pull the network cable during the download | message within about 30 s, nothing changed | |
-| 4.4 | Let the download finish, close and reopen the update window and the F8 menu | "Restart Required" with the version; no Update, Download or Cancel update button; one `approved by the player` line in the log | |
+| 4.4 | Let the download finish, close and reopen the update window and the F8 menu | "Restart Required" with the version; only Restart Now and Later; one `approved by the player` line in the log | |
 | 4.4a | Restart, then start once more | "Update installed" once; the installed version is not offered or installed again | |
-| 4.4b | A still newer release becomes public (up to 60 min cache) | it is offered normally | |
+| 4.4b | A still newer release becomes public | it is offered at the next game launch | |
+| 4.4d | Restart Now | the game closes, starts again by itself with the mod loaded (F8 works), "Update installed", new version in the footer; Steam launch options still active | |
+| 4.4e | Later, play, quit, start normally | the staged update is installed; no second download in the log | |
+| 4.4f | Prepare a session in F8, open the update details | Restart Now is disabled until the session is stopped | |
 | 4.4c | Two game instances at the main menu, both show the offer. Finish the download in one, then choose Download and install in the other | the other shows "Restart Required" without a download | |
 | 4.5 | End the game in Task Manager right after the start that installs | next start restores the old version or finishes the new one; the game starts | |
 | 4.6 | Second game instance open while the first restarts | update waits, no error | |

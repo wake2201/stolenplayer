@@ -5,7 +5,7 @@
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $protocolSrc = Get-Content (Join-Path $repo 'src\Shared\Protocol.cs') -Raw
-$ver = '0.1.5'
+$ver = '0.1.6'
 $proto = [regex]::Match($protocolSrc, 'ProtocolVersion = (\d+);').Groups[1].Value
 $name = "StolenPlayer-v$ver"
 $zip = Join-Path $repo "build\test-release\$name.zip"   # W9.3.2: tests never touch the published build\release
@@ -42,8 +42,8 @@ try {
     foreach ($binary in @("$x\BepInEx\plugins\TS2MP\TS2MP.Plugin.dll", "$repo\build\TS2-Multiplayer-Launcher.exe")) {
         $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($binary)
         Check "numeric assembly/file version and public product version in $binary" (
-            [Reflection.AssemblyName]::GetAssemblyName($binary).Version.ToString() -eq '0.1.5.0' -and
-            $info.FileVersion -eq '0.1.5.0' -and $info.ProductVersion -ceq $ver)
+            [Reflection.AssemblyName]::GetAssemblyName($binary).Version.ToString() -eq '0.1.6.0' -and
+            $info.FileVersion -eq '0.1.6.0' -and $info.ProductVersion -ceq $ver)
     }
     $english = Get-Content "$x\StolenPlayer-README.txt" -Raw -Encoding UTF8
     Check 'English quick start matches the release and menu' ($english.Contains("v$ver") -and $english.Contains('Prepare Session') -and $english.Contains('Join Game'))

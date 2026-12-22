@@ -1,6 +1,6 @@
 // 0.1.4: update check and approved download (rules: src/Shared/Updates.cs; installation at the next start: src/Shared/UpdateInstall.cs).
-// F8 mode only, and it only ever works while the original main menu is shown: one HTTPS request per hour at most (answer cached on disk,
-// ETag), three tries, no request in a loaded world or during a session, nothing at all with Updates.CheckForUpdates = false. The request
+// F8 mode only, and it only ever works while the original main menu is shown: one HTTPS check per game launch (no
+// stored answer), three tries, no request in a loaded world or during a session, nothing at all with Updates.CheckForUpdates = false. The request
 // carries no player data. Any failure is logged once and changes nothing in the game. Nothing is downloaded before the player's click.
 // Cost: idle = one state test per frame in the main menu, nothing in the world; unpacking and hashing run on a pool thread.
 using System;
@@ -18,7 +18,7 @@ namespace TS2MP.Plugin
         internal enum Phase { Idle, Checking, Current, Available, Downloading, Verifying, Ready, Failed }
 
         readonly InstanceLog _log; readonly bool _enabled, _wantPre; readonly string _dir, _game; readonly UpdateInstall _install; readonly SemVer _installed;
-        UnityWebRequest _req; int _failures; double _next = 3; string _etag = "", _dismissed = ""; long _checkedAt; bool _loadedCache;
+        UnityWebRequest _req; int _failures; double _next = 3; string _dismissed = ""; bool _loadedSeen;
         volatile string _workError; volatile bool _workDone; int _job;
         public Phase State { get; private set; }
         public ReleaseInfo Offer { get; private set; }
@@ -79,55 +79,42 @@ namespace TS2MP.Plugin
         // Called only while the original main menu is shown and no session is running.
         public void Tick()
         {
+            if (_helper != null) { Restart(); return; }
             if (_req != null) { if (State == Phase.Checking) Checking(); else Downloading(); return; }
             if (State == Phase.Verifying) { if (_workDone) Verified(); return; }
             if (!_enabled || State != Phase.Idle || Now < _next) return;
-            if (!_loadedCache) { _loadedCache = true; LoadCache(); if (State != Phase.Idle) return; }
+            if (!_loadedSeen) { _loadedSeen = true; LoadSeen(); }
             State = Phase.Checking; _req = UnityWebRequest.Get(UpdateRules.Api); _req.timeout = UpdateRules.RequestTimeout; _req.redirectLimit = 2;
-            _req.SetRequestHeader("User-Agent", UpdateRules.UserAgent); _req.SetRequestHeader("Accept", "application/vnd.github+json"); if (_etag.Length != 0) _req.SetRequestHeader("If-None-Match", _etag);
+            _req.SetRequestHeader("User-Agent", UpdateRules.UserAgent); _req.SetRequestHeader("Accept", "application/vnd.github+json");
             _req.SendWebRequest();
         }
-        // The world loads or a session starts: a running check ends silently, a running download is cancelled.
-        public void Suspend() { if (_req == null) return; bool check = State == Phase.Checking; Drop(); State = check ? Phase.Idle : Phase.Available; if (check) _next = Now + 5; }
+        // The world loads or a session starts: a running check ends silently, a running download is cancelled, a requested restart too.
+        public void Suspend() { if (_helper != null) { EndHelper(true); _log.Info("UPDATE restart called off: the main menu was left"); } if (_req == null) return; bool check = State == Phase.Checking; Drop(); State = check ? Phase.Idle : Phase.Available; if (check) _next = Now + 5; }
         void Drop() { if (_req != null) { _req.Abort(); _req.Dispose(); _req = null; } }
 
-        string CacheHead { get { return Path.Combine(_dir, "update-check.txt"); } }
-        string CacheBody { get { return Path.Combine(_dir, "update-releases.json"); } }
-        static long Unix { get { return (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds; } }
-
-        void LoadCache()
+        // Only the version whose window the player has already closed is remembered; the release list is asked for at every game launch.
+        string SeenFile { get { return Path.Combine(_dir, "update-check.txt"); } }
+        void LoadSeen()
         {
-            try
-            {
-                if (!File.Exists(CacheHead)) return; var k = UpdateInstall.ReadKeys(CacheHead); string s;
-                if (k.TryGetValue("dismissed", out s)) _dismissed = s; if (!File.Exists(CacheBody)) return;
-                if (k.TryGetValue("checked", out s)) long.TryParse(s, out _checkedAt); if (k.TryGetValue("etag", out s)) _etag = s;
-                double age = Unix - _checkedAt; if (age >= 0 && age < UpdateRules.CacheSeconds) Use(File.ReadAllText(CacheBody), "cached answer, " + (int)(age / 60) + " min old");
-            }
-            catch (Exception ex) { _etag = ""; _log.Warn("UPDATE cache ignored: " + ex.Message); }
+            try { string s; if (File.Exists(SeenFile) && UpdateInstall.ReadKeys(SeenFile).TryGetValue("dismissed", out s)) _dismissed = s; s = Path.Combine(_dir, "update-releases.json"); if (File.Exists(s)) File.Delete(s); }   // the list 0.1.4 / 0.1.5 kept
+            catch (Exception ex) { _log.Warn("UPDATE notes not read: " + ex.Message); }
         }
-        void SaveHead() { try { Directory.CreateDirectory(_dir); File.WriteAllText(CacheHead, "checked=" + _checkedAt + "\netag=" + _etag + "\ndismissed=" + _dismissed + "\n"); } catch (Exception ex) { _log.Warn("UPDATE cache not written: " + ex.Message); } }
+        void SaveSeen() { try { Directory.CreateDirectory(_dir); File.WriteAllText(SeenFile, "dismissed=" + _dismissed + "\n"); } catch (Exception ex) { _log.Warn("UPDATE notes not written: " + ex.Message); } }
 
         void Checking()
         {
             if (_req.downloadedBytes > UpdateRules.MaxList) { Drop(); Fail("answer too large"); return; }
             if (!_req.isDone) return;
-            long code = _req.responseCode; string body = null, err = _req.error, etag = _req.GetResponseHeader("ETag") ?? "";
-            if (err == null && code == 200) body = _req.downloadHandler.text; Drop();
-            try
-            {
-                if (code == 304 && File.Exists(CacheBody)) { _checkedAt = Unix; SaveHead(); Use(File.ReadAllText(CacheBody), "unchanged on GitHub"); return; }
-                if (body == null) { if (code == 304) _etag = ""; Fail(err ?? "HTTP " + code); return; }
-                Use(body, "GitHub"); _checkedAt = Unix; _etag = etag; Directory.CreateDirectory(_dir); File.WriteAllText(CacheBody, body); SaveHead();
-            }
-            catch (Exception ex) { _etag = ""; if (Offer == null && State != Phase.Current) Fail("unreadable answer: " + ex.Message); else _log.Warn("UPDATE cache not written: " + ex.Message); }
+            long code = _req.responseCode; string err = _req.error, body = err == null && code == 200 ? _req.downloadHandler.text : null; Drop();
+            if (body == null) { Fail(err ?? "HTTP " + code); return; }
+            try { Use(body); } catch (Exception ex) { Fail("unreadable answer: " + ex.Message); }
         }
 
-        void Use(string json, string source)
+        void Use(string json)
         {
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             Offer = UpdateRules.Select(UpdateRules.Parse(json), _installed, _wantPre); State = Offer != null ? Phase.Available : Phase.Current;
-            _log.Info("UPDATE " + (Offer != null ? "available: " + Offer.Version + (Offer.Pre ? " (pre-release)" : "") : "none") + ", installed " + _installed + " (" + source + ", " + ((System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency).ToString("0.0") + " ms)");
+            _log.Info("UPDATE " + (Offer != null ? "available: " + Offer.Version + (Offer.Pre ? " (pre-release)" : "") : "none") + ", installed " + _installed + " (GitHub, " + ((System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency).ToString("0.0") + " ms)");
         }
 
         void Fail(string why)
@@ -137,7 +124,7 @@ namespace TS2MP.Plugin
         }
 
         // ---- the player's decisions (menu buttons) ----
-        public void Dismiss() { Notice = null; if (Offer == null || _dismissed == Offer.Version.ToString()) return; _dismissed = Offer.Version.ToString(); SaveHead(); }
+        public void Dismiss() { Notice = null; if (Offer == null || _dismissed == Offer.Version.ToString()) return; _dismissed = Offer.Version.ToString(); SaveSeen(); }
 
         public void Approve()   // "Download and install"
         {
@@ -157,6 +144,26 @@ namespace TS2MP.Plugin
             Drop(); try { _install.Discard(); } catch (Exception ex) { _log.Warn("UPDATE staged files not removed: " + ex.Message); }
             State = Offer != null ? Phase.Available : Phase.Idle; _log.Info("UPDATE cancelled by the player; nothing was changed");
         }
+
+        // "Restart Now": a helper waits for the end of this process and starts the game again (GameRestart). The game itself ends like the
+        // Quit button of the original main menu, and only if the helper is really running one second later.
+        System.Diagnostics.Process _helper; double _quitAt;
+        public bool Restarting { get { return _helper != null; } }
+        public void RestartNow()
+        {
+            if (State != Phase.Ready || _helper != null) return;
+            Error = null;
+            try { _helper = GameRestart.Begin(BepInEx.Paths.ExecutablePath, Environment.GetCommandLineArgs()); _quitAt = Now + 1; _log.Info("UPDATE restart requested by the player: helper " + _helper.Id + " waits for the end of this process"); }
+            catch (Exception ex) { RestartFailed(ex.Message); }
+        }
+        void Restart()
+        {
+            if (_helper.HasExited) { int code = _helper.ExitCode; EndHelper(false); RestartFailed("the helper ended early, code " + code); return; }
+            if (Now < _quitAt) return;
+            _quitAt = double.MaxValue; _log.Info("UPDATE closing the game to install " + StagedVersion); Application.Quit();
+        }
+        void RestartFailed(string why) { Error = "The game could not be restarted automatically. Please close it and start it again."; _log.Warn("UPDATE restart not possible: " + why); }
+        void EndHelper(bool stop) { var p = _helper; _helper = null; if (p == null) return; try { if (stop && !p.HasExited) p.Kill(); } catch (Exception ex) { _log.Warn("UPDATE restart helper: " + ex.Message); } p.Dispose(); }
 
         void Downloading()
         {
@@ -187,6 +194,6 @@ namespace TS2MP.Plugin
             State = Phase.Available; Error = "Update not possible: " + why + ". Nothing was changed."; _log.Warn("UPDATE download refused: " + why);
         }
 
-        public void Dispose() { _job++; Drop(); }
+        public void Dispose() { _job++; Drop(); EndHelper(false); }   // a waiting helper stays: it starts the game again
     }
 }

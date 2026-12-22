@@ -32,7 +32,7 @@ Both players need a Windows x64 PC, their own copy of **Thief Simulator 2** and 
 
 Already using BepInEx 5.4.23.5 x64? Back up the existing installation and copy only `BepInEx\plugins\TS2MP` and `BepInEx\patchers\TS2MP`, replacing any previous TS2MP folders as a unit. Avoid mixing loader versions. To uninstall the mod, close the game and move both TS2MP folders out of `BepInEx`. Keep any loader files used by other mods.
 
-From v0.1.4 on, the main menu tells you when a newer release is available. **Update** downloads it from GitHub after you confirm, checks it and installs it the next time the game starts; **Download** opens the release page. To switch the check off, set `CheckForUpdates = false` under `[Updates]` in the mod's file in `BepInEx\config`.
+From v0.1.4 on, the main menu tells you when a newer release is available. **Update** downloads it from GitHub after you confirm, checks it and installs it the next time the game starts. Choose **Restart Now** to do that at once or **Later** to keep playing; **Download** opens the release page. To switch the check off, set `CheckForUpdates = false` under `[Updates]` in the mod's file in `BepInEx\config`.
 
 ## Start a session
 

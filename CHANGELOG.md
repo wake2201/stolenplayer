@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.1.6
+
+Updater comfort. Both players must use v0.1.6 (protocol 73); v0.1.5 cannot join.
+
+- **Restart Now or Later:** after an update is downloaded and checked, the game can close, install it and start again by itself. Later keeps the update for the next start.
+- **Update check at every game launch** instead of at most once per hour.
+
+Gameplay is unchanged from v0.1.5. The restart window first appears when you update from v0.1.6 to a later version.
+
 ## v0.1.5
 
 Updater fix. Both players must use v0.1.5 (protocol 73); v0.1.4 cannot join.

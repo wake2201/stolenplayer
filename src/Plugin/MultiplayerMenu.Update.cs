@@ -1,5 +1,6 @@
 // 0.1.4: version notification in the original main menu (approved UI exception, requested 2026-12-22) and in the F8 menu.
 // The window opens once per new version while the main menu is idle; afterwards a notice line and the F8 menu keep the offer available.
+// A staged update shows "Restart Required" with Restart Now / Later; Later keeps the update for the next start.
 // Never drawn in a loaded world. Links are fixed project addresses; nothing is downloaded or installed without the player's click.
 using TS2MP.Shared;
 using UnityEngine;
@@ -66,8 +67,17 @@ namespace TS2MP.Plugin
             else if (phase == UpdateService.Phase.Verifying) GUILayout.Label("Checking the downloaded package...", st.Body);
             else if (ready)   // staged: no install button any more, only the restart notification
             {
-                GUILayout.Label("Version " + u.StagedVersion + " is downloaded and verified. Close the game and start it again to install it. Nothing else is needed.", st.Info);
-                if (u.CanWithdraw) { GUILayout.Space(8); GUILayout.Label("It could not be installed at this start. Close every other game instance before you try again.", st.Muted); GUILayout.Space(8); if (GUILayout.Button("Cancel update", st.Secondary, GUILayout.Height(42))) { Click(); u.Cancel(); } }
+                GUILayout.Label("Version " + u.StagedVersion + " is downloaded and verified. It is installed when the game starts the next time.", st.Info); GUILayout.Space(12);
+                if (u.Restarting) GUILayout.Label("The game closes and starts again...", st.Body);
+                else
+                {
+                    bool busy = _lc.Busy(); if (busy) { GUILayout.Label("Stop the multiplayer session before you restart.", st.Muted); GUILayout.Space(8); }
+                    bool on = GUI.enabled; GUILayout.BeginHorizontal();
+                    GUI.enabled = on && !busy; if (GUILayout.Button("Restart Now", st.Primary, GUILayout.Height(42))) { Click(); u.RestartNow(); } GUI.enabled = on;
+                    GUILayout.Space(12); if (GUILayout.Button("Later", st.Secondary, GUILayout.Height(42))) { Click(); CloseUpdate(); }
+                    GUILayout.EndHorizontal();
+                }
+                if (u.CanWithdraw && !u.Restarting) { GUILayout.Space(8); GUILayout.Label("It could not be installed at this start. Close every other game instance before you try again.", st.Muted); GUILayout.Space(8); if (GUILayout.Button("Cancel update", st.Secondary, GUILayout.Height(42))) { Click(); u.Cancel(); } }
             }
             else if (o != null && _updateAsk)
             {
@@ -81,7 +91,7 @@ namespace TS2MP.Plugin
                 if (u.CanInstall && phase == UpdateService.Phase.Available) { if (GUILayout.Button("Update", st.Primary, GUILayout.Height(42))) { Click(); _updateAsk = true; } }
                 else { if (GUILayout.Button("Download", st.Primary, GUILayout.Height(42))) { Click(); Application.OpenURL(o.PageUrl); } GUILayout.Label("Close the game, then copy the new files into the game folder.", st.Muted); }
             }
-            GUILayout.FlexibleSpace();
+            GUILayout.FlexibleSpace(); if (ready) return;   // only Restart Now and Later
             GUILayout.BeginHorizontal(); if (o != null) { Link(st, "Release notes", o.PageUrl); GUILayout.Space(8); } Link(st, "GitHub", UpdateRules.Project); GUILayout.Space(8); Link(st, "Nexus Mods", UpdateRules.Nexus); GUILayout.EndHorizontal(); GUILayout.Space(8);
             if (GUILayout.Button(_updateFromMenu ? "Back to the multiplayer menu" : phase == UpdateService.Phase.Available ? "Later" : "Close", st.Secondary, GUILayout.Height(38))) { Click(); CloseUpdate(); }
         }

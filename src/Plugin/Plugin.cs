@@ -74,7 +74,7 @@ namespace TS2MP.Plugin
             settings.HostPort = NetConfig.TryParsePort(Config.Bind("Network", "HostPort", NetConfig.DefaultPort, "Default UDP port for Host Game (forward exactly this UDP port in the router). Can also be changed in the F8 menu.").Value.ToString(), out hostPort) ? hostPort : NetConfig.DefaultPort;
             settings.DataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TS2MP");
 
-            settings.CheckForUpdates = Config.Bind("Updates", "CheckForUpdates", true, "Look for a newer StolenPlayer release on GitHub while the main menu is shown (at most once per hour, no personal data is sent). false = no request at all.").Value;
+            settings.CheckForUpdates = Config.Bind("Updates", "CheckForUpdates", true, "Look for a newer StolenPlayer release on GitHub once per game launch, in the main menu (no personal data is sent). false = no request at all.").Value;
             settings.PreReleaseUpdates = Config.Bind("Updates", "IncludePreReleases", false, "Also offer public alpha / beta releases. Always on while an alpha / beta version is installed.").Value;
 
             var go = new GameObject("TS2MP_Runner");

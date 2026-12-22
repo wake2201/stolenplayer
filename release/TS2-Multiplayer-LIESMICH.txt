@@ -1,4 +1,4 @@
-StolenPlayer v0.1.5 | Thief Simulator 2 | Öffentliche Alpha für zwei Spieler
+StolenPlayer v0.1.6 | Thief Simulator 2 | Öffentliche Alpha für zwei Spieler
 
 VOR DEM SPIEL
 Beendet das Spiel und sichert auf beiden PCs die folgenden Ordner, sofern vorhanden.

@@ -90,7 +90,6 @@ namespace TS2MP.Shared
         public const string Api = "https://api.github.com/repos/wake2201/stolenplayer/releases?per_page=20", AssetPrefix = Project + "/releases/download/";
         public const string UserAgent = "StolenPlayer-UpdateCheck";   // the program name only: no version, player, PC or account data is sent
         public const long MaxDownload = 64L << 20; public const int MaxList = 4 << 20, MaxTries = 3, RequestTimeout = 15;
-        public const double CacheSeconds = 3600;                      // one request per hour at most, also across game starts
         public static double RetryDelay(int failures) { return failures <= 1 ? 20 : 90; }
 
         // Published, complete releases only: no draft, no internal label (QA, DEVQA, test ...), and the player package is attached.

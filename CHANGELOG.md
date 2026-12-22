@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.1.4
+
+Jail stability, update notification and faster shared state. Both players must use v0.1.4 (protocol 73); v0.1.3 cannot join.
+
+- **Jail:** when a player is caught inside the Jail, the escape attempt starts over for everybody inside: both players return to the cell, and guards, doors, locks, the crowbar and the associate are back in their original state. A player who is outside the Jail is never moved.
+- **No penalty inside the Jail:** being caught there costs no money and no heart. The arrest that brings you to the Jail and every arrest outside still cost the normal penalty once.
+- **Update notification:** the main menu and the F8 menu show when a newer release is available, with links to GitHub, Nexus Mods and the release notes.
+- **Optional installation:** after you confirm, the update is downloaded from GitHub, checked and installed at the next game start. If anything fails, the previous version is restored. Settings, saves and other mods are not touched.
+- **Performance:** shared-state lookups no longer create garbage every frame.
+
+Install v0.1.4 by hand. Automatic installation works from v0.1.4 on.
+
 ## v0.1.3
 
 Full campaign for both players. Both players must use v0.1.3 (protocol 72); v0.1.2 cannot join.

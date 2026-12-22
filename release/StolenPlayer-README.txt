@@ -12,7 +12,8 @@ Installation on both Windows x64 PCs
 2. In Steam, open Thief Simulator 2 > Manage > Browse local files.
 3. Extract the contents beside Thief Simulator 2.exe. The ZIP includes BepInEx 5.4.23.5.
    If you already use this loader version, back up your installation and copy only
-   BepInEx\plugins\TS2MP. Move any previous TS2MP folder out of plugins first.
+   BepInEx\plugins\TS2MP and BepInEx\patchers\TS2MP. Move any previous TS2MP
+   folders out first.
 4. Start the game through Steam. Open F8 at the main menu before loading a save.
 
 Host
@@ -30,7 +31,8 @@ If you see Waiting for the host, select Try again when the host is ready.
 Cancel returns you to the main menu.
 Restart the game after joining before switching to single-player or hosting.
 
-To remove the mod, close the game and move BepInEx\plugins\TS2MP outside plugins.
+To remove the mod, close the game and move BepInEx\plugins\TS2MP and
+BepInEx\patchers\TS2MP outside BepInEx.
 Third-party notices are in BepInEx\plugins\TS2MP\THIRD-PARTY-NOTICES.txt.
 Report problems at https://github.com/wake2201/stolenplayer/issues
 Redact addresses, invitations and personal information before sharing logs.

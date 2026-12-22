@@ -15,7 +15,7 @@ INSTALLATION
    Lokale Dateien durchsuchen den Spielordner öffnen.
 3. Den gesamten ZIP-Inhalt direkt neben Thief Simulator 2.exe entpacken.
    BepInEx 5.4.23.5 ist enthalten. Falls diese Version bereits installiert ist,
-   die Installation sichern und nur BepInEx\plugins\TS2MP übernehmen.
+   die Installation sichern und nur BepInEx\plugins\TS2MP und BepInEx\patchers\TS2MP übernehmen.
    Einen alten TS2MP-Ordner vorher aus dem Plugin-Verzeichnis verschieben.
 4. Spiel über Steam starten. F8 öffnet das Mehrspieler-Menü nur im HAUPTMENÜ.
 
@@ -40,7 +40,7 @@ Spieler 2 nutzt einen getrennten Speicherbereich. Die eigenen
 Einzelspieler-Spielstände werden dabei nicht verändert. Trotzdem vorher sichern.
 Vor einem Wechsel zum Einzelspieler oder zum Hosten das Spiel neu starten.
 
-Zum Deinstallieren das Spiel schließen und BepInEx\plugins\TS2MP aus plugins verschieben.
+Zum Deinstallieren das Spiel schließen und BepInEx\plugins\TS2MP sowie BepInEx\patchers\TS2MP aus BepInEx verschieben.
 Lizenzhinweise stehen in BepInEx\plugins\TS2MP\THIRD-PARTY-NOTICES.txt.
 Fehler bitte unter https://github.com/wake2201/stolenplayer/issues melden.
 Adressen, Einladungen und persönliche Daten aus Logauszügen entfernen.

@@ -30,7 +30,9 @@ Both players need a Windows x64 PC, their own copy of **Thief Simulator 2** and 
 3. On a clean installation, extract the ZIP contents directly beside `Thief Simulator 2.exe`. You should see `winhttp.dll` beside the game and `BepInEx\plugins\TS2MP\TS2MP.Plugin.dll` beneath it. The ZIP includes BepInEx 5.4.23.5.
 4. Launch through Steam. At the **main menu**, press **F8** to open **Co-op Session**. The shortcut in the upper right reflects your `Network.MenuKey` setting and disappears when you open the menu.
 
-Already using BepInEx 5.4.23.5 x64? Back up the existing installation and copy only the `BepInEx\plugins\TS2MP` folder, replacing any previous TS2MP folder as a unit. Avoid mixing loader versions. To uninstall the mod, close the game and move that folder out of `BepInEx\plugins`. Keep any loader files used by other mods.
+Already using BepInEx 5.4.23.5 x64? Back up the existing installation and copy only `BepInEx\plugins\TS2MP` and `BepInEx\patchers\TS2MP`, replacing any previous TS2MP folders as a unit. Avoid mixing loader versions. To uninstall the mod, close the game and move both TS2MP folders out of `BepInEx`. Keep any loader files used by other mods.
+
+From v0.1.4 on, the main menu tells you when a newer release is available. **Update** downloads it from GitHub after you confirm, checks it and installs it the next time the game starts; **Download** opens the release page. To switch the check off, set `CheckForUpdates = false` under `[Updates]` in the mod's file in `BepInEx\config`.
 
 ## Start a session
 

@@ -140,7 +140,7 @@ namespace TS2MP.Plugin
             ushort life = nw.Enc.Own.Life;
             if (!_ssEscape(script) || !_ssChase(script) || !StageChaseRule.RunsHere(_host, CommittedBy(idx), _node.IsConnected)) { _chaseLife = life; _chaseIdle = 0; return; }
             if (_chaseLife == 0) _chaseLife = life;
-            if (life == _chaseLife || nw.Enc.ActiveOf(Slot) || DeathSync.LocalDown || Time.timeScale <= 0f) { _chaseIdle = 0; return; }
+            if (life == _chaseLife || nw.Enc.ActiveOf(Slot) || DeathSync.LocalDown || MenuPause.Blocked) { _chaseIdle = 0; return; }
             if (_chaseIdle == 0) { _chaseIdle = now; return; }
             if (now - _chaseIdle < 3.0) return;
             _chaseLife = life; _chaseIdle = 0;

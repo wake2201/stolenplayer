@@ -219,7 +219,7 @@ namespace TS2MP.Plugin
             if (!_ok) { why = "PassTime unavailable"; return false; }
             if (_active) { why = "already presenting"; return false; }
             if (ps == null || gm == null) { why = "no player"; return false; }
-            if (Time.timeScale <= 0f) { why = "game paused / UI open"; return false; }
+            if (MenuPause.Blocked) { why = "game paused / UI open"; return false; }
             if (_psPassingOn(ps)) { why = "own sleep UI open"; return false; }
             var pt = FindPassTime();
             if (pt == null) { why = "no active PassTime object"; return false; }

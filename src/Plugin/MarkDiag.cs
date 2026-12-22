@@ -89,7 +89,7 @@ namespace TS2MP.Plugin
                 if (_psKeyfob != null && _psKeyfob(ps)) return "gate: keyfob in hand (IL_3de7)";
                 var win = _psEnterWin(ps) as GameObject; if (win != null && win.activeInHierarchy) return "gate: EnterWindowInfo shown (IL_3def)";
                 var rad = _psRadial(ps); if (rad != null && _radialActive != null && _radialActive(rad)) return "gate: radial menu open (IL_3dfc)";
-                if (Time.timeScale <= 0f) return "gate: timeScale 0 (IL_3e08)";
+                if (MenuPause.Blocked) return "gate: timeScale 0 (IL_3e08)";
                 var cg = _psPrompts(ps) as CanvasGroup; if (cg != null && cg.alpha >= 0.2f) return "gate: interaction prompt visible, alpha " + cg.alpha.ToString("0.00") + " >= 0.2 (IL_3e1a)";
                 var cam = _psCam(ps) as Transform; if (cam == null) return "gate: no player camera";
                 RaycastHit hit;

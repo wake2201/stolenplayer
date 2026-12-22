@@ -2540,7 +2540,7 @@ namespace TS2MP.Plugin
         // less than 0.35 s ago: the E that closed it must not also get out / request a seat.
         bool UiBlocked(double now, UnityEngine.Object ps)
         {
-            bool open = Time.timeScale <= 0f;
+            bool open = MenuPause.Blocked;
             if (!open && _psInv != null && _invStorage != null && _invShop != null)
             {
                 var inv = _psInv(ps);
@@ -2649,7 +2649,7 @@ namespace TS2MP.Plugin
         // The gates of the original E ray branch (PlayerScript.Update IL_46a3..IL_4760) that matter on foot.
         bool OnFootGates(UnityEngine.Object ps)
         {
-            if (Time.timeScale <= 0f || _psInVehicle(ps) || !_psCanInteract(ps) || _psCarrying(ps) || _psHiding(ps) || _psSlowDoor(ps) || _psCloseUp(ps) || _psHideHands(ps)) return false;
+            if (MenuPause.Blocked || _psInVehicle(ps) || !_psCanInteract(ps) || _psCarrying(ps) || _psHiding(ps) || _psSlowDoor(ps) || _psCloseUp(ps) || _psHideHands(ps)) return false;
             var pmb = _psPMB(ps) as Behaviour; var pcb = _psPCB(ps) as Behaviour;
             return pmb != null && pmb.enabled && !_pmbRunning(pmb) && pcb != null && pcb.enabled;
         }
@@ -2705,7 +2705,7 @@ namespace TS2MP.Plugin
         // ---- seated: storage bridge, medkit out of reach, else exit ----
         void SeatInteraction(double now, Ride t, UnityEngine.Object ps, bool ui, bool exitOnly = false)
         {
-            var sp = new SeatProbe { Gates = !ui && now - t.At > 1.0 && Time.timeScale > 0f && !SleepPresenter.Observing, FirstPerson = !t.Tpp };
+            var sp = new SeatProbe { Gates = !ui && now - t.At > 1.0 && !MenuPause.Blocked && !SleepPresenter.Observing, FirstPerson = !t.Tpp };
             bool pressed = false;
             if (sp.Gates) { try { pressed = _interact(ps); } catch { } }
             if (sp.FirstPerson && ResolverApi && (pressed || now >= _nextSeatProbe))

@@ -279,7 +279,7 @@ namespace TS2MP.Plugin
             Bound b; if (!_bound.TryGetValue(wid, out b) || !_diag.Want(wid)) return;
             b.Diag = true;
             _log.Info("WITEM_DIAG #" + wid + " item " + itemId + " dropped by P" + by + " in " + Regions.Name(region) + " at " + V3(go.transform.position)
-                + " ui=" + (Time.timeScale <= 0f ? "open (timeScale 0: original physics paused until the menu closes)" : "closed (timeScale " + Time.timeScale.ToString("0.##") + ")")
+                + " ui=" + (MenuPause.Blocked ? "open" : "closed") + " timeScale " + Time.timeScale.ToString("0.##")
                 + " rb=" + RbText(b.Rb) + " colliders=" + ColText(go) + " (owner: original object, original physics)");
         }
 

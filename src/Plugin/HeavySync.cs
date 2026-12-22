@@ -293,7 +293,7 @@ namespace TS2MP.Plugin
                 var me = (ps as Component).transform.position; dist = Vector3.Distance(me, q.Pick.transform.position);
                 var pmb = _psPmb(ps) as Behaviour; controls = pmb != null && pmb.enabled;
             }
-            string block = ps == null ? "no player" : HeavyRules.GrantBlock(alive, _psCarrying(ps), _psInVehicle(ps), controls, Time.timeScale <= 0f, dist);
+            string block = ps == null ? "no player" : HeavyRules.GrantBlock(alive, _psCarrying(ps), _psInVehicle(ps), controls, MenuPause.Blocked, dist);
             if (block != null)
             {
                 _grantAborted++;

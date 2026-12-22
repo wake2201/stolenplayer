@@ -235,6 +235,7 @@ namespace TS2MP.Plugin
         StorySync _story;        // W6A shared story progression
         MissionSync _missions;   // W9.3.3 shared residence missions (all original missions, host campaign) + original stars
         KnowledgeSync _knowledge; // W9.3.3 shared resident routines + RobTips
+        MenuPause _menuPause;    // 0.1.8 personal menus do not pause a session
         JailSync _jail;          // 0.1.4 cooperative Jail attempt
         DeathSync _death;        // W6C.1 multiplayer death / arrest: Respawn instead of the checkpoint reload
         PersonalSaveSync _personal;   // W7.2 personal checkpoints / rollback, session pause menu (no save, quit to menu)
@@ -373,6 +374,7 @@ namespace TS2MP.Plugin
             if (_world == null) return;
             try { _vehicles = new VehicleSync(node, log, _world, _sync, _settings.DataDir, _settings.Vehicles); }
             catch (Exception ex) { log.Error("VEHICLE init failed (vehicle sync disabled)", ex); _vehicles = null; }
+            try { _menuPause = new MenuPause(log, _world); if (!_menuPause.Ready) _menuPause = null; } catch (Exception ex) { log.Error("MENU init failed (menus pause this PC)", ex); _menuPause = null; }
             try { _hideout = new HideoutSync(node, log, _world, _sync); if (!_hideout.Ready) { _hideout.Dispose(); _hideout = null; } }
             catch (Exception ex) { log.Error("HIDEOUT init failed (shared hideout purchases disabled)", ex); _hideout = null; }
             try { _medkit = new MedkitSync(node, log, _world); if (!_medkit.Ready) { _medkit.Dispose(); _medkit = null; } }
@@ -476,7 +478,7 @@ namespace TS2MP.Plugin
         void DisposeSystems()
         {
             Release(ref _doors, "WOBJ"); Release(ref _campaign, "CAMPAIGN"); Release(ref _cargo, "CARGO"); Release(ref _heavy, "HEAVY"); Release(ref _loot, "WLOOT"); Release(ref _mirror, "MIRROR");
-            Release(ref _counts, "COUNT"); Release(ref _cars, "CARS"); Release(ref _assoc, "ASSOCIATE"); Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _lootMarkers, "MARKER"); Release(ref _throw, "THROW"); Release(ref _ner, "NER"); Release(ref _camSweep, "CAMSWEEP"); Release(ref _damage, "VDAMAGE"); Release(ref _progress, "PROGRESS"); Release(ref _xpShare, "XP"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _interact, "INTERACT"); Release(ref _gas, "GAS"); Release(ref _shop, "SHOP"); Release(ref _recog, "RECOGNITION"); Release(ref _story, "STORY"); Release(ref _missions, "MISSION"); Release(ref _knowledge, "KNOW"); Release(ref _jail, "JAIL"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
+            Release(ref _menuPause, "MENU"); Release(ref _counts, "COUNT"); Release(ref _cars, "CARS"); Release(ref _assoc, "ASSOCIATE"); Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _lootMarkers, "MARKER"); Release(ref _throw, "THROW"); Release(ref _ner, "NER"); Release(ref _camSweep, "CAMSWEEP"); Release(ref _damage, "VDAMAGE"); Release(ref _progress, "PROGRESS"); Release(ref _xpShare, "XP"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _interact, "INTERACT"); Release(ref _gas, "GAS"); Release(ref _shop, "SHOP"); Release(ref _recog, "RECOGNITION"); Release(ref _story, "STORY"); Release(ref _missions, "MISSION"); Release(ref _knowledge, "KNOW"); Release(ref _jail, "JAIL"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
             Release(ref _vehicles, "VEHICLE"); Release(ref _world, "WORLD"); Release(ref _sync, "SYNC");
         }
 
@@ -541,6 +543,7 @@ namespace TS2MP.Plugin
             if (_medkit != null) _log.Info("PERF " + _medkit.Stats);
             if (_parcels != null) _log.Info("PERF " + _parcels.Stats);
             if (_interact != null) _log.Info("PERF " + _interact.Stats);
+            if (_menuPause != null) _log.Info("PERF " + _menuPause.Stats);
             if (_gas != null) _log.Info("PERF " + _gas.Stats);
             if (_shop != null) _log.Info("PERF " + _shop.Stats);
             if (_recog != null) _log.Info("PERF " + _recog.Stats);
@@ -694,6 +697,7 @@ namespace TS2MP.Plugin
                 try { _parcels.Update(); }
                 catch (Exception ex) { _log.Error("PARCEL update exception (shared parcel codes disabled)", ex); _parcels.Dispose(); _parcels = null; }
             }
+            if (_menuPause != null) _menuPause.Update();
             if (_interact != null)
             {
                 try { _interact.Update(); }

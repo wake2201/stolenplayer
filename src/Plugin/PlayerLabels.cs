@@ -69,7 +69,7 @@ namespace TS2MP.Plugin
         public bool TryTag(out Vector2 screen, out GUIStyle style, out GUIStyle shadow)
         {
             screen = Vector2.zero; style = null; shadow = null;
-            if (!_names || _players == null || Time.timeScale <= 0f) return false;
+            if (!_names || _players == null || MenuPause.Blocked) return false;
             Vector3 head;
             if (!_players.TryGetAvatarHead(out head)) return false;
             var av = _players.AvatarTransform;

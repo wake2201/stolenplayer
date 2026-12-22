@@ -136,7 +136,7 @@ namespace TS2MP.Plugin
         public void OnGUI(LifeSync life)
         {
             if (Event.current.type != EventType.Repaint || life == null) return;
-            if (Time.timeScale <= 0f || DeathSync.LocalDown) return;
+            if (MenuPause.Blocked || DeathSync.LocalDown) return;
             LifeView v; if (!life.TryView(out v)) return;
             if (!FindMinimap() || !_root || !_root.gameObject.activeInHierarchy) return;
             if (_alpha != null && _alpha.alpha < 0.05f) return;

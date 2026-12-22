@@ -147,7 +147,7 @@ namespace TS2MP.Plugin
             _held = st.Session; _heldKind = kind; _heldAt = Now; _sawOpen = false;
             if (ie == null || !CarBoxItems.TryParse(ie.Value, out items)) { _log.Warn("CARBOX grant without host contents: not opened"); Release("no host contents"); return true; }
             var gm = _world.GameManagerObject; var ps = gm != null ? GameAccessPs(gm) : null; var psc = ps as Component;
-            if (ps == null || Time.timeScale <= 0f || Now - _pendingAt > 3.0 || (psc != null && (psc.transform.parent != _pendingParent || Vector3.Distance(_pendingParent != null ? psc.transform.localPosition : psc.transform.position, _pendingPos) > 1.5f)) || UiOpen(ps))
+            if (ps == null || MenuPause.Blocked || Now - _pendingAt > 3.0 || (psc != null && (psc.transform.parent != _pendingParent || Vector3.Distance(_pendingParent != null ? psc.transform.localPosition : psc.transform.position, _pendingPos) > 1.5f)) || UiOpen(ps))
             { _log.Info("CARBOX grant arrived but the player moved on / a UI is open: released"); Release("stale grant"); return true; }
             int applied = ApplyContents(ps, items, kind);
             _snapshots++;

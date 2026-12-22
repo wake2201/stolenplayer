@@ -149,7 +149,7 @@ namespace TS2MP.Plugin
         void Release(string why)
         {
             _holding = false;
-            if (!_death.PauseMenuOpen && !DeathSync.LocalDown) Time.timeScale = 1f;
+            if ((MenuPause.Active || !_death.PauseMenuOpen) && !DeathSync.LocalDown) Time.timeScale = 1f;   // 0.1.8: an open menu pauses nothing in a session
             _log.Info("JAIL wait ended: " + why);
         }
         void Finish(string why)

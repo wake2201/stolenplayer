@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.7
+
+Update check cleanup. Both players must use v0.1.7 (protocol 73); v0.1.6 cannot join.
+
+- **Always a fresh update check:** every game launch asks GitHub once in the background, whatever the time of the last check. v0.1.6 already ended the 60-minute wait; v0.1.7 also removes the leftover time stamp and asks for an answer that was not stored on the way.
+
+Gameplay is unchanged from v0.1.6.
+
 ## v0.1.6
 
 Updater comfort. Both players must use v0.1.6 (protocol 73); v0.1.5 cannot join.

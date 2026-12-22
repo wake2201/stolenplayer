@@ -38,6 +38,7 @@ Rows 3.1 to 3.3 can be tested now. Rows 3.4 to 4.6 need a public release that is
 | # | Do | Expect | Result |
 |---|---|---|---|
 | 3.1 | Start the game with internet | no window; log says `UPDATE none` | |
+| 3.1a | Start the game twice within a few minutes | both logs have an `UPDATE ... (GitHub, ...)` line, none says `cached answer`; `update-check.txt` holds only `dismissed=` | |
 | 3.2 | Start without internet | game and F8 menu work normally; at most three `UPDATE check failed` lines | |
 | 3.3 | `CheckForUpdates = false` | no request, log says `UPDATE check off` | |
 | 3.4 | A newer release is public | window "New Update Available" with installed and available version; pointer and all buttons work; the three links open the right pages | |

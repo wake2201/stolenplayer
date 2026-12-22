@@ -85,7 +85,7 @@ namespace TS2MP.Plugin
             if (!_enabled || State != Phase.Idle || Now < _next) return;
             if (!_loadedSeen) { _loadedSeen = true; LoadSeen(); }
             State = Phase.Checking; _req = UnityWebRequest.Get(UpdateRules.Api); _req.timeout = UpdateRules.RequestTimeout; _req.redirectLimit = 2;
-            _req.SetRequestHeader("User-Agent", UpdateRules.UserAgent); _req.SetRequestHeader("Accept", "application/vnd.github+json");
+            _req.SetRequestHeader("User-Agent", UpdateRules.UserAgent); _req.SetRequestHeader("Accept", "application/vnd.github+json"); _req.SetRequestHeader("Cache-Control", "no-cache");   // GitHub marks the list as reusable for 60 s: no stored copy from a proxy either
             _req.SendWebRequest();
         }
         // The world loads or a session starts: a running check ends silently, a running download is cancelled, a requested restart too.
@@ -96,7 +96,11 @@ namespace TS2MP.Plugin
         string SeenFile { get { return Path.Combine(_dir, "update-check.txt"); } }
         void LoadSeen()
         {
-            try { string s; if (File.Exists(SeenFile) && UpdateInstall.ReadKeys(SeenFile).TryGetValue("dismissed", out s)) _dismissed = s; s = Path.Combine(_dir, "update-releases.json"); if (File.Exists(s)) File.Delete(s); }   // the list 0.1.4 / 0.1.5 kept
+            try
+            {
+                string s = Path.Combine(_dir, "update-releases.json"); if (File.Exists(s)) File.Delete(s);   // 0.1.4 / 0.1.5 kept the list and the time of the check: removed
+                if (!File.Exists(SeenFile)) return; var k = UpdateInstall.ReadKeys(SeenFile); if (k.TryGetValue("dismissed", out s)) _dismissed = s; if (k.Count > 1) SaveSeen();
+            }
             catch (Exception ex) { _log.Warn("UPDATE notes not read: " + ex.Message); }
         }
         void SaveSeen() { try { Directory.CreateDirectory(_dir); File.WriteAllText(SeenFile, "dismissed=" + _dismissed + "\n"); } catch (Exception ex) { _log.Warn("UPDATE notes not written: " + ex.Message); } }

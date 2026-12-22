@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.1.5
+
+Updater fix. Both players must use v0.1.5 (protocol 73); v0.1.4 cannot join.
+
+- **One download per update:** once an update is downloaded and checked, the menu shows "Restart Required" instead of offering it again.
+- **Two open game instances** no longer download the same update twice.
+- **Leftover downloads** of a version that is already installed are removed.
+
+Gameplay is unchanged from v0.1.4.
+
 ## v0.1.4
 
 Jail stability, update notification and faster shared state. Both players must use v0.1.4 (protocol 73); v0.1.3 cannot join.

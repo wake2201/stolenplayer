@@ -27,7 +27,7 @@ static class W105Tests
         _logDir = Path.Combine(Path.GetTempPath(), "ts2mp-w105-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
         Directory.CreateDirectory(_logDir);
         Run("06 personal stars and pursuit flag remain distinct on wire", Personal);
-        Run("09 versions: protocol 73 / mod 0.1.4", Versions);
+        Run("09 versions: protocol 73 / mod 0.1.5", Versions);
         Console.WriteLine(_failed == 0 ? "W10.5 TESTS PASSED (" + _passed + ")" : "W10.5 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         Console.WriteLine("      logs: " + _logDir);
         return _failed == 0 ? 0 : 1;
@@ -99,7 +99,7 @@ static class W105Tests
 
     static void Versions()
     {
-        Expect(ProtocolInfo.ProtocolVersion == 73 && ProtocolInfo.ModVersion == "0.1.4", "protocol 73 / mod 0.1.4");
+        Expect(ProtocolInfo.ProtocolVersion == 73 && ProtocolInfo.ModVersion == "0.1.5", "protocol 73 / mod 0.1.5");
         var values = Enum.GetValues(typeof(MsgType)).Cast<byte>().ToList();
         Expect(values.Count == values.Distinct().Count(), "message types unique");
     }

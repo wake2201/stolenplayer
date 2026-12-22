@@ -382,7 +382,7 @@ static class W9Tests
     {
         var h = Src("Plugin", "HeartHud.cs");
         Expect(h.Contains("\"bl_MiniMap\"") && h.Contains("\"MiniMapUIRoot\"") && h.Contains("\"RootAlpha\""), "anchored to the original minimap");
-        Expect(h.Contains("if (Time.timeScale <= 0f || DeathSync.LocalDown) return;") && h.Contains("_alpha.alpha < 0.05f") && h.Contains("activeInHierarchy"), "hidden when paused / caught / minimap hidden");
+        Expect(h.Contains("if (MenuPause.Blocked || DeathSync.LocalDown) return;") && h.Contains("_alpha.alpha < 0.05f") && h.Contains("activeInHierarchy"), "hidden when paused / caught / minimap hidden");
         Expect(h.Contains("Event.current.type != EventType.Repaint"), "repaint only");
         string og = Between(h, "public void OnGUI(LifeSync life)", "public void Dispose()");
         Expect(!og.Contains("new Texture2D") && !og.Contains("new GUIStyle"), "no allocations per frame (textures / styles built once)");

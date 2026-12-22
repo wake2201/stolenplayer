@@ -781,6 +781,7 @@ namespace TS2MP.Plugin
             finally { _bypass = false; }
         }
 
+        internal bool RegionReady(int region) { return _region == region && _phase == Phase.Ready && _recOk && _rec.Active && _rec.Epoch == _reconciledEpoch; }
         internal void InterruptLocalReservations()
         {
             foreach (var pair in new List<KeyValuePair<long, Res>>(_res))

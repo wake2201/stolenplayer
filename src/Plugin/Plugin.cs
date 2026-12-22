@@ -231,6 +231,7 @@ namespace TS2MP.Plugin
         StorySync _story;        // W6A shared story progression
         MissionSync _missions;   // W9.3.3 shared residence missions (all original missions, host campaign) + original stars
         KnowledgeSync _knowledge; // W9.3.3 shared resident routines + RobTips
+        JailSync _jail;          // 0.1.4 cooperative Jail attempt
         DeathSync _death;        // W6C.1 multiplayer death / arrest: Respawn instead of the checkpoint reload
         PersonalSaveSync _personal;   // W7.2 personal checkpoints / rollback, session pause menu (no save, quit to menu)
         DamageSync _damage;      // W9 (WP13.2) vehicle damage by original impact replay
@@ -390,6 +391,7 @@ namespace TS2MP.Plugin
             catch (Exception ex) { log.Error("DRONE recovery init failed (original rules)", ex); _drone = null; }
             try { _death = new DeathSync(node, log, _world, _sync, _vehicles); if (!_death.Ready) { _death.Dispose(); _death = null; } }
             catch (Exception ex) { log.Error("DEATH init failed (multiplayer respawn NOT installed)", ex); _death = null; }
+            try { if (_death != null) _jail = new JailSync(node, log, _world, _death); } catch (Exception ex) { log.Error("JAIL init failed (an arrest inside the Jail resets only that player)", ex); _jail = null; }
             try { _life = new LifeSync(node, log, _world, _sync); if (!_life.Ready) { _life.Dispose(); _life = null; } }   // claims the Darkbank host transactions before WalletSync
             catch (Exception ex) { log.Error("LIFE init failed (hearts / death penalty disabled)", ex); _life = null; }
             try { if (_life != null && ShowHearts) _hearts = new HeartHud(_world, ShowRegenTime); } catch (Exception ex) { log.Error("HEARTS HUD init failed (no heart display)", ex); _hearts = null; }
@@ -470,7 +472,7 @@ namespace TS2MP.Plugin
         void DisposeSystems()
         {
             Release(ref _doors, "WOBJ"); Release(ref _campaign, "CAMPAIGN"); Release(ref _cargo, "CARGO"); Release(ref _heavy, "HEAVY"); Release(ref _loot, "WLOOT"); Release(ref _mirror, "MIRROR");
-            Release(ref _counts, "COUNT"); Release(ref _cars, "CARS"); Release(ref _assoc, "ASSOCIATE"); Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _lootMarkers, "MARKER"); Release(ref _throw, "THROW"); Release(ref _ner, "NER"); Release(ref _camSweep, "CAMSWEEP"); Release(ref _damage, "VDAMAGE"); Release(ref _progress, "PROGRESS"); Release(ref _xpShare, "XP"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _interact, "INTERACT"); Release(ref _gas, "GAS"); Release(ref _shop, "SHOP"); Release(ref _recog, "RECOGNITION"); Release(ref _story, "STORY"); Release(ref _missions, "MISSION"); Release(ref _knowledge, "KNOW"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
+            Release(ref _counts, "COUNT"); Release(ref _cars, "CARS"); Release(ref _assoc, "ASSOCIATE"); Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _lootMarkers, "MARKER"); Release(ref _throw, "THROW"); Release(ref _ner, "NER"); Release(ref _camSweep, "CAMSWEEP"); Release(ref _damage, "VDAMAGE"); Release(ref _progress, "PROGRESS"); Release(ref _xpShare, "XP"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _interact, "INTERACT"); Release(ref _gas, "GAS"); Release(ref _shop, "SHOP"); Release(ref _recog, "RECOGNITION"); Release(ref _story, "STORY"); Release(ref _missions, "MISSION"); Release(ref _knowledge, "KNOW"); Release(ref _jail, "JAIL"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
             Release(ref _vehicles, "VEHICLE"); Release(ref _world, "WORLD"); Release(ref _sync, "SYNC");
         }
 
@@ -542,6 +544,7 @@ namespace TS2MP.Plugin
             if (_missions != null) _log.Info("PERF " + _missions.Stats);
             if (_knowledge != null) _log.Info("PERF " + _knowledge.Stats);
             if (_death != null) _log.Info("PERF " + _death.Stats);
+            if (_jail != null) _log.Info("PERF " + _jail.Stats);
             if (_personal != null) _log.Info("PERF " + _personal.Stats);
             if (_life != null) _log.Info("PERF " + _life.Stats);
             if (_cat != null) _log.Info("PERF " + _cat.Stats);
@@ -726,6 +729,11 @@ namespace TS2MP.Plugin
             {
                 try { _death.Update(); }
                 catch (Exception ex) { if (!_deathErr) { _deathErr = true; _log.Error("DEATH update exception (completion / timeout diagnostics off; the hooks stay installed: checkpoint loads stay refused)", ex); } }
+            }
+            if (_jail != null)
+            {
+                try { _jail.Update(); }
+                catch (Exception ex) { _log.Error("JAIL update exception (attempt reset disabled, the original caught screen decides)", ex); _jail.Dispose(); _jail = null; }
             }
             if (_hideout != null)
             {

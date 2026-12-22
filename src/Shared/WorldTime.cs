@@ -474,6 +474,9 @@ namespace TS2MP.Shared
         }
 
         int RegionOfSlot(byte s) { return RegionDirectory.RegionOf(Reg, s); }
+        // 0.1.4: the last real region of a player; it stays during that player's scene load (registry region None).
+        readonly int[] _lastRegion = { Regions.None, Regions.None, Regions.None };
+        public int LastRegionOf(byte slot) { return slot < _lastRegion.Length ? _lastRegion[slot] : Regions.None; }
         public int RegionOf(byte slot) { return RegionOfSlot(slot); }   // W4.2D: loot occupancy seeding (plugin)
 
         void AfterFleetChange()
@@ -869,6 +872,7 @@ namespace TS2MP.Shared
             Joint.OnDisconnect(slot, now, Outbox);
             Travel.Abort(slot, "P" + slot + " disconnected", Outbox);
             SetPlayerRegion(slot, Regions.None, now);
+            JailGone(slot);
             Objects.OnDisconnect(slot, Reg, Outbox);                      // W4.2B: its scene instances are no longer part of the session
             AfterFleetChange();
         }
@@ -881,6 +885,7 @@ namespace TS2MP.Shared
             Fleet.ExpirePassengers(now, Outbox);
             if (CarBox.Expire(now)) CommitCarBox();
             if (Locker.Expire(now)) CommitLease(StorageKind.Locker);
+            JailTick(now);
             Objects.Tick(now, Reg, Outbox);                               // W4.2B: member grace periods, epoch end, reservation expiry
         }
 
@@ -1256,6 +1261,7 @@ namespace TS2MP.Shared
         {
             int prev = RegionDirectory.RegionOf(Reg, slot);
             bool exists = Reg.Get(StateScope.Player, slot, WorldKeys.Region) != null;
+            if (region != Regions.None && slot < _lastRegion.Length) _lastRegion[slot] = region;
             if (prev == region && exists) return false;
             var e = Reg.Commit(StateScope.Player, slot, WorldKeys.Region, WorldKeys.Int(region));
             if (e != null) Outbox.Add(e);
@@ -1265,6 +1271,7 @@ namespace TS2MP.Shared
                 var v = Reg.Commit(StateScope.Region, region, WorldKeys.LastVisit, w.CopyData());
                 if (v != null) Outbox.Add(v);
             }
+            if (region != Regions.None && region != JailRules.JailRegion) JailGone(slot);   // 0.1.4: left instead of reloading
             if (exists && prev != region) AssociateLeft(slot, prev);        // 0.1.3: she follows her owner only inside one scene load
             LastNote = Clocks.PlayerMoved(slot, exists ? prev : Regions.None, region, now, FallbackHours, Outbox);
             SleepOnMove(slot, region, now);
@@ -1307,6 +1314,75 @@ namespace TS2MP.Shared
         {
             var e = Reg.Commit(StateScope.Region, region, WorldKeys.Associate, new AssociateRecord { Owner = owner, Gen = (ushort)(owner != 0 ? cur.Gen + 1 : cur.Gen) }.ToBytes()); if (e != null) Outbox.Add(e);
         }
+        // ---- 0.1.4 cooperative Jail attempt (src/Shared/JailAttempt.cs) ----
+        double _jailResetAt; public Action<JailAttemptRecord> JailResetHook;   // host plugin: the attempt just ended (lease tick, log)
+        public long JailResets, JailTimeouts, JailStale;
+        public JailAttemptRecord JailAttemptNow
+        {
+            get { var e = Reg.Get(StateScope.Region, JailRules.JailRegion, WorldKeys.JailAttempt); JailAttemptRecord r; return e != null && JailAttemptRecord.TryParse(e.Value, out r) ? r : JailAttemptRecord.First; }
+        }
+        void CommitJail(JailAttemptRecord r) { var e = Reg.Commit(StateScope.Region, JailRules.JailRegion, WorldKeys.JailAttempt, r.ToBytes()); if (e != null) Outbox.Add(e); }
+
+        // A player was caught inside the Jail while playing `attempt`.
+        public ProposalCode JailCaught(byte slot, ushort attempt, double now, out string why)
+        {
+            var r = JailAttemptNow; why = r.ToString();
+            if (RegionOfSlot(slot) != JailRules.JailRegion) { why = "P" + slot + " is not in the Jail"; return ProposalCode.NotAuthorized; }
+            if (r.Phase == JailPhase.Resetting && r.Has(slot) && !r.IsReady(slot)) return ProposalCode.Unchanged;   // both caught at once, or repeated: one reset
+            if (attempt != r.Attempt || r.Phase == JailPhase.Resetting) { JailStale++; why = "request for attempt " + attempt + ", now " + r; return ProposalCode.Stale; }
+            var n = new JailAttemptRecord { Attempt = JailAttemptRules.Next(r.Attempt), Phase = JailPhase.Resetting, By = slot };
+            foreach (var kv in RegionDirectory.Occupants(Reg)) if (kv.Key == JailRules.JailRegion) foreach (byte s in kv.Value) n.Players |= (byte)(1 << s);
+            JailResets++; _jailResetAt = now;
+            // the shared state of this Jail visit ends, exactly what an emptied region clears; the campaign, money, inventories, vehicles,
+            // story and every other region stay as they are. Loot already removed by the host save is listed again by the original keys.
+            Objects.ForceEnd(JailRules.JailRegion, Reg, Outbox);
+            if (InteractBook.SetEpoch(JailRules.JailRegion, 0)) CommitInteractAll(JailRules.JailRegion);
+            CommitAssociate(JailRules.JailRegion, AssociateOf(JailRules.JailRegion), 0);
+            Items.ClearRegion(JailRules.JailRegion, Reg, Outbox); Loot.ClearRegion(JailRules.JailRegion, Reg, Outbox); Heavy.ClearRegion(JailRules.JailRegion, Reg, Outbox);
+            CommitJail(n); why = n.ToString();
+            if (JailResetHook != null) JailResetHook(n);
+            return ProposalCode.Accepted;
+        }
+
+        // A participant's new scene is loaded, reconciled to the new region epoch and has its NPC state.
+        public ProposalCode JailReady(byte slot, ushort attempt, out string why)
+        {
+            var r = JailAttemptNow; why = r.ToString();
+            if (attempt != r.Attempt) { JailStale++; return ProposalCode.Stale; }
+            if (r.Phase != JailPhase.Resetting || r.IsReady(slot)) return ProposalCode.Unchanged;
+            if (!r.Has(slot)) return ProposalCode.NotAuthorized;
+            RegionObjectRecord o;
+            if (RegionOfSlot(slot) != JailRules.JailRegion || !Objects.TryRecord(JailRules.JailRegion, out o) || !o.Active || !o.Initialized || !o.IsPresent(slot)) { why = "the new scene is not committed yet"; return ProposalCode.Busy; }
+            r.Ready |= (byte)(1 << slot); JailSettle(r); why = JailAttemptNow.ToString();
+            return ProposalCode.Accepted;
+        }
+
+        void JailSettle(JailAttemptRecord r)
+        {
+            if (r.AllReady) { r.Phase = JailPhase.Active; r.Players = 0; r.Ready = 0; Objects.AllowScenes(JailRules.JailRegion); }
+            CommitJail(r);
+        }
+        void JailGone(byte slot)
+        {
+            var r = JailAttemptNow; if (r.Phase != JailPhase.Resetting || !r.Has(slot)) return;
+            r.Players &= (byte)~(1 << slot); r.Ready &= (byte)~(1 << slot); JailSettle(r);
+        }
+        void JailTick(double now)
+        {
+            if (_jailResetAt <= 0) return;
+            var r = JailAttemptNow;
+            if (r.Phase != JailPhase.Resetting) { _jailResetAt = 0; return; }
+            if (now - _jailResetAt < JailAttemptRules.ReadyTimeout) return;
+            JailTimeouts++; r.Ready = r.Players; JailSettle(r);
+        }
+
+        // Pickups from a scene of the ended attempt (its reload has begun, the new scene is not a member yet).
+        public bool InEndedJailScene(byte slot)
+        {
+            var r = JailAttemptNow; RegionObjectRecord o;
+            return r.Phase == JailPhase.Resetting && r.Has(slot) && RegionOfSlot(slot) == JailRules.JailRegion && !(Objects.TryRecord(JailRules.JailRegion, out o) && o.Active && o.IsPresent(slot));
+        }
+
         void AssociateLeft(byte slot, int region) { if (region == Regions.None) return; var cur = AssociateOf(region); if (cur.Owner == slot) CommitAssociate(region, cur, 0); }
 
         public void SetCalendar(Calendar c)
@@ -1407,6 +1483,13 @@ namespace TS2MP.Shared
                 StoryAdvanceRequest sr; string why = null;
                 if (p.ScopeArg != 0 || !StoryAdvanceRequest.TryParse(p.Value, out sr)) { code = ProposalCode.Invalid; LastNote = "story advance by P" + senderSlot + " -> Invalid"; }
                 else { code = AdvanceStory(senderSlot, sr, now, out why); LastNote = sr + " by P" + senderSlot + " -> " + code + (why != null ? " (" + why + ")" : ""); }
+            }
+            else if (p.Scope == StateScope.Session && (p.Key == WorldKeys.JailCaught || p.Key == WorldKeys.JailReady))
+            {
+                ushort at; string why = null;
+                if (p.ScopeArg != 0 || !JailAttemptRules.TryWire(p.Value, out at)) code = ProposalCode.Invalid;
+                else code = p.Key == WorldKeys.JailCaught ? JailCaught(senderSlot, at, now, out why) : JailReady(senderSlot, at, out why);
+                LastNote = "JAIL " + p.Key + " by P" + senderSlot + " -> " + code + (why != null ? " (" + why + ")" : "");
             }
             else if (p.Scope == StateScope.Session && p.Key == WorldKeys.AssociateClaim)
             {

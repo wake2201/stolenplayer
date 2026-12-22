@@ -62,8 +62,8 @@ namespace TS2MP.Shared
     // Same checks and order as NerWorld.OnAction before (region, own echo, entity, native, simulated here, encounter life).
     public static class NerActionDrop
     {
-        public const byte None = 0, OtherRegion = 1, OwnAction = 2, UnknownEntity = 3, NoNative = 4, NotSimulatedHere = 5, StaleLife = 6, Count = 7;
-        static readonly string[] _names = { "-", "other region", "own action", "unknown entity", "no native", "not simulated here", "stale life" };
+        public const byte None = 0, OtherRegion = 1, OwnAction = 2, UnknownEntity = 3, NoNative = 4, NotSimulatedHere = 5, StaleLife = 6, EndedAttempt = 7, Count = 8;
+        static readonly string[] _names = { "-", "other region", "own action", "unknown entity", "no native", "not simulated here", "stale life", "ended jail attempt" };
 
         public static byte Classify(bool sameRegion, bool fromMe, bool known, bool alive, bool local, bool lifeOk)
         {

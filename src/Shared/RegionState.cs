@@ -564,12 +564,31 @@ namespace TS2MP.Shared
             CommitRecord(ns, l, reg, outbox);
         }
 
+        // 0.1.4: the host ends the region epoch although players are still inside (cooperative Jail reset). The scenes loaded now belong
+        // to the ended attempt: their serials are refused, so an old scene can never open or join the next epoch.
+        readonly Dictionary<long, int> _ended = new Dictionary<long, int>();
+        static long E(int ns, byte slot) { return ((long)ns << 8) | slot; }
+        public bool ForceEnd(int ns, StateRegistry reg, List<StateEntry> outbox)
+        {
+            Life l; if (!_life.TryGetValue(ns, out l) || !l.Active) return false;
+            foreach (var kv in l.Members) _ended[E(ns, kv.Key)] = kv.Value.Serial;
+            EndEpoch(ns, l, reg, outbox);
+            return true;
+        }
+        public void AllowScenes(int ns) { for (byte s = 1; s <= 7; s++) _ended.Remove(E(ns, s)); }
+
         // ---- membership ----
         public ProposalCode OnScene(byte slot, int slotRegion, ObjectSceneReport s, double now, StateRegistry reg, List<StateEntry> outbox, out string why)
         {
             why = null;
             if (!ObjectStateRules.SupportedNamespace(s.Ns)) { why = "region not shared"; return ProposalCode.NotAuthorized; }
             if (slotRegion != s.Ns) { why = "requester is in " + Regions.Name(slotRegion) + ", not in " + IdentityNamespace.Name(s.Ns); return ProposalCode.NotAuthorized; }
+            int ended;
+            if (_ended.TryGetValue(E(s.Ns, slot), out ended))
+            {
+                if (ended == s.Serial) { why = "scene " + s.Serial + " belongs to the ended attempt"; Stale++; return ProposalCode.Stale; }
+                _ended.Remove(E(s.Ns, slot));
+            }
             uint pinned;   // Digest 0 = no pristine census of that scene instance (host's late census): no metadata to pin or compare
             if (s.Digest != 0 && _digest.TryGetValue(s.Ns, out pinned) && pinned != s.Digest) { why = "scene metadata differs (census digest " + s.Digest.ToString("X8") + " vs " + pinned.ToString("X8") + ")"; Refused++; return ProposalCode.Invalid; }
             if (s.Digest != 0 && !_digest.ContainsKey(s.Ns)) _digest[s.Ns] = s.Digest;

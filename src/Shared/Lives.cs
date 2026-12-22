@@ -176,7 +176,22 @@ namespace TS2MP.Shared
             o = default(DeathOutcome);
             var l = Recent(slot); if (l == null) return false;
             for (int i = 0; i < l.Count; i++) if (l[i].EventId == eventId) { o = l[i]; o.Replayed = true; return true; }
+            for (int i = 0; i < _exempt.Count; i++) if (_exempt[i].EventId == eventId && _exempt[i].Slot == slot) { o = _exempt[i]; o.Replayed = true; return true; }
             return false;
+        }
+
+        // 0.1.4: a death inside the Jail (JailRules.PenaltyExempt): answered once per event id like every death, but nothing changes -
+        // no money, no heart, no timer, no journal entry, no file change (kept in memory only, so the ledger format stays the same).
+        readonly List<DeathOutcome> _exempt = new List<DeathOutcome>();
+        public DeathOutcome ExemptDeath(byte slot, ulong eventId, int cash, int bank)
+        {
+            DeathOutcome o;
+            if (Known(slot, eventId, out o)) { Replays++; return o; }
+            var r = Rec(slot);
+            if (r == null || eventId == 0) throw new ArgumentException("slot / event id");
+            o = new DeathOutcome { EventId = eventId, Slot = slot, HeartsBefore = r.Hearts, HeartsAfter = r.Hearts, CashBefore = Math.Max(0, cash), CashAfter = Math.Max(0, cash), Bank = Math.Max(0, bank), RegenLeftMs = r.RegenLeftMs, Rev = r.Rev };
+            _exempt.Add(o); if (_exempt.Count > Window * 2) _exempt.RemoveAt(0);
+            return o;
         }
 
         // One death, exactly once per (slot, eventId). cash / bank = the current authoritative shared cash and bank. The caller

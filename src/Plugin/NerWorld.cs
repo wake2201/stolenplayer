@@ -158,6 +158,14 @@ namespace TS2MP.Plugin
         // ---- queries for other systems ----
         internal static bool IsObserved(object native) { var u = native as UnityEngine.Object; return (object)u != null && _observedIds.Count != 0 && _observedIds.Contains(u.GetInstanceID()); }
         internal bool LeaseKnown { get { NerLease l; return Live && _region != Regions.None && _leases.TryGetValue(_region, out l) && l.Phase != NerLeasePhase.None && l.Owner != 0; } }
+        // 0.1.4 Jail attempt: this PC simulates the region under a lease, or has a complete baseline of the PC that does.
+        internal bool RegionSynchronized(int region)
+        {
+            if (region != _region) return false;
+            if (_role == NerRole.Owner) return true;
+            return _role == NerRole.Observer && _simOwner != 0 && _in[_simOwner] != null && _in[_simOwner].Live && _in[_simOwner].Baselines > 0;
+        }
+        internal void LeaseTickNow() { if (_host) { double now = Now; _nextLease = now + LeaseSeconds; HostLeaseTick(now); } }
         internal bool SimulatesLocalRegion { get { return _role != NerRole.Observer; } }
         internal bool TryEntity(ulong key, out NerEntity e) { return _ents.TryGetValue(key, out e); }
         internal NerEntity EntityOf(Component c) { if (c == null) return null; int iid = c.GetInstanceID(); foreach (var e in _list) if (e.Iid == iid) return e; return null; }
@@ -852,7 +860,7 @@ namespace TS2MP.Plugin
         internal void SendAction(NerEntity e, NerActionKind kind, int arg, float f, Vector3 p, byte flags)
         {
             if (!Live || e == null) return;
-            var a = new NerAction { Region = _region, Sender = Me, Kind = kind, Key = e.Key, Life = e.Rx.Life, Arg = arg, F = f, X = p.x, Y = p.y, Z = p.z, Flags = flags };
+            var a = new NerAction { Region = _region, Sender = Me, Kind = kind, Key = e.Key, Life = e.Rx.Life, Arg = arg, F = f, X = p.x, Y = p.y, Z = p.z, Flags = flags, Attempt = JailSync.Stamp(_region) };
             _w.Reset(); a.Write(_w);
             if (_node.TrySend(_w, DeliveryMethod.ReliableOrdered, SessionNode.ChannelEntity)) _actionsSent++;
         }
@@ -862,6 +870,7 @@ namespace TS2MP.Plugin
             _actionsRecv++;
             NerEntity e; _ents.TryGetValue(a.Key, out e);
             byte drop = NerActionDrop.Classify(a.Region == _region, a.Sender == Me, e != null, e != null && e.Alive, e != null && e.Local, a.Life == 0 || (e != null && a.Life == e.Life));
+            if (drop == NerActionDrop.None && !JailAttemptRules.SameAttempt(a.Attempt, JailSync.Stamp(_region))) drop = NerActionDrop.EndedAttempt;
             if (drop != NerActionDrop.None) { ActionDropped(a, drop); return; }   // not simulated here (any more): the new owner decides
             _actionsDelivered++;
             _replaying = true;
@@ -885,7 +894,7 @@ namespace TS2MP.Plugin
         {
             if (!Live || target == 0 || target == Me) return;
             var t = Enc.Of(target);
-            _w.Reset(); new NerConsequence { Region = _region, Key = key, Kind = kind, Target = target, Arg = arg, Life = life != 0 ? life : t.Life, Pursuit = t.Pursuit }.Write(_w);
+            _w.Reset(); new NerConsequence { Region = _region, Key = key, Kind = kind, Target = target, Arg = arg, Life = life != 0 ? life : t.Life, Pursuit = t.Pursuit, Attempt = JailSync.Stamp(_region) }.Write(_w);
             if (_node.TrySend(_w, DeliveryMethod.ReliableOrdered, SessionNode.ChannelEntity)) _consSent++;
         }
 
@@ -900,6 +909,12 @@ namespace TS2MP.Plugin
         {
             _consRecv++;
             if (c.Target != Me) return;
+            if (!JailAttemptRules.SameAttempt(c.Attempt, JailSync.Stamp(_region)))
+            {
+                _consRejected++; _consRejectedWhy = c.Kind + " of an ended jail attempt";
+                if (_consRejected <= 20 || _consRejected % 25 == 0) _log.Info("WANTED consequence " + c.Kind + " of " + NerKinds.Name(c.Key) + " rejected: jail attempt " + c.Attempt + ", this scene plays attempt " + JailSync.Stamp(_region));
+                return;
+            }
             NerAdapter a; if (!_byKind.TryGetValue(NerKinds.KindOf(c.Key), out a)) return;
             // W11.3 (G1): validated against this PC's own encounter BEFORE the original player method runs (0.38.2 ran every one)
             var v = EncounterRules.Accept(NerKinds.KindOf(c.Key), c.Kind, c.Life, c.Pursuit, Enc.Own, DeathSync.LocalDown);   // QA3: civilian consequences remain life-bound, remote police effects are refused

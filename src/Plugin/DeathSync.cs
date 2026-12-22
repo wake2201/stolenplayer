@@ -341,6 +341,7 @@ namespace TS2MP.Plugin
                 + " inVehicle=" + (ps != null && _psInVehicle != null && _psInVehicle(ps)) + " carrying=" + (ps != null && _psCarrying != null && _psCarrying(ps))
                 + " teammate=" + (_players != null ? RespawnRules.Teammate(_players.Teammate()).ToString() : "-") + " checkpoints=" + _ring.Count
                 + " | before: " + Diag());
+            JailSync.Caught(_epLoc);   // 0.1.4: caught inside the Jail ends the attempt for everybody inside (host decides)
         }
 
         void RememberPresentation(object gm, object ps)
@@ -923,10 +924,90 @@ namespace TS2MP.Plugin
 
         static string Fmt(Vector3 v) { return v.x.ToString("0.0") + "," + v.y.ToString("0.0") + "," + v.z.ToString("0.0"); }
 
+        // ---- 0.1.4 cooperative Jail attempt (JailSync) ----
+        internal bool EpisodeOpen { get { return _ep.Open && !_ep.Chosen; } }
+        internal bool JailPlacementOpen { get { return _jailArrivalAt > 0; } }
+        internal bool PauseMenuOpen
+        {
+            get { try { var gm = _world.GameManagerObject; var ps = gm != null ? _gmPS(gm) : null; var o = ps != null && _pauseObj != null ? _pauseObj(ps) as GameObject : null; return o != null && o.activeInHierarchy; } catch { return false; } }
+        }
+        static Func<object, object> _pauseObj, _psInv; static Func<object, int> _timesCaught, _pickId; static Action<object, int> _setTimesCaught; static Func<object, bool> _hardcore; static Action<object, bool> _setHardcore; static Action<string, int> _prefSet;
+        static void ResolveJail()
+        {
+            var gm = AccessTools.TypeByName("GameManager"); var ps = AccessTools.TypeByName("PlayerScript"); var inv = AccessTools.TypeByName("Inventory"); var sp = AccessTools.TypeByName("SPrefs"); var pick = AccessTools.TypeByName("Pickupable");
+            _pauseObj = Fast.Getter<object>(ps, "PauseMenuObj"); _psInv = Fast.Getter<object>(ps, "invScript"); _timesCaught = Fast.Getter<int>(inv, "timesCaught"); _setTimesCaught = Fast.Setter<int>(inv, "timesCaught");
+            _hardcore = Fast.Getter<bool>(gm, "isHardcore"); _setHardcore = Fast.Setter<bool>(gm, "isHardcore"); _pickId = Fast.Getter<int>(pick, "item_ID");
+            var si = AccessTools.Method(sp, "SetInt", new[] { typeof(string), typeof(int) }); if (si != null) _prefSet = (Action<string, int>)Delegate.CreateDelegate(typeof(Action<string, int>), si);
+        }
+
+        // Runs the original SelectJail for a participant of the reset. caught = this player's capture ended the attempt; the teammate was
+        // not arrested: no "times caught", no hardcore confiscation. false = no load here (already leaving the Jail).
+        internal bool JailRestart(object gm, bool caught, out string why)
+        {
+            var ps = _gmPS(gm);
+            if (_gmDisableSoundSafe(gm))
+            {
+                bool toJail = _jailArrivalAt > 0 && ReferenceEquals(_jailGmOld, gm);   // hardcore GotCaught / the player's own choice already started it
+                why = toJail ? "the original transition was already running" : "this player is already travelling"; return toJail;
+            }
+            if (ps == null || !_psInJail(ps)) { why = "this player is not a prisoner"; return false; }
+            if (_pauseObj == null) ResolveJail();
+            if (_ep.Open && !_ep.Chosen) _ep.TryChoose(DeathChoice.Respawn, Now);
+            bool own = caught || _ep.Open, hard = false; object inv = null; int times = 0;
+            if (!own)
+            {
+                var nw = NerWorld.Instance; if (nw != null) nw.Enc.LifeEnded("jail attempt reset");   // alarms and calls against this player end with the attempt
+                var it = InteractSync.Instance; if (it != null) it.Interrupted();
+                var ob = WorldObjectSync.Instance; if (ob != null) ob.InterruptLocalReservations();
+                inv = _psInv != null ? _psInv(ps) : null; if (inv != null && _timesCaught != null && _setTimesCaught != null) { times = _timesCaught(inv); _setTimesCaught(inv, times - 1); }
+                hard = _hardcore != null && _setHardcore != null && _hardcore(gm);
+            }
+            bool ok = false;
+            try
+            {
+                _jailReturn = true; TravelHooks.LastLoadReason = "jail attempt reset";
+                if (hard) _setHardcore(gm, false);
+                AccessTools.Method(gm.GetType(), "SelectJail", Type.EmptyTypes).Invoke(gm, null); ok = _gmDisableSound(gm);
+            }
+            catch (Exception ex) { _log.Error("JAIL restart threw", ex); }
+            finally { _jailReturn = false; if (hard) _setHardcore(gm, true); }
+            if (ok) { if (_ep.Open) _respawns++; why = own ? "caught" : "teammate caught; no arrest recorded for this player"; return true; }
+            if (inv != null && _setTimesCaught != null) _setTimesCaught(inv, times);
+            _failures++; if (_ep.Open) { _ep.Failed(); var co = _gmCaughtObj(gm) as GameObject; if (co != null && !co.activeSelf) co.SetActive(true); }
+            why = "the original transition did not start"; return false;
+        }
+
+        // Hardcore: items confiscated earlier that still lie in the Jail (JailItems.LoadItems) survive a reset (JailAttemptRules.MergeConfiscated).
+        readonly List<int> _oldJail = new List<int>(30); readonly Dictionary<int, int> _lying = new Dictionary<int, int>();
+        void RememberConfiscated()
+        {
+            _oldJail.Clear(); _lying.Clear();
+            if (_world.LocalRegion != JailRules.JailRegion || _prefInt == null) return;
+            for (int k = 0; k < P2Inventory.MaxJail; k++) { int id = _prefInt("ItemJail" + k); if (id > 0) _oldJail.Add(id); }
+            if (_oldJail.Count == 0) return;
+            if (_pauseObj == null) ResolveJail();
+            if (_pickId == null || _pickT == null) { _oldJail.Clear(); return; }
+            foreach (var o in UnityEngine.Object.FindObjectsOfType(_pickT))   // once per reset, only with confiscated items
+            {
+                int id = _pickId(o), n; if (!_oldJail.Contains(id) || !o.name.EndsWith("(Clone)", StringComparison.Ordinal)) continue;
+                _lying.TryGetValue(id, out n); _lying[id] = n + 1;
+            }
+        }
+        void KeepConfiscated()
+        {
+            if (_oldJail.Count == 0 || _prefSet == null) return;
+            var fresh = new List<int>(); for (int k = 0; k < P2Inventory.MaxJail; k++) { int id = _prefInt("ItemJail" + k); if (id > 0) fresh.Add(id); }
+            var all = JailAttemptRules.MergeConfiscated(_oldJail, _lying, fresh, P2Inventory.MaxJail);
+            for (int k = fresh.Count; k < all.Count; k++) _prefSet("ItemJail" + k, all[k]);
+            if (all.Count > fresh.Count) _log.Info("JAIL " + (all.Count - fresh.Count) + " confiscated item(s) still lying in the Jail are kept for the next attempt");
+            _oldJail.Clear(); _lying.Clear();
+        }
+
         // ---- jail / quit ----
         static bool JailPrefix(object __instance)
         {
             var d = _inst; if (d == null) return true;
+            try { d.RememberConfiscated(); } catch (Exception ex) { d._oldJail.Clear(); d._log.Warn("JAIL confiscated items not read (" + ex.Message + ")"); }
             try { return d.OnJail(__instance); } catch (Exception ex) { d._log.Error("JAIL diagnostics failed (original jail kept)", ex); return true; }
         }
 
@@ -965,6 +1046,7 @@ namespace TS2MP.Plugin
                 {
                     WorldObjectSync.JailArrestAt = Time.realtimeSinceStartup;   // W9.1 WP14: arrival re-imprisons
                     d._jailArrivalAt = Now; d._jailSeenAt = -1; d._jailGmOld = __instance as UnityEngine.Object;
+                    d.KeepConfiscated();
                     if (d._world.LocalSlot == 2) d.NoteP2Confiscation(__instance);
                     return;
                 }
@@ -1047,6 +1129,7 @@ namespace TS2MP.Plugin
             {
                 var co = _gmCaughtObj(__instance) as GameObject;
                 if (co == null || !co.activeInHierarchy) return true;
+                if (JailSync.Pending) { d._dupClicks++; d._log.Info("DEATH_SCREEN " + d.Slot + " Home ignored: the Jail attempt is being reset"); return false; }
                 if (!d._ep.TryChoose(DeathChoice.Home, Now)) { d._dupClicks++; d._log.Info("DEATH_SCREEN " + d.Slot + " repeated choice ignored (episode #" + d._ep.Id + " already chose " + d._ep.Choice + ")"); return false; }
                 d._log.Info("DEATH_SCREEN " + d.Slot + " choice Home (episode #" + d._ep.Id + "): original LoadMenu NOT called; the original hideout transition (W9: no rollback, no heart refill)");
                 LifeSync.NoteHomeChoice(); d.GoHome(__instance);

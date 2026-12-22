@@ -57,7 +57,7 @@ namespace TS2MP.Plugin
         // local
         int _lastRegion = Regions.None; UnityEngine.Object _regionGm, _sceneGm; bool _viaMenu; object _pass;
         LifeView _view; bool _haveView; double _nextView; uint _viewRegRev;
-        long _deaths, _replays, _restored, _refills, _refused, _bankOps, _bankRefused, _bankReplays, _writes;
+        long _deaths, _jailDeaths, _replays, _restored, _refills, _refused, _bankOps, _bankRefused, _bankReplays, _writes;
         static double Now { get { return Time.realtimeSinceStartup; } }
         public bool Ready { get { return _ok; } }
 
@@ -238,6 +238,13 @@ namespace TS2MP.Plugin
             if (!CashBound) return ProposalCode.Busy;   // the scene's cash replay / wallet bind has not run yet
             var ps = Ps();
             int cash = _money(ps), bank = Math.Max(0, _getInt("BankBalance"));
+            int seen = _world.Host != null ? _world.Host.LastRegionOf(slot) : _world.LocalRegion;
+            if (JailRules.PenaltyExempt(d.Region, seen))
+            {
+                o = _led.ExemptDeath(slot, d.EventId, cash, bank); _jailDeaths++;
+                _log.Info("LIFE JAIL death of P" + slot + " (event " + d.EventId.ToString("X16") + ", reason " + DeathRules.ReasonKey(d.Reason) + ", host region " + Regions.Name(seen) + "): no money, no heart | P1 " + _led.P1 + " | P2 " + _led.P2 + " | shared cash " + cash);
+                return ProposalCode.Accepted;
+            }
             o = _led.Death(slot, d.EventId, cash, bank);
             // durable first (the journal entry), then the cash (never the bank), then the views
             if (!Persist(true)) _log.Warn("LIFE ledger write failed after a death: the transaction stays in memory and is written again at the next change");
@@ -495,7 +502,7 @@ namespace TS2MP.Plugin
             bool sleeping = SleepPresenter.Observing || (_pass != null && _passing != null && (_pass as UnityEngine.Object) && _passing(_pass));
             byte b = 0;
             if (down) b |= (byte)LifeBits.Down;
-            if (!down && Time.timeScale <= 0f) b |= (byte)LifeBits.Paused;
+            if (!down && Time.timeScale <= 0f && !JailSync.Holding) b |= (byte)LifeBits.Paused;
             if (ps != null && _psChase != null && _psChase(ps)) b |= (byte)LifeBits.Pursuit;
             if (!loaded || sleeping) b |= (byte)LifeBits.Busy;
             _bits = b;
@@ -544,7 +551,7 @@ namespace TS2MP.Plugin
             get
             {
                 return "LIFE_STATS " + (_host && _led != null ? "P1 " + _led.P1 + " | P2 " + _led.P2 + " | counting " + _count1 + "/" + _count2 + " bankSeq " + _led.BankSeq + " " : "")
-                    + "deaths " + _deaths + " replays " + _replays + " restored " + _restored + " refills " + _refills + " refused " + _refused + " bankOps " + _bankOps + " bankRefused " + _bankRefused + " bankReplays " + _bankReplays + " cashReplays " + _cashReplays + " cashSeq " + _cashApplied + " writes " + _writes
+                    + "deaths " + _deaths + " jailDeaths " + _jailDeaths + " replays " + _replays + " restored " + _restored + " refills " + _refills + " refused " + _refused + " bankOps " + _bankOps + " bankRefused " + _bankRefused + " bankReplays " + _bankReplays + " cashReplays " + _cashReplays + " cashSeq " + _cashApplied + " writes " + _writes
                     + (_writer != null ? " (bg " + _writer.Writes + " fail " + _writer.Failures + ")" : "") + " bits " + _bits + (_pendDeath != 0 ? " pendingDeath " + _pendDeath.ToString("X16") : "");
             }
         }

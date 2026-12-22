@@ -180,17 +180,18 @@ namespace TS2MP.Shared
     public struct NerAction
     {
         public int Region; public byte Sender; public NerActionKind Kind; public ulong Key; public ushort Life; public int Arg; public float F; public float X, Y, Z; public byte Flags;
-        public const int Size = 4 + 1 + 1 + 1 + 4 + 2 + 4 + 4 + 12 + 1;
+        public ushort Attempt;   // 0.1.4: Jail attempt of the sender's scene (0 = other region)
+        public const int Size = 4 + 1 + 1 + 1 + 4 + 2 + 4 + 4 + 12 + 1 + 2;
         public static bool Perception(NerActionKind k) { return k == NerActionKind.Seen || k == NerActionKind.Lost || k == NerActionKind.InHear || k == NerActionKind.OutHear; }
         public void Write(NetDataWriter w)
         {
-            w.Put((byte)MsgType.NerAction); w.Put(Region); w.Put(Sender); w.Put((byte)Kind); w.Put((byte)NerKinds.KindOf(Key)); w.Put(NerKinds.IdOf(Key)); w.Put(Life); w.Put(Arg); w.Put(F); w.Put(X); w.Put(Y); w.Put(Z); w.Put(Flags);
+            w.Put((byte)MsgType.NerAction); w.Put(Region); w.Put(Sender); w.Put((byte)Kind); w.Put((byte)NerKinds.KindOf(Key)); w.Put(NerKinds.IdOf(Key)); w.Put(Life); w.Put(Arg); w.Put(F); w.Put(X); w.Put(Y); w.Put(Z); w.Put(Flags); w.Put(Attempt);
         }
         public static bool TryRead(NetDataReader r, out NerAction a)
         {
             a = default(NerAction); if (r.AvailableBytes < Size) return false;
             a.Region = r.GetInt(); a.Sender = r.GetByte(); byte k = r.GetByte(); a.Kind = (NerActionKind)k; byte kind = r.GetByte(); uint id = r.GetUInt(); a.Key = NerKinds.Key((NerKind)kind, id);
-            a.Life = r.GetUShort(); a.Arg = r.GetInt(); a.F = r.GetFloat(); a.X = r.GetFloat(); a.Y = r.GetFloat(); a.Z = r.GetFloat(); a.Flags = r.GetByte();
+            a.Life = r.GetUShort(); a.Arg = r.GetInt(); a.F = r.GetFloat(); a.X = r.GetFloat(); a.Y = r.GetFloat(); a.Z = r.GetFloat(); a.Flags = r.GetByte(); a.Attempt = r.GetUShort();
             return k >= 1 && k <= 11 && NerKinds.Valid(kind) && a.Sender >= 1 && a.Sender <= 7 && !float.IsNaN(a.F) && !float.IsNaN(a.X);
         }
     }
@@ -202,13 +203,14 @@ namespace TS2MP.Shared
     {
         public int Region; public ulong Key; public NerConsequenceKind Kind; public byte Target; public int Arg;
         public ushort Life, Pursuit;   // W11.3: the target's encounter as the deciding PC knew it (EncounterRules.Accept on the target's PC)
-        public const int Size = 4 + 1 + 4 + 1 + 1 + 4 + 2 + 2;
+        public ushort Attempt;         // 0.1.4: Jail attempt of the deciding PC's scene (0 = other region)
+        public const int Size = 4 + 1 + 4 + 1 + 1 + 4 + 2 + 2 + 2;
         public const byte NerConsequenceMax = 11;
-        public void Write(NetDataWriter w) { w.Put((byte)MsgType.NerConsequence); w.Put(Region); w.Put((byte)NerKinds.KindOf(Key)); w.Put(NerKinds.IdOf(Key)); w.Put((byte)Kind); w.Put(Target); w.Put(Arg); w.Put(Life); w.Put(Pursuit); }
+        public void Write(NetDataWriter w) { w.Put((byte)MsgType.NerConsequence); w.Put(Region); w.Put((byte)NerKinds.KindOf(Key)); w.Put(NerKinds.IdOf(Key)); w.Put((byte)Kind); w.Put(Target); w.Put(Arg); w.Put(Life); w.Put(Pursuit); w.Put(Attempt); }
         public static bool TryRead(NetDataReader r, out NerConsequence c)
         {
             c = default(NerConsequence); if (r.AvailableBytes < Size) return false;
-            c.Region = r.GetInt(); byte kind = r.GetByte(); uint id = r.GetUInt(); c.Key = NerKinds.Key((NerKind)kind, id); byte k = r.GetByte(); c.Kind = (NerConsequenceKind)k; c.Target = r.GetByte(); c.Arg = r.GetInt(); c.Life = r.GetUShort(); c.Pursuit = r.GetUShort();
+            c.Region = r.GetInt(); byte kind = r.GetByte(); uint id = r.GetUInt(); c.Key = NerKinds.Key((NerKind)kind, id); byte k = r.GetByte(); c.Kind = (NerConsequenceKind)k; c.Target = r.GetByte(); c.Arg = r.GetInt(); c.Life = r.GetUShort(); c.Pursuit = r.GetUShort(); c.Attempt = r.GetUShort();
             return NerKinds.Valid(kind) && k >= 1 && k <= NerConsequenceMax && c.Target >= 1 && c.Target <= 7;
         }
     }

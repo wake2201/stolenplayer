@@ -375,6 +375,7 @@ namespace TS2MP.Plugin
                         persist = LootRules.TakenByKeys(c0, (e.Flags & LootFlags.SharedName) != 0, _get(LootKeys.Day(e.Name)), _get(LootKeys.Picked(e.Name)), _invDays(inv));
                 }
                 LootClass cls;
+                if (t.Ns == JailRules.JailRegion && _world.Host.InEndedJailScene(slot)) inRegion = false;   // 0.1.4: that scene belongs to the ended attempt
                 var code = LootDecision.DecideP2(t.Txn, p2.P2AppliedTxn, inRegion, cat, t.Digest, t.Hash, t.ItemId, facts, book.StateOf(t.Ns, t.Hash), book.HasRoom(t.Ns, t.Hash), p2.P2Count(t.ItemId), persist, out cls, out why);
                 if (code == ProposalCode.Accepted && !book.Cabinets.Allowed(t.Ns, e.Group, e.Outcome))
                 {

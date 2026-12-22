@@ -22,6 +22,14 @@ namespace TS2MP.Shared
     {
         public const int JailRegion = 93;
         public const double PositionFreshSeconds = 3.0;
+
+        // 0.1.4: a death or recapture inside the Jail costs neither money nor a heart. The report names the region where the episode
+        // began; the host also needs its own committed record: the player is (or, while its scene reloads, last was) in the Jail. The
+        // arrest that leads to the Jail began in another region and stays a normal death, also when its report arrives late.
+        public static bool PenaltyExempt(int reportedRegion, int hostLastRegion)
+        {
+            return reportedRegion == JailRegion && (hostLastRegion == JailRegion || hostLastRegion == Regions.None);
+        }
         public const double ArrestWindowSeconds = 180.0;
 
         public static ReimprisonVerdict Decide(bool arrestPending, double sinceArrest, bool teammateConnected, int teammateRegion,

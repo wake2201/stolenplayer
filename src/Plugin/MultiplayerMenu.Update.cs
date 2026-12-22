@@ -23,13 +23,14 @@ namespace TS2MP.Plugin
             {
                 if (!_menuSceneLoaded || _worldSceneLoaded || _lc.Busy()) { u.Suspend(); return; }
                 u.Tick();
-                if (!_open && _devJoin == null && (u.ShowOnce || u.Notice != null && !_noticeShown) && Time.realtimeSinceStartup - _lastSceneLoad > 3f) { _noticeShown = true; _updateAsk = false; _updateFromMenu = false; OpenPanel(MenuPanel.Update); }
+                bool ready = u.State == UpdateService.Phase.Ready; if (ready && _panel == MenuPanel.Update) _restartShown = true;
+                if (!_open && _devJoin == null && (u.ShowOnce || u.Notice != null && !_noticeShown || ready && !_restartShown) && Time.realtimeSinceStartup - _lastSceneLoad > 3f) { _noticeShown = true; _updateAsk = false; _updateFromMenu = false; OpenPanel(MenuPanel.Update); }
             }
             catch (System.Exception ex) { _log.Error("UPDATE exception (update check off, the game is not affected)", ex); u.Dispose(); _updates = null; if (_panel == MenuPanel.Update) CloseMenu("update error"); }
         }
-        bool _noticeShown;
+        bool _noticeShown, _restartShown;   // once per run each
 
-        string UpdateHint { get { var u = _updates; return u == null ? null : u.State == UpdateService.Phase.Ready ? "Update ready: restart the game to install it" : u.Offer != null ? "New Update Available: version " + u.Offer.Version : null; } }
+        string UpdateHint { get { var u = _updates; return u == null ? null : u.State == UpdateService.Phase.Ready ? "Restart the game to install version " + u.StagedVersion : u.Offer != null ? "New Update Available: version " + u.Offer.Version : null; } }
 
         void CloseUpdate() { if (_updates != null) _updates.Dismiss(); _updateAsk = false; if (_updateFromMenu) OpenPanel(MenuPanel.Public); else CloseMenu("update window"); }
 
@@ -47,12 +48,13 @@ namespace TS2MP.Plugin
 
         void DrawUpdate(Styles st)
         {
-            var u = _updates; if (u == null) return; var o = u.Offer; var phase = u.State;
+            var u = _updates; if (u == null) return; var o = u.Offer; var phase = u.State; bool ready = phase == UpdateService.Phase.Ready;
             GUILayout.Label("STOLENPLAYER", st.Overline);
-            GUILayout.Label(o != null ? "New Update Available" : phase == UpdateService.Phase.Ready ? "Update ready" : "StolenPlayer Update", st.Title); GUILayout.Space(12);
+            GUILayout.Label(ready ? "Restart Required" : o != null ? "New Update Available" : "StolenPlayer Update", st.Title); GUILayout.Space(12);
             if (u.Notice != null) { GUILayout.Label(u.Notice, st.Info); GUILayout.Space(8); }
             UpdateRow(st, "Installed version", ProtocolInfo.ModVersion);
-            if (o != null) { UpdateRow(st, "Available version", o.Version + (o.Pre ? " (pre-release)" : "")); GUILayout.Label(UpdateRules.Compatibility(o, ProtocolInfo.ProtocolVersion), st.Muted); }
+            if (ready) UpdateRow(st, "Ready to install", u.StagedVersion);
+            else if (o != null) { UpdateRow(st, "Available version", o.Version + (o.Pre ? " (pre-release)" : "")); GUILayout.Label(UpdateRules.Compatibility(o, ProtocolInfo.ProtocolVersion), st.Muted); }
             GUILayout.Space(10);
             if (u.Error != null) { GUILayout.Label(u.Error, st.Error); GUILayout.Space(8); }
             if (phase == UpdateService.Phase.Downloading)
@@ -62,10 +64,10 @@ namespace TS2MP.Plugin
                 GUILayout.Space(10); if (GUILayout.Button("Cancel download", st.Secondary, GUILayout.Height(42))) { Click(); u.Cancel(); }
             }
             else if (phase == UpdateService.Phase.Verifying) GUILayout.Label("Checking the downloaded package...", st.Body);
-            else if (phase == UpdateService.Phase.Ready)
+            else if (ready)   // staged: no install button any more, only the restart notification
             {
-                GUILayout.Label("The update is verified. It is installed when you start the game the next time.", st.Body); GUILayout.Space(8);
-                if (GUILayout.Button("Cancel update", st.Secondary, GUILayout.Height(42))) { Click(); u.Cancel(); }
+                GUILayout.Label("Version " + u.StagedVersion + " is downloaded and verified. Close the game and start it again to install it. Nothing else is needed.", st.Info);
+                if (u.CanWithdraw) { GUILayout.Space(8); GUILayout.Label("It could not be installed at this start. Close every other game instance before you try again.", st.Muted); GUILayout.Space(8); if (GUILayout.Button("Cancel update", st.Secondary, GUILayout.Height(42))) { Click(); u.Cancel(); } }
             }
             else if (o != null && _updateAsk)
             {

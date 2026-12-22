@@ -25,6 +25,8 @@ namespace TS2MP.Plugin
         public string Error { get; private set; }     // last download / install problem, shown in the menu
         public string Notice { get; private set; }    // outcome of the installation at this start
         public string ManualReason { get; private set; }
+        public string StagedVersion { get; private set; }   // Ready: the version the next start installs
+        public bool CanWithdraw { get; private set; }       // staged in an earlier run and not installed at this start: the only case in which it can be taken back
 
         public UpdateService(InstanceLog log, string dataDir, bool enabled, bool wantPre)
         {
@@ -40,11 +42,21 @@ namespace TS2MP.Plugin
                     Notice = outcome == "Installed" ? "Update installed: version " + ProtocolInfo.ModVersion + "." : outcome == "RolledBack" ? "The update to " + version + " could not be installed. Your previous version was restored." : outcome == "Refused" ? "The update to " + version + " was not installed. Nothing was changed." : "The update waits until no other game instance is running.";
                     _log.Info("UPDATE at this start: " + outcome + " " + version + " (" + why + ")");
                 }
-                if (File.Exists(_install.Approved)) State = Phase.Ready;
+                CanWithdraw = AdoptStaged();
             }
             catch (Exception ex) { _log.Warn("UPDATE state not read: " + ex.Message); }
             ManualReason = updater == null ? "the installer part is not active" : UpdateInstall.Unsupported(_game) ?? InstalledProblem();
             _log.Info("UPDATE check " + (_enabled ? "on" : "off") + ", automatic installation " + (ManualReason == null ? "available" : "off (" + ManualReason + ")"));
+        }
+
+        // An approved update is already on disk (this or another game instance staged it): wait for the restart, never download it again.
+        // A leftover approval for the running version or an older one (installed by hand meanwhile) is removed.
+        bool AdoptStaged()
+        {
+            if (!File.Exists(_install.Approved)) return false;
+            string s; SemVer v; UpdateInstall.ReadKeys(_install.Approved).TryGetValue("version", out s);
+            if (!SemVer.TryParse(s, out v) || v.CompareTo(_installed) <= 0) { _install.Discard(); _log.Info("UPDATE staged version " + s + " is not newer than the installed " + _installed + ": removed"); return false; }
+            StagedVersion = v.ToString(); State = Phase.Ready; _log.Info("UPDATE " + StagedVersion + " is already staged; it is installed when the game starts the next time"); return true;
         }
 
         UpdateManifest _manifest;
@@ -131,16 +143,17 @@ namespace TS2MP.Plugin
         {
             if (!CanInstall || State != Phase.Available) return;
             Error = null;
-            try { _install.Discard(); Directory.CreateDirectory(UpdateFiles.At(_game, UpdateFiles.WorkDir)); string probe = UpdateFiles.At(_game, UpdateFiles.ModDir + "write-test.tmp"); File.WriteAllText(probe, ""); File.Delete(probe); }
+            try { if (AdoptStaged()) return; _install.Discard(); Directory.CreateDirectory(UpdateFiles.At(_game, UpdateFiles.WorkDir)); string probe = UpdateFiles.At(_game, UpdateFiles.ModDir + "write-test.tmp"); File.WriteAllText(probe, ""); File.Delete(probe); }
             catch (Exception ex) { ManualReason = "the game folder is not writable"; Error = "The game folder is not writable for this Windows user. Please download the update manually."; _log.Warn("UPDATE " + ManualReason + ": " + ex.Message); return; }
             State = Phase.Downloading; _log.Info("UPDATE " + Offer.Version + " approved by the player: downloading " + Offer.ZipName + " (" + Offer.ZipSize + " bytes)");
             _req = UnityWebRequest.Get(Offer.ZipUrl); _req.redirectLimit = 3; _req.SetRequestHeader("User-Agent", UpdateRules.UserAgent); _req.SendWebRequest(); _stall = Now; _got = 0;
         }
         double _stall; ulong _got;
 
-        public void Cancel()   // during the download, or before the restart
+        public void Cancel()   // during the download; a staged update only when it could not be installed at this start (CanWithdraw)
         {
-            if (State != Phase.Downloading && State != Phase.Ready) return;
+            if (State != Phase.Downloading && !(State == Phase.Ready && CanWithdraw)) return;
+            CanWithdraw = false; StagedVersion = null;
             Drop(); try { _install.Discard(); } catch (Exception ex) { _log.Warn("UPDATE staged files not removed: " + ex.Message); }
             State = Offer != null ? Phase.Available : Phase.Idle; _log.Info("UPDATE cancelled by the player; nothing was changed");
         }
@@ -164,7 +177,7 @@ namespace TS2MP.Plugin
 
         void Verified()
         {
-            if (_workError == null) { State = Phase.Ready; _log.Info("UPDATE " + Offer.Version + " verified and staged; it is installed when the game starts the next time"); return; }
+            if (_workError == null) { StagedVersion = Offer.Version.ToString(); State = Phase.Ready; _log.Info("UPDATE " + Offer.Version + " verified and staged; it is installed when the game starts the next time"); return; }
             if (_workError[0] == '!') { ManualReason = _workError.Substring(1); _log.Info("UPDATE needs a manual installation: " + ManualReason); }
             Broken(_workError.TrimStart('!'));
         }

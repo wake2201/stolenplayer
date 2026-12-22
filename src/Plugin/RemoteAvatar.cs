@@ -165,6 +165,7 @@ namespace TS2MP.Plugin
             _crouch = names.Contains("Sneaking") ? "Sneaking" : null;
             _sit = names.Contains("Sitting") ? "Sitting" : null;   // original clip, also used by CodenameAI in cars
             _carry = names.Contains("CarryRun") ? "CarryRun" : null; // W3C: original heavy-carry clip of the associate model
+            BindUpper();
             foreach (var n in new[] { _idle, _walk, _run, _crouch, _sit, _carry })
                 if (n != null) _anim[n].wrapMode = WrapMode.Loop;
             _anim.playAutomatically = false;
@@ -177,7 +178,7 @@ namespace TS2MP.Plugin
             if (_go == null || _go.activeSelf == v) return;
             _go.SetActive(v);
             // Legacy Animation stops playing when its GameObject is deactivated: resume the current clip.
-            if (v && _anim != null && _current != null) _anim.Play(_current);
+            if (v && _anim != null && _current != null) { _upperOn = false; _anim.Play(_current); }
         }
 
         public void Apply(RemoteSample s, float dt, float yawOffset, float walkRef, float runRef, float crouchRef)
@@ -193,16 +194,43 @@ namespace TS2MP.Plugin
             bool crouch = (s.Flags & MoveFlags.Crouching) != 0;
             bool running = (s.Flags & MoveFlags.Running) != 0;
 
-            string clip; float speed = 1f;
-            // W3C heavy carry: the original CarryRun clip; standing still holds its carrying pose (clip paused)
-            if ((s.Gear & GearFlags.Carrying) != 0 && _carry != null) { clip = _carry; speed = sp < 0.2f ? 0f : Mathf.Clamp(sp / walkRef, 0.5f, 1.4f); }
-            else if (crouch && _crouch != null) { clip = _crouch; speed = sp < 0.15f ? 0f : Mathf.Clamp(sp / crouchRef, 0.5f, 1.5f); }
-            else if (sp < 0.2f) clip = _idle ?? _walk;
-            else if ((running && sp > walkRef * 1.15f) || sp > (walkRef + runRef) * 0.5f) { clip = _run; speed = Mathf.Clamp(sp / runRef, 0.6f, 1.5f); }
-            else { clip = _walk; speed = Mathf.Clamp(sp / walkRef, 0.5f, 1.6f); }
+            // W3C heavy carry: the original CarryRun clip; standing still holds its carrying pose (clip paused). 0.1.8: crouched carry
+            var pose = AvatarPose.Decide(sp, crouch, running, (s.Gear & GearFlags.Carrying) != 0, _crouch != null, _carry != null, _upper != null, walkRef, runRef, crouchRef);
+            string clip = pose.Base == AvatarClip.Carry ? _carry : pose.Base == AvatarClip.Crouch ? _crouch : pose.Base == AvatarClip.Run ? _run : pose.Base == AvatarClip.Walk ? _walk : _idle ?? _walk;
             if (clip == null) return;
+            ShowUpper(pose.CarryUpper, pose.UpperSpeed);
             if (clip != _current) { _anim.CrossFade(clip, 0.2f); _current = clip; }
-            _anim[clip].speed = speed;
+            _anim[clip].speed = pose.Speed;
+        }
+
+        // 0.1.8 crouched carry: a second state of the original CarryRun clip on layer 1, limited to the spine and everything above it.
+        const string UpperState = "TS2MP_CarryUpper";
+        AnimationState _upper; bool _upperOn;
+
+        void BindUpper()
+        {
+            _upper = null; _upperOn = false;
+            if (_carry == null || _crouch == null) return;
+            Transform spine = null;
+            foreach (var t in _go.GetComponentsInChildren<Transform>(true)) if (t.name == SpineBones[0]) { spine = t; break; }
+            if (spine == null) return;
+            _anim.AddClip(_anim[_carry].clip, UpperState);
+            var st = _anim[UpperState];
+            if (st == null) return;
+            st.layer = 1; st.wrapMode = WrapMode.Loop; st.weight = 0f; st.speed = 0f; st.AddMixingTransform(spine, true);
+            _upper = st;
+        }
+
+        void ShowUpper(bool on, float speed)
+        {
+            if (_upper == null) return;
+            if (on != _upperOn)
+            {
+                _upperOn = on;
+                if (on && _current == _carry) _upper.time = _anim[_carry].time;   // the hands stay where the standing carry had them
+                _anim.Blend(UpperState, on ? 1f : 0f, 0.2f);
+            }
+            if (on) _upper.speed = speed;
         }
 
         // M4.2.2: seated in a car seat. The anchor comes from the car's own seat transforms (VehicleSync.ProbeSeat); only the
@@ -214,6 +242,7 @@ namespace TS2MP.Plugin
             else _go.transform.SetPositionAndRotation(anchorPos, anchorRot);
             _smoothSpeed = 0f;
             if (_anim == null || _sit == null) return;
+            ShowUpper(false, 0f);
             if (_current != _sit) { _anim.CrossFade(_sit, 0.2f); _current = _sit; }
             _anim[_sit].speed = 1f;
         }

@@ -484,12 +484,8 @@ namespace TS2MP.Plugin
             StoragePlan plan;
             var code = _book.HostTransfer(t.Txn, t.Kind, t.ItemId, t.Withdraw, count, stoKeyBefore, itemKeyBefore, deposits, depositFits, withdrawFits, out plan);
             // W4.1: the prerequisite is a durable Player-1 loss: attribute it (saved unit first, else the unsaved world pickup)
-            var attr = Attribution.SavedUnit; LootTake take = default(LootTake); uint takeSeq = 0;
-            if (code == ProposalCode.Accepted && plan.Prerequisite)
-            {
-                attr = _prov.P1Lost(t.ItemId, itemKeyBefore, out take);
-                if (attr == Attribution.WorldTake) { takeSeq = _book.NextHostSeq(); if (!_book.AddWorldTake(takeSeq, take)) { _prov.UndoLost(t.ItemId, attr, take); attr = Attribution.Unattributed; takeSeq = 0; } }
-            }
+            var attr = Attribution.SavedUnit; LootTake take = default(LootTake); uint takeSeq = 0; int source = -1, sourceKey = 0;
+            if (code == ProposalCode.Accepted && plan.Prerequisite) attr = Attribute(t.ItemId, itemKeyBefore, out take, out takeSeq, out source, out sourceKey);
             if (code != ProposalCode.Accepted)
             {
                 if (plan.Why != null) _refusedUnsaved++;
@@ -510,7 +506,7 @@ namespace TS2MP.Plugin
             {
                 SetLive(item, t.Kind, count);
                 _set(stoKey, stoKeyBefore); _set(WatermarkKey, prevMark);
-                if (plan.Prerequisite) { _ledger.Restore(t.Kind, t.ItemId); _set(itemKey, itemKeyBefore); _set(HostMarkKey, prevHost); _prov.UndoLost(t.ItemId, attr, take); }
+                if (plan.Prerequisite) { _ledger.Restore(t.Kind, t.ItemId); _set(itemKey, itemKeyBefore); _set(HostMarkKey, prevHost); UndoAttribute(t.ItemId, attr, take, source, sourceKey); }
                 _book.Restore(mark);
                 _log.Warn("P2INV transfer #" + t.Txn + " not committed (durable write failed): Busy, nothing changed");
                 return ProposalCode.Busy;
@@ -551,26 +547,50 @@ namespace TS2MP.Plugin
         // acknowledgment. A pickup of an item Player 1 dropped also journals Player 1 backpack loss (host journal entry with
         // the drop's host sequence), so a host reload of a save that predates the drop cannot give the item back to Player 1
         // while Player 2 keeps it.
+        // 0.1.8: attributes a durable Player-1 loss and adds its journal entry: the world pickup, or the processed source unit.
+        Attribution Attribute(int itemId, int key, out LootTake take, out uint seq, out int source, out int sourceKey)
+        {
+            seq = 0; sourceKey = 0; var a = _prov.P1LostUnit(itemId, key, k => _get("Item_" + k), out take, out source);
+            if (source >= 0) sourceKey = _get("Item_" + source);
+            if (a == Attribution.WorldTake)
+            {
+                seq = _book.NextHostSeq(); if (_book.AddWorldTake(seq, take)) return a;
+                _prov.UndoLostUnit(itemId, a, take, source); source = -1; seq = 0; return Attribution.Unattributed;
+            }
+            if (a == Attribution.SavedUnit && source >= 0)
+            {
+                seq = _book.NextHostSeq(); if (!_book.AddHostEntry(seq, JournalKind.HostItem, source, -1)) { _prov.UndoLostUnit(itemId, a, take, source); source = -1; seq = 0; return Attribution.Unattributed; }
+                _set("Item_" + source, Math.Max(0, sourceKey - 1));
+                _log.Info("P2INV item " + itemId + " was processed from Player 1's saved item " + source + ": that unit is journaled as used (host seq " + seq + ")");
+            }
+            return a;
+        }
+        void UndoAttribute(int itemId, Attribution a, LootTake take, int source, int sourceKey)
+        {
+            if (source >= 0 && a == Attribution.SavedUnit) _set("Item_" + source, sourceKey);
+            _prov.UndoLostUnit(itemId, a, take, source);
+        }
+        public void NoteP1Processed(int from, int to) { if (_host && _ok && _book != null) _prov.P1Processed(from, to); }
+
         public ProposalCode HostP2ItemTxn(ItemOp op, uint txn, int itemId, byte origin, uint originTxn)
         {
             if (_book == null) return ProposalCode.Busy;
             var mark = _book.Mark();
             var code = _book.ItemTxn(txn, itemId, op == ItemOp.Drop ? -1 : +1);
             if (code != ProposalCode.Accepted) { _log.Info("P2INV item txn #" + txn + " " + op + " item " + itemId + " -> " + code); return code; }
-            var attr = Attribution.SavedUnit; LootTake take = default(LootTake); uint takeSeq = 0; int prevHost = _get(HostMarkKey);
+            var attr = Attribution.SavedUnit; LootTake take = default(LootTake); uint takeSeq = 0; int prevHost = _get(HostMarkKey), source = -1, sourceKey = 0;
             bool p1Loss = op == ItemOp.Pickup && origin == 1 && originTxn != 0 && originTxn > _book.LastSavedHost;   // a save after the drop already lacks the unit
             if (op == ItemOp.Pickup && origin == 1 && originTxn != 0) _book.AddHostEntry(originTxn, JournalKind.HostItem, itemId, -1);
             if (p1Loss)
             {
                 // W4.1: Player 2 now durably owns a unit of Player 1: attribute it (Player 1's recoverable base was captured
                 // before HostDropMark changed the key)
-                attr = _prov.P1Lost(itemId, _get("Item_" + itemId), out take);
-                if (attr == Attribution.WorldTake) { takeSeq = _book.NextHostSeq(); if (!_book.AddWorldTake(takeSeq, take)) { _prov.UndoLost(itemId, attr, take); attr = Attribution.Unattributed; takeSeq = 0; } }
+                attr = Attribute(itemId, _get("Item_" + itemId), out take, out takeSeq, out source, out sourceKey);
             }
             if (!WriteNow())
             {
                 _book.Restore(mark);
-                if (p1Loss) _prov.UndoLost(itemId, attr, take);
+                if (p1Loss) UndoAttribute(itemId, attr, take, source, sourceKey);
                 _log.Warn("P2INV item txn #" + txn + " not committed (durable write failed): Busy");
                 return ProposalCode.Busy;
             }

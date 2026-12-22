@@ -299,6 +299,8 @@ namespace TS2MP.Shared
         public const string StolenCarReport = "w93carq";  // 0.1.3 proposal StolenCarRequest 12 B (Player 2 delivered / sold a stolen car or took a part off)
         public const string TheftKey = "w93theft";       // 0.1.8 arg 0: host-committed TheftBook 17 B (locks, alarms, ignition of the stealable cars; TheftParts.cs)
         public const string TheftReport = "w93thq";      // 0.1.8 proposal TheftRequest 4 B (Player 2 reserved / finished one theft step)
+        public const string LiftKey = "w93lift";         // 0.1.8 arg 0: host-committed LiftBook 5 B (car on the garage lift, up / down, who works, finished cars; Workshop.cs)
+        public const string LiftReport = "w93lfq";       // 0.1.8 proposal LiftRequest 4 B (Player 2 used the lift)
         public const string DigReport = "w93dig";        // 0.1.3 proposal DigRequest (Player 2 finished digging one original DigHole; Dig.cs)
         public static bool IsW933(string k) { return k != null && k.Length > 3 && k[0] == 'w' && k[1] == '9' && k[2] == '3'; }
         public const string StorageTxn = "storageTxn";   // Session scope (arg 0): client proposal, one storage transfer (StorageTxnRequest; 14 B = with storage kind, W3)

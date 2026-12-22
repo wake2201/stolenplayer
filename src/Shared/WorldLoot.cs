@@ -532,7 +532,27 @@ namespace TS2MP.Shared
         public int Tracked { get { return _takes; } }
 
         // Original save disk write / load (HostBind after replay): every earlier effect is in the save.
-        public void Reset() { _base.Clear(); _delta.Clear(); _unsaved.Clear(); _takes = 0; Resets++; }
+        public void Reset() { _base.Clear(); _delta.Clear(); _unsaved.Clear(); _made.Clear(); _takes = 0; Resets++; }
+
+        // 0.1.8: Player 1 processed a unit (jewelry -> gem, locked -> unlocked electronics) since the last save. A reload gives the
+        // SOURCE back, so a result Player 2 durably received must cost that source (its saved unit or its world pickup) instead.
+        readonly Dictionary<int, List<int>> _made = new Dictionary<int, List<int>>();
+        public void P1Processed(int from, int to)
+        {
+            if (from == to) return; List<int> l; if (!_made.TryGetValue(to, out l)) _made[to] = l = new List<int>(); if (l.Count < MaxTakes) l.Add(from);
+        }
+        // P1Lost including processed units. source = the item type whose unit is really gone (-1 = item itself); keyOf reads Item_<id>.
+        public Attribution P1LostUnit(int item, int key, Func<int, int> keyOf, out LootTake take, out int source)
+        {
+            source = -1; var a = P1Lost(item, key, out take); List<int> l;
+            if (a != Attribution.Unattributed || !_made.TryGetValue(item, out l) || l.Count == 0) return a;
+            source = l[l.Count - 1]; l.RemoveAt(l.Count - 1); return P1Lost(source, keyOf(source), out take);
+        }
+        public void UndoLostUnit(int item, Attribution a, LootTake take, int source)
+        {
+            if (source < 0) { UndoLost(item, a, take); return; }
+            UndoLost(source, a, take); UndoLost(item, Attribution.Unattributed, default(LootTake)); P1Processed(source, item);
+        }
 
         public void EnsureBase(int item, int key) { if (!_base.ContainsKey(item)) _base[item] = Math.Max(0, key); }
         public int Recoverable(int item, int key) { EnsureBase(item, key); int d; _delta.TryGetValue(item, out d); return _base[item] + d; }

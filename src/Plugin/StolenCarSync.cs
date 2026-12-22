@@ -33,6 +33,8 @@ namespace TS2MP.Plugin
         public bool Ready { get { return _ok; } }
         static double Now { get { return Time.realtimeSinceStartup; } }
 
+        internal StolenCarBook Book { get { return _book; } }
+        internal int Campaign { get; private set; }   // counts the host's campaign reads (0 = none yet)
         readonly VehicleSync _veh;   // 0.1.8: the stealable cars are shared vehicles of their region until the delivery
 
         public StolenCarSync(SessionNode node, InstanceLog log, WorldSync world, VehicleSync veh)
@@ -213,7 +215,7 @@ namespace TS2MP.Plugin
             if (_host)
             {   // the campaign keys are complete once Player-2's journal was replayed into them (Player2Sync.HostBind)
                 var p2 = Player2Sync.Instance;
-                if (_readAt >= 0 && now >= _readAt && p2 != null && p2.HostBookReady) { _readAt = -1; _haveBook = true; _book = StolenCarBook.FromKeys(_getInt); _lastSale2 = -1; _taken.Clear(); _log.Info("CARS campaign: " + _book); Publish(); }
+                if (_readAt >= 0 && now >= _readAt && p2 != null && p2.HostBookReady) { _readAt = -1; _haveBook = true; _book = StolenCarBook.FromKeys(_getInt); Campaign++; _lastSale2 = -1; _taken.Clear(); _log.Info("CARS campaign: " + _book); Publish(); }
             }
             else Follow();
             if (_retryAt >= 0 && now >= _retryAt) { _retryAt = -1; HideDriven(); }

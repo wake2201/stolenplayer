@@ -248,6 +248,7 @@ namespace TS2MP.Plugin
         CountSync _counts; // 0.1.3 campaign counters and thief contracts of both players
         StolenCarSync _cars; // 0.1.3 stolen campaign cars (delivery, sale, dismantling)
         TheftSync _theft; // 0.1.8 locks, alarms and ignitions of the stealable cars
+        LiftSync _liftSync; ProcessSync _process; // 0.1.8 garage lift; jewelry / electronics
         AssociateSync _assoc; // 0.1.3 the original associate as one shared entity
         CameraSweepSync _camSweep; // W9.3.2 security-camera sweep (region simulation owner supplies the original state)
         NerWorld _ner;            // W11 native entity replication (region lease, baselines, ordered events, residents / pedestrians / traffic / police on the original entities)
@@ -422,6 +423,8 @@ namespace TS2MP.Plugin
             try { _counts = new CountSync(node, log, _world); if (!_counts.Ready) { _counts.Dispose(); _counts = null; } } catch (Exception ex) { log.Error("COUNT init failed (campaign counters stay per PC)", ex); _counts = null; }
             try { _cars = new StolenCarSync(node, log, _world, _vehicles); if (!_cars.Ready) { _cars.Dispose(); _cars = null; } } catch (Exception ex) { log.Error("CARS init failed (stolen cars stay per PC)", ex); _cars = null; }
             try { if (_vehicles != null) { _theft = new TheftSync(node, log, _world, _vehicles); if (!_theft.Ready) { _theft.Dispose(); _theft = null; } } } catch (Exception ex) { log.Error("THEFT init failed (locks, alarms and ignitions stay per PC)", ex); if (_theft != null) _theft.Dispose(); _theft = null; }
+            try { if (_cars != null) { _liftSync = new LiftSync(node, log, _world, _cars); if (!_liftSync.Ready) { _liftSync.Dispose(); _liftSync = null; } } } catch (Exception ex) { log.Error("LIFT init failed (the garage lift stays per PC)", ex); if (_liftSync != null) _liftSync.Dispose(); _liftSync = null; }
+            try { _process = new ProcessSync(node, log); if (!_process.Ready) { _process.Dispose(); _process = null; } } catch (Exception ex) { log.Error("PROCESS init failed (original rules)", ex); _process = null; }
             try { _assoc = new AssociateSync(node, log, _world, _vehicles); if (!_assoc.Ready) { _assoc.Dispose(); _assoc = null; } } catch (Exception ex) { log.Error("ASSOCIATE init failed (the associate stays per PC)", ex); _assoc = null; }
             try { _ner = new NerWorld(node, log, _world, _sync); } catch (Exception ex) { log.Error("NER init failed (NPCs, traffic and police stay per PC)", ex); _ner = null; }
             if (world.KeyMirror)
@@ -480,7 +483,7 @@ namespace TS2MP.Plugin
         void DisposeSystems()
         {
             Release(ref _doors, "WOBJ"); Release(ref _campaign, "CAMPAIGN"); Release(ref _cargo, "CARGO"); Release(ref _heavy, "HEAVY"); Release(ref _loot, "WLOOT"); Release(ref _mirror, "MIRROR");
-            Release(ref _menuPause, "MENU"); Release(ref _counts, "COUNT"); Release(ref _theft, "THEFT"); Release(ref _cars, "CARS"); Release(ref _assoc, "ASSOCIATE"); Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _lootMarkers, "MARKER"); Release(ref _throw, "THROW"); Release(ref _ner, "NER"); Release(ref _camSweep, "CAMSWEEP"); Release(ref _damage, "VDAMAGE"); Release(ref _progress, "PROGRESS"); Release(ref _xpShare, "XP"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _interact, "INTERACT"); Release(ref _gas, "GAS"); Release(ref _shop, "SHOP"); Release(ref _recog, "RECOGNITION"); Release(ref _story, "STORY"); Release(ref _missions, "MISSION"); Release(ref _knowledge, "KNOW"); Release(ref _jail, "JAIL"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
+            Release(ref _menuPause, "MENU"); Release(ref _counts, "COUNT"); Release(ref _process, "PROCESS"); Release(ref _liftSync, "LIFT"); Release(ref _theft, "THEFT"); Release(ref _cars, "CARS"); Release(ref _assoc, "ASSOCIATE"); Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _lootMarkers, "MARKER"); Release(ref _throw, "THROW"); Release(ref _ner, "NER"); Release(ref _camSweep, "CAMSWEEP"); Release(ref _damage, "VDAMAGE"); Release(ref _progress, "PROGRESS"); Release(ref _xpShare, "XP"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _interact, "INTERACT"); Release(ref _gas, "GAS"); Release(ref _shop, "SHOP"); Release(ref _recog, "RECOGNITION"); Release(ref _story, "STORY"); Release(ref _missions, "MISSION"); Release(ref _knowledge, "KNOW"); Release(ref _jail, "JAIL"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
             Release(ref _vehicles, "VEHICLE"); Release(ref _world, "WORLD"); Release(ref _sync, "SYNC");
         }
 
@@ -563,6 +566,8 @@ namespace TS2MP.Plugin
             if (_assoc != null) _log.Info("PERF " + _assoc.Stats);
             if (_cars != null) _log.Info("PERF " + _cars.Stats);
             if (_theft != null) _log.Info("PERF " + _theft.Stats);
+            if (_liftSync != null) _log.Info("PERF " + _liftSync.Stats);
+            if (_process != null) _log.Info("PERF " + _process.Stats);
             if (_counts != null) _log.Info("PERF " + _counts.Stats);
             if (_ner != null) _log.Info("PERF " + _ner.Stats);
             if (_damage != null) _log.Info("PERF " + _damage.Stats);
@@ -673,6 +678,11 @@ namespace TS2MP.Plugin
             {
                 try { _cars.Update(); }
                 catch (Exception ex) { _log.Error("CARS update exception (stolen cars back to per PC)", ex); _cars.Dispose(); _cars = null; }
+            }
+            if (_liftSync != null && _world != null)
+            {
+                try { _liftSync.Update(); }
+                catch (Exception ex) { _log.Error("LIFT update exception (the garage lift back to per PC)", ex); _liftSync.Dispose(); _liftSync = null; }
             }
             if (_assoc != null && _world != null)
             {

@@ -35,9 +35,22 @@ function Invoke-Csc([string]$name, [string[]]$cscArgs) {
 Invoke-Csc 'TS2MP.Plugin.dll' (@('/target:library', '/noconfig', '/nostdlib+', "/out:$outPlugin\TS2MP.Plugin.dll",
     "/r:$managed\mscorlib.dll", "/r:$managed\System.dll", "/r:$managed\System.Core.dll",
     "/r:$managed\UnityEngine.dll", "/r:$managed\UnityEngine.CoreModule.dll", "/r:$managed\UnityEngine.IMGUIModule.dll",
-    "/r:$managed\UnityEngine.AnimationModule.dll", "/r:$managed\UnityEngine.PhysicsModule.dll", "/r:$managed\UnityEngine.VehiclesModule.dll", "/r:$managed\UnityEngine.InputLegacyModule.dll", "/r:$managed\UnityEngine.TextRenderingModule.dll", "/r:$managed\UnityEngine.UIModule.dll", "/r:$managed\UnityEngine.AudioModule.dll",
+    "/r:$managed\UnityEngine.AnimationModule.dll", "/r:$managed\UnityEngine.PhysicsModule.dll", "/r:$managed\UnityEngine.VehiclesModule.dll", "/r:$managed\UnityEngine.InputLegacyModule.dll", "/r:$managed\UnityEngine.TextRenderingModule.dll", "/r:$managed\UnityEngine.UIModule.dll", "/r:$managed\UnityEngine.UnityWebRequestModule.dll", "/r:$managed\UnityEngine.AudioModule.dll",
     "/r:$core\BepInEx.dll", "/r:$core\0Harmony.dll", "/r:$lnl") + $shared + @(Get-ChildItem "$src\Plugin\*.cs" | ForEach-Object FullName))
 Copy-Item $lnl $outPlugin -Force
+
+# 0.1.4 preloader patcher: installs an approved update at the next start. A loaded file is never replaced, so an automatic update needs the
+# same updater bytes in both releases: module id and timestamp of the legacy csc are normalized (same sources = same file). A changed
+# updater is still safe: that one release is offered as a manual download.
+Invoke-Csc 'TS2MP.Updater.dll' @('/target:library', '/noconfig', '/nostdlib+', "/out:$outPlugin\TS2MP.Updater.dll",
+    "/r:$managed\mscorlib.dll", "/r:$managed\System.dll", "/r:$managed\System.Core.dll", "/r:$core\BepInEx.dll", "/r:$core\Mono.Cecil.dll",
+    "$src\Updater\Updater.cs", "$src\Shared\UpdateInstall.cs")
+Add-Type -Path "$core\Mono.Cecil.dll"
+$updBytes = New-Object IO.MemoryStream(,[IO.File]::ReadAllBytes("$outPlugin\TS2MP.Updater.dll"))
+$updAsm = [Mono.Cecil.AssemblyDefinition]::ReadAssembly($updBytes)
+$updAsm.MainModule.Mvid = [Guid]'7d1f3a50-5c0b-4e55-9d5e-0b1a4e2f0140'
+$updOut = New-Object Mono.Cecil.WriterParameters; $updOut.Timestamp = [uint32]1767225600
+$updAsm.Write("$outPlugin\TS2MP.Updater.dll", $updOut); $updAsm.Dispose()
 
 # Developer launcher (local two-instance tests; not part of the player release): plain .NET Framework 4.x console exe,
 # shares join-code / address validation with the plugin (src\Shared\JoinAuth.cs has no LiteNetLib dependency).
@@ -157,7 +170,7 @@ if ($Test) {
     & "$outTests\TS2MP.RedirectTest.exe" $managed
     if ($LASTEXITCODE -ne 0) { throw "redirect test failed" }
     $ran++
-    foreach ($t in @(@('launcher-test.ps1', 'launcher tests'), @('launcher-dev-test.ps1', 'developer launcher host/join tests (N1)'), @('package-test.ps1', 'drag-and-drop release package tests (N1.2)'), @('n1-smoke.ps1', 'two-process join-code smoke test (N1)'))) {
+    foreach ($t in @(@('launcher-test.ps1', 'launcher tests'), @('launcher-dev-test.ps1', 'developer launcher host/join tests (N1)'), @('package-test.ps1', 'drag-and-drop release package tests (N1.2)'), @('updater-test.ps1', 'update installation inside the real BepInEx preloader (0.1.4)'), @('n1-smoke.ps1', 'two-process join-code smoke test (N1)'))) {
         Write-Host "== $($t[1])"
         & powershell -NoProfile -ExecutionPolicy Bypass -File "$RepoRoot\tests\$($t[0])"
         if ($LASTEXITCODE -ne 0) { throw "$($t[1]) failed" }

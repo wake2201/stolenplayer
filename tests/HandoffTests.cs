@@ -463,7 +463,7 @@ static class HandoffTests
 
     static void Regressions()
     {
-        Expect(ProtocolInfo.ProtocolVersion == 72 && ProtocolInfo.ModVersion == "0.1.3", "protocol 72 / mod 0.1.3");
+        Expect(ProtocolInfo.ProtocolVersion == 73 && ProtocolInfo.ModVersion == "0.1.4", "protocol 73 / mod 0.1.4");
         var s = Snap(Ranger, 5, Madison); s.Flags = VehicleStateFlags.Moving | VehicleStateFlags.Driven | VehicleStateFlags.EngineOn;
         var w = new NetDataWriter(); s.Write(w);
         Expect(w.Length == VehicleSnapshot.WireSize && w.Length == 55, "55 bytes (M5.0 steer + W11.4 generation / velocities)");

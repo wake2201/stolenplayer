@@ -73,6 +73,7 @@ namespace TS2MP.Plugin
             for (int i = 0; i < SceneManager.sceneCount; i++) Mark(SceneManager.GetSceneAt(i).name, true);
             if (!legacy) _isolationAvailable = SaveGuard.Precheck(saveHarmony, settings.DataDir, log);
             if (!legacy) _loading = new JoinLoadingScreen(log);
+            if (!legacy) InitUpdates(settings);
             if (!legacy)
             {
                 _devJoin = Environment.GetEnvironmentVariable("TS2MP_DEV_AUTOJOIN");
@@ -202,6 +203,7 @@ namespace TS2MP.Plugin
 
             double now = Time.realtimeSinceStartup;
             if (_legacy) { LegacyHostGate(); return; }
+            UpdateTick();
             if (_pendingClient != null) _pendingClient.Tick();
             if (_devJoin != null && !_lc.Busy() && Context() == GameContext.MainMenu)
             {

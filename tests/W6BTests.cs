@@ -409,7 +409,7 @@ static class W6BTests
         Expect(PlayerStateCodec.WireSize == 39, "on-foot snapshot size (W7: 34 + life + lean = 36 B; NPCQA2: + 3 B noise = 39 B)");
         foreach (var k in new[] { ObjectKind.Door, ObjectKind.Lockpick, ObjectKind.LockedWindow, ObjectKind.Breakable, ObjectKind.ParcelLocker }) Expect(ObjectStateRules.SupportedKind(k), k + " still shared");
         Expect(!ObjectStateRules.SupportedKind(ObjectKind.SecurityPanel), "security panels not shared (not in scope)");
-        Expect(ProtocolInfo.ProtocolVersion == 72 && ProtocolInfo.ModVersion == "0.1.3", "protocol 72 / mod 0.1.3");
+        Expect(ProtocolInfo.ProtocolVersion == 73 && ProtocolInfo.ModVersion == "0.1.4", "protocol 73 / mod 0.1.4");
     }
 
     // ---------------------------------------------------------------- helpers

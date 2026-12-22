@@ -5,7 +5,7 @@
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $protocolSrc = Get-Content (Join-Path $repo 'src\Shared\Protocol.cs') -Raw
-$ver = '0.1.3'
+$ver = '0.1.4'
 $proto = [regex]::Match($protocolSrc, 'ProtocolVersion = (\d+);').Groups[1].Value
 $name = "StolenPlayer-v$ver"
 $zip = Join-Path $repo "build\test-release\$name.zip"   # W9.3.2: tests never touch the published build\release
@@ -25,7 +25,7 @@ try {
     $za = [IO.Compression.ZipFile]::OpenRead($zip)
     $entries = @($za.Entries | ForEach-Object { $_.FullName }); $za.Dispose()
     Check 'ZIP has no wrapping folder (copy the contents into the game root)' (($entries -contains 'winhttp.dll') -and ($entries -contains 'BepInEx/plugins/TS2MP/TS2MP.Plugin.dll'))
-    $allowed = @($entries | Where-Object { $_ -in @('winhttp.dll', 'doorstop_config.ini', '.doorstop_version', 'StolenPlayer-README.txt', 'TS2-Multiplayer-LIESMICH.txt') -or $_ -like 'BepInEx/core/*.dll' -or $_ -like 'BepInEx/plugins/TS2MP/*' })
+    $allowed = @($entries | Where-Object { $_ -in @('winhttp.dll', 'doorstop_config.ini', '.doorstop_version', 'StolenPlayer-README.txt', 'TS2-Multiplayer-LIESMICH.txt') -or $_ -like 'BepInEx/core/*.dll' -or $_ -like 'BepInEx/plugins/TS2MP/*' -or $_ -eq 'BepInEx/patchers/TS2MP/TS2MP.Updater.dll' })
     Check "only release paths: bootstrap, BepInEx\core, BepInEx\plugins\TS2MP, LIESMICH ($($entries.Count) files)" ($allowed.Count -eq $entries.Count)
     $forbidden = @($entries | Where-Object { $_ -match '(?i)\.(exe|ps1|bat|cmd|thief|log|cfg|reg)$' -or $_ -match '(?i)launcher|client-sandbox|saveData|p2inv|fleet-' })
     Check 'no launcher, scripts, saves, logs, configs or records in the release' ($forbidden.Count -eq 0)
@@ -38,12 +38,12 @@ try {
     $bad = @($files | Where-Object { -not $m.ContainsKey($_) -or $m[$_] -ne (Sha "$x\$_") })
     Check "ZIP content = manifest ($($files.Count) files, all SHA-256 match, none extra)" ($bad.Count -eq 0 -and $files.Count -eq $m.Count)
     $hdr = Get-Content "$x\BepInEx\plugins\TS2MP\manifest.sha256" -TotalCount 1
-    Check "versions pinned: manifest $ver / protocol $proto, plugin $ver / 72" ($hdr -match "version=$([regex]::Escape($ver)) protocol=$proto " -and $proto -eq '72')
+    Check "versions pinned: manifest $ver / protocol $proto, plugin $ver / 73" ($hdr -match "version=$([regex]::Escape($ver)) protocol=$proto " -and $proto -eq '73')
     foreach ($binary in @("$x\BepInEx\plugins\TS2MP\TS2MP.Plugin.dll", "$repo\build\TS2-Multiplayer-Launcher.exe")) {
         $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($binary)
         Check "numeric assembly/file version and public product version in $binary" (
-            [Reflection.AssemblyName]::GetAssemblyName($binary).Version.ToString() -eq '0.1.3.0' -and
-            $info.FileVersion -eq '0.1.3.0' -and $info.ProductVersion -ceq $ver)
+            [Reflection.AssemblyName]::GetAssemblyName($binary).Version.ToString() -eq '0.1.4.0' -and
+            $info.FileVersion -eq '0.1.4.0' -and $info.ProductVersion -ceq $ver)
     }
     $english = Get-Content "$x\StolenPlayer-README.txt" -Raw -Encoding UTF8
     Check 'English quick start matches the release and menu' ($english.Contains("v$ver") -and $english.Contains('Prepare Session') -and $english.Contains('Join Game'))

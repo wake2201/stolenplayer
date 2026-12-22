@@ -207,7 +207,7 @@ namespace TS2MP.Shared
     // EndSession = W4.2B.3: Player 2 returned to the main menu after the world was loaded (clean session end).
     // W6A.1: two windows on one session controller. F8 = public multiplayer menu (normal Host / Join only); F10 = developer
     // menu (isolated test campaign, story-step selector, reset), present only with Developer.EnableDeveloperMenu = true.
-    public enum MenuPanel : byte { None, Public, Developer }
+    public enum MenuPanel : byte { None, Public, Developer, Update }   // 0.1.4 Update: shown once per new version, never by a hotkey
     public enum JoinKind : byte { Public, Developer, Any }   // Any = the DEV_AUTOJOIN environment hook (launcher tests)
 
     public static class MenuRouting

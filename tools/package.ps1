@@ -4,6 +4,7 @@
 #   BepInEx\core\*.dll                                        BepInEx 5.4.23.5 core, unmodified
 #   BepInEx\plugins\TS2MP\TS2MP.Plugin.dll, LiteNetLib.dll    the mod (= the tested build in build\plugin)
 #   BepInEx\plugins\TS2MP\{manifest.sha256, THIRD-PARTY-NOTICES.txt, DIRECT_CONNECT_SETUP_DE.md, licenses\}
+#   BepInEx\patchers\TS2MP\TS2MP.Updater.dll                  0.1.4: installs an update the player approved, before plugins load
 #   StolenPlayer-README.txt and TS2-Multiplayer-LIESMICH.txt  English and German quick starts
 # The ZIP has no wrapping folder (extract / copy into the game root). Sorted entries + fixed timestamps: the same build
 # outputs always give the same ZIP bytes. The legacy csc has no /deterministic, so recompiling changes the plugin hash.
@@ -19,7 +20,8 @@ $protocolSrc = Get-Content (Join-Path $RepoRoot 'src\Shared\Protocol.cs') -Raw
 $versionSrc = Get-Content (Join-Path $RepoRoot 'src\Shared\ReleaseVersion.cs') -Raw
 $ver = [regex]::Match($versionSrc, 'Public = "([^"]+)"').Groups[1].Value
 $proto = [regex]::Match($protocolSrc, 'ProtocolVersion = (\d+);').Groups[1].Value
-if (-not $proto -or $ver -cnotmatch '^(\d+\.\d+\.\d+)(?:-alpha\.([1-9]\d*))?$') { throw 'Invalid release version or protocol' }
+$gameVer = [regex]::Match($versionSrc, 'Game = "([^"]+)"').Groups[1].Value
+if (-not $proto -or -not $gameVer -or $ver -cnotmatch '^(\d+\.\d+\.\d+)(?:-alpha\.([1-9]\d*))?$') { throw 'Invalid release version or protocol' }
 $numeric = [version]($Matches[1] + '.0')
 $alpha = [int]$Matches[2]
 $plugin = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $BuildDir 'plugin\TS2MP.Plugin.dll'))
@@ -40,7 +42,8 @@ $bep    = (Get-BepInExZip).Dir
 $modRel = 'BepInEx\plugins\TS2MP'
 
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
-New-Item -ItemType Directory -Force $stage, "$stage\BepInEx\core", "$stage\$modRel\licenses" | Out-Null
+New-Item -ItemType Directory -Force $stage, "$stage\BepInEx\core", "$stage\BepInEx\patchers\TS2MP", "$stage\$modRel\licenses" | Out-Null
+Copy-Item (Join-Path $BuildDir 'plugin\TS2MP.Updater.dll') "$stage\BepInEx\patchers\TS2MP\"
 foreach ($f in @('winhttp.dll', 'doorstop_config.ini', '.doorstop_version')) { Copy-Item (Join-Path $bep $f) "$stage\" }
 Copy-Item "$bep\BepInEx\core\*.dll" "$stage\BepInEx\core\"
 Copy-Item (Join-Path $BuildDir 'plugin\TS2MP.Plugin.dll'), (Join-Path $BuildDir 'plugin\LiteNetLib.dll') "$stage\$modRel\"
@@ -55,7 +58,7 @@ Copy-Item (Join-Path $RepoRoot 'release\StolenPlayer-README.txt'), (Join-Path $R
 # Manifest (ordinal sort, forward slashes, LF line ends), stored inside the mod folder
 $manifestRel = 'BepInEx/plugins/TS2MP/manifest.sha256'
 $files = Get-ChildItem $stage -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($stage.Length + 1).Replace('\', '/') } | Sort-Object -CaseSensitive
-$lines = @("# StolenPlayer version=$ver protocol=$proto bepinex=$BepInExVersion files=$($files.Count)",
+$lines = @("# StolenPlayer version=$ver protocol=$proto bepinex=$BepInExVersion game=$gameVer files=$($files.Count)",
            "# SHA-256 of every file of the release (paths relative to the game folder), except this manifest")
 foreach ($rel in $files) { $lines += ((Get-FileHash (Join-Path $stage $rel) -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $rel) }
 [IO.File]::WriteAllText((Join-Path $stage $manifestRel), ($lines -join "`n") + "`n", (New-Object Text.UTF8Encoding($false)))
@@ -88,7 +91,7 @@ try {
 # Verify the ZIP against the manifest and the required layout
 $required = @('winhttp.dll', 'doorstop_config.ini', '.doorstop_version', 'BepInEx/core/BepInEx.dll', 'BepInEx/core/BepInEx.Preloader.dll',
     'BepInEx/core/0Harmony.dll', 'BepInEx/core/MonoMod.RuntimeDetour.dll', 'BepInEx/core/Mono.Cecil.dll',
-    'BepInEx/plugins/TS2MP/TS2MP.Plugin.dll', 'BepInEx/plugins/TS2MP/LiteNetLib.dll', $manifestRel, 'BepInEx/plugins/TS2MP/THIRD-PARTY-NOTICES.txt',
+    'BepInEx/patchers/TS2MP/TS2MP.Updater.dll', 'BepInEx/plugins/TS2MP/TS2MP.Plugin.dll', 'BepInEx/plugins/TS2MP/LiteNetLib.dll', $manifestRel, 'BepInEx/plugins/TS2MP/THIRD-PARTY-NOTICES.txt',
     'BepInEx/plugins/TS2MP/DIRECT_CONNECT_SETUP_DE.md', 'BepInEx/plugins/TS2MP/licenses/LiteNetLib-LICENSE.txt', 'BepInEx/plugins/TS2MP/licenses/BepInEx-LICENSE.txt',
     'BepInEx/plugins/TS2MP/licenses/UnityDoorstop-LICENSE.txt', 'StolenPlayer-README.txt', 'TS2-Multiplayer-LIESMICH.txt')
 $expect = @{}

@@ -155,6 +155,7 @@ namespace TS2MP.Plugin
         void OpenPanel(MenuPanel p)
         {
             _menuHint = false;
+            if (_panel == MenuPanel.Update && p != MenuPanel.Update && _updates != null) _updates.Dismiss();   // seen: the window does not open again by itself
             _panel = p; _hint = null; _openedAt = Time.realtimeSinceStartup; _blockTried = false;
             GUIUtility.keyboardControl = 0;
             if (!_assetsTried) FindGameAssets();
@@ -173,6 +174,7 @@ namespace TS2MP.Plugin
         void CloseMenu(string why)
         {
             if (_lc.WaitingForPrologue) _lc.ClearError();
+            if (_panel == MenuPanel.Update) { _menuHint = _menuSceneLoaded && !_legacy; if (_updates != null) _updates.Dismiss(); }
             _panel = MenuPanel.None;
             GUIUtility.keyboardControl = 0;
             ReleaseInputBlock();
@@ -335,6 +337,7 @@ namespace TS2MP.Plugin
             if (_menuHintText == null) _menuHintText = "Press " + _settings.MenuKey + " to open the multiplayer menu";
             bool ready = _notice == HostNotice.Unlocked;
             string title = hint ? "StolenPlayer Multiplayer" : ready ? "Multiplayer unlocked" : "Multiplayer temporarily locked";
+            string upd = hint ? UpdateHint : null; if (upd != null) title = upd;
             string body = hint ? _menuHintText : ready ? "Your friend can now join your session." : "Complete the prologue to allow your friend to join.";
             Color accent = ready ? COk : CAmberHi;
             float age = Time.realtimeSinceStartup - _noticeAt;
@@ -364,7 +367,7 @@ namespace TS2MP.Plugin
         public void OnGUI()
         {
             if (!_open) { DrawNotice(); if (_devStatus) DrawDevStatus(); return; }
-            bool waiting = _lc.WaitingForPrologue;
+            bool waiting = _lc.WaitingForPrologue; bool update = _panel == MenuPanel.Update && !waiting;
             if (_panel == MenuPanel.Developer && !waiting) { DrawDeveloper(); DrawPointer(); return; }
             if (_styles == null) _styles = BuildStyles();
             var st = _styles;
@@ -377,13 +380,14 @@ namespace TS2MP.Plugin
             GUI.color = new Color(1, 1, 1, t);
             GUI.DrawTexture(new Rect(0, 0, vw, vh), st.Backdrop);
             const float W = PanelW;
-            float H = waiting ? 224 : PanelH;
+            float H = waiting ? 224 : update ? 500 : PanelH;
             var r = new Rect(Mathf.Round((vw - W) / 2f), Mathf.Round((vh - H) / 2f + (1f - t) * 8f), W, H);
             GUI.Box(r, GUIContent.none, st.Panel);
             GUI.DrawTexture(new Rect(r.x, r.y, r.width, 3), st.Accent);
             DrawBorder(r, st.Line);
             GUILayout.BeginArea(new Rect(r.x + 32, r.y + 26, W - 64, H - 46));
             if (waiting) DrawPrologueWait(st);
+            else if (update) DrawUpdate(st);
             else DrawPublic(st);
             GUILayout.EndArea();
             GUI.matrix = old; GUI.color = oldColor;
@@ -445,6 +449,7 @@ namespace TS2MP.Plugin
                 if (_hint != null && _hint != err) { if (err != null) GUILayout.Space(6); GUILayout.Label(_hint, _hint == CopiedText || _hint == InviteCopiedText || _hint == InvitePastedText ? st.Info : st.Error); }
             }
             GUILayout.FlexibleSpace();
+            DrawUpdateLine(st);
             DrawFooter(st);
         }
 
@@ -693,6 +698,7 @@ namespace TS2MP.Plugin
 
         void DisposeUi()
         {
+            if (_updates != null) { _updates.Dispose(); _updates = null; }
             foreach (var t in _textures) if (t != null) UnityEngine.Object.Destroy(t);
             _textures.Clear(); _styles = null;
         }

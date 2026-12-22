@@ -237,6 +237,8 @@ namespace TS2MP.Shared
         public const string ShopRecord = "w114shop";  // W11.4 phase 7: Session scope (arg 0): ShopBook (pref -> value) of campaign purchases (upgrade levels, paint, drone upgrades, shares, market values)
         public const string ParcelCode = "parcelCode"; // Session scope (arg 0): ParcelCodeRequest (source + pref), Player-2 parcel-code discovery (client proposal, W2B protocol 36), never stored
         public const string Parcels = "parcels";     // Session scope (arg 0): ParcelState, host-committed shared parcel codes (host discoveredOnMap set, W2B)
+        public const string Associate = "assoc";              // 0.1.3 Region scope: AssociateRecord (owner slot + generation of the original associate in that region)
+        public const string AssociateClaim = "assocClaim";    // 0.1.3 Session scope (arg 0): AssociateRequest (client proposal), never stored
         public const string StoryAdvance = "storyAdvance"; // Session scope (arg 0): StoryAdvanceRequest, Player-2 original story trigger (client proposal, W6A protocol 37), never stored
         public const string Story = "story";         // Session scope (arg 0): StoryState, host-committed shared story index + stage key (host StoryManager.story, W6A)
         public const string StoryCallAnswer = "storyCallAnswer"; // Session scope (arg 0): StoryCallState, Player-2 answered the story call (client proposal, W6B protocol 38), never stored

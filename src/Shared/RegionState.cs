@@ -39,7 +39,7 @@ using LiteNetLib.Utils;
 namespace TS2MP.Shared
 {
     public enum ObjectLifetime : byte { RegionLife = 1, Campaign = 2 }
-    public enum ObjectOp : byte { Set = 0, Reserve = 1, Release = 2, NpcSet = 3 }
+    public enum ObjectOp : byte { Set = 0, Reserve = 1, Release = 2, NpcSet = 3, Arrest = 4 }   // 0.1.3 Arrest: a freshly arrested player closes / repairs / relocks the player cell (JailRules.CellTarget)
 
     // W9.3.4: authorization class of a census object for Player 2. Story = tutorial / story lock (or unreadable metadata, fail
     // closed): host-only. Mission = residence-mission target (DestroyObject.activate_mission_completion, LockedWindow
@@ -145,6 +145,7 @@ namespace TS2MP.Shared
         // Transitions the original game can make (null = allowed).
         public static string CheckTransition(ObjectKind k, byte cur, byte next, ObjectOp op)
         {
+            if (op == ObjectOp.Arrest) return null;   // scene reload of the player cell (JailRules.ArrestRefusal already limited it)
             switch (k)
             {
                 case ObjectKind.Door:
@@ -351,7 +352,7 @@ namespace TS2MP.Shared
             t = default(ObjectTxnRequest);
             if (b == null || b.Length != Bytes) return false;
             var r = new NetDataReader(b);
-            t.Txn = r.GetUInt(); byte op = r.GetByte(); if (op > (byte)ObjectOp.NpcSet) return false; t.Op = (ObjectOp)op;
+            t.Txn = r.GetUInt(); byte op = r.GetByte(); if (op > (byte)ObjectOp.Arrest) return false; t.Op = (ObjectOp)op;
             t.Kind = r.GetByte(); t.Ns = r.GetInt(); t.Hash = r.GetUInt(); t.State = r.GetByte(); t.BaseVer = r.GetUShort(); t.Epoch = r.GetUShort();
             return true;
         }
@@ -443,7 +444,7 @@ namespace TS2MP.Shared
     // Host-side book: region epochs, members, initialization, reservations and every committed transition.
     public sealed class RegionStateBook
     {
-        sealed class Member { public int Serial; public double AwaySince = -1; }
+        sealed class Member { public int Serial; public double AwaySince = -1, ArrivedAt; }
         sealed class Life
         {
             public ushort Epoch; public bool Active, Initialized; public byte InitBy;
@@ -467,6 +468,7 @@ namespace TS2MP.Shared
         readonly Dictionary<byte, int> _windowCount = new Dictionary<byte, int>();
         public long Accepted, Unchanged, Stale, Refused, Unverified, Cleared, Epochs, Pruned, InitEntries, Reserved, Released, Expired;
         public Func<ObjectKind, int, uint, bool?> Catalog;          // host census: null = never censused this namespace
+        public Func<ObjectKind, uint, bool?> JailCell;              // 0.1.3 host census: object of the player cell (null = the host has no Jail census now)
         public Func<ObjectKind, int, uint, bool> Restricted;        // host census: story lock / mission window (refused for Player 2)
         public Func<int, byte> NpcOwner;                            // W10: committed regional NPC authority (0 = none: the WOBJ owner)
         public byte HostSlot = 1;
@@ -573,18 +575,18 @@ namespace TS2MP.Shared
             if (s.Digest != 0 && !_digest.ContainsKey(s.Ns)) _digest[s.Ns] = s.Digest;
             var l = LifeOf(s.Ns);
             Member m;
-            if (!l.Active) { StartEpoch(s.Ns, l, slot, reg, outbox); l.Members[slot] = new Member { Serial = s.Serial }; why = "epoch " + l.Epoch + " started (initializer P" + slot + ")"; }
+            if (!l.Active) { StartEpoch(s.Ns, l, slot, reg, outbox); l.Members[slot] = new Member { Serial = s.Serial, ArrivedAt = now }; why = "epoch " + l.Epoch + " started (initializer P" + slot + ")"; }
             else if (l.Members.TryGetValue(slot, out m))
             {
                 if (m.Serial != s.Serial)
                 {
                     bool others = false; foreach (var kv in l.Members) if (kv.Key != slot) others = true;
-                    if (!others) { StartEpoch(s.Ns, l, slot, reg, outbox); l.Members[slot] = new Member { Serial = s.Serial }; why = "scene reloaded alone: epoch " + l.Epoch + " (vanilla reset)"; }
-                    else { m.Serial = s.Serial; m.AwaySince = -1; why = "scene reloaded: reconciles to epoch " + l.Epoch; }
+                    if (!others) { StartEpoch(s.Ns, l, slot, reg, outbox); l.Members[slot] = new Member { Serial = s.Serial, ArrivedAt = now }; why = "scene reloaded alone: epoch " + l.Epoch + " (vanilla reset)"; }
+                    else { m.Serial = s.Serial; m.AwaySince = -1; m.ArrivedAt = now; why = "scene reloaded: reconciles to epoch " + l.Epoch; }
                 }
                 else { if (m.AwaySince < 0) { why = "unchanged"; CommitRecord(s.Ns, l, reg, outbox); return ProposalCode.Unchanged; } m.AwaySince = -1; why = "back in the same scene instance"; }
             }
-            else { l.Members[slot] = new Member { Serial = s.Serial }; why = "joined epoch " + l.Epoch; }
+            else { l.Members[slot] = new Member { Serial = s.Serial, ArrivedAt = now }; why = "joined epoch " + l.Epoch; }
             CommitRecord(s.Ns, l, reg, outbox);
             return ProposalCode.Accepted;
         }
@@ -685,6 +687,13 @@ namespace TS2MP.Shared
                 bool close = kind == ObjectKind.Door && (t.State & ObjectStateRules.DoorOpen) == 0;
                 if (!relock && !close) { why = "NPCs only relock locks / close doors"; Refused++; return ProposalCode.Invalid; }
             }
+            if (t.Op == ObjectOp.Arrest)
+            {
+                // 0.1.3: the original arrest reloads the whole Jail scene (closed, locked, intact cell). While the teammate keeps the
+                // region alive only the player cell gets that reset, only from a player whose own Jail scene has just been loaded.
+                why = JailRules.ArrestRefusal(kind, t.Ns, t.State, now - m.ArrivedAt, JailCell != null ? JailCell(kind, t.Hash) : null);
+                if (why != null) { Refused++; return ProposalCode.Invalid; }
+            }
             if (!RateOk(slot, now)) { why = "rate limit"; Refused++; return ProposalCode.Busy; }
 
             ObjectState cur; bool exists = TryGet(kind, t.Ns, t.Hash, out cur);
@@ -707,7 +716,7 @@ namespace TS2MP.Shared
                 why = "no reservation of P" + slot; Unchanged++; return ProposalCode.Unchanged;
             }
 
-            bool instant = ObjectStateRules.Instant(kind, cur.State, t.State);
+            bool instant = t.Op == ObjectOp.Arrest || ObjectStateRules.Instant(kind, cur.State, t.State);
             if (held && res.Slot != slot && !instant) { why = "reserved by P" + res.Slot; Refused++; return ProposalCode.Busy; }
             if (cur.Ver != t.BaseVer)
             {

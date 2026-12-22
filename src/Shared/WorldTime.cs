@@ -1257,6 +1257,7 @@ namespace TS2MP.Shared
                 var v = Reg.Commit(StateScope.Region, region, WorldKeys.LastVisit, w.CopyData());
                 if (v != null) Outbox.Add(v);
             }
+            if (exists && prev != region) AssociateLeft(slot, prev);        // 0.1.3: she follows her owner only inside one scene load
             LastNote = Clocks.PlayerMoved(slot, exists ? prev : Regions.None, region, now, FallbackHours, Outbox);
             SleepOnMove(slot, region, now);
             if (CarBox.Release(slot)) CommitCarBox();                     // M4.3.2b: a storage session never survives a region change
@@ -1282,6 +1283,23 @@ namespace TS2MP.Shared
             AfterFleetChange();
             return true;
         }
+
+        // ---- 0.1.3 the original associate: one owner per region (src/Shared/Associate.cs) ----
+        public Func<byte> AssociateOpener;   // host census: who opened her Jail cell (committed lock state), 0 = unknown
+        public AssociateRecord AssociateOf(int region) { var e = Reg.Get(StateScope.Region, region, WorldKeys.Associate); AssociateRecord r; return e != null && AssociateRecord.TryParse(e.Value, out r) ? r : default(AssociateRecord); }
+        public ProposalCode AssociateClaim(byte slot, AssociateRequest q, out string why)
+        {
+            var cur = AssociateOf(q.Region); byte opener = q.Op == AssociateOp.Freed && AssociateOpener != null ? AssociateOpener() : (byte)0, owner;
+            var code = AssociateRules.Claim(cur, slot, RegionOfSlot(slot), q, opener, opener != 0 ? RegionOfSlot(opener) : Regions.None, out owner);
+            why = q.Op + " in " + Regions.Name(q.Region) + ": owner P" + cur.Owner + " -> P" + owner + (opener != 0 ? ", cell opened by P" + opener : "");
+            if (code == ProposalCode.Accepted) CommitAssociate(q.Region, cur, owner);
+            return code;
+        }
+        void CommitAssociate(int region, AssociateRecord cur, byte owner)
+        {
+            var e = Reg.Commit(StateScope.Region, region, WorldKeys.Associate, new AssociateRecord { Owner = owner, Gen = (ushort)(owner != 0 ? cur.Gen + 1 : cur.Gen) }.ToBytes()); if (e != null) Outbox.Add(e);
+        }
+        void AssociateLeft(byte slot, int region) { if (region == Regions.None) return; var cur = AssociateOf(region); if (cur.Owner == slot) CommitAssociate(region, cur, 0); }
 
         public void SetCalendar(Calendar c)
         {
@@ -1381,6 +1399,12 @@ namespace TS2MP.Shared
                 StoryAdvanceRequest sr; string why = null;
                 if (p.ScopeArg != 0 || !StoryAdvanceRequest.TryParse(p.Value, out sr)) { code = ProposalCode.Invalid; LastNote = "story advance by P" + senderSlot + " -> Invalid"; }
                 else { code = AdvanceStory(senderSlot, sr, now, out why); LastNote = sr + " by P" + senderSlot + " -> " + code + (why != null ? " (" + why + ")" : ""); }
+            }
+            else if (p.Scope == StateScope.Session && p.Key == WorldKeys.AssociateClaim)
+            {
+                AssociateRequest ar = default(AssociateRequest); string why = null;
+                if (p.ScopeArg != 0 || !AssociateRequest.TryParse(p.Value, out ar)) code = ProposalCode.Invalid; else code = AssociateClaim(senderSlot, ar, out why);
+                LastNote = "associate " + ar.Op + " by P" + senderSlot + " -> " + code + (why != null ? " (" + why + ")" : "");
             }
             else if (p.Scope == StateScope.Session && p.Key == WorldKeys.MissionAction)
             {

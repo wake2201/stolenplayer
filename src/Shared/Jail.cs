@@ -10,6 +10,12 @@
 // the arrested player is imprisoned as in the original.
 namespace TS2MP.Shared
 {
+    // 0.1.3 recapture loop (two-PC run 0.1.2, host log 4771..5221): 1. the re-imprisonment read the committed cell state before the page
+    // cache of the new scene was filled, so an open cell was reported as "already closed and locked" and then opened again by the
+    // reconcile; 2. a cell door opened with the crowbar (brokeHinge) was left out. JailCellTrigger.Update only sets isInJailCell while
+    // the cell door is closed, so the guards saw the prisoner in the cell and arrested again. 3. With the teammate inside the open
+    // cell nothing was closed at all: now the door closes (both are prisoners again) and the picked lock, the actual escape
+    // progress, stays unlocked.
     public enum ReimprisonVerdict { Imprison, TeammateInCell, NotArrest }
 
     public static class JailRules
@@ -25,6 +31,28 @@ namespace TS2MP.Shared
             if (teammateConnected && teammateRegion == JailRegion && teammatePosAge >= 0 && teammatePosAge <= PositionFreshSeconds && teammateInsideCell)
                 return ReimprisonVerdict.TeammateInCell;
             return ReimprisonVerdict.Imprison;
+        }
+
+        public const double ArrivalSeconds = 60.0; public const int MaxCellTries = 5;
+
+        // What a fresh arrest commits for one player-cell object; false = nothing to change.
+        public static bool CellTarget(ReimprisonVerdict v, ObjectKind k, byte committed, out byte next)
+        {
+            next = 0;
+            if (v == ReimprisonVerdict.NotArrest) return false;
+            if (k == ObjectKind.Door) return (committed & (ObjectStateRules.DoorOpen | ObjectStateRules.DoorBroken)) != 0;
+            if (k == ObjectKind.Lockpick) { next = ObjectStateRules.LockLocked; return v == ReimprisonVerdict.Imprison && committed != ObjectStateRules.LockLocked; }
+            return false;
+        }
+
+        // Host validation of ObjectOp.Arrest (null = allowed).
+        public static string ArrestRefusal(ObjectKind k, int ns, byte state, double sinceArrival, bool? cellObject)
+        {
+            if (ns != JailRegion) return "arrest reset only in the Jail";
+            if (!(k == ObjectKind.Door && state == 0) && !(k == ObjectKind.Lockpick && state == ObjectStateRules.LockLocked)) return "an arrest only closes the cell door / relocks its lock";
+            if (sinceArrival < 0 || sinceArrival > ArrivalSeconds) return "the requester did not just arrive in the Jail";
+            if (cellObject == false) return "not an object of the player cell";
+            return null;
         }
 
         // Horizontal bounds test with a small margin (the trigger collider is the cell interior).

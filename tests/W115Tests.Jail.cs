@@ -54,7 +54,7 @@ static partial class W115Tests
         var census = File.ReadAllText(Path.Combine(root, "src", "Plugin", "WorldCensus.cs"));
         var story = File.ReadAllText(Path.Combine(root, "src", "Plugin", "StorySync.cs"));
         Expect(census.Contains("AddDoors(aDoor(c) as Component, doorT, _assoc, null)") && !census.Contains("AddDoors(aDoor(c) as Component, doorT, _personal, null)"), "associate cell door / bail no longer local (0.1.1: _personal -> no census id)");
-        Expect(census.Contains("if (_assoc.Contains(d.GetInstanceID())) { _assocLocks++; break; }") && !census.Contains("_personal.Add(lp.GetInstanceID())"), "its lock is shared too");
+        Expect(census.Contains("if (_assoc.Contains(d.GetInstanceID())) { _assocLocks++; _assocLock = lp; break; }") && !census.Contains("_personal.Add(lp.GetInstanceID())"), "its lock is shared too");
         Expect(census.Contains("cell.ExceptWith(_assoc);"), "still not part of the player cell (never re-imprisoned by an arrest)");
         Expect(story.Contains("\"AssocPre\"") && story.Contains("_ctxKind = StoryTriggerKind.AssociateJail; _ctxPath = StoryTriggers.AssociateJailPath;"), "trigger context of the original Update");
         Expect(ObjectStateRules.SharedRegionNames.Contains("story associate cell shared"), "documented");

@@ -112,7 +112,7 @@ namespace TS2MP.Plugin
             if (_host)
             {
                 world.Host.ObjectCatalog = census.ObjectKnown;
-                world.Host.Objects.Restricted = census.ObjectRestricted;
+                world.Host.Objects.Restricted = census.ObjectRestricted; world.Host.Objects.JailCell = census.JailCellObject;
                 census.ObjectsCensused += OnCensused;
             }
             else world.ProposalResultHook7 = OnResult;
@@ -224,6 +224,7 @@ namespace TS2MP.Plugin
                     }
                     if (_world.Registry.HeadRev != _appliedHead || _dirty.Count > 0 || (_retryAt > 0 && now >= _retryAt)) { _retryAt = -1; Reconcile(census, false); }
                     Detect(gm, census, now);
+                    if (_cellAgain) CloseCell(census, PlayerSync.RemoteFeet, 0);
                     if (_queue.Count > 0) FlushQueue(now);
                     if (_res.Count > 0) ReservationFrame(gm, now);
                     if (_dev > 0) DevStep(census, now);
@@ -376,25 +377,29 @@ namespace TS2MP.Plugin
             double age = PlayerSync.RemoteFeetAt < 0 ? -1 : now - PlayerSync.RemoteFeetAt;
             var verdict = JailRules.Decide(true, now - JailArrestAt, _node.IsConnected, RegionDirectory.RegionOf(_world.Registry, _world.RemoteSlot), age, inside);
             JailArrestAt = -1;
-            if (verdict == ReimprisonVerdict.TeammateInCell)
-            {
-                _reimprisonSkips++;
-                _log.Info("WOBJ Jail arrival by arrest (epoch " + _rec.Epoch + "): teammate is inside the shared cell (position " + feet.X.ToString("F1") + "/" + feet.Z.ToString("F1") + ", " + age.ToString("F1") + " s old) -> cell state kept, their escape progress is not reset");
-                return;
-            }
+            _cellVerdict = verdict; _cellTries = 0;
+            CloseCell(census, feet, age);
+        }
+
+        // 0.1.3: also called again when the host answered Stale / Busy (the teammate changed the cell in the same moment).
+        ReimprisonVerdict _cellVerdict = ReimprisonVerdict.NotArrest; int _cellTries; bool _cellAgain;
+        void CloseCell(WorldCensus census, Vec3 feet, double age)
+        {
+            _cellAgain = false; _cellTries++;
+            for (int ki = 0; ki < Kinds.Length; ki++) if (Kinds[ki] == ObjectKind.Door || Kinds[ki] == ObjectKind.Lockpick) RefreshKind(ki);   // a new scene starts with an empty page cache
             int n = 0;
             foreach (var c in census.JailCellObjects)
             {
                 if (c == null) continue;
-                bool door = c.GetType().Name == "Door"; var kind = door ? ObjectKind.Door : ObjectKind.Lockpick;
+                var kind = c.GetType().Name == "Door" ? ObjectKind.Door : ObjectKind.Lockpick;
                 WorldObjectId id; if (!census.TryObjectId(c, kind, out id) || id.Namespace != _region) continue;
-                byte cur = Committed(kind, id.Hash);
-                if (door && cur != 0 && (cur & ObjectStateRules.DoorBroken) == 0) { Propose(kind, id.Hash, 0, ObjectOp.Set); n++; }
-                else if (!door && cur != ObjectStateRules.LockLocked && cur != ObjectStateRules.LockPadlock) { Propose(kind, id.Hash, ObjectStateRules.LockLocked, ObjectOp.Set); n++; }
+                byte next; if (JailRules.CellTarget(_cellVerdict, kind, Committed(kind, id.Hash), out next)) { Propose(kind, id.Hash, next, ObjectOp.Arrest); n++; }
             }
-            _reimprisons++;
-            _log.Info("WOBJ Jail arrival by arrest (epoch " + _rec.Epoch + "): " + (n == 0 ? "player cell already closed and locked in the shared state" : n + " cell object(s) closed / relocked for the new prisoner (teammate's earlier escape does not release them)"));
+            bool mate = _cellVerdict == ReimprisonVerdict.TeammateInCell; if (mate) _reimprisonSkips++; else _reimprisons++;
+            _log.Info("WOBJ Jail arrival by arrest (epoch " + _rec.Epoch + ", try " + _cellTries + "): " + (n == 0 ? "player cell already closed" + (mate ? "" : " and locked") + " in the shared state" : n + " cell object(s) closed / repaired / relocked")
+                + (mate ? "; teammate is inside the shared cell (position " + feet.X.ToString("F1") + "/" + feet.Z.ToString("F1") + ", " + age.ToString("F1") + " s old) -> its lock state is kept, their escape progress is not reset" : ""));
         }
+        void CellResult(ProposalCode code) { if (code != ProposalCode.Accepted && code != ProposalCode.Unchanged && _cellTries < JailRules.MaxCellTries) _cellAgain = true; }
         long _reimprisons, _reimprisonSkips;
 
         void BecomeReady(WorldCensus census, double now)
@@ -546,6 +551,8 @@ namespace TS2MP.Plugin
         bool ApplyDoorBits(long key, Component door, byte bits, bool silent, bool pending)
         {
             var assigned = AssignedDoor();
+            // 0.1.3: the teammate was arrested again; the original scene reload gives an intact cell door (brokeHinge is only a flag)
+            if (_region == JailRules.JailRegion && (bits & ObjectStateRules.DoorBroken) == 0 && _b.DoorBroken(door) && !pending && WorldCensus.Instance != null && WorldCensus.Instance.JailCellObjects.Contains(door)) _b.Repair(door);
             // W4.2C Phase B: an inactive leaf (e.g. below a disabled renovation / swap object) never runs Door.Update, so an
             // animated swing would leave Door.opening set forever (every later apply = SkipBusy retry). Snap it instead.
             if (!silent && !door.gameObject.activeInHierarchy) { silent = true; _inactiveSnaps++; }
@@ -574,7 +581,7 @@ namespace TS2MP.Plugin
         void Count(bool silent) { if (silent) _silent++; else _applied++; }
         void Diverged(long key, string what) { _diverged++; if (_logged.Add(key)) _log.Warn("WOBJ diverged: " + what + " (original cannot revert it in this scene instance)"); }
         static string Hex(uint h) { return h.ToString("X8"); }
-        bool PendingFor(long key) { foreach (var p in _pending.Values) if (Key(p.Kind, p.Hash) == key && (p.Op == ObjectOp.Set || p.Op == ObjectOp.NpcSet)) return true; return false; }
+        bool PendingFor(long key) { foreach (var p in _pending.Values) if (Key(p.Kind, p.Hash) == key && (p.Op == ObjectOp.Set || p.Op == ObjectOp.NpcSet || p.Op == ObjectOp.Arrest)) return true; return false; }
 
         Component AssignedDoor()
         {
@@ -674,6 +681,7 @@ namespace TS2MP.Plugin
                 _world.FlushOutbox();
                 _lastHostCode = code;
                 if (code == ProposalCode.Accepted) _committed++; else _refused++;
+                if (op == ObjectOp.Arrest) CellResult(code);
                 _log.Info("WOBJ host " + req + " -> " + code + (why != null ? " (" + why + ")" : ""));
                 if (op == ObjectOp.Set || op == ObjectOp.NpcSet) { if (code != ProposalCode.Accepted && code != ProposalCode.Unchanged) { _dirty.Add(key); _retryAt = now + 0.1; } }
                 HostResult(key, op, code);
@@ -682,7 +690,7 @@ namespace TS2MP.Plugin
             if (!Online) { _log.Info("WOBJ " + req + " not proposed (offline): stays local until the next reconcile"); return 0; }
             uint pid = _world.SendProposal(new StateEntry { Scope = StateScope.Session, ScopeArg = 0, Key = WorldKeys.ObjectTxn, Value = req.ToBytes() });
             _pending[pid] = new Pending { Kind = kind, Hash = hash, Op = op };
-            if (op == ObjectOp.Set || op == ObjectOp.NpcSet) _expect[key] = (ushort)(req.BaseVer == ushort.MaxValue ? 1 : req.BaseVer + 1);
+            if (op == ObjectOp.Set || op == ObjectOp.NpcSet || op == ObjectOp.Arrest) _expect[key] = (ushort)(req.BaseVer == ushort.MaxValue ? 1 : req.BaseVer + 1);
             _proposed++;
             _log.Info("WOBJ proposed #" + pid + " " + req);
             return pid;
@@ -708,6 +716,7 @@ namespace TS2MP.Plugin
             bool stillPending = false; foreach (var v in _pending.Values) if (Key(v.Kind, v.Hash) == key) { stillPending = true; break; }
             if (p.Op == ObjectOp.Reserve) { ReserveResult(key, pid, code); return true; }
             if (p.Op == ObjectOp.Release) return true;
+            if (p.Op == ObjectOp.Arrest) CellResult(code);
             if (code == ProposalCode.Accepted) { _committed++; if (!stillPending) _expect.Remove(key); }
             else
             {
@@ -1199,7 +1208,7 @@ namespace TS2MP.Plugin
             if (_host && _world.Host != null)
             {
                 if (census != null) census.ObjectsCensused -= OnCensused;
-                _world.Host.ObjectCatalog = null; _world.Host.Objects.Restricted = null;
+                _world.Host.ObjectCatalog = null; _world.Host.Objects.Restricted = null; _world.Host.Objects.JailCell = null;
             }
             if (!_host && _world.ProposalResultHook7 == (Func<uint, ProposalCode, bool>)OnResult) _world.ProposalResultHook7 = null;
         }

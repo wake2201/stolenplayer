@@ -769,7 +769,7 @@ static class W42BTests
         Expect(Txn(wh, 2, ObjectOp.Set, D, X, 7, 1.6) == ProposalCode.Unchanged, "slow use of a broken door: no change");
         Expect(WorldDoorRules.Decide(0, true, true, false, false, true, false) == DoorApply.Diverged, "a replica never closes a broken door");
         var bridge = StripComments(Src("WorldObjectBridge.cs"));
-        Expect(!bridge.Contains("_setBroken(d, false)") && bridge.Contains("_setBroken(d, true)"), "the bridge never repairs a hinge");
+        Expect(bridge.Split(new[] { "_setBroken(d, false)" }, StringSplitOptions.None).Length == 2 && bridge.Contains("public void Repair(Component d) { _setBroken(d, false); }") && bridge.Contains("_setBroken(d, true)"), "the bridge never repairs a hinge (0.1.3: except the player's Jail cell after an arrest, W116Tests J2.xx)");
         var lifetime = ObjectStateRules.Lifetime(ObjectKind.Door);
         Expect(lifetime == ObjectLifetime.RegionLife, "region reload restores the door (vanilla: scene asset rebuilt)");
     }

@@ -239,6 +239,7 @@ namespace TS2MP.Plugin
         CatSync _cat;            // W9 (WP12) one hideout cat (owner simulates, observer presents)
         LootMarkers _lootMarkers; // W9.3.2 original loot diamonds: DestroyMarker on mod removals + orphan audit
         ThrowSync _throw;         // W9.3.2 thrown Dog Meat (thrower owns the original projectile, observer kinematic copy)
+        AssociateSync _assoc; // 0.1.3 the original associate as one shared entity
         CameraSweepSync _camSweep; // W9.3.2 security-camera sweep (region simulation owner supplies the original state)
         NerWorld _ner;            // W11 native entity replication (region lease, baselines, ordered events, residents / pedestrians / traffic / police on the original entities)
         readonly RecoveryGate _nerGate = new RecoveryGate();
@@ -407,6 +408,7 @@ namespace TS2MP.Plugin
             catch (Exception ex) { log.Error("WITEM init failed (shared dropped items disabled)", ex); _items = null; }
             try { _throw = new ThrowSync(node, log, _world); if (!_throw.Ready) { _throw.Dispose(); _throw = null; } } catch (Exception ex) { log.Error("THROW init failed (thrown meat stays local)", ex); _throw = null; }
             try { _camSweep = new CameraSweepSync(node, log, _world); if (!_camSweep.Ready) { _camSweep.Dispose(); _camSweep = null; } } catch (Exception ex) { log.Error("CAMSWEEP init failed (camera sweeps stay per PC)", ex); _camSweep = null; }
+            try { _assoc = new AssociateSync(node, log, _world, _vehicles); if (!_assoc.Ready) { _assoc.Dispose(); _assoc = null; } } catch (Exception ex) { log.Error("ASSOCIATE init failed (the associate stays per PC)", ex); _assoc = null; }
             try { _ner = new NerWorld(node, log, _world, _sync); } catch (Exception ex) { log.Error("NER init failed (NPCs, traffic and police stay per PC)", ex); _ner = null; }
             if (world.KeyMirror)
             {
@@ -464,7 +466,7 @@ namespace TS2MP.Plugin
         void DisposeSystems()
         {
             Release(ref _doors, "WOBJ"); Release(ref _campaign, "CAMPAIGN"); Release(ref _cargo, "CARGO"); Release(ref _heavy, "HEAVY"); Release(ref _loot, "WLOOT"); Release(ref _mirror, "MIRROR");
-            Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _lootMarkers, "MARKER"); Release(ref _throw, "THROW"); Release(ref _ner, "NER"); Release(ref _camSweep, "CAMSWEEP"); Release(ref _damage, "VDAMAGE"); Release(ref _progress, "PROGRESS"); Release(ref _xpShare, "XP"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _interact, "INTERACT"); Release(ref _gas, "GAS"); Release(ref _shop, "SHOP"); Release(ref _recog, "RECOGNITION"); Release(ref _story, "STORY"); Release(ref _missions, "MISSION"); Release(ref _knowledge, "KNOW"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
+            Release(ref _assoc, "ASSOCIATE"); Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _lootMarkers, "MARKER"); Release(ref _throw, "THROW"); Release(ref _ner, "NER"); Release(ref _camSweep, "CAMSWEEP"); Release(ref _damage, "VDAMAGE"); Release(ref _progress, "PROGRESS"); Release(ref _xpShare, "XP"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _interact, "INTERACT"); Release(ref _gas, "GAS"); Release(ref _shop, "SHOP"); Release(ref _recog, "RECOGNITION"); Release(ref _story, "STORY"); Release(ref _missions, "MISSION"); Release(ref _knowledge, "KNOW"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
             Release(ref _vehicles, "VEHICLE"); Release(ref _world, "WORLD"); Release(ref _sync, "SYNC");
         }
 
@@ -542,6 +544,7 @@ namespace TS2MP.Plugin
             if (_lootMarkers != null) _log.Info("PERF " + _lootMarkers.Stats);
             if (_throw != null) _log.Info("PERF " + _throw.Stats);
             if (_camSweep != null) _log.Info("PERF " + _camSweep.Stats);
+            if (_assoc != null) _log.Info("PERF " + _assoc.Stats);
             if (_ner != null) _log.Info("PERF " + _ner.Stats);
             if (_damage != null) _log.Info("PERF " + _damage.Stats);
             if (_xpShare != null) _log.Info("PERF " + _xpShare.Stats);
@@ -636,6 +639,11 @@ namespace TS2MP.Plugin
             {
                 try { _throw.Update(); }
                 catch (Exception ex) { _log.Error("THROW update exception (thrown meat back to local)", ex); _throw.Dispose(); _throw = null; }
+            }
+            if (_assoc != null && _world != null)
+            {
+                try { _assoc.Update(); }
+                catch (Exception ex) { _log.Error("ASSOCIATE update exception (the associate back to per PC)", ex); _assoc.Dispose(); _assoc = null; }
             }
             if (_camSweep != null && _world != null)
             {

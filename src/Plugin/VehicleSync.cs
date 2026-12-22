@@ -656,6 +656,9 @@ namespace TS2MP.Plugin
         // their committed holder.
         internal int CarCount { get { return _local.Count; } }
         internal bool CarAt(int i, out ushort id, out Component car, out bool simulated) { id = 0; car = null; simulated = false; if (i < 0 || i >= _local.Count) return false; var lc = _local[i]; if (lc.Car == null || !lc.Active) return false; id = lc.Id; car = lc.Car; simulated = lc.Mine && !lc.IsProxy && !lc.Observed; return true; }
+        // 0.1.3 AssociateSync: human passenger of a local car object; associate seat of the car the teammate drives here.
+        internal byte PassengerOf(Component car) { for (int i = 0; i < CarCount; i++) { ushort id; Component c; bool s; VehicleRecord r; if (CarAt(i, out id, out c, out s) && ReferenceEquals(c, car)) return Rec(id, out r) ? r.Passenger : (byte)0; } return 0; }
+        internal Transform RemoteDrivenSeat(Func<object, Transform> seat) { for (int i = 0; i < CarCount; i++) { ushort id; Component c; bool s; VehicleRecord r; if (CarAt(i, out id, out c, out s) && c != null && Rec(id, out r) && r.Driver != 0 && r.Driver != _world.LocalSlot) return seat(c); } return null; }
         internal byte HolderOf(ushort id) { VehicleRecord r; return Rec(id, out r) ? r.Holder : (byte)0; }
         internal IEnumerable<KeyValuePair<ushort, VehicleRecord>> FleetAll { get { EnsureView(); return _view.All; } }   // W9.3 DamageSync host generations
 

@@ -293,6 +293,8 @@ namespace TS2MP.Plugin
             finally { Applying = false; }
         }
 
+        public void Repair(Component d) { _setBroken(d, false); }   // player cell after an arrest only (WorldObjectSync.ApplyDoorBits)
+
         // ---------------- locks ----------------
         public void Unlock(Component lp, byte state, bool silent)
         {

@@ -306,13 +306,32 @@ namespace TS2MP.Plugin
         // (ActivateAssociateJail: its door tag + the current story -> AdvanceStory) stays local, or Player 2's replica of a
         // Player-1 opening would run a private story step. A fresh arrest re-imprisons: WorldObjectSync.Reimprison.
         readonly HashSet<int> _personal = new HashSet<int>();   // 0.1.2: empty (kept as the census exclusion hook)
-        readonly HashSet<int> _assoc = new HashSet<int>(); int _assocLocks;
+        readonly HashSet<int> _assoc = new HashSet<int>(); int _assocLocks; Component _assocLock;
+        // 0.1.3: the player who opened the associate's cell (committed lock state), 0 = unknown (no Jail scene on the host).
+        internal byte AssociateOpener(WorldHost host)
+        {
+            WorldObjectId id; ObjectState s;
+            return _assocLock != null && host != null && TryObjectId(_assocLock, ObjectKind.Lockpick, out id) && host.Objects.TryGet(ObjectKind.Lockpick, id.Namespace, id.Hash, out s) && s.State != ObjectStateRules.LockLocked ? s.By : (byte)0;
+        }
         readonly List<Component> _cellObjs = new List<Component>();   // player cell doors + their locks (this scene instance)
         internal List<Component> JailCellObjects { get { return _cellObjs; } }
+        // Host validation of an arrest reset: is this id an object of the player cell? null = no Jail census in memory now.
+        internal bool? JailCellObject(ObjectKind k, uint hash)
+        {
+            bool any = false;
+            foreach (var c in _cellObjs)
+            {
+                if (c == null) continue;
+                var kind = c.GetType().Name == "Door" ? ObjectKind.Door : ObjectKind.Lockpick; WorldObjectId id;
+                if (!TryObjectId(c, kind, out id)) continue;
+                any = true; if (kind == k && id.Hash == hash) return true;
+            }
+            return any ? false : (bool?)null;
+        }
         Func<object, object> _lpUnlockDoors;
         void PersonalJailObjects(Scene scene)
         {
-            _personal.Clear(); _cellObjs.Clear(); _assoc.Clear(); _assocLocks = 0;
+            _personal.Clear(); _cellObjs.Clear(); _assoc.Clear(); _assocLocks = 0; _assocLock = null;
             if (scene.name != "Jail") return;
             var doorT = AccessTools.TypeByName("Door"); var cellT = AccessTools.TypeByName("JailCellTrigger"); var assocT = AccessTools.TypeByName("ActivateAssociateJail"); var lpT = AccessTools.TypeByName("Lockpick");
             if (doorT == null) return;
@@ -336,7 +355,7 @@ namespace TS2MP.Plugin
                         foreach (var o in arr)
                         {
                             var d = o as Component; if (d == null) continue;
-                            if (_assoc.Contains(d.GetInstanceID())) { _assocLocks++; break; }
+                            if (_assoc.Contains(d.GetInstanceID())) { _assocLocks++; _assocLock = lp; break; }
                             if (cell.Contains(d.GetInstanceID())) { _cellObjs.Add(lp); break; }
                         }
                     }

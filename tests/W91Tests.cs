@@ -239,7 +239,7 @@ static class W91Tests
         Expect(c.Contains("!_personal.Contains(comp.GetInstanceID())"), "census path identity (no name matching) for every non-personal object");
         var w = Src("Plugin", "WorldObjectSync.cs");
         Expect(w.Contains("Reimprison(census, now);\n            Reconcile(census, true);"), "arrest arrival re-imprisons BEFORE reconciling");
-        Expect(w.Contains("Propose(kind, id.Hash, 0, ObjectOp.Set)") && w.Contains("Propose(kind, id.Hash, ObjectStateRules.LockLocked, ObjectOp.Set)"), "closed door + relocked lock as original transitions");
+        Expect(w.Contains("Propose(kind, id.Hash, next, ObjectOp.Arrest)"), "closed door + relocked lock as one arrest reset (0.1.3, W116Tests J2.xx)");
         Expect(ObjectStateRules.CheckTransition(ObjectKind.Lockpick, ObjectStateRules.LockUnlocked, ObjectStateRules.LockLocked, ObjectOp.Set) == null, "relock is an allowed original transition");
         Expect(ObjectStateRules.CheckTransition(ObjectKind.Door, ObjectStateRules.DoorOpen, 0, ObjectOp.Set) == null, "closing is allowed");
         var d = Src("Plugin", "DeathSync.cs");

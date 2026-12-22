@@ -92,7 +92,18 @@ namespace TS2MP.Shared
     // ---- registry ----
     public sealed class StateRegistry
     {
-        readonly Dictionary<string, StateEntry> _entries = new Dictionary<string, StateEntry>();
+        // 0.1.4: looked up several times per frame. A value key (scope, argument, name) instead of a composed string: no allocation.
+        struct Slot : IEquatable<Slot>
+        {
+            readonly StateScope _s; readonly int _arg; readonly string _key;
+            public Slot(StateScope s, int arg, string key) { _s = s; _arg = arg; _key = key ?? ""; }
+            public bool Equals(Slot o) { return _s == o._s && _arg == o._arg && string.Equals(_key, o._key); }
+            public override bool Equals(object o) { return o is Slot && Equals((Slot)o); }
+            public override int GetHashCode() { return (_key.GetHashCode() * 397 ^ _arg) * 31 + (int)_s; }
+        }
+        static Slot At(StateEntry e) { return new Slot(e.Scope, e.ScopeArg, e.Key); }
+        static bool Same(byte[] a, byte[] b) { if (a.Length != b.Length) return false; for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false; return true; }
+        readonly Dictionary<Slot, StateEntry> _entries = new Dictionary<Slot, StateEntry>();
         public uint Epoch { get; private set; }       // identifies one authoritative host history (new on host start)
         public uint HeadRev { get; private set; }
         public bool HasSnapshot { get; private set; } // client: true once a snapshot has been loaded
@@ -108,7 +119,7 @@ namespace TS2MP.Shared
 
         public StateEntry Get(StateScope s, int arg, string key)
         {
-            StateEntry e; return _entries.TryGetValue(StateEntry.Compose(s, arg, key), out e) ? e : null;
+            StateEntry e; return _entries.TryGetValue(new Slot(s, arg, key), out e) ? e : null;
         }
 
         // Host only. Returns the committed entry, or null when the value is unchanged (idempotent: no new revision).
@@ -116,10 +127,10 @@ namespace TS2MP.Shared
         {
             if (value == null || value.Length > StateEntry.MaxValueBytes) throw new ArgumentException("value");
             var cur = Get(s, arg, key);
-            if (cur != null && cur.Value.SequenceEqual(value)) return null;
+            if (cur != null && Same(cur.Value, value)) return null;
             HeadRev++;
             var e = new StateEntry { Scope = s, ScopeArg = arg, Key = key, Rev = HeadRev, Value = (byte[])value.Clone() };
-            _entries[e.Id] = e;
+            _entries[At(e)] = e;
             return e;
         }
 
@@ -127,7 +138,7 @@ namespace TS2MP.Shared
         public void LoadSnapshot(uint epoch, uint headRev, IEnumerable<StateEntry> entries)
         {
             _entries.Clear();
-            foreach (var e in entries) _entries[e.Id] = e.Clone();
+            foreach (var e in entries) _entries[At(e)] = e.Clone();
             Epoch = epoch; HeadRev = headRev; HasSnapshot = true;
         }
 
@@ -138,7 +149,7 @@ namespace TS2MP.Shared
             if (epoch != Epoch) return DeltaResult.WrongEpoch;
             if (e.Rev <= HeadRev) return DeltaResult.Duplicate;
             if (e.Rev != HeadRev + 1) return DeltaResult.Gap;
-            _entries[e.Id] = e.Clone();
+            _entries[At(e)] = e.Clone();
             HeadRev = e.Rev;
             return DeltaResult.Applied;
         }
@@ -362,10 +373,14 @@ namespace TS2MP.Shared
             return map;
         }
 
+        const int MaxSlot = 8;   // two players; slots above are never assigned
         public static byte OwnerOf(StateRegistry reg, int region)
         {
-            List<byte> l;
-            return Occupants(reg).TryGetValue(region, out l) && l.Count > 0 ? l[0] : (byte)0;
+            // lowest player slot in the region; evaluated on every registry revision, so without building the occupancy map (0.1.4)
+            if (region == Regions.None) return 0;
+            int best = 0;
+            for (int slot = 1; slot <= MaxSlot; slot++) { var e = reg.Get(StateScope.Player, slot, WorldKeys.Region); int r; if (e != null && WorldKeys.TryInt(e.Value, out r) && r == region) { best = slot; break; } }
+            return (byte)best;
         }
 
         public static int RegionOf(StateRegistry reg, byte slot)

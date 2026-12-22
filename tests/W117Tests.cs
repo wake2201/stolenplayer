@@ -22,6 +22,8 @@ static partial class W117Tests
         _managed = args.Length > 0 ? args[0] : null;
         RegisterJail();
         RegisterUpdate();
+        Run("F1.01 registry without composed strings: 4,000 random operations give the same entries, revisions and owners as a plain model", RegistryModel);
+        Run("F1.02 hot paths: lookups, owner and unchanged commits allocate nothing; the time text is built at the status rate", HotPaths);
         Console.WriteLine();
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         return _failed == 0 ? 0 : 1;
@@ -86,6 +88,27 @@ static partial class W117Tests
         Run("A1.11 hardcore: items confiscated earlier that still lie in the Jail survive the reset, items taken back are not doubled", Confiscated);
         Run("A1.12 original: SelectJail reloads the scene, takes the crowbar, counts the arrest; only her cell or the phone activate the associate", OriginalFacts);
         Run("A1.13 glue: the teammate is not arrested, travelling players are left alone, no guard is moved or disabled, bounded wait", Glue);
+    }
+
+    static void RegistryModel()
+    {
+        var r = new Random(11); var h = StateRegistry.CreateHost(9); var c = StateRegistry.CreateClient(); c.LoadSnapshot(9, 0, new StateEntry[0]); var model = new Dictionary<string, string>(); var order = new List<string>(); uint rev = 0;
+        for (int i = 0; i < 4000; i++)
+        {
+            var s = (StateScope)(1 + r.Next(3)); int arg = r.Next(4); string key = s == StateScope.Player ? WorldKeys.Region : "k" + r.Next(5); var v = s == StateScope.Player ? WorldKeys.Int(r.Next(3) == 0 ? Regions.None : 90 + r.Next(4)) : new[] { (byte)r.Next(3), (byte)r.Next(2) };
+            string id = StateEntry.Compose(s, arg, key), hex = BitConverter.ToString(v), was; var e = h.Commit(s, arg, key, v); bool same = model.TryGetValue(id, out was) && was == hex; Expect((e == null) == same, "commit " + i); if (e != null) { rev++; Expect(e.Rev == rev && c.ApplyDelta(9, e) == DeltaResult.Applied, "delta"); if (was == null) order.Add(id); model[id] = hex; }
+            if (i % 40 == 0) foreach (int reg in new[] { Regions.None, 90, 91, 92, 93, 94 }) { List<byte> l; byte o = RegionDirectory.Occupants(h).TryGetValue(reg, out l) ? l.Where(x => x != 0).DefaultIfEmpty((byte)0).First() : (byte)0; Expect(RegionDirectory.OwnerOf(h, reg) == o && RegionDirectory.OwnerOf(c, reg) == o, "owner of " + reg); }
+        }
+        foreach (var g in new[] { h, c }) { Expect(g.Count == model.Count && g.HeadRev == rev && g.Entries.All(e => model[e.Id] == BitConverter.ToString(e.Value)), "entries"); Expect(g.Entries.Select(e => e.Id).SequenceEqual(order), "order"); }
+        Expect(h.Get(StateScope.Session, 77, "none") == null && h.Get(StateScope.Session, 0, null) == null, "absent");
+    }
+
+    static void HotPaths()
+    {
+        AppDomain.MonitoringIsEnabled = true; var wh = Host(Madison, JailRegion); var page = new byte[900]; wh.Reg.Commit(StateScope.Region, Madison, "page", page); int n = 0;
+        Action run = () => { for (int i = 0; i < 20000; i++) { if (wh.Reg.Get(StateScope.Region, Madison, WorldKeys.Clock) != null) n++; n += RegionDirectory.OwnerOf(wh.Reg, JailRegion); if (wh.Reg.Commit(StateScope.Region, Madison, "page", page) != null) n++; } };
+        run(); GC.Collect(); long b = AppDomain.CurrentDomain.MonitoringTotalAllocatedMemorySize; run(); GC.Collect(); b = AppDomain.CurrentDomain.MonitoringTotalAllocatedMemorySize - b; Expect(b < 200000, b + " bytes in 60,000 operations (0.1.3: about 22,000,000)");
+        var s = Src("src", "Plugin", "WorldSync.cs"); Expect(Regex.Matches(s, @"(?<!if \(_textDue\) )_timeStatus = [^""]").Count == 0, "ungated status text");
     }
 
     // ---------------- penalties ----------------

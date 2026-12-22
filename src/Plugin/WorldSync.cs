@@ -71,7 +71,7 @@ namespace TS2MP.Plugin
         long _msgOut, _msgIn, _bytesOut, _bytesIn, _reports, _adopts, _blends, _snaps, _suppressed, _stepFallbacks, _deltas, _dupes, _gaps, _resyncs, _proposals, _rejected;
         float _maxErr; long _costTicks, _costMax, _frames;
         double _nextStats, _nextStatus;
-        string _status = "-", _timeStatus = "-";
+        string _status = "-", _timeStatus = "-"; bool _textDue;
 
         public WorldSync(SessionNode node, InstanceLog log, WorldSettings cfg)
         {
@@ -194,6 +194,7 @@ namespace TS2MP.Plugin
             if (_presenter != null && _presenter.Active && _presenter.Frame(local)) { _sampler.Reset(); if (!_host) _adoptPending = _region != Regions.None; }
             if (_presenter != null && !_host) ClientShowFrame(gm);
 
+            _textDue = now >= _nextStatus;   // 0.1.4: the diagnostic time text is built 4 times per second (as it is read), not every frame
             if (_host) HostFrame(now, gm, enviro, hasClock, local, sleeping);
             else ClientFrame(now, dt, gm, enviro, hasClock, local, sleeping);
 
@@ -269,9 +270,9 @@ namespace TS2MP.Plugin
                         _reports++;
                     }
                 }
-                _timeStatus = Fmt(local) + (_stepping ? " catching up to " + Fmt(_wh.Clocks.Model(_region, now)) : _lapse ? " time-lapse (P" + _remoteSlot + " sleeping)" : " (region authority)") + (sleeping ? " sleeping" : "");
+                if (_textDue) _timeStatus = Fmt(local) + (_stepping ? " catching up to " + Fmt(_wh.Clocks.Model(_region, now)) : _lapse ? " time-lapse (P" + _remoteSlot + " sleeping)" : " (region authority)") + (sleeping ? " sleeping" : "");
             }
-            else _timeStatus = hasClock ? Fmt(local) + " (no region)" : "no clock";
+            else if (_textDue) _timeStatus = hasClock ? Fmt(local) + " (no region)" : "no clock";
 
             if (gm != null && now >= _nextCalendar)
             {
@@ -471,8 +472,8 @@ namespace TS2MP.Plugin
             if (_node.IsConnected && _reg.HasSnapshot && _proposedRegion != _region) ProposeRegion();
             if (_reg.HeadRev != _ownerRev) { _ownerRev = _reg.HeadRev; _owner = _region == Regions.None ? (byte)0 : RegionDirectory.OwnerOf(_reg, _region); TrackClockEntry(now); }
 
-            if (!_node.IsConnected || !_reg.HasSnapshot) { _timeStatus = hasClock ? Fmt(local) + " (offline, local clock)" : "no clock"; return; }
-            if (_region == Regions.None || !hasClock) { _timeStatus = "not in region"; return; }
+            if (!_node.IsConnected || !_reg.HasSnapshot) { if (_textDue) _timeStatus = hasClock ? Fmt(local) + " (offline, local clock)" : "no clock"; return; }
+            if (_region == Regions.None || !hasClock) { if (_textDue) _timeStatus = "not in region"; return; }
             if (_sleep.Awaiting && _sleep.TimedOut(now))
             {
                 _rejected++; _adoptPending = true;
@@ -480,9 +481,9 @@ namespace TS2MP.Plugin
             }
             // Sleep UI open (PassTime.Begin .. QuitIt, covers the whole fast-forward): no reports, no corrections. The
             // sampler restarts afterwards so no rate window spans the pause.
-            if (sleeping || _sleep.Sleeping) { _sampler.Reset(); _timeStatus = Fmt(local) + " sleeping (sync paused)"; return; }
-            if (_sleep.Awaiting) { _timeStatus = Fmt(local) + " sleep sent, awaiting host"; return; }
-            if (RegionDirectory.RegionOf(_reg, _localSlot) != _region || !_hasClock || _clockRegion != _region) { _timeStatus = Fmt(local) + " awaiting region clock"; return; }
+            if (sleeping || _sleep.Sleeping) { _sampler.Reset(); if (_textDue) _timeStatus = Fmt(local) + " sleeping (sync paused)"; return; }
+            if (_sleep.Awaiting) { if (_textDue) _timeStatus = Fmt(local) + " sleep sent, awaiting host"; return; }
+            if (RegionDirectory.RegionOf(_reg, _localSlot) != _region || !_hasClock || _clockRegion != _region) { if (_textDue) _timeStatus = Fmt(local) + " awaiting region clock"; return; }
 
             float target = TimeMath.Extrapolate(_clock0, now - _clockRecvAt);
             if (_adoptPending)
@@ -502,7 +503,7 @@ namespace TS2MP.Plugin
                     _w.Reset(); StateMessages.WriteProposal(_w, _lastReportId, e); Send();
                     _reports++;
                 }
-                _timeStatus = Fmt(local) + " (region owner, host validates)";
+                if (_textDue) _timeStatus = Fmt(local) + " (region owner, host validates)";
             }
             else
             {
@@ -518,7 +519,7 @@ namespace TS2MP.Plugin
                         else _blends++;
                     }
                 }
-                _timeStatus = Fmt(local) + " region " + Fmt(target) + (err < TimeMath.Deadband ? " in sync" : " correcting");
+                if (_textDue) _timeStatus = Fmt(local) + " region " + Fmt(target) + (err < TimeMath.Deadband ? " in sync" : " correcting");
             }
 
             if (gm != null && now >= _nextCalendar)

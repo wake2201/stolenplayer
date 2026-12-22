@@ -741,7 +741,7 @@ namespace TS2MP.Plugin
         bool Gate(ObjectKind kind, Component c, Action resume, string what)
         {
             if (_bypass) return true;
-            if (!Sharing) return true;
+            if (!Sharing || _b.Practice(kind, c)) return true;   // 0.1.3: practice objects are never reserved
             var census = WorldCensus.Instance; WorldObjectId id;
             if (census == null || !census.TryObjectId(c, kind, out id) || id.Namespace != _region) { Unidentified(c); return true; }   // not shared: vanilla, local only
             if (_phase != Phase.Ready) { _gateRefused++; _log.Info("WOBJ " + what + " " + Hex(id.Hash) + " refused: region still initializing"); return false; }
@@ -819,7 +819,7 @@ namespace TS2MP.Plugin
         void OnLock(Component lp, byte state)
         {
             var census = WorldCensus.Instance; WorldObjectId id;
-            if (!Sharing || census == null) return;
+            if (!Sharing || census == null || _b.Practice(ObjectKind.Lockpick, lp)) return;
             if (!census.TryObjectId(lp, ObjectKind.Lockpick, out id) || id.Namespace != _region) { Unidentified(lp); return; }
             byte cur; _lockLocal.TryGetValue(id.Hash, out cur);
             if (ObjectStateRules.SamePhysical(ObjectKind.Lockpick, cur, state) && state != ObjectStateRules.LockLocked) return;   // repeated callback (auto lockpick per door)
@@ -1048,7 +1048,7 @@ namespace TS2MP.Plugin
         bool StoryBlocked(ObjectKind kind, Component c, string what)
         {
             if (_host || !_ok) return false;
-            if (!_b.StoryCritical(kind, c)) return false;
+            if (!_b.StoryCritical(kind, c) || _b.Practice(kind, c)) return false;
             if (MissionSync.Active && _b.MissionObject(kind, c)) return false;   // W9.3.3: mission windows / breakables count through the shared mission step
             _storyBlocked++;
             if (_logged.Add(0x7E00000000L | (uint)c.GetInstanceID())) _log.Info("WOBJ " + what + " '" + c.name + "' is a story object: Player 2 cannot use it (story lock / tutorial, or shared missions unavailable)");
@@ -1108,6 +1108,7 @@ namespace TS2MP.Plugin
             __state = 0; var i = Instance; if (i == null) return true;
             var lw = (Component)__instance;
             if (i.StoryBlocked(ObjectKind.LockedWindow, lw, "window")) return false;
+            if (i._b.Practice(ObjectKind.LockedWindow, lw)) return true;
             WorldObjectId id; var c = WorldCensus.Instance;
             if (c != null && c.TryObjectId(lw, ObjectKind.LockedWindow, out id)) __state = ((long)id.Namespace << 32) | id.Hash;
             else if (i.Sharing) i.Unidentified(lw);

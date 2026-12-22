@@ -176,6 +176,11 @@ namespace TS2MP.Plugin
             return false;
         }
 
+        // 0.1.3: a practice object (tutorial lock / window). Lockpick.DoorUnlock returns at IL_0044 right after its story step and
+        // LockedWindow.Unlock* / BrokeWindow at IL_0000: it never changes, so it has no shared state. Every player practises on their
+        // own original minigame, any number of times; only the listed story step is shared (StoryTriggers PracticeLock).
+        public bool Practice(ObjectKind k, Component c) { return c != null && (k == ObjectKind.Lockpick ? _lpTut(c) : k == ObjectKind.LockedWindow && _lwTut(c)); }
+
         public bool StoryCritical(ObjectKind k, Component c)
         {
             if (c == null) return true;

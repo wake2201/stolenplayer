@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.1.3
+
+Full campaign for both players. Both players must use v0.1.3 (protocol 72); v0.1.2 cannot join.
+
+- **Campaign steps:** either player can now do the original objectives: marking, planning, marked spots, computer tutorial, heists, Blackbay sales, hacking, sleeping and more. The host checks every step and commits it once.
+- **Purchases:** drone and tool upgrades bought by Player 2 work again and are charged once.
+- **Practice locks and windows** work for both players. Real story locks stay protected.
+- **HellNeighbour:** new jobs appear on both PCs as soon as the shared level allows them.
+- **Digging:** a hole is dug once for both players, and its loot exists once.
+- **Jail:** the cell is closed again after every arrest, which ends the repeated re-arrest loop. The associate is one shared character who follows the player who freed her.
+- **Stolen cars:** either player can deliver, dismantle and sell them, with one payment.
+- **Contracts, stolen heavy items and sales** of Player 2 count for the campaign.
+
+Known limitations: a stolen car is not visible to the other player while it is being driven. Only the player who freed the associate can command her. A buried coffin stays on the PC of Player 1. The endless contract, payphone missions, Hire!Me jobs and hidden items reward only Player 1. The prologue and the ending are host-only.
+
 ## v0.1.2
 
 Campaign progression and multiplayer integrity fixes. Both players must use v0.1.2 (protocol 71); v0.1.1 cannot join.

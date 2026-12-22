@@ -173,7 +173,7 @@ static class V161Tests
     static void UnsupportedRefused()
     {
         string why;
-        foreach (var f in new[] { LootFlags.Heavy, LootFlags.StoryCar, LootFlags.NumericName, LootFlags.Ambiguous, LootFlags.LongName })   // W4.2D remaining exclusions (0.1.2: StoryPick / StoryName are mission items)
+        foreach (var f in new[] { LootFlags.Heavy, LootFlags.StoryCar, LootFlags.NumericName, LootFlags.Ambiguous, LootFlags.LongName })   // W4.2D remaining exclusions (0.1.3: StoryPick / StoryName are mission items)
         {
             var cls = LootRules.Classify(new LootEntry { Name = "x", Flags = f }, Facts(), out why);
             Expect(cls == LootClass.Excluded && LootRules.ClientPolicy(true, true, cls, false) == P2PickPolicy.Refuse, f + " -> refused for Player 2 (no local pickup)");
@@ -181,7 +181,7 @@ static class V161Tests
         foreach (var f in new[] { LootFlags.StoryPick, LootFlags.StoryName })
         {
             var cls = LootRules.Classify(new LootEntry { Name = "x", Flags = f }, Facts(), out why);
-            Expect(cls != LootClass.Excluded && LootRules.ClientPolicy(true, true, cls, false) == P2PickPolicy.Shared, f + " -> host transaction for Player 2 (0.1.2 mission item), never a local pickup");
+            Expect(cls != LootClass.Excluded && LootRules.ClientPolicy(true, true, cls, false) == P2PickPolicy.Shared, f + " -> host transaction for Player 2 (0.1.3 mission item), never a local pickup");
         }
         foreach (var fx in new[] { new ItemFacts { Known = true, Drone = true, Value = 5, AddXp = 5 }, new ItemFacts { Known = true, Story = true, Value = 5, AddXp = 5 }, new ItemFacts { Known = true, Mission = true, Value = 5, AddXp = 5 },
                                    new ItemFacts { Known = true, Special = true, Value = 5, AddXp = 5 }, new ItemFacts { Known = true, Heavy = true, Value = 5, AddXp = 5 }, new ItemFacts { Known = false } })
@@ -386,6 +386,6 @@ static class V161Tests
         Expect(cb.Contains("if (region == _plan.Region) PlaceSpawn(gm);"), "placement only where the original loaded the planned region (travel / vehicle arrivals untouched)");
         var c = Shared("Campaign.cs");
         Expect(c.Contains("PlayerScript.Quicksave") && c.Contains("SaveGameNewSystem(savePos, time)") && c.Contains("Inventory.autoSaveToggle"), "verified save rules documented next to the code");
-        Expect(Shared("Protocol.cs").Contains("public const int ProtocolVersion = 71;"), "71 = W11.5 location alert proposal + alert mirror families + AssociateJail trigger + jail cell snapshot bit, 70 = NPCVIS Seen vertical gates, 69 = NPCPAR Gate / Alert actions, 68 = NPCQA2 noise block + traffic steer / driver peace + Voice event, v0.16.1 = W9.3.2 item motion / throw / camera sweep, 49 = W9.3.3 shared missions / routines / RobTips / meat place, 50 = W9.3.4 discovery book, 53 = W10.1.2 snapshot parts, 54 = W10.3 entity registry, 55 = W10.4 hits / traffic owners, 56 = W10.5 traffic variant = prefab name hash, 57 = W10.6 perception flags in ActorEvent.F + traffic concern code, 58 = W11 native entity replication (24..36 retired, 37..44 NER), 59 = W11.1 personal wanted report, 60 = W11.2 consequence kinds 9..11 + Handover event, 61 = W11.3 Encounter message + consequence life / pursuit stamps, 62 = W11.4 snapshot v2 + NpcAlarm, 63 = W11.4 interactables / gas / shop transactions)");
+        Expect(Shared("Protocol.cs").Contains("public const int ProtocolVersion = 72;"), "72 = W11.6 campaign parity proposals, 71 = W11.5 location alert proposal + alert mirror families + AssociateJail trigger + jail cell snapshot bit, 70 = NPCVIS Seen vertical gates, 69 = NPCPAR Gate / Alert actions, 68 = NPCQA2 noise block + traffic steer / driver peace + Voice event, v0.16.1 = W9.3.2 item motion / throw / camera sweep, 49 = W9.3.3 shared missions / routines / RobTips / meat place, 50 = W9.3.4 discovery book, 53 = W10.1.3 snapshot parts, 54 = W10.3 entity registry, 55 = W10.4 hits / traffic owners, 56 = W10.5 traffic variant = prefab name hash, 57 = W10.6 perception flags in ActorEvent.F + traffic concern code, 58 = W11 native entity replication (24..36 retired, 37..44 NER), 59 = W11.1 personal wanted report, 60 = W11.2 consequence kinds 9..11 + Handover event, 61 = W11.3 Encounter message + consequence life / pursuit stamps, 62 = W11.4 snapshot v2 + NpcAlarm, 63 = W11.4 interactables / gas / shop transactions)");
     }
 }

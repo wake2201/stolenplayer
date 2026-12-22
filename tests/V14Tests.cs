@@ -459,7 +459,7 @@ static class V14Tests
         Expect(PresentationRules.Decide(fleet[Ranger], Madison, 2) == CarPresentation.RemoteVisual && PresentationRules.Decide(fleet[GT], Madison, 1) == CarPresentation.Hidden, "other regions unchanged");
         var v = Src("Plugin", "VehicleSync.cs");
         Expect(Body(v, "void Activate(UnityEngine.Object gm, LocalCar lc, int region)").Contains("else if (!lc.Placed && region == TravelRules.Hideout) PlaceNewHideoutCar(gm, lc);"), "initial placement of an unplaced object kept (valid start pose before the layout)");
-        Expect(ProtocolInfo.ProtocolVersion == 71 && ProtocolInfo.ModVersion == "0.1.2", "protocol 71 / mod 0.1.2");
+        Expect(ProtocolInfo.ProtocolVersion == 72 && ProtocolInfo.ModVersion == "0.1.3", "protocol 72 / mod 0.1.3");
     }
 
     // ------------------------------------------------------------------------------------------------ V1.4.1 medkit

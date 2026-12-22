@@ -192,18 +192,18 @@ static class W6A1Tests
         foreach (var bad in new[] { "FindObjectsOfType", "GameObject.Find(", "Resources.FindObjectsOfTypeAll" }) Expect(ui.IndexOf(bad, StringComparison.Ordinal) < 0, "no scene-wide search in the menu UI: " + bad);
         var dev = Strip(Src("Plugin", "MultiplayerMenu.Dev.cs"));
         Expect(dev.Contains("if (_devInfo != null && now < _devInfoAt) return _devInfo;") && dev.Contains("if (_stepLabels == null)"), "developer status / list strings cached");
-        Expect(ProtocolInfo.ProtocolVersion == 71, "current protocol 70");
+        Expect(ProtocolInfo.ProtocolVersion == 72, "current protocol 72");
     }
 
     // ---------------------------------------------------------------- 08
     static void Regressions()
     {
-        Expect(StoryTriggers.All[0].StageKey == "story14" && StoryTriggers.Find("story14", StoryTriggerKind.ReadNote, "DOMY/Dom 103/Interior_103/story object 103 notka/pPlane3") != null, "W6A entry unchanged (0.1.2 appended the jail associate cell)");
+        Expect(StoryTriggers.All[0].StageKey == "story14" && StoryTriggers.Find("story14", StoryTriggerKind.ReadNote, "DOMY/Dom 103/Interior_103/story object 103 notka/pPlane3") != null, "W6A entry unchanged (0.1.3 appended the jail associate cell)");
         string why; var r = new StoryAdvanceRequest { FromIndex = 18, StageKey = "story14", Kind = StoryTriggerKind.ReadNote, Path = "Interior_103/story object 103 notka/pPlane3" };
         Expect(StoryRules.Decide(true, false, 18, "story14", r, out why) == ProposalCode.Accepted && StoryRules.Decide(true, false, 19, "story15", r, out why) == ProposalCode.Stale, "W6A decision unchanged");
         var ps = Strip(Src("Plugin", "ParcelSync.cs"));
         Expect(ps.Contains("if (!i._host && !StorySync.ClientHandlesStory && _noteAdvance(__instance)) { _setNoteAdvance(__instance, false);"), "W2B fallback unchanged");
-        Expect(ProtocolInfo.ProtocolVersion == 71 && ProtocolInfo.ModVersion == "0.1.2", "protocol 71 / mod 0.1.2");
+        Expect(ProtocolInfo.ProtocolVersion == 72 && ProtocolInfo.ModVersion == "0.1.3", "protocol 72 / mod 0.1.3");
     }
 
     // ---------------------------------------------------------------- helpers

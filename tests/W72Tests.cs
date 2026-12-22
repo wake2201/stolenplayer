@@ -249,13 +249,13 @@ static class W72Tests
         b.SetXp(Xp(4), out ch); b.CreateCheckpoint(5, CheckpointReason.OriginalSave, 1, 99, out why);
         b.Checkpoint.NoteShared(10, -1); b.RollbackNonces.Add(5); b.RollbackNonces.Add(6);
         var f = b.Serialize(3); P2Book r; string err;
-        Expect(f[8] == 7, "file v7 (W7.2 layout + 0.1.2 starter state)");
+        Expect(f[8] == 7, "file v7 (W7.2 layout + 0.1.3 starter state)");
         Expect(P2Book.TryDeserialize(f, 3, out r, out err) && r.Checkpoint != null && r.Checkpoint.Seq == 1 && r.Checkpoint.SharedOf(10) == -1 && r.Xp.Lvl == 4 && r.CheckpointSeq == 1, "round trip: " + err);
         Expect(r.RollbackNonces.Seen(5) && r.RollbackNonces.Seen(6) && r.Checkpoint.Xp.Lvl == 4, "nonces + checkpoint XP persisted");
         // v5: the same file without the personal block
         var v5 = AsV5(Book().Serialize(3));
         Expect(P2Book.TryDeserialize(v5, 3, out r, out err) && r.Checkpoint == null && r.Xp == null && r.CheckpointSeq == 0 && r.Rec.CountOf(10) == 2, "v5 file migrates (no checkpoint yet): " + err);
-        Expect(r.Serialize(3)[8] == 7, "re-written as v7 (0.1.2)");
+        Expect(r.Serialize(3)[8] == 7, "re-written as v7 (0.1.3)");
         // a corrupt checkpoint block inside a valid-checksum file is refused (never applied)
         var bad = Book(); bad.CreateCheckpoint(5, CheckpointReason.OriginalSave, 1, 1, out why); bad.CheckpointSeq = 0;
         Expect(!P2Book.TryDeserialize(bad.Serialize(3), 3, out r, out err) && err.Contains("checkpoint"), "checkpoint newer than its sequence refused: " + err);
@@ -266,7 +266,7 @@ static class W72Tests
     // re-encode a v6 book file with an empty personal block as v5 (strip the 7-byte block, fix version + checksum)
     static byte[] AsV5(byte[] v7)
     {
-        // empty personal block of an unused book = 7 bytes (seq 4 + 2 flags + nonce count 1), + 6 bytes v7 tail (0.1.2: starter
+        // empty personal block of an unused book = 7 bytes (seq 4 + 2 flags + nonce count 1), + 6 bytes v7 tail (0.1.3: starter
         // state 1, grant sequence 4, grant count 1)
         var rd = new NetDataReader(v7); int len = rd.GetInt(); var body = new byte[len]; rd.GetBytes(body, len);
         var b5 = new byte[len - 13]; Array.Copy(body, b5, b5.Length); b5[4] = 5;
@@ -400,7 +400,7 @@ static class W72Tests
     // ---------------------------------------------------------------- 24
     static void Versions()
     {
-        Expect(ProtocolInfo.ModVersion == "0.1.2" && ProtocolInfo.ProtocolVersion == 71, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
+        Expect(ProtocolInfo.ModVersion == "0.1.3" && ProtocolInfo.ProtocolVersion == 72, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
         Expect(WorldKeys.PersonalReq == "pcp" && WorldKeys.P2XpReport == "p2xpRep" && WorldKeys.P2Xp == "p2xp", "keys");
     }
 

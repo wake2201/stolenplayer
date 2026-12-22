@@ -512,7 +512,7 @@ static class W9Tests
 
     static void Versions()
     {
-        Expect(ProtocolInfo.ModVersion == "0.1.2" && ProtocolInfo.ProtocolVersion == 71, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
+        Expect(ProtocolInfo.ModVersion == "0.1.3" && ProtocolInfo.ProtocolVersion == 72, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
         Expect(WorldKeys.IsW9(WorldKeys.Death) && WorldKeys.IsW9(WorldKeys.Life) && WorldKeys.IsW9(WorldKeys.BankOp) && WorldKeys.IsW9(WorldKeys.Bank) && WorldKeys.IsW9(WorldKeys.Home) && !WorldKeys.IsW9("p2xp"), "W9 keys");
     }
 

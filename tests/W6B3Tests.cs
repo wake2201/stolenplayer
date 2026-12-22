@@ -120,7 +120,7 @@ static class W6B3Tests
             && StoryTriggers.Find("story16", StoryTriggerKind.BlackbaySale, ".../OTHERS/Viewport/Content/BRIEFCASE") == null, "story16 PACKAGE listed, not advanced by another listing (0.1.3: every listing has its own stage, W116Tests)");
         var sr = new StoryAdvanceRequest { FromIndex = S16, StageKey = "story16", Kind = StoryTriggerKind.BlackbaySale, Path = "OTHERS/Viewport/Content/PACKAGE" }; StoryAdvanceRequest sb;
         Expect(StoryAdvanceRequest.TryParse(sr.ToBytes(), out sb) && sb.Kind == StoryTriggerKind.BlackbaySale, "storyAdvance kind 2 round trip");
-        Expect(WorldKeys.MissionAction == "missionAct" && WorldKeys.Missions == "missions" && ProtocolInfo.ProtocolVersion == 71 && ProtocolInfo.ModVersion == "0.1.2", "protocol 71 / mod 0.1.2");
+        Expect(WorldKeys.MissionAction == "missionAct" && WorldKeys.Missions == "missions" && ProtocolInfo.ProtocolVersion == 72 && ProtocolInfo.ModVersion == "0.1.3", "protocol 72 / mod 0.1.3");
     }
 
     // ---------------------------------------------------------------- 02
@@ -249,7 +249,7 @@ static class W6B3Tests
     // ---------------------------------------------------------------- 10
     static void Regressions()
     {
-        Expect(StoryTriggers.Find("story14", StoryTriggerKind.ReadNote, "DOMY/Dom 103/Interior_103/story object 103 notka/pPlane3") != null && StoryTriggers.All[1].Kind == StoryTriggerKind.BlackbaySale, "story14 note still listed (0.1.2: + the jail associate cell)");
+        Expect(StoryTriggers.Find("story14", StoryTriggerKind.ReadNote, "DOMY/Dom 103/Interior_103/story object 103 notka/pPlane3") != null && StoryTriggers.All[1].Kind == StoryTriggerKind.BlackbaySale, "story14 note still listed (0.1.3: + the jail associate cell)");
         Expect((byte)HeavyOp.Unpack == 9 && WorldKeys.StoryCall == "storyCall" && WorldKeys.StoryCallAnswer == "storyCallAnswer" && WorldKeys.StoryAdvance == "storyAdvance", "W6B / W6B.2 wire unchanged");
     }
 

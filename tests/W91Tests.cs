@@ -232,9 +232,9 @@ static class W91Tests
     {
         var c = Src("Plugin", "WorldCensus.cs");
         Expect(c.Contains("AddDoors(cellDoor(c) as Component, doorT, cell, _cellObjs)"), "player cell door collected as a SHARED cell object");
-        // 0.1.2: the associate cell is shared as well (its story step is a listed shared trigger, W115Tests J6.02 / J6.03); it is
+        // 0.1.3: the associate cell is shared as well (its story step is a listed shared trigger, W115Tests J6.02 / J6.03); it is
         // still kept apart from the player cell, so an arrest never re-imprisons it
-        Expect(c.Contains("AddDoors(aDoor(c) as Component, doorT, _assoc, null)") && c.Contains("AddDoors(aBail(c) as Component, doorT, _assoc, null)") && c.Contains("cell.ExceptWith(_assoc);"), "story associate cell collected apart from the player cell (shared since 0.1.2)");
+        Expect(c.Contains("AddDoors(aDoor(c) as Component, doorT, _assoc, null)") && c.Contains("AddDoors(aBail(c) as Component, doorT, _assoc, null)") && c.Contains("cell.ExceptWith(_assoc);"), "story associate cell collected apart from the player cell (shared since 0.1.3)");
         Expect(c.Contains("if (cell.Contains(d.GetInstanceID())) { _cellObjs.Add(lp); break; }"), "the cell's own lock is shared with it");
         Expect(c.Contains("!_personal.Contains(comp.GetInstanceID())"), "census path identity (no name matching) for every non-personal object");
         var w = Src("Plugin", "WorldObjectSync.cs");
@@ -289,7 +289,7 @@ static class W91Tests
 
     static void Versions()
     {
-        Expect(ProtocolInfo.ModVersion == "0.1.2" && ProtocolInfo.ProtocolVersion == 71, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
+        Expect(ProtocolInfo.ModVersion == "0.1.3" && ProtocolInfo.ProtocolVersion == 72, "mod " + ProtocolInfo.ModVersion + " protocol " + ProtocolInfo.ProtocolVersion);
         var p = File.ReadAllText(Path.Combine(Root(), "tools", "package.ps1"));
         Expect(p.Contains("VersionStamp"), "ZIP entry timestamps derived from the version (BepInEx chainloader cache keys on the DLL write time)");
     }

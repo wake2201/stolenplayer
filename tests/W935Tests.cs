@@ -54,7 +54,7 @@ static class W935Tests
         foreach (var cf in new[] { "104.28.249.174", "104.16.0.1", "104.31.255.255", "172.67.1.1", "162.159.1.1", "188.114.97.1" }) Expect(Endpoints.Classify(cf) == AddressClass.Cloudflare, "Cloudflare " + cf);
         foreach (var pub in new[] { "89.245.250.194", "195.52.61.42", "104.32.0.1", "8.8.8.8" }) Expect(Endpoints.Classify(pub) == AddressClass.Public, "public " + pub);
         Expect(Endpoints.Classify("myhost.dyndns.org") == AddressClass.Name, "DNS name");
-        foreach (var bad in new[] { null, "", "  ", "0.0.0.0", "1.2.3", "host:27960", "224.0.0.1", "255.255.255.255", "0.1.2.3" }) Expect(Endpoints.Classify(bad) == AddressClass.Invalid, "invalid " + (bad ?? "null"));
+        foreach (var bad in new[] { null, "", "  ", "0.0.0.0", "1.2.3", "host:27960", "224.0.0.1", "255.255.255.255", "0.1.3.3" }) Expect(Endpoints.Classify(bad) == AddressClass.Invalid, "invalid " + (bad ?? "null"));
         Expect(Endpoints.Classify(" 192.168.1.2 ") == AddressClass.Lan, "trimmed");
     }
 
@@ -202,7 +202,7 @@ static class W935Tests
         Expect((byte)RejectCode.HostInPrologue == 15 && (byte)RejectCode.HostNotReady == 13 && (byte)RejectCode.ScenarioInvalid == 14 && (byte)RejectCode.AuthFailed == 10, "wire values (old ones unchanged)");
         Expect(Validation.IsFatal(RejectCode.HostInPrologue) && !Validation.IsFatal(RejectCode.HostNotReady), "prologue: no retry loop; loading: retry");
         Expect(Lifecycle.Explain(null, RejectCode.HostInPrologue) == Lifecycle.PrologueJoinText && Lifecycle.PrologueJoinText.Contains("prologue") && SessionNode.RejectMeaning(RejectCode.HostInPrologue).Contains("prologue"), "explained on both sides");
-        Expect(ProtocolInfo.ProtocolVersion == 71 && ProtocolInfo.ModVersion == "0.1.2", "protocol 71 / mod 0.1.2");
+        Expect(ProtocolInfo.ProtocolVersion == 72 && ProtocolInfo.ModVersion == "0.1.3", "protocol 72 / mod 0.1.3");
     }
 
     static void PrologueUi()

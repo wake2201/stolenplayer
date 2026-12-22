@@ -106,6 +106,7 @@ namespace TS2MP.Plugin
                 else _log.Warn("STORY ActivateAssociateJail.Update not found: Player 2 freeing the jail associate stays a local step");
                 PatchCalls(gm);
                 PatchMissions();   // W6B.3 (src/Plugin/StoryMissions.cs)
+                PatchCampaign();   // 0.1.3 (src/Plugin/StoryCampaignSync.cs)
                 // W7 (WP8): remember the `Story` value of the host's last original save (the value the next scene starts from)
                 var sgT = AccessTools.TypeByName("SaveGame"); var save = sgT != null ? AccessTools.Method(sgT, "SaveGameNewSystem", new[] { typeof(bool), typeof(float) }) : null;
                 if (save != null) _h.Patch(save, postfix: new HarmonyMethod(AccessTools.Method(typeof(StorySync), "SavePost")));
@@ -360,6 +361,14 @@ namespace TS2MP.Plugin
                     _log.Info("STORY Player-2 story step '" + key + "' (" + idx + ") from SecurityCamera onDisableAdvanceStory: not advanced here; the host applies the shared camera disable with its original DisableCamera, which advances the host story once");
                 return;
             }
+            if (t == null) t = StoryTriggers.FindContextless(key);
+            var stage = t == null && !free ? StoryCampaign.Stage(key) : null;
+            if (stage != null && stage.Way != StageWay.Trigger)
+            {   // the host's own original condition (or its watch of Player 2) decides this stage from shared state
+                if (_loggedUnsupported.Count < 200 && _loggedUnsupported.Add(key + "|host"))
+                    _log.Info("STORY stage '" + key + "' (" + idx + ") is fulfilled on this PC too: the host advances it from the shared state (" + stage.Way + ": " + stage.How + ")");
+                return;
+            }
             if (t == null || free)
             {
                 string tag = key + "|" + (_ctxPath ?? "-");
@@ -367,12 +376,12 @@ namespace TS2MP.Plugin
                     _log.Info("STORY Player-2 story step '" + key + "' (" + idx + ") from " + (_ctxPath != null ? _ctxKind + " '" + _ctxPath + "'" : "an unlisted trigger / poll") + ": not a listed shared trigger, the host campaign keeps the step");
                 return;
             }
-            Send(new Pending { Req = new StoryAdvanceRequest { FromIndex = idx, StageKey = key, Kind = t.Kind, Path = StoryTriggers.Canonical(t) } });
+            Propose(t, idx, key);
         }
 
         void Send(Pending p)
         {
-            if (!_node.IsConnected || !_world.Synced) { _log.Info("STORY " + p.Req + " not proposed: not connected (the original trigger stays available, repeat it after reconnecting)"); return; }
+            if (!_node.IsConnected || !_world.Synced) { _log.Info("STORY " + p.Req + " not proposed: not connected (the original trigger stays available, repeat it after reconnecting)"); _gate.Closed(Now); return; }
             p.Tries++; p.At = Now;
             uint id = _world.SendProposal(new StateEntry { Scope = StateScope.Session, ScopeArg = 0, Key = WorldKeys.StoryAdvance, Value = p.Req.ToBytes() });
             _pending[id] = p; _proposed++;
@@ -391,11 +400,12 @@ namespace TS2MP.Plugin
             else if (code == ProposalCode.Stale || code == ProposalCode.Unchanged) _stale++;
             else if (code == ProposalCode.Busy && p.Tries < 5) _retry.Add(p);
             else _refused++;
+            if (!_retry.Contains(p)) _gate.Closed(Now);
             _log.Info("STORY proposal #" + id + " " + p.Req + " -> " + code + (code == ProposalCode.Busy && p.Tries < 5 ? " (retried)" : ""));
             return true;
         }
 
-        void OnDisconnected(string reason) { _pending.Clear(); _retry.Clear(); _callPending.Clear(); _missionsDirty = true; }
+        void OnDisconnected(string reason) { _pending.Clear(); _retry.Clear(); _gate.Reset(); _commitLive = false; _committed = null; _seenHead = uint.MaxValue; _callPending.Clear(); _missionsDirty = true; }
 
         // ================================================================ per frame (Plugin.Update)
         public void Update()
@@ -407,6 +417,7 @@ namespace TS2MP.Plugin
             int local = _smStory(sm);
             if (_callOk && (_host || _world.Synced)) { try { CallTick(); } catch (Exception ex) { _callOk = false; _log.Error("STORY call sync failed: story calls stay per PC", ex); } }
             if (_missionsOk && (_host || _world.Synced)) { try { MissionFrame(Now); } catch (Exception ex) { _missionsOk = false; _log.Error("STORY mission sync failed: cooperative missions disabled", ex); } }
+            if (_host || _world.Synced) { try { CampaignFrame(sm, Now); local = _smStory(sm); } catch (Exception ex) { _campOk = false; _log.Error("STORY campaign watch failed: stages decided by Player 2's own state stay with Player 1", ex); } }
             if (_host)
             {
                 if (local == _lastLocal || _world.Host == null) return;
@@ -436,13 +447,17 @@ namespace TS2MP.Plugin
                 return;
             }
             double now = Now;
-            if (_retry.Count > 0 && now - _retry[0].At > 3.0) { var p = _retry[0]; _retry.RemoveAt(0); Send(p); }
+            if (_retry.Count > 0 && now - _retry[0].At > 3.0)
+            {
+                var p = _retry[0]; _retry.RemoveAt(0);
+                if (_committed == null || _committed.Index == p.Req.FromIndex) Send(p); else _gate.Closed(now);   // the campaign moved on meanwhile
+            }
             var reg = _world.Registry;
             if (reg.HeadRev != _seenHead || reg.Epoch != _seenEpoch)
             {
                 _seenHead = reg.HeadRev; _seenEpoch = reg.Epoch;
                 var e = reg.Get(StateScope.Session, 0, WorldKeys.Story); StoryState s;
-                if (e != null && StoryState.TryParse(e.Value, out s) && (_committed == null || !_committed.SameAs(s))) { _committed = s; _nextApply = 0; _log.Info("STORY shared " + s); }
+                if (e != null && StoryState.TryParse(e.Value, out s) && (_committed == null || !_committed.SameAs(s))) { _commitLive = _committed != null; _committed = s; _nextApply = 0; _log.Info("STORY shared " + s); }
             }
             if (_committed == null || local == _committed.Index || now < _nextApply) return;
             _nextApply = now + 1.0;   // at most one follow per second (a scene load may reset the index once more)
@@ -461,7 +476,8 @@ namespace TS2MP.Plugin
             _applying = true;
             try
             {
-                for (int k = 0; k < saved.Length; k++) { saved[k] = _flagGet[k](script); if (saved[k]) _flagSet[k](script, false); }
+                bool ownChase = _campOk && _commitLive && StageChaseRule.RunsHere(false, _committed.By, true);   // this player's own action began the stage
+                for (int k = 0; k < saved.Length; k++) { saved[k] = _flagGet[k](script) && !(ownChase && StoryRules.ClientStrippedFlags[k] == StageChaseRule.Flag); if (saved[k]) _flagSet[k](script, false); }
                 _setStory(sm, target); _initiate(sm); _saveStory(sm);
             }
             finally
@@ -493,7 +509,9 @@ namespace TS2MP.Plugin
         {
             var gm = _world.GameManagerObject; var sm = gm != null ? _gmStory(gm) : null;
             if (sm == null || _smStory(sm) != expectedIndex) return false;
-            _advance(sm);   // original StoryManager.AdvanceStory (host: prefix passes through)
+            byte before = _advanceBy; _advanceBy = 2;
+            try { _advance(sm); }   // original StoryManager.AdvanceStory (host: prefix passes through)
+            finally { _advanceBy = before; }
             bool moved = _smStory(sm) != expectedIndex;
             if (moved) _log.Info("STORY host AdvanceStory for Player 2: " + expectedIndex + " -> " + _smStory(sm));
             return moved;
@@ -547,7 +565,7 @@ namespace TS2MP.Plugin
                 _node.RemoteDisconnected -= OnDisconnected;
                 if (_world.ProposalResultHook12 == (Func<uint, ProposalCode, bool>)OnProposalResult) _world.ProposalResultHook12 = null;
             }
-            if (_world.Host != null && ReferenceEquals(_world.Host.StoryHost, this)) _world.Host.StoryHost = null;
+            if (_world.Host != null && ReferenceEquals(_world.Host.StoryHost, this)) { _world.Host.StoryHost = null; _world.Host.StoryFactsHook = null; }
             if (_world.Host != null && ReferenceEquals(_world.Host.MissionHost, this)) _world.Host.MissionHost = null;
             if (_h != null) { _h.UnpatchSelf(); _h = null; }
         }

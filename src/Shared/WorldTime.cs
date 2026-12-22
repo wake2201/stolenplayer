@@ -628,14 +628,22 @@ namespace TS2MP.Shared
         public IUnpackHost UnpackHost; // W6B.2 host plugin: the host's original CardboardMinigame (src/Plugin/HeavyUnpackSync.cs)
         public long Unpacks, UnpackRefusals;
         public long StoryAdvances, StoryRefusals;
+        public Func<byte, StoryTrigger, StoryFacts, StoryFacts> StoryFactsHook;   // 0.1.3 host plugin: campaign keys, seen items, pursuit state
 
         // One Player-2 story trigger (proposal "storyAdvance"): decided and applied in this single host step with the host's
         // original AdvanceStory -> exactly once (retransmission: proposal cache; replay / concurrent: index moved -> Stale).
-        public ProposalCode AdvanceStory(byte slot, StoryAdvanceRequest r, out string why)
+        public ProposalCode AdvanceStory(byte slot, StoryAdvanceRequest r, double now, out string why)
         {
             int idx = 0; string key = null; bool free = false;
             bool ready = StoryHost != null && StoryHost.TryCurrent(out idx, out key, out free);
             var code = StoryRules.Decide(ready, free, idx, key, r, out why);
+            if (code == ProposalCode.Accepted)
+            {
+                var t = StoryTriggers.Find(r.StageKey, r.Kind, r.Path); int region = RegionOfSlot(slot);
+                var f = new StoryFacts { Region = region, Hour = region == Regions.None ? float.NaN : Clocks.Model(region, now) };
+                if (StoryFactsHook != null) f = StoryFactsHook(slot, t, f);
+                code = StoryRules.Verify(t, f, out why);
+            }
             if (code == ProposalCode.Accepted && !StoryHost.Advance(idx)) { code = ProposalCode.Busy; why = "host AdvanceStory did not move the story"; }
             if (code == ProposalCode.Accepted) { StoryAdvances++; PublishStory(slot); }
             else if (code != ProposalCode.Unchanged && code != ProposalCode.Stale) StoryRefusals++;
@@ -1372,7 +1380,7 @@ namespace TS2MP.Shared
             {
                 StoryAdvanceRequest sr; string why = null;
                 if (p.ScopeArg != 0 || !StoryAdvanceRequest.TryParse(p.Value, out sr)) { code = ProposalCode.Invalid; LastNote = "story advance by P" + senderSlot + " -> Invalid"; }
-                else { code = AdvanceStory(senderSlot, sr, out why); LastNote = sr + " by P" + senderSlot + " -> " + code + (why != null ? " (" + why + ")" : ""); }
+                else { code = AdvanceStory(senderSlot, sr, now, out why); LastNote = sr + " by P" + senderSlot + " -> " + code + (why != null ? " (" + why + ")" : ""); }
             }
             else if (p.Scope == StateScope.Session && p.Key == WorldKeys.MissionAction)
             {

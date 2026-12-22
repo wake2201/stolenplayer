@@ -39,7 +39,7 @@ static partial class W115Tests
         var req = new StoryAdvanceRequest { FromIndex = 27, StageKey = "story23", Kind = StoryTriggerKind.AssociateJail, Path = StoryTriggers.Canonical(t) };
         StoryAdvanceRequest back;
         Expect(StoryAdvanceRequest.TryParse(req.ToBytes(), out back) && back.Kind == StoryTriggerKind.AssociateJail && back.FromIndex == 27, "codec accepts kind 3 (0.1.1 refused it)");
-        var bad = req.ToBytes(); bad[3] = 4; Expect(!StoryAdvanceRequest.TryParse(bad, out back), "unknown kinds still refused");
+        var bad = req.ToBytes(); bad[3] = 17; Expect(!StoryAdvanceRequest.TryParse(bad, out back), "unknown kinds still refused");
         string why;
         Expect(StoryRules.Decide(true, false, 27, "story23", req, out why) == ProposalCode.Accepted, "host not in the Jail (still story23): Player 2 frees her -> the host advances once");
         Expect(StoryRules.Decide(true, false, 28, "story24", req, out why) == ProposalCode.Stale, "host's own copy already advanced (both in the Jail): exactly once");

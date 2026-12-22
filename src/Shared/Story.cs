@@ -29,17 +29,30 @@
 //     ClientStrippedFlags cleared for that one call (no teleport, no chase, no debt deduction, no location skip).
 //   - Unlisted triggers on Player 2's PC do nothing (logged once per stage), like a refused interaction.
 using System;
+using System.Linq;
 using System.Text;
 
 namespace TS2MP.Shared
 {
-    public enum StoryTriggerKind : byte { ReadNote = 1, BlackbaySale = 2, AssociateJail = 3 }   // BlackbaySale: W6B.3; AssociateJail: 0.1.2
+    // BlackbaySale: W6B.3; AssociateJail: 0.1.2; Zone .. Heist: 0.1.3 campaign parity (src/Shared/StoryCampaign.cs)
+    public enum StoryTriggerKind : byte
+    {
+        ReadNote = 1, BlackbaySale = 2, AssociateJail = 3, Zone = 4, MarkResident = 5, PlanningMode = 6, TutorialPc = 7, PoliceEscape = 8,
+        PracticeLock = 9, Pickpocket = 10, Repaint = 11, SellItem = 12, Atm = 13, SecurityPanel = 14, Slept = 15, Heist = 16
+    }
 
     // One verified external story trigger: the stage key it advances, the original class, and the object path suffix
     // (scene hierarchy below the scene root, matched as a suffix of the client's transform path).
     public sealed class StoryTrigger
     {
         public readonly string StageKey; public readonly StoryTriggerKind Kind; public readonly string Path; public readonly string Evidence;
+        // 0.1.3 host-side facts of the original objective (StoryRules.Verify). Regions = where the acting player must be (null = the
+        // original has no place condition); Hours = game hours of that region; Keys = campaign keys the host itself must hold (>= 1);
+        // Items / Amount = the sold goods the host must have seen in the shared inventory during this stage.
+        public int[] Regions, Hours, Items; public string[] Keys; public int Amount = 1;
+        // Contextless: the stage has exactly this one Player-2 trigger, and the original method already compared the stage itself, so
+        // the AdvanceStory call needs no per-object context (Path = the original class.method, the wire identity).
+        public bool Contextless;
         public StoryTrigger(string stageKey, StoryTriggerKind kind, string path, string evidence) { StageKey = stageKey; Kind = kind; Path = path; Evidence = evidence; }
     }
 
@@ -47,6 +60,7 @@ namespace TS2MP.Shared
     {
         // Supported Player-2 story actions (W6A slice). Each entry is VERIFIED_ASSET + VERIFIED_IL (internal story notes §4).
         public static readonly StoryTrigger[] All =
+        new StoryTrigger[]
         {
             new StoryTrigger("story14", StoryTriggerKind.ReadNote, "Interior_103/story object 103 notka/pPlane3",
                 "stage 18 story14; MadisonSt DOMY/Dom 103/Interior_103/story object 103 notka/pPlane3 ReadNote advanceStory, storyDesc story14 (note_103, parcel1_madison); ReadNote.BeginRead IL_015a..IL_0195"),
@@ -62,7 +76,7 @@ namespace TS2MP.Shared
             // the Jail).
             new StoryTrigger("story23", StoryTriggerKind.AssociateJail, AssociateJailPath,
                 "stage 27 story23; Jail ActivateAssociateJail storyName story23 (only instance); ActivateAssociateJail.Update IL_0000..IL_006b cellDoor tag Door + current story -> AdvanceStory"),
-        };
+        }.Concat(StoryCampaign.Triggers()).ToArray();
 
         public const string AssociateJailPath = "ActivateAssociateJail";   // class identity (single instance in the Jail scene)
 
@@ -78,6 +92,14 @@ namespace TS2MP.Shared
                 if (string.Equals(path, t.Path, StringComparison.Ordinal)) return t;
                 if (path.Length > t.Path.Length && path.EndsWith(t.Path, StringComparison.Ordinal) && path[path.Length - t.Path.Length - 1] == '/') return t;
             }
+            return null;
+        }
+
+        // The one trigger of a stage whose original call carries its own identity (0.1.3), or null.
+        public static StoryTrigger FindContextless(string stageKey)
+        {
+            if (stageKey == null) return null;
+            for (int i = 0; i < All.Length; i++) if (All[i].Contextless && string.Equals(All[i].StageKey, stageKey, StringComparison.Ordinal)) return All[i];
             return null;
         }
 
@@ -105,7 +127,7 @@ namespace TS2MP.Shared
         public static bool TryParse(byte[] b, out StoryAdvanceRequest r)
         {
             r = default(StoryAdvanceRequest);
-            if (b == null || b.Length < 8 || b[0] != Version || (b[3] != (byte)StoryTriggerKind.ReadNote && b[3] != (byte)StoryTriggerKind.BlackbaySale && b[3] != (byte)StoryTriggerKind.AssociateJail)) return false;
+            if (b == null || b.Length < 8 || b[0] != Version || b[3] < (byte)StoryTriggerKind.ReadNote || b[3] > (byte)StoryTriggerKind.Heist) return false;
             int kl = b[4]; if (kl < 1 || kl > MaxKeyChars || 5 + kl >= b.Length) return false;
             int pl = b[5 + kl]; if (pl < 1 || pl > MaxPathChars || 6 + kl + pl != b.Length) return false;
             string k, p;
@@ -185,6 +207,34 @@ namespace TS2MP.Shared
             if (!string.Equals(hostKey, r.StageKey, StringComparison.Ordinal)) { why = "host stage '" + hostKey + "' is not '" + r.StageKey + "' (original condition false)"; return ProposalCode.Stale; }
             return ProposalCode.Accepted;
         }
+
+        // 0.1.3: the original objective checked against the HOST's own knowledge. Busy = the evidence travels in another message and may
+        // still arrive (the client repeats the same request); NotAuthorized = the player is not where the objective is.
+        public static ProposalCode Verify(StoryTrigger t, StoryFacts f, out string why)
+        {
+            why = null;
+            if (t == null) { why = "not listed"; return ProposalCode.Invalid; }
+            if (t.Regions != null && Array.IndexOf(t.Regions, f.Region) < 0) { why = "Player 2 is in " + Regions.Name(f.Region) + ", not at the objective"; return ProposalCode.NotAuthorized; }
+            if (t.Hours != null)
+            {
+                if (float.IsNaN(f.Hour)) { why = "region clock unknown"; return ProposalCode.Busy; }
+                // the request travelled for a moment: the hour that has just ended (6 game minutes) still counts
+                if (Array.IndexOf(t.Hours, HourOf(f.Hour)) < 0 && Array.IndexOf(t.Hours, HourOf(f.Hour - 0.1f)) < 0) { why = "region hour " + HourOf(f.Hour) + " is outside the objective's hours"; return ProposalCode.Invalid; }
+            }
+            if (t.Keys != null)
+                foreach (var k in t.Keys)
+                    if (f.Key == null || f.Key(k) < 1) { why = "campaign key '" + k + "' not set on the host yet"; return ProposalCode.Busy; }
+            if (t.Items != null)
+                foreach (var id in t.Items)
+                    if (f.SeenItem == null || f.SeenItem(id) < t.Amount) { why = "item " + id + " x" + t.Amount + " was not seen in the shared inventory during this stage"; return ProposalCode.Busy; }
+            if (t.Kind == StoryTriggerKind.PoliceEscape)
+            {
+                if (f.PursuitActive) { why = "Player 2's pursuit is still running"; return ProposalCode.Busy; }
+                if (!f.PursuitSeen) { why = "no pursuit of Player 2 seen in this stage"; return ProposalCode.Busy; }
+            }
+            return ProposalCode.Accepted;
+        }
+        static int HourOf(float h) { int i = (int)Math.Floor(h); return ((i % 24) + 24) % 24; }
 
         // Client: which host index to follow. Returns false when nothing is to do.
         public static bool ClientShouldFollow(int localIndex, bool localBegun, StoryState shared) { return localBegun && shared != null && shared.Index != localIndex; }

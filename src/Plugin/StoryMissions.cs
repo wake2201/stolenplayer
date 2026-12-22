@@ -341,7 +341,9 @@ namespace TS2MP.Plugin
         {
             int idx; string key; bool free; var gm = _world.GameManagerObject; var sm = gm != null ? _gmStory(gm) : null;
             if (sm == null || !Local(out idx, out key, out free) || !string.Equals(key, storyDesc, StringComparison.Ordinal)) return "story unchanged";
-            _advance(sm);
+            _advanceBy = 2;
+            try { _advance(sm); } finally { _advanceBy = 0; }
+            if (_world.Host != null) _world.Host.PublishStory(2);   // 0.1.3: the committed actor decides whose PC runs a stage-start chase
             return "story " + idx + " -> " + _smStory(sm);
         }
 

@@ -403,7 +403,10 @@ namespace TS2MP.Plugin
         {
             _proposals++;
             uint rev; int sleepRegion; float sleepHours;
-            var code = _wh.HandleProposal(_node.RemoteInstanceId ?? "?", _remoteSlot, id, p, Now, out rev, out sleepRegion, out sleepHours);
+            ProposalCode code;
+            // 0.1.3: Player 2 always gets an answer; an exception in one handler neither swallows the request nor the rest of the queue
+            try { code = _wh.HandleProposal(_node.RemoteInstanceId ?? "?", _remoteSlot, id, p, Now, out rev, out sleepRegion, out sleepHours); }
+            catch (Exception ex) { _log.Error("PROPOSAL id=" + id + " " + p.Id + " failed on the host: answered Invalid", ex); code = ProposalCode.Invalid; rev = _reg.HeadRev; sleepRegion = Regions.None; sleepHours = float.NaN; }
             if ((p.Key == WorldKeys.VehicleTake || p.Key == WorldKeys.VehicleBuy || p.Key == WorldKeys.HideoutBuy || p.Key == WorldKeys.MedkitUse || p.Key == WorldKeys.ParcelCode) && _wh.LastNote != null) _log.Info("VEHICLE " + _wh.LastNote);
             if ((p.Key == WorldKeys.ObjectTxn || p.Key == WorldKeys.ObjectScene || p.Key == WorldKeys.ObjectInit) && _wh.LastNote != null) _log.Info("WOBJ " + _wh.LastNote);   // W4.2B: every object decision (also accepted ones)
             if (p.Key == WorldKeys.HeavyTxn && _wh.LastNote != null) _log.Info("HEAVY " + _wh.LastNote);   // H1: every lease decision on Player 2's requests

@@ -26,12 +26,12 @@ namespace TS2MP.Plugin
         bool _ok;
 
         static Type _whipT, _cuT, _paintT, _upItT, _upItemT, _dPanelT, _dUpT, _dTechT, _dShopT, _stockT, _compT;
-        static Func<object, object> _gmPs, _whipUs, _whipPaint, _upItems, _dPanelUp, _dTechList;
+        static Func<object, object> _dShopUps, _gmPs, _whipUs, _whipPaint, _upItems, _dPanelUp, _dTechList;
         static Func<object, int> _money, _whipEngineCost, _whipTractionCost, _whipBrakeCost, _whipDeduct, _cuEngine, _cuTraction, _cuBrake, _cuMaxE, _cuMaxT, _cuMaxB, _cuPriceE, _cuPriceT, _cuPriceB,
             _paintSave, _upCurrent, _itemCur, _itemAmount, _dUpCost, _dTechNr, _dShopCost, _stockBuy, _stockSell, _stockValue, _compValue;
         static Action<object, int> _setMoney, _setWhipDeduct, _setCuEngine, _setCuTraction, _setCuBrake, _setPaintSave, _setItemCur, _setCompValue;
         static Func<object, string> _cuPrefE, _cuPrefT, _cuPrefB, _paintPref, _itemPref, _dUpPref, _stockPref, _compName;
-        static Func<object, bool> _itemColor;
+        static Func<object, bool> _itemColor, _dUpAdvance; static Func<object, string> _dUpStory;
         static Func<object, System.Collections.IList> _itemCosts;
         static Func<string, int> _getInt; static Action<string, int> _setInt;
         static MethodInfo _refreshOnCar, _setColorRenderer, _setPricesZero;
@@ -111,6 +111,7 @@ namespace TS2MP.Plugin
             _setPricesZero = AccessTools.Method(_upItemT, "SetPricesToZero");
             _dPanelUp = Fast.Getter<object>(_dPanelT, "upgradeScriptSave"); _dUpCost = Fast.Getter<int>(_dUpT, "upgrade_cost"); _dUpPref = Fast.Getter<string>(_dUpT, "drone_upgrade_pref");
             _dTechList = Fast.Getter<object>(_dTechT, "drone_scripts"); _dTechNr = Fast.Getter<int>(_dTechT, "currentDroneNr"); _dShopCost = Fast.Getter<int>(_dShopT, "restore_cost");
+            _dShopUps = Fast.Getter<object>(_dShopT, "drone_upgrades"); _dUpAdvance = Fast.Getter<bool>(_dUpT, "advanceStory"); _dUpStory = Fast.Getter<string>(_dUpT, "storyName");
             _stockBuy = Fast.Getter<int>(_stockT, "buyAmount"); _stockSell = Fast.Getter<int>(_stockT, "sellAmount"); _stockValue = Fast.Getter<int>(_stockT, "stockValuee"); _stockPref = Fast.Getter<string>(_stockT, "playersharespref");
             _compName = Fast.Getter<string>(_compT, "companyName"); _compValue = Fast.Getter<int>(_compT, "shareValue"); _setCompValue = Fast.Setter<int>(_compT, "shareValue");
             var miss = new List<string>();
@@ -119,7 +120,7 @@ namespace TS2MP.Plugin
             if (_cuEngine == null || _cuTraction == null || _cuBrake == null || _setCuEngine == null || _setCuTraction == null || _setCuBrake == null || _cuMaxE == null || _cuMaxT == null || _cuMaxB == null || _cuPriceE == null || _cuPriceT == null || _cuPriceB == null || _cuPrefE == null || _cuPrefT == null || _cuPrefB == null || _refreshOnCar == null) miss.Add("CarUpgrades");
             if (_paintPref == null || _paintSave == null || _setPaintSave == null || _setColorRenderer == null) miss.Add("CarPaint");
             if (_upItems == null || _upCurrent == null || _itemCur == null || _setItemCur == null || _itemAmount == null || _itemPref == null || _itemColor == null || _itemCosts == null || _setPricesZero == null) miss.Add("UpgradeIt / UpgradeItem");
-            if (_dPanelUp == null || _dUpCost == null || _dUpPref == null || _dTechList == null || _dTechNr == null || _dShopCost == null) miss.Add("drone shop");
+            if (_dPanelUp == null || _dUpCost == null || _dUpPref == null || _dTechList == null || _dTechNr == null || _dShopCost == null || _dShopUps == null || _dUpAdvance == null || _dUpStory == null) miss.Add("drone shop");
             if (_stockBuy == null || _stockSell == null || _stockValue == null || _stockPref == null || _compName == null || _compValue == null || _setCompValue == null) miss.Add("StockManager / StockCompany");
             if (miss.Count > 0) { _log.Error("SHOP original members missing (" + string.Join(", ", miss.ToArray()) + "): those purchases stay refused on Player 2"); return false; }
             return true;
@@ -128,7 +129,22 @@ namespace TS2MP.Plugin
         internal string ReadinessProblem() { return _ok ? null : "shop transactions NOT READY (original members / hooks)"; }
 
         object Ps() { var gm = _world.GameManagerObject; var ps = gm != null ? _gmPs(gm) : null; var u = ps as UnityEngine.Object; return u != null && u ? ps : null; }
-        static IEnumerable<Component> All(Type t) { foreach (var o in Resources.FindObjectsOfTypeAll(t)) { var c = o as Component; if (c != null && c.gameObject.scene.IsValid()) yield return c; } }
+        // 0.1.3: only for Unity component types. DroneUpgrade / UpgradeItem are plain serializable classes: FindObjectsOfTypeAll returns null
+        // for them (host NullReferenceException on every drone / tool upgrade of Player 2, no answer, Player 2 timed out). They are read from
+        // the original components that own them: DroneTech.drone_scripts[].drone_upgrades and UpgradeIt.upgradeItems.
+        static IEnumerable<object> DroneUpgrades()
+        {
+            foreach (var tech in All(_dTechT))
+            {
+                var drones = _dTechList(tech) as System.Collections.IList; if (drones == null) continue;
+                foreach (var d in drones) { var ups = d != null ? _dShopUps(d) as System.Collections.IList : null; if (ups != null) foreach (var u in ups) if (u != null) yield return u; }
+            }
+        }
+        static IEnumerable<object> ToolItems()
+        {
+            foreach (var page in All(_upItT)) { var l = _upItems(page) as System.Collections.IList; if (l != null) foreach (var it in l) if (it != null) yield return it; }
+        }
+        static IEnumerable<Component> All(Type t) { var all = Resources.FindObjectsOfTypeAll(t); if (all != null) foreach (var o in all) { var c = o as Component; if (c != null && c.gameObject.scene.IsValid()) yield return c; } }
 
         // ================================================================ client: build the request from the original page
         static bool ClientPrefix(object __instance, MethodBase __originalMethod)
@@ -255,7 +271,9 @@ namespace TS2MP.Plugin
             if (code != ProposalCode.Accepted) { _refused++; _log.Info("SHOP P" + slot + " " + r + " -> " + code + " (" + why + ")"); return Remember(r.Nonce, code); }
             int before = _money(ps);
             _setMoney(ps, (int)Math.Max(int.MinValue, Math.Min(int.MaxValue, before + ShopRules.CashDelta(r))));
-            Deliver(r, f, target); _charged++;
+            try { Deliver(r, f, target); }
+            catch (Exception ex) { _setMoney(ps, before); _refused++; _log.Error("SHOP delivery of " + r + " failed: nothing charged", ex); return Remember(r.Nonce, ProposalCode.Invalid); }
+            _charged++;
             _log.Info("SHOP P" + slot + " " + r + " accepted: shared cash " + before + " -> " + _money(ps) + ", original keys / components written once");
             return Remember(r.Nonce, ProposalCode.Accepted);
         }
@@ -284,14 +302,14 @@ namespace TS2MP.Plugin
                     foreach (var paint in All(_paintT)) if (_paintPref(paint) == r.Pref) { target = paint; f.Found = true; var list = Fast.Getter<object>(_paintT, "color_list")(paint) as System.Collections.ICollection; f.Max = list != null ? list.Count : 0; f.HostPrice = ShopRules.PaintPriceBound; break; }
                     break;
                 case ShopKind.ToolUpgrade:
-                    foreach (var it in All(_upItemT)) if (_itemPref(it) == r.Pref)
+                    foreach (var it in ToolItems()) if (_itemPref(it) == r.Pref)
                     {
                         target = it; f.Found = true; f.Current = _itemCur(it); f.Max = _itemAmount(it); f.ChangeColor = _itemColor(it);
                         var costs = _itemCosts(it); f.HostPrice = costs != null && f.Current >= 0 && f.Current < costs.Count ? (int)costs[f.Current] : int.MaxValue; break;
                     }
                     break;
                 case ShopKind.DroneUpgrade:
-                    foreach (var up in All(_dUpT)) if (_dUpPref(up) == r.Pref) { target = up; f.Found = true; f.Current = _getInt(r.Pref); f.HostPrice = _dUpCost(up); break; }
+                    foreach (var up in DroneUpgrades()) if (_dUpPref(up) == r.Pref) { target = up; f.Found = true; f.Current = _getInt(r.Pref); f.HostPrice = _dUpCost(up); break; }
                     break;
                 case ShopKind.DroneRestore:
                     foreach (var tech in All(_dTechT)) { var l = _dTechList(tech) as System.Collections.IList; if (l != null && r.Value >= 0 && r.Value < l.Count) { target = l[r.Value]; f.Found = true; f.HostPrice = _dShopCost(l[r.Value]); break; } }
@@ -320,7 +338,10 @@ namespace TS2MP.Plugin
                 case ShopKind.ToolUpgrade:
                     ApplyTool(target, r.Pref, v, f.ChangeColor && v == 0 && f.Current >= f.Max); break;
                 case ShopKind.DroneUpgrade:
-                    _setInt(r.Pref, 1); break;
+                    _setInt(r.Pref, 1);
+                    // DroneUpgradePanel.BuyUpgrade IL_00c5..IL_0103 (story12 "flyby_upgrade3"): the host's own AdvanceStory, only at that stage
+                    if (_dUpAdvance(target) && StorySync.Instance != null) _log.Info("SHOP drone upgrade '" + r.Pref + "': " + StorySync.Instance.AdvanceIfStage(_dUpStory(target)));
+                    break;
                 case ShopKind.SharesBuy: case ShopKind.SharesSell:
                     _setInt(r.Pref, v); break;
                 case ShopKind.DroneRestore:
@@ -440,7 +461,7 @@ namespace TS2MP.Plugin
                     foreach (var paint in All(_paintT)) if (_paintPref(paint) == x.Pref && _paintSave(paint) != x.Value) { _setPaintSave(paint, x.Value); _setColorRenderer.Invoke(paint, new object[] { x.Value }); _log.Info("SHOP applied paint '" + x.Pref + "' = " + x.Value + " (original SetColorRenderer)"); }
                     break;
                 case ShopKind.ToolUpgrade:
-                    foreach (var it in All(_upItemT)) if (_itemPref(it) == x.Pref && _itemCur(it) != x.Value) { ApplyTool(it, x.Pref, x.Value, x.Value == 0 && _itemColor(it)); _log.Info("SHOP applied tool upgrade '" + x.Pref + "' = " + x.Value); }
+                    foreach (var it in ToolItems()) if (_itemPref(it) == x.Pref && _itemCur(it) != x.Value) { ApplyTool(it, x.Pref, x.Value, x.Value == 0 && _itemColor(it)); _log.Info("SHOP applied tool upgrade '" + x.Pref + "' = " + x.Value); }
                     break;
                 case ShopKind.StockValue:
                     foreach (var comp in All(_compT)) if (_compName(comp) + "_value" == x.Pref && _compValue(comp) != x.Value) _setCompValue(comp, x.Value);

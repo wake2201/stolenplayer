@@ -279,6 +279,10 @@ namespace TS2MP.Shared
         public const string DiscoveryPrefix = "w93d";    // W9.3.4 arg 0, keys "w93d0".."w93d7" (bucket = key hash & 7): host-committed DiscoveryBook (cameras, stash icons, residences)
         public const string DiscoveryReport = "w93dsc";  // W9.3.4 proposal DiscoveryEntry + nonce (Player 2 discovered one camera / stash / residence with the original code)
         public const string TipBuy = "w93tip";           // proposal TipBuyRequest (Player 2 buys one RobTips entry; the host charges the shared cash once)
+        public const string CountKey = "w93cnt";          // 0.1.3 arg 0: host-committed CampaignCounts (contracts, reputation, heavy items, money made; Contracts.cs)
+        public const string CountReport = "w93cntq";      // 0.1.3 proposal CountRequest 7 B (Player 2 claims a contract / sold a counted heavy item)
+        public const string StolenCarBookKey = "w93cars"; // 0.1.3 arg 0: host-committed StolenCarBook (delivered / sold cars, removed garage parts; StolenCars.cs)
+        public const string StolenCarReport = "w93carq";  // 0.1.3 proposal StolenCarRequest 12 B (Player 2 delivered / sold a stolen car or took a part off)
         public const string DigReport = "w93dig";        // 0.1.3 proposal DigRequest (Player 2 finished digging one original DigHole; Dig.cs)
         public static bool IsW933(string k) { return k != null && k.Length > 3 && k[0] == 'w' && k[1] == '9' && k[2] == '3'; }
         public const string StorageTxn = "storageTxn";   // Session scope (arg 0): client proposal, one storage transfer (StorageTxnRequest; 14 B = with storage kind, W3)

@@ -452,6 +452,7 @@ namespace TS2MP.Shared
         public Func<PersonalXp, ProposalCode> P2XpHook;             // W7.2 host plugin: persistent Player-2 XP
         public Func<byte, StateEntry, ProposalCode> XpHook;          // W9.1 host plugin: shared XP reports / acks (SharedXpSync)
         public Func<byte, StateEntry, ProposalCode> W9Hook;          // W9 host plugin: death / bank / home proposals (LifeSync)
+        public int HeavySaleCredits;                                // 0.1.3 Player 2's granted heavy sales not yet counted as stolen heavy items (CountSync)
         public Func<byte, StateEntry, ProposalCode> W933Hook;        // W9.3.3 host plugin: shared missions / routines / RobTips proposals (W933Router)
         public Func<byte, LocAlertRequest, ProposalCode> LocAlertHook;   // 0.1.2 host plugin: Player 2's location alert calls (RecognitionSync)
         public readonly LocAlertBook LocAlerts = new LocAlertBook();
@@ -1106,9 +1107,16 @@ namespace TS2MP.Shared
                         if (c != ProposalCode.Accepted) { Heavy.SaleRefused++; return c; }
                         known = true;
                     }
-                    return Heavy.Sell(slot, region, t.Ns, t.Hash, t.Lease, known, t.Cargo, now, Reg, Outbox, out why);
+                    var sold = Heavy.Sell(slot, region, t.Ns, t.Hash, t.Lease, known, t.Cargo, now, Reg, Outbox, out why);
+                    if (sold == ProposalCode.Accepted && slot == 2) HeavySaleCredits++;
+                    return sold;
                 }
-                case HeavyOp.Unsell: lease = t.Lease; return Heavy.Unsell(slot, t.Ns, t.Hash, t.Lease, now, Reg, Outbox, out why);
+                case HeavyOp.Unsell:
+                {
+                    lease = t.Lease; var back = Heavy.Unsell(slot, t.Ns, t.Hash, t.Lease, now, Reg, Outbox, out why);
+                    if (back == ProposalCode.Accepted && slot == 2 && HeavySaleCredits > 0) HeavySaleCredits--;
+                    return back;
+                }
                 case HeavyOp.Unpack:
                 {
                     // W6B.2: mission-box unpacking. Player 2: the host's own box must lie on the host's mission table (its original

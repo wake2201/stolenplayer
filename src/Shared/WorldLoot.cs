@@ -318,11 +318,13 @@ namespace TS2MP.Shared
 
     public static class LootKeys
     {
+        public const string RawPrefix = "=";                  // 0.1.3: "=<key>" sets exactly that campaign key to Day (stolen cars and their parts)
         public static string Day(string name) { return "ItemDay_" + name; }
         public static string Picked(string name) { return "Item_" + name; }
         // Never moves a respawn day backwards (a later original pick of a same-named object may already be newer).
         public static void Apply(IKeyStore k, LootTake t)
         {
+            if (t.Name.StartsWith(RawPrefix, StringComparison.Ordinal)) { k.Set(t.Name.Substring(RawPrefix.Length), t.Day); return; }
             string d = Day(t.Name);
             if (k.Get(d) < t.Day) k.Set(d, t.Day);
             if (t.ItemFlag && k.Get(Picked(t.Name)) != 1) k.Set(Picked(t.Name), 1);

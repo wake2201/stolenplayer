@@ -444,6 +444,7 @@ namespace TS2MP.Plugin
                 if (!WriteNow()) { _book.Restore(before); _log.Warn("P2INV report not committed (durable write failed): Busy, nothing changed"); return ProposalCode.Busy; }
                 _dirtyFile = false;
                 if (delta != 0) ApplyWallet(wseq, delta, "Player-2 money change (report, spend +" + (rep.Spend - before.Rec.Spend) + ")");
+                CountSync.HostIncome(delta + (int)(rep.Spend - before.Rec.Spend));   // 0.1.3: Player 2's sales count for the campaign's money made
                 _world.Host.CommitP2(_book.Rec);
                 _log.Info("P2INV report committed: " + _book.Rec);
             }
@@ -641,6 +642,29 @@ namespace TS2MP.Plugin
             _dirtyFile = false; _lootTakes++;
             _world.Host.CommitP2(_book.Rec);
             _log.Info("P2INV world pickup #" + txn + " committed: " + take + " -> Player 2 now " + _book.Rec.CountOf(take.ItemId) + " (host seq " + seq + ", world journal " + _book.World.Count + ")");
+            return ProposalCode.Accepted;
+        }
+
+        // 0.1.3: campaign keys written by a validated Player-2 step (stolen car delivered / sold, garage part removed) and the part's item in
+        // the shared locker (0 = none). ONE atomic p2inv write first, so key and item survive or vanish together; failure: nothing changed.
+        internal ProposalCode HostKeyTake(int lockerItem, out string why, params LootTake[] takes)
+        {
+            why = null;
+            if (_book == null || _keys == null) { why = "no Player-2 book yet"; return ProposalCode.Busy; }
+            object item = null;
+            if (lockerItem > 0)
+            {
+                var items = Items(Ps()); if (items != null) foreach (var o in items) if (o != null && _id(o) == lockerItem) { item = o; break; }
+                if (item == null) { why = "item " + lockerItem + " unknown"; return ProposalCode.Busy; }
+            }
+            var mark = _book.Mark(); uint seq = 0; bool ok = true;
+            foreach (var t in takes) { seq = _book.NextHostSeq(); ok &= _book.AddWorldTake(seq, t); }
+            if (ok && item != null) ok = _book.AddHostEntry(seq, JournalKind.HostLocker, lockerItem, +1);
+            if (!ok) { _book.Restore(mark); why = "journal full (host never saved)"; return ProposalCode.Busy; }
+            if (!WriteNow()) { _book.Restore(mark); why = "durable write failed"; return ProposalCode.Busy; }
+            foreach (var t in takes) LootKeys.Apply(_keys, t);
+            if (item != null) { string k = StorageKind.KeyPrefix(StorageKind.Locker) + lockerItem; _set(k, _get(k) + 1); _setLock(item, _lock(item) + 1); }
+            _set(HostMarkKey, (int)seq); _dirtyFile = false;
             return ProposalCode.Accepted;
         }
 

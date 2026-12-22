@@ -29,17 +29,19 @@ namespace TS2MP.Plugin
     // W9.3.3: one host hook / one client result hook for every "w93*" proposal (missions here, routines / RobTips in KnowledgeSync).
     internal static class W933Router
     {
-        public static Func<byte, StateEntry, ProposalCode> Missions, Knowledge;
-        public static Func<uint, ProposalCode, bool> MissionsResult, KnowledgeResult;
+        public static Func<byte, StateEntry, ProposalCode> Missions, Knowledge, Cars, Counts;
+        public static Func<uint, ProposalCode, bool> MissionsResult, KnowledgeResult, CarsResult, CountsResult;
         public static ProposalCode Host(byte slot, StateEntry p)
         {
             if (p.Key == WorldKeys.MissionAccept || p.Key == WorldKeys.MissionStep) return Missions != null ? Missions(slot, p) : ProposalCode.Busy;
             if (p.Key == WorldKeys.HabitReport || p.Key == WorldKeys.TipBuy || p.Key == WorldKeys.DiscoveryReport || p.Key == WorldKeys.DigReport) return Knowledge != null ? Knowledge(slot, p) : ProposalCode.Busy;
+            if (p.Key == WorldKeys.CountReport) return Counts != null ? Counts(slot, p) : ProposalCode.Busy;
+            if (p.Key == WorldKeys.StolenCarReport) return Cars != null ? Cars(slot, p) : ProposalCode.Busy;
             return ProposalCode.Invalid;
         }
         public static bool Result(uint id, ProposalCode code)
         {
-            return (MissionsResult != null && MissionsResult(id, code)) || (KnowledgeResult != null && KnowledgeResult(id, code));
+            return (MissionsResult != null && MissionsResult(id, code)) || (KnowledgeResult != null && KnowledgeResult(id, code)) || (CarsResult != null && CarsResult(id, code)) || (CountsResult != null && CountsResult(id, code));
         }
         public static void Install(WorldSync world)
         {

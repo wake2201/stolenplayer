@@ -152,6 +152,14 @@ namespace TS2MP.Shared
 
     public enum MissionStepResult { Refused, Duplicate, Counted, Completed }
 
+    // 0.1.3: one row of the original job page (Mission_UI_Object.OnEnable IL_0119..IL_01ee), decided from the shared level and key.
+    public enum MissionRow : byte { Hidden = 0, Offer = 1, Accepted = 2 }
+    public static class MissionBoardRules
+    {
+        public static MissionRow Want(int level, int required, int key) { return level < required || key >= 2 ? MissionRow.Hidden : key == 1 ? MissionRow.Accepted : MissionRow.Offer; }
+        public static bool Differs(MissionRow want, bool rowOn, bool rowAccepted) { return want == MissionRow.Hidden ? rowOn : !rowOn || rowAccepted != (want == MissionRow.Accepted); }
+    }
+
     public static class MissionBookRules
     {
         // Scene-path identity of one Mission_Item (both PCs load the same scene file): FNV-1a over house, mission and the path.
@@ -451,7 +459,7 @@ namespace TS2MP.Shared
         {
             if (!Valid(k, key)) return false;
             if (k == DiscoveryKind.Residence) { const string suf = "_discover"; if (!key.EndsWith(suf, StringComparison.Ordinal)) return false; int n = key.Length - suf.Length; return n >= 1 && n <= 4 && Digits(key, 0, n); }
-            if (k == DiscoveryKind.Stash) return Prefix(key, "Stash", true) || Prefix(key, "dig", true);
+            if (k == DiscoveryKind.Stash) return Prefix(key, "Stash", true) || Prefix(key, "dig", true) || DigCatalog.Find(key) != null;   // 0.1.3: dig_madison5, dig_hideout, hillville_dig1 ... (every hole of the scene files)
             return Prefix(key, "Camera_", false) || Prefix(key, "warehouse_camera", false);
         }
         static bool Digits(string s, int from, int n) { for (int i = from; i < from + n; i++) if (s[i] < '0' || s[i] > '9') return false; return true; }

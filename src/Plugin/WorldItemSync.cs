@@ -317,6 +317,27 @@ namespace TS2MP.Plugin
             return true;
         }
 
+        // 0.1.3 buried loot (KnowledgeSync.Dig.cs). Host's own dig: the original object the host just spawned (original physics here).
+        internal bool HostRegisterBuried(GameObject go, out uint wid, out string why)
+        {
+            wid = 0; var pick = go != null ? go.GetComponent(_pickT) : null; if (pick == null) { why = "no Pickupable"; return false; }
+            var p = go.transform.position; var q = go.transform.rotation; int region = _world.LocalRegion;
+            if (BuriedCommit(region, _pickId(pick), new Vec3(p.x, p.y, p.z), Quat16.From(q.x, q.y, q.z, q.w), out wid, out why) != ProposalCode.Accepted) return false;
+            Bind(wid, _pickId(pick), pick, true); return true;
+        }
+        // Player 2's dig: the item exists only as a shared item (origin: the world, no inventory side), in any region.
+        internal ProposalCode HostPlaceBuried(int region, int itemId, Vec3 pos, out uint wid, out string why) { return BuriedCommit(region, itemId, pos, Quat16.From(0f, 0f, 0f, 1f), out wid, out why); }
+        ProposalCode BuriedCommit(int region, int itemId, Vec3 pos, Quat16 rot, out uint wid, out string why)
+        {
+            wid = 0; if (!_ok || !_host || _world.Host == null) { why = "no host registry"; return ProposalCode.Busy; }
+            if (_world.GameManagerObject == null) { why = "host scene loading"; return ProposalCode.Busy; }
+            if (!Shareable(ItemOf(itemId))) { why = "item " + itemId + " is no ordinary shared item (heavy / story)"; return ProposalCode.Invalid; }
+            var t = new ItemTxnRequest { Op = ItemOp.Drop, Txn = 0, ItemId = itemId, Region = region, Pos = pos, Rot = rot, Loot = true };
+            var code = _world.Host.Items.Check(1, region, t, out why); if (code != ProposalCode.Accepted) return code;
+            wid = _world.Host.Items.Apply(1, region, t, _world.Host.Reg, _world.Host.Outbox); _world.FlushOutbox(); _drops++;
+            return ProposalCode.Accepted;
+        }
+
         // W9.1 (WP7): a crashed / signal-lost drone's ORIGINAL drop object (DroneManager.ActivateDrone out of range) becomes one
         // shared registry item of the current region: the other PC shows the item's original drop_object, either player claims it
         // once through the normal pickup transaction (into the picker's backpack; never duplicated). Host: committed directly
@@ -898,7 +919,7 @@ namespace TS2MP.Plugin
             var p = go.GetComponent(_pickT);
             if (p == null) { UnityEngine.Object.Destroy(go); _log.Warn("WITEM drop_object of item " + it.ItemId + " has no Pickupable: not shown"); return; }
             _setPickId(p, it.ItemId); _setPickDropped(p, true);
-            if (_itemX10(item) > 0) _setPickX10(p, true); else { _setPickXp(p, false); go.name = "dropped"; }
+            if (_itemX10(item) > 0) _setPickX10(p, true); else { if (!it.Loot) _setPickXp(p, false); go.name = "dropped"; }   // 0.1.3: loot nobody owned yet keeps its original pickup XP
             _setPickDestroy(p, false);
             var rb = go.GetComponent<Rigidbody>();
             if (rb != null) { rb.isKinematic = true; rb.useGravity = false; }

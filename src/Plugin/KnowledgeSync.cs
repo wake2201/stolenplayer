@@ -365,12 +365,13 @@ namespace TS2MP.Plugin
         {
             if (_world.GameManagerObject == null) return ProposalCode.Busy;
             if (p.Key == WorldKeys.DiscoveryReport) return HostDiscovery(slot, p);
+            if (p.Key == WorldKeys.DigReport) return HostDig(slot, p);
             return p.Key == WorldKeys.TipBuy ? HostTip(slot, p) : HostHabit(slot, p);
         }
 
         bool OnResult(uint id, ProposalCode code)
         {
-            if (OnDiscoveryResult(id, code)) return true;
+            if (OnDiscoveryResult(id, code) || OnDigResult(id, code)) return true;
             uint n; if (_habitPending.TryGetValue(id, out n)) { _habitPending.Remove(id); if (code != ProposalCode.Accepted && code != ProposalCode.Unchanged) _reported.Clear(); return true; }
             TipPending p; if (!_tipPending.TryGetValue(id, out p)) return false;
             _tipPending.Remove(id);
@@ -400,7 +401,7 @@ namespace TS2MP.Plugin
             if (!_ok) return;
             double now = Now;
             OriginalNotify.Pump();
-            ScenePass(now);
+            ScenePass(now); DigFrame(now);
             if (_host)
             {
                 if (now >= _nextFlush) { bool dd = false; foreach (var d in _discDirty) dd |= d; if (dd) { FlushDiscoveries(); _world.FlushOutbox(); } }
@@ -475,7 +476,7 @@ namespace TS2MP.Plugin
             get
             {
                 return "KNOW_STATS residents=" + _habits.Count + " reports=" + _habitReports + " merged=" + _habitMerged + " applied=" + _habitApplied + " presented=" + _presented + " spots=" + _spots + " uiRefreshes=" + _uiRefreshes + " (" + _uiBoxes + " boxes) latency samples=" + _latSamples + " maxApply=" + _latMaxApply.ToString("0.00") + "ms maxUi=" + _latMaxUi.ToString("0.00") + "ms maxRoundTrip=" + _latMaxRound.ToString("0.0") + "ms meanOneWay=" + (_latSamples > 0 ? (_latSumEnd / _latSamples).ToString("0.0") : "-") + "ms"
-                    + " tips=" + _tips.Count + " tipBuys=" + _tipBuys + " charged=" + _tipCharged + " refused=" + _tipRefused + " followed=" + _tipFollowed + DiscoveryStats;
+                    + " tips=" + _tips.Count + " tipBuys=" + _tipBuys + " charged=" + _tipCharged + " refused=" + _tipRefused + " followed=" + _tipFollowed + DiscoveryStats + DigStats;
             }
         }
     }

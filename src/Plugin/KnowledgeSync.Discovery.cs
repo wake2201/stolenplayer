@@ -48,6 +48,7 @@ namespace TS2MP.Plugin
                 _h.Patch(icon, postfix: new HarmonyMethod(AccessTools.Method(typeof(KnowledgeSync), "StashPostfix")));
                 _h.Patch(enter, postfix: new HarmonyMethod(AccessTools.Method(typeof(KnowledgeSync), "ResidencePostfix")));
                 _discOk = true;
+                InitDig();   // 0.1.3 DigHole (KnowledgeSync.Dig.cs)
             }
             if (_dmReq == null || _dmSetPref == null) _log.Warn("KNOW Diamond_Marker fields not found: hint bulbs refresh only on the next scene load");
         }
@@ -133,6 +134,7 @@ namespace TS2MP.Plugin
                 {
                     if (_disc.ContainsKey(e.Id)) continue;
                     _disc[e.Id] = e; _discReported.Remove(e.Id);
+                    if (e.Kind == DiscoveryKind.Stash && DigWaiting(e.Key)) continue;   // 0.1.3: Player 2's own dig, its answer runs the original
                     int n = ApplyDiscovery(e);
                     if (n > 0 || DiscoveryBook.Persistable(e.Kind, e.Key)) _log.Info("KNOW " + e + " discovered by the other player: applied (" + n + " loaded object(s))");
                 }
@@ -156,6 +158,7 @@ namespace TS2MP.Plugin
                 else if (e.Kind == DiscoveryKind.Stash)
                 {
                     foreach (var o in UnityEngine.Object.FindObjectsOfType(_stashT)) if (_stashPref(o) == e.Key && !_stashDeleted(o)) { _destroyIcon(o); n++; }
+                    if (DigCatalog.Find(e.Key) != null) n += ClearHoles(new HashSet<string>(StringComparer.Ordinal) { e.Key });
                 }
                 else
                 {
@@ -209,6 +212,7 @@ namespace TS2MP.Plugin
                     {
                         if (cams.Count > 0) foreach (var o in UnityEngine.Object.FindObjectsOfType(_camT)) { var k = _camPref(o); if (k != null && cams.Contains(k) && !_camDisabled(o)) { _spotCamera(o); objs++; } }
                         if (stashes.Count > 0) foreach (var o in UnityEngine.Object.FindObjectsOfType(_stashT)) { var k = _stashPref(o); if (k != null && stashes.Contains(k) && !_stashDeleted(o)) { _destroyIcon(o); objs++; } }
+                        if (stashes.Count > 0) objs += ClearHoles(stashes);
                         if (res.Count > 0) foreach (var o in UnityEngine.Object.FindObjectsOfType(_posT)) { var k = _posPref(o); if (k != null && res.Contains(k)) { if (_getInt(k) != 1) _setInt(k, 1); objs++; } }
                     }
                     _discApplied += objs;

@@ -59,14 +59,15 @@ namespace TS2MP.Shared
         // (protocol 19), so the record stays 34 B and 30 items still fit one registry value.
         public bool Settled;
         public const int WireSize = 34;
-        const byte SettledBit = 0x80;
+        const byte SettledBit = 0x80, LootBit = 0x40;
+        public bool Loot;        // 0.1.3 (protocol 72): dug-up loot nobody owned yet - the picker gets the original pickup XP
 
-        public void Write(NetDataWriter w) { w.Put(Id); w.Put(ItemId); w.Put(Origin); w.Put(OriginTxn); w.Put(Pos.X); w.Put(Pos.Y); w.Put(Pos.Z); Rot.Write(w); w.Put((byte)((Sim & 0x7F) | (Settled ? SettledBit : 0))); }
+        public void Write(NetDataWriter w) { w.Put(Id); w.Put(ItemId); w.Put(Origin); w.Put(OriginTxn); w.Put(Pos.X); w.Put(Pos.Y); w.Put(Pos.Z); Rot.Write(w); w.Put((byte)((Sim & 0x3F) | (Settled ? SettledBit : 0) | (Loot ? LootBit : 0))); }
         public static WorldItem Read(NetDataReader r)
         {
             var i = new WorldItem { Id = r.GetUInt(), ItemId = r.GetInt(), Origin = r.GetByte(), OriginTxn = r.GetUInt() };
             i.Pos = new Vec3(r.GetFloat(), r.GetFloat(), r.GetFloat()); i.Rot = Quat16.Read(r);
-            byte b = r.GetByte(); i.Sim = (byte)(b & 0x7F); i.Settled = (b & SettledBit) != 0;
+            byte b = r.GetByte(); i.Sim = (byte)(b & 0x3F); i.Settled = (b & SettledBit) != 0; i.Loot = (b & LootBit) != 0;
             return i;
         }
         public override string ToString() { return "#" + Id + " item " + ItemId + " P" + Origin + (Settled ? " settled" : " falling") + " at " + Pos; }
@@ -117,6 +118,7 @@ namespace TS2MP.Shared
     public struct ItemTxnRequest
     {
         public ItemOp Op; public uint Txn; public uint WorldId; public int ItemId; public int Region; public Vec3 Pos; public Quat16 Rot;
+        public bool Loot;        // host in place only, never on the wire (WorldItem.Loot)
         public const int WireSize = 37;
         public byte[] Encode()
         {
@@ -286,7 +288,7 @@ namespace TS2MP.Shared
             {
                 case ItemOp.Drop:
                     id = ++_next; if (id == 0) id = ++_next;
-                    l.Add(new WorldItem { Id = id, ItemId = t.ItemId, Origin = slot, OriginTxn = t.Txn, Pos = t.Pos, Rot = t.Rot, Sim = slot });
+                    l.Add(new WorldItem { Id = id, ItemId = t.ItemId, Origin = slot, OriginTxn = t.Txn, Pos = t.Pos, Rot = t.Rot, Sim = slot, Loot = t.Loot });
                     Drops++; break;
                 case ItemOp.Place:   // W9.3.3: already at rest where the thrower's original physics left it
                     id = ++_next; if (id == 0) id = ++_next;

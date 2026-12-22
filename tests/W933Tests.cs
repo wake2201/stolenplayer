@@ -184,7 +184,7 @@ static class W933Tests
         Expect(ro.Contains("_resume = true; _resumePrime = prime;") && ro.Contains("_complete(p.Mi)") && ro.Contains("finally { _resume = false;"), "original step after the commit with the shared count");
         Expect(ms.Contains("var it = _loadAll.Invoke(o, null) as IEnumerator;") && ms.Contains("_miMarker(o) != null) continue;"), "stars via the original LoadAll, never twice");
         Expect(Src("Plugin", "WorldObjectSync.cs").Contains("if (MissionSync.Active && _b.MissionObject(kind, c)) return false;"), "Player 2 may use mission windows / breakables");
-        var mo = Between(Src("Plugin", "WorldObjectBridge.cs"), "public bool MissionObject(", "public bool StoryCritical(");
+        var mo = Between(Src("Plugin", "WorldObjectBridge.cs"), "public bool MissionObject(", "// 0.1.3: a practice object");
         Expect(mo.Contains("!_lwTut(c)") && !mo.Contains("Lockpick"), "tutorial windows and story locks stay blocked");
         var wt = Src("Shared", "WorldTime.cs");
         Expect(wt.Contains("WorldKeys.IsW933(p.Key)") && wt.Contains("if (p.ScopeArg != senderSlot || senderSlot != 2) code = ProposalCode.NotAuthorized;"), "host dispatch: only Player 2 for itself");

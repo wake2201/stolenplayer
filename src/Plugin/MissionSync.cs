@@ -34,7 +34,7 @@ namespace TS2MP.Plugin
         public static ProposalCode Host(byte slot, StateEntry p)
         {
             if (p.Key == WorldKeys.MissionAccept || p.Key == WorldKeys.MissionStep) return Missions != null ? Missions(slot, p) : ProposalCode.Busy;
-            if (p.Key == WorldKeys.HabitReport || p.Key == WorldKeys.TipBuy || p.Key == WorldKeys.DiscoveryReport) return Knowledge != null ? Knowledge(slot, p) : ProposalCode.Busy;
+            if (p.Key == WorldKeys.HabitReport || p.Key == WorldKeys.TipBuy || p.Key == WorldKeys.DiscoveryReport || p.Key == WorldKeys.DigReport) return Knowledge != null ? Knowledge(slot, p) : ProposalCode.Busy;
             return ProposalCode.Invalid;
         }
         public static bool Result(uint id, ProposalCode code)
@@ -143,6 +143,7 @@ namespace TS2MP.Plugin
                 W933Router.Install(world);
                 UnityEngine.SceneManagement.SceneManager.sceneLoaded += OnSceneLoaded;
                 _inst = this; _ok = true;
+                _board = new MissionBoard(_log, _getInt);
                 _log.Info("MISSION shared residence missions ready (" + (_host ? "host: one campaign, Player-2 accepts / steps validated once" : "client: accepts and steps are host transactions, the original runs after the commit") + "; listed story tasks keep W6B.3)");
             }
             catch (Exception ex) { _log.Error("MISSION init failed (shared missions disabled)", ex); if (_h != null) { try { _h.UnpatchSelf(); } catch { } _h = null; } }
@@ -157,6 +158,8 @@ namespace TS2MP.Plugin
             if (_inst == this) _inst = null;
             _ok = false;
         }
+
+        MissionBoard _board; double _nextBoard;   // 0.1.3: the original job page (MissionBoard.cs)
 
         static bool Listed(int house, int mission) { return MissionTargets.Find(house, mission) != null; }
         object Gm() { return _world.GameManagerObject; }
@@ -204,7 +207,7 @@ namespace TS2MP.Plugin
 
         Mis Find(int house, int mission) { foreach (var m in _catalog) if (m.House == house && m.Mission == mission) return m; return null; }
 
-        void OnSceneLoaded(UnityEngine.SceneManagement.Scene s, UnityEngine.SceneManagement.LoadSceneMode m) { _catalog.Clear(); _nextCatalog = 0; _head = uint.MaxValue; _book = _host ? _book : new MissionBook(); _live = false; }   // queued popups survive the load (shown once the new world UI exists)
+        void OnSceneLoaded(UnityEngine.SceneManagement.Scene s, UnityEngine.SceneManagement.LoadSceneMode m) { _catalog.Clear(); if (_board != null) _board.SceneChanged(); _nextCatalog = 0; _head = uint.MaxValue; _book = _host ? _book : new MissionBook(); _live = false; }   // queued popups survive the load (shown once the new world UI exists)
 
         // ---------------------------------------------------------------- hooks
         static void PlantedPre(object __instance) { _ctxPlant = __instance; }
@@ -539,6 +542,11 @@ namespace TS2MP.Plugin
             double now = Now;
             if (_announce.Count > 0) DrainAnnounce();
             OriginalNotify.Pump();
+            if (now >= _nextBoard && _node.IsConnected && _catalog.Count > 0)
+            {
+                _nextBoard = now + 1.0;
+                try { _board.Tick(Ps()); } catch (Exception ex) { _log.Error("MISSION board", ex); _nextBoard = now + 30.0; }
+            }
             if (_host)
             {
                 if (now < _nextPoll || _world.Host == null || Gm() == null) return;
@@ -627,7 +635,7 @@ namespace TS2MP.Plugin
             {
                 return "MISSION_STATS catalog=" + _catalog.Count + " steps=" + _steps + " accepts=" + _accepts + " counted=" + _counted + " completed=" + _completed + " duplicates=" + _dups
                     + " refused=" + _refused + " hostSteps=" + _hostSteps + " followed=" + _followed + " stars=" + _stars + " presented=" + _presented + " popups=" + _announced + " timeouts=" + _timeouts
-                    + " pending=" + _pending.Count + " awaiting=" + _awaiting.Count + " | " + _book.Summary();
+                    + (_board != null ? " " + _board.Stats : "") + " pending=" + _pending.Count + " awaiting=" + _awaiting.Count + " | " + _book.Summary();
             }
         }
     }

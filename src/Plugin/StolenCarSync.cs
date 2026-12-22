@@ -4,7 +4,7 @@
 //   CMS_Part.PartDisabled(true)            prefix / postfix: a part taken off on the lift
 // Player 1: the original runs, the host book follows. Player 2: proposed, then the original runs once after the commit (delivery, sale);
 // a removed part goes to the shared locker on the host and disappears on both PCs through the original CMS_Part.AssignPrefs.
-// Not shared: the drive itself (the other player does not see the stolen car move) and which car stands on whose lift.
+// 0.1.8: the theft (TheftSync) and the drive in the region (VehicleSync.Stolen) are shared too.
 // Cost: one registry head compare per frame; scene searches only after a committed change; 0 allocations otherwise.
 using System;
 using System.Collections;
@@ -33,9 +33,11 @@ namespace TS2MP.Plugin
         public bool Ready { get { return _ok; } }
         static double Now { get { return Time.realtimeSinceStartup; } }
 
-        public StolenCarSync(SessionNode node, InstanceLog log, WorldSync world)
+        readonly VehicleSync _veh;   // 0.1.8: the stealable cars are shared vehicles of their region until the delivery
+
+        public StolenCarSync(SessionNode node, InstanceLog log, WorldSync world, VehicleSync veh)
         {
-            _node = node; _log = log; _world = world; _host = node.Role == Role.Host; _h = new Harmony("ts2mp.stolencars");
+            _veh = veh; _node = node; _log = log; _world = world; _host = node.Role == Role.Host; _h = new Harmony("ts2mp.stolencars");
             var ps = AccessTools.TypeByName("PlayerScript"); var gm = AccessTools.TypeByName("GameManager"); var inv = AccessTools.TypeByName("Inventory"); var btn = AccessTools.TypeByName("Item_Button"); var item = AccessTools.TypeByName("ItemID");
             var scm = AccessTools.TypeByName("StolenCarsManager"); var part = AccessTools.TypeByName("CMS_Part"); var sp = AccessTools.TypeByName("SPrefs");
             _carT = AccessTools.TypeByName("CarController"); _homeT = AccessTools.TypeByName("StolenCarHideout"); _cmsT = AccessTools.TypeByName("CMS_Car"); _liftT = AccessTools.TypeByName("CMS_Manager");
@@ -105,7 +107,7 @@ namespace TS2MP.Plugin
             var gm = _world.GameManagerObject; if (gm == null || (!_garage(gm) && !_noGarage(car))) return true;           // the original's "you_need_garage"
             var c = StolenCarCatalog.Find(_carName(car)); if (c == null) return true;
             if (_book.State[c.Index] != StolenCarState.InRegion) { if (_refused++ < 20) _log.Info("CARS delivery of " + c.Name + " refused: already delivered by the other player"); return false; }
-            if (_host) { state = c.Index + 1; return true; }
+            if (_host) { state = c.Index + 1; if (_veh != null) _veh.StolenDelivered(c.Index); return true; }   // 0.1.8: seats end before the original trip home starts
             if (!Live || Asked(StolenCarOp.Deliver, c.Index, 0)) return false;
             Ask(StolenCarOp.Deliver, c.Index, 0, 0).Vehicle = car; return false;
         }
@@ -174,7 +176,7 @@ namespace TS2MP.Plugin
         }
         static LootTake Raw(string key, int value) { return new LootTake { Ns = IdentityNamespace.MainScene, ItemId = -1, Name = LootKeys.RawPrefix + key, Day = value }; }
 
-        void Publish() { if (_world.Host == null) return; _world.Host.CommitW9(0, WorldKeys.StolenCarBookKey, _book.ToBytes()); _world.FlushOutbox(); Apply(); }
+        void Publish() { if (_world.Host == null) return; _world.Host.CommitW9(0, WorldKeys.StolenCarBookKey, _book.ToBytes()); if (_veh != null) _veh.StolenBook(_book); _world.FlushOutbox(); Apply(); }
 
         // ---------------- Player 2 ----------------
         bool OnResult(uint id, ProposalCode code)

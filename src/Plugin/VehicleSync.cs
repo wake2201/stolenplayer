@@ -140,6 +140,7 @@ namespace TS2MP.Plugin
             public Vector3 GroundLogPos; public double GroundLogAt = -100; public WheelVis[] DiagWheels; public int RayGround, RayOwnSkipped, RayKept, RayMiss;
             public readonly double[] SlowAt = { -1, -1, -1 }; public readonly bool[] SlowRep = new bool[VehicleDoors.Count];
             public bool Active { get { return Go != null && Go.activeInHierarchy; } }
+            public bool WasActive, Detached; public Vector3 Origin;   // 0.1.8 stolen cars: last seen activity, taken out of their building, original place
             public bool Placed;   // V1.2: the original (InitiateMainCar) or the mod gave the object a valid pose in this scene
             public bool Arranged; // V1.4: the hideout layout fixed its place in this scene (never rearranged afterwards)
         }
@@ -445,7 +446,7 @@ namespace TS2MP.Plugin
         int Pref(string k) { try { return _prefInt(k); } catch { return 0; } }
         float PrefF(string k) { try { return _prefFloat(k); } catch { return -1f; } }
         static string CarName(int carNr) { return carNr == 0 ? "Ranger" : carNr == 1 ? "Shadowhawk" : "car" + carNr; }
-        static string CarName(ushort id) { return id == VehicleIds.None ? "-" : CarName(VehicleIds.ToCarNr(id)); }
+        static string CarName(ushort id) { return id == VehicleIds.None ? "-" : VehicleIds.IsStolen(id) ? StolenCarCatalog.All[VehicleIds.StolenIndex(id)].Name : CarName(VehicleIds.ToCarNr(id)); }
 
         // ======================================================================== per frame
         public void Update()
@@ -478,13 +479,18 @@ namespace TS2MP.Plugin
             if (gm != null && _local.Count > 0 && region != Regions.None)
             {
                 var ps = _gmPS(gm);
-                if (_gmLoaded(gm) && TravelRules.IsFleetRegion(region))
+                bool fleetRegion = TravelRules.IsFleetRegion(region);
+                if (_gmLoaded(gm)) { StolenFrame(now, gm, region); FollowDelivery(now, gm); }
+                if (_gmLoaded(gm) && (fleetRegion || TravelRules.StealRegion(region)))
                 {
                     if (_reconcile || NeedsExitRetry()) { _reconcile = false; Reconcile(gm, ps, region); MarkLayout("presentation reconcile"); }
-                    LayoutFrame(gm, ps, region, now);   // V1.4: hideout only; event-driven + <= 1 Hz for settled poses
-                    SignFrame(gm, region, now);
+                    if (fleetRegion)
+                    {
+                        LayoutFrame(gm, ps, region, now);   // V1.4: hideout only; event-driven + <= 1 Hz for settled poses
+                        SignFrame(gm, region, now);
+                    }
                     t2 = Stopwatch.GetTimestamp();
-                    FuelFrame(ps);
+                    if (fleetRegion) FuelFrame(ps);
                     _seatLive = true;
                     SeatSafetyFrame();
                     if (_take != null && _take.Granted) EnterFrame(now, ps);
@@ -492,10 +498,10 @@ namespace TS2MP.Plugin
                     long tr0 = Stopwatch.GetTimestamp();
                     if (_ride == null && _take == null && _jStage == JStage.None) { FootFrame(now, ps); footRan = true; }
                     _rideFootTicks += Stopwatch.GetTimestamp() - tr0 + _rideTicksFrame; _rideTicksFrame = 0;
-                    if (!_placed && ps != null && !JointWaiting) TryPlace(now, gm, ps, region);
-                    if (_placed && ps != null && _ride == null && _take == null && _jStage == JStage.None) FallGuard(now, gm, ps, region);
+                    if (fleetRegion && !_placed && ps != null && !JointWaiting) TryPlace(now, gm, ps, region);
+                    if (fleetRegion && _placed && ps != null && _ride == null && _take == null && _jStage == JStage.None) FallGuard(now, gm, ps, region);
                     t3 = Stopwatch.GetTimestamp();
-                    if (Input.GetKeyDown(_cfg.TravelMenuKey)) TravelMenuKey(ps, region);
+                    if (fleetRegion && Input.GetKeyDown(_cfg.TravelMenuKey)) TravelMenuKey(ps, region);
                 }
                 StreamFrame(now, ps, region);
             }
@@ -588,7 +594,7 @@ namespace TS2MP.Plugin
         {
             JointDropRide("scene reloaded");
             if (_ride != null) ForceExitRide("scene reloaded", false);
-            _local.Clear(); _fuelCar = null; _observedBodies.Clear(); _runCarStarting.Clear();   // W9.3: RunCar arguments belong to the old car objects
+            _local.Clear(); _fuelCar = null; _observedBodies.Clear(); _stolenGm = null; _stolenTries = 0; _followHomeAt = -1; _runCarStarting.Clear();   // W9.3: RunCar arguments belong to the old car objects
             var vm = _gmVM(gm);
             if (vm == null) { _nextBind = now + 1; return; }   // GameManager.Start not done yet
             _boundGm = gm;
@@ -715,7 +721,7 @@ namespace TS2MP.Plugin
             float gas = PrefF("GasTankLeftCar");
             foreach (var id in fleet.Ids())
             {
-                if (applied.Contains(id)) continue;
+                if (applied.Contains(id) || VehicleIds.IsStolen(id)) continue;
                 VehicleRecord r; fleet.TryGet(id, out r);
                 int reg = r.Kind == cur && r.Unlocked && TravelRules.IsFleetRegion(loc) ? loc : TravelRules.Hideout;
                 if (!fleet.Place(id, reg, outbox)) { reg = TravelRules.Hideout; fleet.Place(id, reg, outbox); }
@@ -748,7 +754,7 @@ namespace TS2MP.Plugin
             foreach (var id in fleet.Ids())
             {
                 VehicleRecord r; ParkRecord p;
-                if (!fleet.TryGet(id, out r)) continue;
+                if (VehicleIds.IsStolen(id) || !fleet.TryGet(id, out r)) continue;   // 0.1.8: the campaign keys own a stolen car, never the fleet file
                 if (!fleet.TryGetPark(id, out p)) p = new ParkRecord { Region = r.Region, Fuel = -1f };
                 int committed = _world.Host.Travel.CommittedRegion(id, r.Region);
                 if (p.Region != committed) { p.HasPose = false; p.Region = committed; }   // never persist a pose of an uncommitted destination
@@ -851,8 +857,8 @@ namespace TS2MP.Plugin
             var ps = _gmPS(gm);
             var cur = ps != null ? _psVehicle(ps) as Component : null;
             LocalCar pick = null;
-            foreach (var lc in _local) if (cur != null && ReferenceEquals(lc.Car, cur) && _sitting(lc.Car)) pick = lc;
-            if (pick == null && TravelRules.OneCarRegion(origin)) foreach (var lc in _local) if (lc.Mine && lc.Active) pick = lc;
+            foreach (var lc in _local) if (cur != null && ReferenceEquals(lc.Car, cur) && _sitting(lc.Car) && !VehicleIds.IsStolen(lc.Id)) pick = lc;
+            if (pick == null && TravelRules.OneCarRegion(origin)) foreach (var lc in _local) if (lc.Mine && lc.Active && !VehicleIds.IsStolen(lc.Id)) pick = lc;
             if (pick == null && origin == TravelRules.Hideout && cur != null) foreach (var lc in _local) if (ReferenceEquals(lc.Car, cur) && lc.Mine) pick = lc;
             if (pick == null) return;
             car = pick.Id;
@@ -1004,7 +1010,7 @@ namespace TS2MP.Plugin
                 foreach (var kv in _view.All)
                 {
                     var r = kv.Value;
-                    if (r.Region == loc && r.Unlocked && (r.Holder == _me || (r.Holder == 0 && !otherHere))) want = kv.Key;
+                    if (!VehicleIds.IsStolen(kv.Key) && r.Region == loc && r.Unlocked && (r.Holder == _me || (r.Holder == 0 && !otherHere))) want = kv.Key;
                 }
                 why = "registry";
             }
@@ -1093,6 +1099,7 @@ namespace TS2MP.Plugin
             if (!_world.Synced) return;
             if (_ride != null && _ride.Stage == RideStage.Seated && !JointHolds(_ride.Id) && !RideStillValid(_ride, region)) ForceExitRide("the car is no longer presented as another player's car here", true);   // before any presentation change: the player is parented to the car
             var cur = ps != null ? _psVehicle(ps) as Component : null;
+            bool fleetRegion = TravelRules.IsFleetRegion(region);
             ushort shopProxy = PresentationRules.AutoShopProxyCar(_view.All, region, _shopSeen);   // V1.2: Auto Shop travel-only proxy
             foreach (var lc in _local)
             {
@@ -1100,6 +1107,8 @@ namespace TS2MP.Plugin
                 if (JointHolds(lc.Id)) continue;   // M4.3 Phase B: the held passenger sits in it until its own scene unloads
                 VehicleRecord r;
                 if (!Rec(lc.Id, out r)) continue;
+                if (VehicleIds.IsStolen(lc.Id)) { ReconcileStolen(lc, r, region, ps, cur); continue; }
+                if (!fleetRegion) continue;                         // Warehouse / Forestside: the permanent cars keep the original's own rule
                 bool mine = r.Holder == _me && r.Region == region;
                 uint gen = _view.AuthGen(lc.Id);
                 if (mine != lc.Mine || gen != lc.StopGeneration)
@@ -1244,7 +1253,7 @@ namespace TS2MP.Plugin
         // a BoxCollider, else a car-local box).
         void RecordCarBox(LocalCar lc)
         {
-            if (lc.HasCarBox || _carBoxT == null) return;
+            if (lc.HasCarBox || _carBoxT == null || VehicleIds.IsStolen(lc.Id)) return;   // a stolen car has no shared storage
             var cb = lc.Go.GetComponentInChildren(_carBoxT, true);
             if (cb == null) return;
             var col = cb.GetComponent<Collider>();
@@ -1762,7 +1771,7 @@ namespace TS2MP.Plugin
         // is applied to the original Door objects (Door.Update animates them).
         void DoorFrame(int region)
         {
-            if (!DoorApi || !_world.Synced || region == Regions.None || !TravelRules.IsFleetRegion(region)) return;
+            if (!DoorApi || !_world.Synced || region == Regions.None || !(TravelRules.IsFleetRegion(region) || TravelRules.StealRegion(region))) return;
             for (int i = 0; i < _local.Count; i++)
             {
                 var lc = _local[i];
@@ -1810,7 +1819,7 @@ namespace TS2MP.Plugin
         // Once per car binding (scene event), never per frame. Two or more candidates -> no hatch (ambiguous, logged).
         Component FindHatch(LocalCar lc, Component dl, Component dr)
         {
-            if (_doorT == null || _doorIsCarDoor == null || lc.Car == null) return null;
+            if (_doorT == null || _doorIsCarDoor == null || lc.Car == null || VehicleIds.IsStolen(lc.Id)) return null;   // the stolen cars carry unused door leftovers of the player car
             Component found = null;
             foreach (var c in lc.Car.GetComponentsInChildren(_doorT, true))
             {
@@ -2866,6 +2875,7 @@ namespace TS2MP.Plugin
                     lc.PassengerRootRot = has[i * 3 + 1] ? rot[i * 3 + 1] : rot[i * 3];
                     Vec3 pd; if (passengerAdjust.TryGetValue(lc.Kind, out pd)) lc.PassengerRootPos = new Vec3(lc.PassengerRootPos.X + pd.X, lc.PassengerRootPos.Y + pd.Y, lc.PassengerRootPos.Z + pd.Z);
                 }
+                StolenPassengerSeat(lc, has[i * 3 + 1], pos[i * 3 + 1], rot[i * 3 + 1]);
                 if (_warned.Add(71000 + lc.Kind))
                     _log.Info("SEAT_PROBE " + CarName(lc.Id) + " passenger: remote avatar " + (lc.PassengerSeat.Valid ? lc.PassengerSeat.ToString() : "none") + " (original associateSitPos, Codename root)"
                         + "; local first-person root " + (lc.HasPassengerRoot ? lc.PassengerRootPos.ToString() : "none") + (passengerAdjust.ContainsKey(lc.Kind) ? " (manual adjust)" : " (derived, needs in-game calibration)"));
@@ -2962,9 +2972,9 @@ namespace TS2MP.Plugin
             if (ps == null) return;
             var cur = _psVehicle(ps) as Component;
             LocalCar want = null;
-            foreach (var lc in _local) if (lc.Mine && lc.Active && !lc.IsProxy && ReferenceEquals(lc.Car, cur)) want = lc;
+            foreach (var lc in _local) if (lc.Mine && lc.Active && !lc.IsProxy && ReferenceEquals(lc.Car, cur) && !VehicleIds.IsStolen(lc.Id)) want = lc;
             if (want == null && _fuelCar != null && _fuelCar.Mine && _fuelCar.Active) want = _fuelCar;
-            if (want == null) foreach (var lc in _local) if (lc.Mine && lc.Active && !lc.IsProxy) { want = lc; break; }
+            if (want == null) foreach (var lc in _local) if (lc.Mine && lc.Active && !lc.IsProxy && !VehicleIds.IsStolen(lc.Id)) { want = lc; break; }
             if (want != _fuelCar)
             {
                 float gas = ReadGas(ps);
@@ -3553,7 +3563,7 @@ namespace TS2MP.Plugin
         {
             if (ps == null || TravelRules.SeatsOnArrival(region)) return;   // Madison/Hillville: the map borders open the menu on foot
             if (_psInVehicle(ps) || _psChase(ps)) return;
-            foreach (var lc in _local) if (lc.Mine && lc.Active && !lc.IsProxy) return;   // own car here: original way (engine start)
+            foreach (var lc in _local) if (lc.Mine && lc.Active && !lc.IsProxy && !VehicleIds.IsStolen(lc.Id)) return;   // own car here: original way (engine start)
             var cur = _psVehicle(ps) as Component;
             if (cur != null && !_isPlayerCar(cur)) return;   // last vehicle a stolen car: OpenTownSelectionNoDelay would run the delivery path
             _log.Info("TRAVEL menu opened with " + _cfg.TravelMenuKey + " (no car of this player in " + Regions.Name(region) + ")");
@@ -3578,7 +3588,7 @@ namespace TS2MP.Plugin
             var parts = new List<string>();
             foreach (var kv in _view.All)
                 parts.Add(CarName(kv.Key) + "@" + Regions.Name(kv.Value.Region) + (kv.Value.Reserved ? "*" : "") + (kv.Value.Holder == _me ? "(here)" : kv.Value.Holder != 0 ? "(P" + kv.Value.Holder + ")" : "(parked)"));
-            bool noCar = TravelRules.IsFleetRegion(_region) && !TravelRules.SeatsOnArrival(_region) && !_local.Any(l => l.Mine && l.Active && !l.IsProxy);
+            bool noCar = TravelRules.IsFleetRegion(_region) && !TravelRules.SeatsOnArrival(_region) && !_local.Any(l => l.Mine && l.Active && !l.IsProxy && !VehicleIds.IsStolen(l.Id));
             _status = "cars " + (parts.Count > 0 ? string.Join(" ", parts.ToArray()) : "-") + " | travel " + (_gate.Pending ? "waiting for host" : _travelStatus)
                 + (noCar ? " | " + _cfg.TravelMenuKey + ": travel menu" : "");
         }

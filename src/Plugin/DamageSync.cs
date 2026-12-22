@@ -60,6 +60,7 @@ namespace TS2MP.Plugin
         public DamageSync(SessionNode node, InstanceLog log, WorldSync world, VehicleSync veh)
         {
             _node = node; _log = log; _world = world; _veh = veh; _host = node.Role == Role.Host;
+            if (_host && world.Host != null) world.Host.StolenReset = NoteStolenReset;
             if (!Enabled) { _log.Warn("VDAMAGE disabled by config [Diagnostics] VehicleDamageSync = false: vehicle damage stays local per PC (diagnostic isolation)"); return; }
             try
             {
@@ -299,6 +300,7 @@ namespace TS2MP.Plugin
         }
 
         // ---------------------------------------------------------------- host
+        internal void NoteStolenReset(ushort car) { DeformState s; if (_book.TryGet(car, out s)) s.Region = Regions.None; }   // 0.1.8: the region scene recreates it -> next HostGenerations starts a clean generation
         void HostGenerations()
         {
             foreach (var kv in _veh.FleetAll)

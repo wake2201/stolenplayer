@@ -15,6 +15,14 @@ namespace TS2MP.Shared
         public const int MaxCarNr = 254;   // kind is stored as a byte
         public static ushort FromCarNr(int carNr) { return carNr >= 0 && carNr <= MaxCarNr ? (ushort)(carNr + 1) : None; }
         public static int ToCarNr(ushort id) { return id == None ? -1 : id - 1; }
+        // 0.1.8 stealable campaign cars: every one of them carries carNr 0 in its scene (the Ranger's number), so carNr never identifies
+        // them. Id = StolenBase + StolenCarCatalog index, above every possible carNr id. They are temporary shared vehicles of their home
+        // region: no hideout place, no fleet file entry, never carried by travel, never the region's permanent car.
+        public const ushort StolenBase = 512;
+        public static ushort FromStolen(int index) { return index >= 0 && index < StolenCarCatalog.All.Count ? (ushort)(StolenBase + index) : None; }
+        public static bool IsStolen(ushort id) { return id >= StolenBase && id < StolenBase + StolenCarCatalog.All.Count; }
+        public static int StolenIndex(ushort id) { return IsStolen(id) ? id - StolenBase : -1; }
+        public static byte StolenKind(int index) { return (byte)(0xE0 + index); }
     }
 
     [Flags]
@@ -109,8 +117,8 @@ namespace TS2MP.Shared
         // The single permanent car assigned to a one-car region (None if empty). The hideout garage may hold several.
         public ushort AssignedTo(int region)
         {
-            var l = VehiclesIn(region);
-            return l.Count > 0 ? l[0] : VehicleIds.None;
+            foreach (var id in VehiclesIn(region)) if (!VehicleIds.IsStolen(id)) return id;
+            return VehicleIds.None;
         }
 
         // W11.4: authority generation of a car = number of holder changes the host committed (starts at 1 with the first holder).
@@ -159,7 +167,7 @@ namespace TS2MP.Shared
         {
             VehicleRecord r;
             if (!TryGet(id, out r) || (region != Regions.None && !Regions.IsKnown(region))) return false;
-            if (region != Regions.None && TravelRules.OneCarRegion(region)) { var other = AssignedTo(region); if (other != VehicleIds.None && other != id) return false; }
+            if (region != Regions.None && TravelRules.OneCarRegion(region) && !VehicleIds.IsStolen(id)) { var other = AssignedTo(region); if (other != VehicleIds.None && other != id) return false; }
             r.Region = region; r.Holder = 0; r.Driver = 0; r.Passenger = 0; r.Flags &= VehicleFlags.Unlocked;
             Put(id, r, outbox);
             return true;
@@ -205,6 +213,8 @@ namespace TS2MP.Shared
             return Put(id, r, outbox);
         }
 
+        // Permanent cars are shared in the fleet regions, a stealable car in its own home region (also Warehouse and Forestside).
+        public static bool Shareable(ushort id, int region) { return TravelRules.IsFleetRegion(region) || VehicleIds.IsStolen(id); }
         public const double PassengerEntrySeconds = 10.0;
         readonly Dictionary<ushort, double> _rideDeadline = new Dictionary<ushort, double>();
 
@@ -214,7 +224,7 @@ namespace TS2MP.Shared
             VehicleRecord r;
             if (slot == 0 || slot > 2 || !TryGet(id, out r)) { why = "unknown vehicle"; return ProposalCode.Invalid; }
             if (!r.Unlocked) { why = "locked"; return ProposalCode.NotAuthorized; }
-            if (r.Region == Regions.None || r.Region != slotRegion || !TravelRules.IsFleetRegion(r.Region)) { why = "not in the requester's region"; return ProposalCode.NotAuthorized; }
+            if (r.Region == Regions.None || r.Region != slotRegion || !Shareable(id, r.Region)) { why = "not in the requester's region"; return ProposalCode.NotAuthorized; }
             if (r.Reserved) { why = "travelling"; return ProposalCode.Busy; }
             if (r.Passenger == slot) { why = "already the passenger"; return ProposalCode.Unchanged; }
             if (r.Driver == slot) { why = "requester is the driver"; return ProposalCode.Busy; }
@@ -325,7 +335,7 @@ namespace TS2MP.Shared
             VehicleRecord r;
             if (slot == 0 || slot > 2 || !TryGet(id, out r)) { why = "unknown vehicle"; return ProposalCode.Invalid; }
             if (!r.Unlocked) { why = "locked"; return ProposalCode.NotAuthorized; }
-            if (r.Region == Regions.None || r.Region != slotRegion || !TravelRules.IsFleetRegion(r.Region)) { why = "not in the requester's region"; return ProposalCode.NotAuthorized; }
+            if (r.Region == Regions.None || r.Region != slotRegion || !Shareable(id, r.Region)) { why = "not in the requester's region"; return ProposalCode.NotAuthorized; }
             if (r.Reserved) { why = "travelling"; return ProposalCode.Busy; }
             if (r.Driver == slot) { why = "already the driver"; return ProposalCode.Unchanged; }
             if (r.Driver != 0) { why = "driver seat occupied by P" + r.Driver; return ProposalCode.Busy; }

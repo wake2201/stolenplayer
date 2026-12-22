@@ -32,6 +32,8 @@ namespace TS2MP.Shared
         // PawnShop (no own scene in 1.27c, never confirmed) keep the original behaviour (mission-specific transport).
         public static bool IsFleetRegion(int r) { return r == Hideout || r == 1 || r == 3 || r == 97 || r == 99; }
         public static bool OneCarRegion(int r) { return IsFleetRegion(r) && r != Hideout; }   // the hideout garage stores both
+        // 0.1.8: regions whose scene holds a stealable campaign car (StolenCarCatalog)
+        public static bool StealRegion(int r) { return r == 91 || r == 94 || r == 97 || r == 99; }
         public static bool IsMenuDestination(int r) { return Regions.IsKnown(r) && r != Jail && r != -1; }
         public static bool SeatsOnArrival(int r) { return r == 97 || r == 99; }   // GameManager.Start -> CarController.IsStartingCar
 
@@ -105,7 +107,7 @@ namespace TS2MP.Shared
             foreach (var kv in fleet)
             {
                 var r = kv.Value;
-                if (!r.Unlocked) continue;
+                if (!r.Unlocked || VehicleIds.IsStolen(kv.Key)) continue;
                 if (r.Region == localRegion) return VehicleIds.None;          // a real car is here: no proxy
                 if (r.Region == Regions.None) continue;
                 if (kv.Key == preferred) pref = true;
@@ -251,6 +253,15 @@ namespace TS2MP.Shared
             if (!s.Valid) return s;
             s.Pos = new Vec3(s.Pos.X + delta.X, s.Pos.Y + delta.Y, s.Pos.Z + delta.Z);
             return s;
+        }
+
+        // 0.1.8 stolen cars: only the golf cart has an original associate seat; the forklift (index 1) has one seat. The other cars get the
+        // driver anchor mirrored across the car's centre line (a derived position, not an original one).
+        public static bool HasMirroredSeat(int stolenIndex, bool hasSit, Vec3 sit) { return stolenIndex >= 0 && stolenIndex != 1 && hasSit && Math.Abs(sit.X) > 0.15f; }
+        public static SeatSpec Mirrored(SeatSpec driver)
+        {
+            driver.Pos = new Vec3(-driver.Pos.X, driver.Pos.Y, driver.Pos.Z); driver.Rot = new Quat(driver.Rot.X, -driver.Rot.Y, -driver.Rot.Z, driver.Rot.W).Normalized();
+            return driver;
         }
 
         public static SeatRole RoleOf(VehicleRecord r, byte slot)
@@ -487,7 +498,7 @@ namespace TS2MP.Shared
         public bool Carriable(ushort car, byte slot, int origin, Func<byte, int> regionOf)
         {
             VehicleRecord r;
-            if (car == VehicleIds.None || !_fleet.TryGet(car, out r) || !r.Unlocked || r.Reserved) return false;
+            if (car == VehicleIds.None || VehicleIds.IsStolen(car) || !_fleet.TryGet(car, out r) || !r.Unlocked || r.Reserved) return false;   // a stolen car only leaves through its delivery
             if (origin == Regions.None || r.Region != origin || !TravelRules.IsFleetRegion(origin)) return false;
             if ((r.Holder != 0 && r.Holder != slot) || (r.Driver != 0 && r.Driver != slot)) return false;
             if (r.Driver == slot) return true;   // M4.2.3 rule A: the confirmed driver takes the car, whoever stays behind

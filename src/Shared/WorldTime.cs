@@ -749,6 +749,62 @@ namespace TS2MP.Shared
             return true;
         }
 
+        // ---- 0.1.8 stealable campaign cars (ids VehicleIds.StolenBase + catalog index; StolenCars.cs, TheftParts.cs) ----
+        public readonly TheftBook Theft = new TheftBook();
+        public Action<ushort> StolenReset;   // host plugin: the region scene recreated this car (damage generation)
+
+        // The committed delivery book decides which stealable cars still stand in their home region. Idempotent.
+        public void SetStolenCars(StolenCarBook b, double now)
+        {
+            _now = now; bool changed = false;
+            foreach (var c in StolenCarCatalog.All)
+            {
+                bool inRegion = b.State[c.Index] == StolenCarState.InRegion; ushort id = VehicleIds.FromStolen(c.Index); VehicleRecord r;
+                if (Fleet.TryGet(id, out r) ? r.Region == (inRegion ? c.Region : Regions.None) && r.Unlocked == inRegion : !inRegion) continue;
+                Fleet.Register(id, VehicleIds.StolenKind(c.Index), inRegion, Outbox);
+                Fleet.Place(id, inRegion ? c.Region : Regions.None, Outbox); ResetStolen(id); changed = true;
+            }
+            if (changed) { CommitTheft(); AfterFleetChange(); }
+        }
+
+        // The driver takes the car home: both seats and the simulation end here, so the trip home starts without a car or a passenger.
+        public void StolenDelivered(int index, double now)
+        {
+            ushort id = VehicleIds.FromStolen(index); VehicleRecord r; if (!Fleet.TryGet(id, out r) || r.Region == Regions.None) return;
+            _now = now; Fleet.Register(id, r.Kind, false, Outbox); Fleet.Place(id, Regions.None, Outbox); ResetStolen(id); CommitTheft(); AfterFleetChange();
+        }
+
+        void ResetStolen(ushort id)
+        {
+            VehicleRecord r; if (!Fleet.TryGet(id, out r)) return; ParkRecord p;
+            if (Fleet.TryGetPark(id, out p) && (p.HasPose || p.Region != r.Region)) Fleet.SetPark(id, new ParkRecord { Region = r.Region, Fuel = -1f }, Outbox);
+            if (DoorMask(id) != 0) { var e = Reg.Commit(StateScope.Session, id, WorldKeys.VehicleDoor, new byte[] { 0 }); if (e != null) Outbox.Add(e); }
+            Theft.Reset(VehicleIds.StolenIndex(id)); Motion.Forget(id); if (StolenReset != null) StolenReset(id);
+        }
+
+        // The last player left 'region': its next scene load recreates the cars at their original places, locked and undamaged.
+        void ResetStolenOf(int region)
+        {
+            if (!TravelRules.StealRegion(region)) return; bool any = false;
+            foreach (var id in Fleet.VehiclesIn(region)) if (VehicleIds.IsStolen(id)) { ResetStolen(id); any = true; }
+            if (any) CommitTheft();
+        }
+
+        void CommitTheft()
+        {
+            var v = Theft.ToBytes(); var cur = Reg.Get(StateScope.Session, 0, WorldKeys.TheftKey);
+            if (cur != null && cur.Value != null && cur.Value.Length == v.Length) { int i = 0; while (i < v.Length && cur.Value[i] == v[i]) i++; if (i == v.Length) return; }
+            CommitW9(0, WorldKeys.TheftKey, v);
+        }
+
+        public ProposalCode TheftStep(byte slot, TheftRequest q, double now, out string why)
+        {
+            VehicleRecord r; bool known = Fleet.TryGet(VehicleIds.FromStolen(q.Car), out r) && r.Region != Regions.None;
+            var code = Theft.Apply(q, slot, known && RegionOfSlot(slot) == r.Region, known, known && r.Driver == slot, now, out why);
+            if (code == ProposalCode.Accepted) CommitTheft();
+            return code;
+        }
+
         // ---- M5.0 car doors ----
         // A local or remote change of an original car door (car_door_L = 0 / car_door_R = 1). The car's simulation holder may
         // always change its own doors (its original CarController opens/closes them on entry/exit); anybody else in the
@@ -922,7 +978,7 @@ namespace TS2MP.Shared
             {
                 int region = RegionOfSlot(slot);
                 bool carHere = false;
-                foreach (var id in Fleet.Ids()) { VehicleRecord r; if (Fleet.TryGet(id, out r) && r.Unlocked && r.Region == region && region != Regions.None) carHere = true; }
+                foreach (var id in Fleet.Ids()) { VehicleRecord r; if (!VehicleIds.IsStolen(id) && Fleet.TryGet(id, out r) && r.Unlocked && r.Region == region && region != Regions.None) carHere = true; }
                 if (!carHere) { why = "no player car in the requester's region"; return ProposalCode.NotAuthorized; }
                 if (CarBox.Owner == 0)
                 {
@@ -1287,7 +1343,9 @@ namespace TS2MP.Shared
                 Items.ClearRegion(prev, Reg, Outbox);                     // W3: region emptied = the original scene reload destroys its dropped items
                 Loot.ClearRegion(prev, Reg, Outbox);                      // W4.1: the reload re-creates the loot; the original ItemDay_ keys decide
                 Heavy.ClearRegion(prev, Reg, Outbox);                     // H1: the reload restores every heavy object at its scene pose
+                ResetStolenOf(prev);                                      // 0.1.8: and every stealable car, locked, at its original place
             }
+            if (prev != region && Theft.ReleaseSlot(slot)) CommitTheft();   // an unfinished lock / alarm is free for the other player
             Objects.OnPlayerRegion(slot, region, now, Reg, Outbox);       // W4.2B: scene-lifetime objects end with the region EPOCH (member grace period, RegionStateBook)
             _now = now;
             Joint.OnRegion(slot, region, now, Outbox);                    // M4.3 Phase B: before any seat release (may end the trip)

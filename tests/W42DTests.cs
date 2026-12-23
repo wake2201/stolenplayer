@@ -25,7 +25,7 @@ static class W42DTests
     {
         _managed = args.Length > 0 ? args[0] : null;
         Run("A1 real scene files: build order from BuildSettings, every census scene parses with exact byte layouts", RealFilesParse);
-        Run("A2 real scene files = in-game census: MadisonSt 5E4BBAFB/2592, PlayerHideout D587E240/83, MainScene 198D94DA/217 (0.23.0 real logs + W2A DestroyObject kind + W11.4 SafeCrack / Garage_Switch / GarageDoor kinds)", RealDigestsMatchLogs);
+        Run("A2 real scene files = in-game census: MadisonSt 2CAE0C16/2609, PlayerHideout D587E240/83, MainScene 198D94DA/217 (0.23.0 real logs + W2A DestroyObject kind + W11.4 SafeCrack / Garage_Switch / GarageDoor kinds + 0.1.9 ElectricLock / WeldDoor kinds)", RealDigestsMatchLogs);
         Run("A3 real loot catalogs = in-game WORLD_LOOT_FLAGS (Madison 869 / MainScene 39 / Hideout 2; Hillville 598 = UnityPy count)", RealLootMatchesLogs);
         Run("A4 host never visited the region: P1 in Madison, P2 picks Hillville loot -> validated against the host's file catalog", HostNeverVisited);
         Run("A5 client metadata is never trusted: wrong digest / item / unknown id / region refused", NoClientTrust);
@@ -130,14 +130,15 @@ static class W42DTests
         // and the kinds Garage_Switch / GarageDoor join (shared interactables). Exactly those objects join the 0.24.0 totals
         // (Madison 11 safes + 6 garage switches, hideout 2 safes, MainScene 1 SafeMaster -> 1 SafeCrack, Hillville 6 + 8); the new
         // digests are computed from the real scene files and must reappear in the first 0.38.4 game log (internal QA checklist, W11.4).
+        // 0.1.9: ElectricLock (Madison 2) and WeldDoor (Madison 15) join; before: MadisonSt 5E4BBAFB/2592.
         // 0.24.0 values (W2A): MadisonSt 711D4CF3/2575, PlayerHideout 4FB73DBB/81, MainScene 4A364B6F/217.
-        var m = Real("MadisonSt"); Expect(m.Digest == 0x5E4BBAFB && m.Table.Count == 2511 + 64 + 11 + 6, "MadisonSt " + m.Digest.ToString("X8") + "/" + m.Table.Count);
-        Expect(m.Table.CountOf(ObjectKind.Safe) == 11 && m.Table.CountOf(ObjectKind.GarageSwitch) == 6 && m.Table.Count - 11 - 6 == 2575, "Madison W11.4 kinds 11 / 6 on top of the 0.24.0 total 2575");
+        var m = Real("MadisonSt"); Expect(m.Digest == 0x2CAE0C16 && m.Table.Count == 2511 + 64 + 11 + 6 + 17, "MadisonSt " + m.Digest.ToString("X8") + "/" + m.Table.Count);
+        Expect(m.Table.CountOf(ObjectKind.Safe) == 11 && m.Table.CountOf(ObjectKind.GarageSwitch) == 6 && m.Table.Count - 11 - 6 - 17 == 2575 && m.Table.CountOf(ObjectKind.ElectricLock) == 2 && m.Table.CountOf(ObjectKind.WeldDoor) == 15, "Madison W11.4 kinds 11 / 6 on top of the 0.24.0 total 2575");
         var h = Real("PlayerHideout"); Expect(h.Digest == 0xD587E240 && h.Table.Count == 74 + 7 + 2 && h.Table.CountOf(ObjectKind.Safe) == 2, "PlayerHideout " + h.Digest.ToString("X8") + "/" + h.Table.Count);
         var hv = Real("Hillville"); Expect(hv.Table.CountOf(ObjectKind.Safe) == 6 && hv.Table.CountOf(ObjectKind.GarageSwitch) == 8, "Hillville safes 6 / garage switches 8");
         Expect(m.Table.CountOf(ObjectKind.Breakable) == 64 && h.Table.CountOf(ObjectKind.Breakable) == 7 && Real("Hillville").Table.CountOf(ObjectKind.Breakable) == 9, "DestroyObject counts = DESTRUCTIBLES_SYSTEM.md (64 / 7 / 9)");
         var s = Real("MainScene"); Expect(s.Digest == 0x198D94DA && s.Table.Count == 217 && s.Table.CountOf(ObjectKind.Safe) == 1, "MainScene " + s.Digest.ToString("X8") + "/" + s.Table.Count);
-        Expect(m.Table.CountOf(IdentityCategory.Static) == 1591 + 64 + 11 + 6 &&m.Table.CountOf(IdentityCategory.Persistent) == 879 && m.Table.CountOf(IdentityCategory.TimeDependent) == 33 && m.Table.CountOf(IdentityCategory.Unsupported) == 8, "Madison category split 1591/879/33/8");
+        Expect(m.Table.CountOf(IdentityCategory.Static) == 1591 + 64 + 11 + 6 + 17 &&m.Table.CountOf(IdentityCategory.Persistent) == 879 && m.Table.CountOf(IdentityCategory.TimeDependent) == 33 && m.Table.CountOf(IdentityCategory.Unsupported) == 8, "Madison category split 1591/879/33/8");
         Expect(s.Table.CountOf(IdentityCategory.Dynamic) == 4 && s.Table.CountOf(IdentityCategory.TimeDependent) == 116, "MainScene dynamic 4 / time 116");
     }
 

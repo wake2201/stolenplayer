@@ -49,6 +49,10 @@ namespace TS2MP.Plugin
         static Func<object, bool> _working, _won, _complete, _advance, _fuseOff, _gswOpen, _gdoorOpen;
         static Action<object, bool> _setComplete, _setAdvance, _setGswOpen;
         static Func<object, object> _miniPanel, _lightObj, _masterSc;
+        static Type _elockT, _weldT;
+        static Func<object, bool> _elocked; static Func<object, object> _elockDoors, _weldDoors, _weldIndicator; static Func<object, float> _weldProgress;
+        static MethodInfo _disableLock;
+        readonly Dictionary<long, InteractRequest> _owed = new Dictionary<long, InteractRequest>();   // unlocks done here that the host has not accepted yet
         static MethodInfo _beginMini, _closeMini, _panelDeactivate, _flip, _powerOff, _gswOpenGarage, _gdoorOpenM, _gdoorCloseM, _unlockSafe, _crackSafe;
 
         sealed class Pend { public InteractRequest R; public Action Ok, No; public bool Interrupted; public double At; }
@@ -103,6 +107,9 @@ namespace TS2MP.Plugin
                 _mailDue = Fast.Getter<int>(mail, "reqTime"); _mailPref = Fast.Getter<string>(mail, "thisPref"); _canPlace = Fast.Getter<bool>(mail, "canPlace");
                 _hackGarage = AccessTools.Method(_gswT, "HackedOpen"); _hacked = Fast.Getter<bool>(_gswT, "wasHacked");
                 _panelTimer = Fast.Setter<float>(_panelT, "reenableTime"); _fuseTimer = Fast.Setter<float>(_fuseT, "timeUp");
+                _elockT = AccessTools.TypeByName("ElectricLock"); _weldT = AccessTools.TypeByName("WeldDoor");
+                _elocked = Fast.Getter<bool>(_elockT, "locked"); _elockDoors = Fast.Getter<object>(_elockT, "doorsToUnlock"); _disableLock = AccessTools.Method(_elockT, "DisableLock");
+                _weldDoors = Fast.Getter<object>(_weldT, "Doors_To_Unlock"); _weldIndicator = Fast.Getter<object>(_weldT, "indicator"); _weldProgress = Fast.Getter<float>(_weldT, "weld_progress");
                 var missing = Missing();
                 if (missing != null) { _log.Error("INTERACT original members missing (" + missing + "): shared panels / switches / garages / safes disabled (they stay local)"); return; }
                 _h = new Harmony("com.ts2mp.multiplayer.w114interact");
@@ -127,6 +134,10 @@ namespace TS2MP.Plugin
                     new object[] { _crackSafe, "CrackPre", null },
                     new object[] { _unlockSafe, "UnlockPre", null },
                     new object[] { AccessTools.Method(_masterT, "StopCracking"), "StopPre", null },
+                    new object[] { _disableLock, null, "LockPost" },
+                    new object[] { AccessTools.Method(_elockT, "Start"), null, "LockStarted" },
+                    new object[] { AccessTools.Method(_panelT, "Start"), null, "PanelStarted" },
+                    new object[] { AccessTools.Method(_weldT, "Update"), "WeldPre", null },
                 };
                 foreach (var t in targets) if (t[0] == null) throw new Exception("original method missing (index " + Array.IndexOf(targets, t) + ")");
                 foreach (var t in targets)
@@ -158,6 +169,8 @@ namespace TS2MP.Plugin
             if (_gswOpen == null || _setGswOpen == null || _gswOpenGarage == null) l.Add("Garage_Switch");
             if (_gdoorOpen == null || _gdoorOpenM == null || _gdoorCloseM == null) l.Add("GarageDoor");
             if (_unlockSafe == null || _crackSafe == null || _masterSc == null) l.Add("SafeCrack / SafeMaster");
+            if (_elocked == null || _elockDoors == null || _disableLock == null) l.Add("ElectricLock");
+            if (_weldDoors == null || _weldIndicator == null || _weldProgress == null) l.Add("WeldDoor");
             return l.Count == 0 ? null : string.Join(", ", l.ToArray());
         }
 
@@ -183,6 +196,11 @@ namespace TS2MP.Plugin
             if (!TryId(c, k, out r)) { _localOnly++; return false; }
             r.Op = op; r.State = state; r.Aux = aux; r.Due = due;
             if (op == InteractOp.Set) _captured++;
+            return Submit(r, ok, no, out sync);
+        }
+        bool Submit(InteractRequest r, Action ok, Action no, out bool sync)
+        {
+            sync = false; var op = r.Op;
             if (_host)
             {
                 string why = null; var wh = _world.Host;
@@ -194,7 +212,7 @@ namespace TS2MP.Plugin
             }
             if (!_node.IsConnected || !_world.Synced) { _localOnly++; return false; }
             uint pid = _world.SendProposal(new StateEntry { Scope = StateScope.Session, ScopeArg = 0, Key = WorldKeys.InteractTxn, Value = r.ToBytes() });
-            _pend[pid] = new Pend { R = r, Ok = ok, No = no, At = Now }; _pendKeys.Add(Key(k, r.Hash)); _proposals++;
+            _pend[pid] = new Pend { R = r, Ok = ok, No = no, At = Now }; _pendKeys.Add(Key(r.Kind, r.Hash)); _proposals++;
             if (op != InteractOp.Progress) _log.Info("INTERACT " + r + " proposed #" + pid);
             return true;
         }
@@ -503,6 +521,61 @@ namespace TS2MP.Plugin
             bool sync; if (i.Local(sc, ObjectKind.Safe, InteractOp.Release, 0, 0, null, null, out sync)) { i._released++; i._log.Info("INTERACT safe " + r.Hash.ToString("X8") + " released (cracking stopped)"); }
         }
 
+        // ---- keypad and weld locks (0.1.9) ----
+        // Every original way to open a keypad ends in DisableLock. The host also records the locks a replicated panel opened.
+        static void LockPost(object __instance)
+        {
+            var i = Instance; if (i == null || (Applying && !i._host)) return;
+            i.Unlocked(__instance as Component, ObjectKind.ElectricLock);
+        }
+        // WeldDoor.Update destroys the object in the call that sees 100 %: recorded before it.
+        static void WeldPre(object __instance)
+        {
+            if (_weldProgress(__instance) < 100f) return;
+            var i = Instance; if (i != null) i.Unlocked(__instance as Component, ObjectKind.WeldDoor);
+        }
+        void Unlocked(Component c, ObjectKind k)
+        {
+            InteractRequest r; InteractEntry e;
+            if (!TryId(c, k, out r)) { _localOnly++; return; }
+            long key = Key(k, r.Hash);
+            if (_committed.TryGetValue(key, out e) && e.State == InteractRules.Unlocked || _owed.ContainsKey(key)) return;
+            r.Op = InteractOp.Set; r.State = InteractRules.Unlocked; _captured++;
+            bool sync; Submit(r, null, null, out sync);
+            _owed[key] = r;   // the original cannot be undone here: offered again until the committed state shows it
+        }
+        int _owedTries;
+        void OfferOwed()
+        {
+            if (_owed.Count == 0) { _owedTries = 0; return; }
+            if (_owedTries > 20) return;
+            foreach (var kv in _owed)
+            {
+                InteractEntry e;
+                if (_committed.TryGetValue(kv.Key, out e) && e.State == InteractRules.Unlocked) { _owed.Remove(kv.Key); return; }
+                if (_pendKeys.Contains(kv.Key)) continue;
+                _owedTries++; bool sync; Submit(kv.Value, null, null, out sync); return;
+            }
+        }
+        // The original Start of a late-activated object writes its locked / working default again: the committed state is applied after it.
+        static void LockStarted() { var i = Instance; if (i != null) i.Reapply(ObjectKind.ElectricLock); }
+        static void PanelStarted() { var i = Instance; if (i != null) i.Reapply(ObjectKind.SecurityPanel); }
+        void Reapply(ObjectKind k)
+        {
+            if (!_ready || _committed.Count == 0) return;
+            bool any = false;
+            foreach (var kv in _committed) if (kv.Value.Kind == k && _appliedRev.Remove(kv.Key)) any = true;
+            if (!any) return;
+            for (int p = 0; p < InteractRules.MaxPages; p++) _pages.Remove(_pageNames[(byte)k, p]);
+            MarkRetry();
+        }
+        static bool TaggedElectric(object doors)
+        {
+            var a = doors as Array; if (a == null) return false;
+            foreach (var o in a) { var d = o as Component; if (d != null && d.CompareTag("ElectricDoor")) return true; }
+            return false;
+        }
+
         // ================================================================ per frame
         public void Update()
         {
@@ -513,7 +586,7 @@ namespace TS2MP.Plugin
             if (!ready) { ns = Regions.None; ep = 0; owner = 0; }
             if (ready != _ready || ns != _region || ep != _epoch)
             {
-                _ready = ready; _region = ns; _epoch = ep; _committed.Clear(); _seenHead = uint.MaxValue; _map = null; _appliedRev.Clear(); _pages.Clear(); _byKey.Clear(); _mapCount = 0; _pend.Clear(); _pendKeys.Clear();
+                _ready = ready; _region = ns; _epoch = ep; _committed.Clear(); _seenHead = uint.MaxValue; _map = null; _appliedRev.Clear(); _pages.Clear(); _byKey.Clear(); _mapCount = 0; _pend.Clear(); _pendKeys.Clear(); _owed.Clear();
                 if (ready) _log.Info("INTERACT region " + Regions.Name(ns) + " epoch " + ep + " shared");
             }
             if (_host && now >= _nextPoll) { HostReleaseAbsent(); if (!ready) _nextPoll = now + 1; }
@@ -527,6 +600,7 @@ namespace TS2MP.Plugin
             if (now >= _nextPoll)
             {
                 _nextPoll = now + 1.0;
+                OfferOwed();
                 var ner = NerWorld.Instance;
                 if (ner == null ? _host : ner.SimulatesLocalRegion) HostRearm();
             }
@@ -618,6 +692,20 @@ namespace TS2MP.Plugin
                     {
                         bool want = x.State == InteractRules.On; if (_gdoorOpen(c) == want) return true;
                         (want ? _gdoorOpenM : _gdoorCloseM).Invoke(c, null); Applied(x, c, want ? "original OpenGarage" : "original CloseGarage");
+                        return true;
+                    }
+                    case ObjectKind.ElectricLock:
+                        // two keypads can share one door: the door tag decides, not only this lock's own flag
+                        if (x.State == InteractRules.Unlocked && (_elocked(c) || TaggedElectric(_elockDoors(c)))) { _disableLock.Invoke(c, null); Applied(x, c, "original DisableLock (its doors usable)"); }
+                        return true;
+                    case ObjectKind.WeldDoor:
+                    {
+                        if (x.State != InteractRules.Unlocked || _weldProgress(c) >= 100f) return true;
+                        // WeldDoor.Update IL without invScript.openedLocks: that statistic belongs to the player who cut it
+                        var doors = _weldDoors(c) as Transform[]; if (doors != null) foreach (var d in doors) if (d != null) d.tag = "Door";
+                        var ind = _weldIndicator(c) as GameObject; if (ind != null) ind.SetActive(false);
+                        Applied(x, c, "doors usable, weld lock removed"); _byKey.Remove(Key(x.Kind, x.Hash));
+                        UnityEngine.Object.Destroy(c.gameObject);
                         return true;
                     }
                     case ObjectKind.Safe:

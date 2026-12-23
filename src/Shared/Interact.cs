@@ -20,6 +20,9 @@
 //   SafeCrack.CrackSafe (PlayerScript.Update IL_795d) -> SafeMaster.StartCracking (stethoscope minigame); SafeMaster.Success ->
 //     SafeCrack.UnlockSafe (also PlayerScript.Update IL_7980, CodenameAI openLocksMode): DoorObj tagged "Door" (the original
 //     Door then opens - a shared W4.2B door), collider off, the SafeCrack component destroyed. SafeMaster.StopCracking ends it.
+//   ElectricLock.DisableLock (0.1.9; keypad: PlayerScript.Hacking_Complete, the PDA signal game, SecurityPanel.PanelDeactivate):
+//     doorsToUnlock tagged "Door", the lock and its twin (otherLockDisable) untagged, locked = false. Nothing locks it again.
+//   WeldDoor.Update (0.1.9; blowtorch) at weld_progress >= 100: Doors_To_Unlock tagged "Door", indicator off, object destroyed.
 using System;
 using System.Collections.Generic;
 using LiteNetLib.Utils;
@@ -40,13 +43,16 @@ namespace TS2MP.Shared
         public const byte PanelArmed = 0, PanelDisarmed = 1;
         public const byte Off = 0, On = 1;            // LightSwitch (light enabled), FuseBox (1 = power turned off), garages (1 = open)
         public const byte SafeLocked = 0, SafeOpen = 1;
+        public const byte Locked = 0, Unlocked = 1;   // ElectricLock, WeldDoor
         public const double ReservationSeconds = 120;
-        public static readonly ObjectKind[] Kinds = { ObjectKind.SecurityPanel, ObjectKind.LightSwitch, ObjectKind.FuseBox, GarageSwitch, GarageDoor, ObjectKind.Safe, ObjectKind.MailBox };
+        public static readonly ObjectKind[] Kinds = { ObjectKind.SecurityPanel, ObjectKind.LightSwitch, ObjectKind.FuseBox, GarageSwitch, GarageDoor, ObjectKind.Safe, ObjectKind.MailBox, ObjectKind.ElectricLock, ObjectKind.WeldDoor };
+        public static bool OneWay(ObjectKind k) { return k == ObjectKind.ElectricLock || k == ObjectKind.WeldDoor; }   // unlocked until the region reloads
 
         public static bool Supported(ObjectKind k) { return Array.IndexOf(Kinds, k) >= 0; }
         public static bool Reservable(ObjectKind k) { return k == ObjectKind.SecurityPanel || k == ObjectKind.Safe || k == ObjectKind.MailBox; }
         public static string Name(ObjectKind k)
         {
+            if (k == ObjectKind.ElectricLock) return "keypad lock"; if (k == ObjectKind.WeldDoor) return "weld lock";
             switch (k) { case ObjectKind.SecurityPanel: return "panel"; case ObjectKind.LightSwitch: return "light"; case ObjectKind.FuseBox: return "fusebox"; case GarageSwitch: return "garage switch"; case GarageDoor: return "garage door"; case ObjectKind.Safe: return "safe"; case ObjectKind.MailBox: return "mailbox"; }
             return "kind" + (byte)k;
         }
@@ -57,6 +63,7 @@ namespace TS2MP.Shared
         {
             if (!ValidState(k, next)) return "invalid state";
             if (k == ObjectKind.Safe && cur == SafeOpen && next != SafeOpen) return "an opened safe stays open (SafeCrack destroyed) until the region reloads";
+            if (OneWay(k) && cur == Unlocked && next != Unlocked) return "an unlocked door lock stays unlocked until the region reloads";
             return null;
         }
 

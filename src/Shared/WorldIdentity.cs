@@ -33,7 +33,8 @@ namespace TS2MP.Shared
         Pedestrian = 16, StoryObject = 17, StoryActivator = 18, Medkit = 19, HiddenItem = 20, MailBox = 21,
         ParcelLocker = 22, ItemSpawner = 23, FileCabinet = 24, CopCar = 25,
         Breakable = 26,  // W2A: original DestroyObject (crowbar-breakable furniture, toilets, House 102 barrier stages)
-        GarageSwitch = 27, GarageDoor = 28   // W11.4: original Garage_Switch / GarageDoor (shared interactables, src/Shared/Interact.cs)
+        GarageSwitch = 27, GarageDoor = 28,  // W11.4: original Garage_Switch / GarageDoor (shared interactables, src/Shared/Interact.cs)
+        ElectricLock = 29, WeldDoor = 30     // 0.1.9: keypad lock and blowtorch lock of doors (shared interactables)
     }
 
     public sealed class KindInfo
@@ -75,6 +76,8 @@ namespace TS2MP.Shared
             new KindInfo(ObjectKind.Breakable,      "DestroyObject",       IdentityCategory.Static,        "crowbar breakable (DestroyObject.Destroy_Thing); no save key, rebuilt on every scene load"),
             new KindInfo(ObjectKind.GarageSwitch,   "Garage_Switch",       IdentityCategory.Static,        "W11.4 garage door switch (isOpen); shared per region epoch"),
             new KindInfo(ObjectKind.GarageDoor,     "GarageDoor",          IdentityCategory.Static,        "W11.4 automatic garage door (Animator, isGarageOpen); shared per region epoch"),
+            new KindInfo(ObjectKind.ElectricLock,   "ElectricLock",        IdentityCategory.Static,        "0.1.9 keypad lock (doorsToUnlock tagged ElectricDoor until DisableLock); shared per region epoch"),
+            new KindInfo(ObjectKind.WeldDoor,       "WeldDoor",            IdentityCategory.Static,        "0.1.9 blowtorch lock (Doors_To_Unlock, destroyed at 100 %); shared per region epoch"),
         };
 
         public static KindInfo Get(ObjectKind k) { foreach (var i in All) if (i.Kind == k) return i; return null; }

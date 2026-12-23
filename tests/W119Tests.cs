@@ -21,7 +21,7 @@ static partial class W119Tests
         _managed = args.Length > 0 ? args[0] : null;
         Run("A.01 IL: only CarUpgrades.Start assigns carController, it reads the three keys and refreshes itself", CarStart);
         Run("A.02 source: an unstarted car is never refreshed; one failing entry is retried and cannot disable the shop", ShopIsolation);
-        RegisterLocks(); RegisterMailbox(); RegisterGas(); RegisterCamera(); RegisterVans();
+        RegisterLocks(); RegisterMailbox(); RegisterGas(); RegisterCamera(); RegisterVans(); RegisterPerf();
         Console.WriteLine();
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         return _failed == 0 ? 0 : 1;
@@ -31,6 +31,7 @@ static partial class W119Tests
     static partial void RegisterGas();
     static partial void RegisterCamera();
     static partial void RegisterVans();
+    static partial void RegisterPerf();
     static void Run(string name, Action t)
     {
         try { t(); _passed++; Console.WriteLine("PASS  " + name); }
@@ -108,7 +109,7 @@ static partial class W119Tests
         var apply = Body(src, "void ApplyCar(object cu, ShopKind k, int v)");
         Expect(apply.IndexOf("_setInt(_cuPrefE(cu), v)") > 0 && apply.IndexOf("_setInt(_cuPrefE(cu), v)") < apply.IndexOf("_cuController(cu)"), "the key is written before the start check");
         Expect(apply.Contains("if (_cuController(cu) as UnityEngine.Object != null) _refreshOnCar.Invoke(cu, null);") && src.Split(new[] { "_refreshOnCar.Invoke" }, StringSplitOptions.None).Length == 2, "the only refresh is guarded");
-        var upd = Body(src, "public void Update()");
-        Expect(upd.Contains("try { ApplyClient(x); }") && upd.Contains("_retryAt = now + 2") && upd.Contains("reg.HeadRev == _head && (_retryAt < 0 || now < _retryAt)"), "isolated and retried");
+        var upd = Body(src, "public void Update()") + Body(src, "void ApplyPass(double now)");
+        Expect(upd.Contains("try { ApplyClient(x); }") && upd.Contains("_retryAt = now + 2") && upd.Contains("_force || _retryAt >= 0 && now >= _retryAt"), "isolated and retried");
     }
 }

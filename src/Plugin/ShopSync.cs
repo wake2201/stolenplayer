@@ -43,14 +43,17 @@ namespace TS2MP.Plugin
         readonly ShopBook _book = new ShopBook(), _rx = new ShopBook();
         readonly byte[][] _pubPages = new byte[ShopBook.MaxPages][];
         static bool Same(byte[] a, byte[] b) { if (a.Length != b.Length) return false; for (int k = 0; k < a.Length; k++) if (a[k] != b[k]) return false; return true; }
-        uint _nonce, _head = uint.MaxValue; double _nextMarket, _retryAt = -1; string _failed;
+        uint _nonce; double _nextMarket, _retryAt = -1; string _failed;
+        readonly ShopGate _gate = new ShopGate(); bool _force = true; Func<int, uint> _pageRev; long _passes, _passTicks, _passMax; uint _epoch;
         long _requests, _accepted, _refused, _charged, _applied, _published;
         static double Now { get { return Time.realtimeSinceStartup; } }
         public bool Ready { get { return _ok; } }
 
         public ShopSync(SessionNode node, InstanceLog log, WorldSync world)
         {
-            _node = node; _log = log; _world = world; _host = node.Role == Role.Host;
+            _node = node; _log = log; _world = world;
+            var pageKeys = new string[ShopBook.MaxPages]; for (int p = 0; p < pageKeys.Length; p++) pageKeys[p] = ShopBook.PageKey(p);
+            _pageRev = p => { var e = _world.Registry.Get(StateScope.Session, 0, pageKeys[p]); return e != null ? e.Rev : 0; }; _host = node.Role == Role.Host;
             try
             {
                 if (!Bind()) return;
@@ -144,7 +147,15 @@ namespace TS2MP.Plugin
         {
             foreach (var page in All(_upItT)) { var l = _upItems(page) as System.Collections.IList; if (l != null) foreach (var it in l) if (it != null) yield return it; }
         }
-        static IEnumerable<Component> All(Type t) { var all = Resources.FindObjectsOfTypeAll(t); if (all != null) foreach (var o in all) { var c = o as Component; if (c != null && c.gameObject.scene.IsValid()) yield return c; } }
+        // Resources.FindObjectsOfTypeAll walks every loaded object: within one pass each type is searched once
+        static readonly Dictionary<Type, List<Component>> _pass = new Dictionary<Type, List<Component>>(); static bool _inPass; static long _searches;
+        static IEnumerable<Component> All(Type t)
+        {
+            if (!_inPass) return Search(t);
+            List<Component> l; if (!_pass.TryGetValue(t, out l)) _pass[t] = l = new List<Component>(Search(t));
+            return l;
+        }
+        static IEnumerable<Component> Search(Type t) { _searches++; var all = Resources.FindObjectsOfTypeAll(t); if (all != null) foreach (var o in all) { var c = o as Component; if (c != null && c.gameObject.scene.IsValid()) yield return c; } }
 
         // ================================================================ client: build the request from the original page
         static bool ClientPrefix(object __instance, MethodBase __originalMethod)
@@ -230,10 +241,10 @@ namespace TS2MP.Plugin
         {
             Pending p; if (!_pend.TryGetValue(id, out p)) return false;
             _pend.Remove(id); _pendPrefs.Remove(p.Req.Pref);
-            if (code != ProposalCode.Accepted) { _refused++; _log.Info("SHOP Player-2 " + p.Req + " #" + id + " -> " + code + ": nothing bought"); if (p.Req.Kind == ShopKind.CarPaint) RevertPaint(p.Req.Pref); _head = uint.MaxValue; return true; }
+            if (code != ProposalCode.Accepted) { _refused++; _log.Info("SHOP Player-2 " + p.Req + " #" + id + " -> " + code + ": nothing bought"); if (p.Req.Kind == ShopKind.CarPaint) RevertPaint(p.Req.Pref); _force = true; return true; }
             _accepted++;
             if (p.Req.Kind != ShopKind.CarPaint) RunOriginal(p);
-            _head = uint.MaxValue;   // apply the published values (idempotent) after the original
+            _force = true;   // apply the published values (idempotent) after the original
             return true;
         }
 
@@ -419,9 +430,14 @@ namespace TS2MP.Plugin
         }
 
         // host market values (StockCompany.SetNewValue is random per PC): publish "<company>_value"
+        readonly List<Component> _market = new List<Component>(); object _marketScene; double _nextMarketFind;
         void HostMarket()
         {
-            foreach (var comp in All(_compT))
+            // the companies are fixed objects of the loaded scene (values change, objects do not)
+            var gm = _world.GameManagerObject; bool find = !ReferenceEquals(gm, _marketScene) || _market.Count == 0 && Now >= _nextMarketFind;
+            foreach (var c in _market) if (c == null) find = true;
+            if (find) { _marketScene = gm; _nextMarketFind = Now + 10; _market.Clear(); _market.AddRange(All(_compT)); }
+            foreach (var comp in _market)
             {
                 var name = _compName(comp); if (string.IsNullOrEmpty(name)) continue;
                 int v = _getInt(name + "_value"); if (v > 0) Publish(ShopKind.StockValue, name + "_value", v);
@@ -436,14 +452,23 @@ namespace TS2MP.Plugin
             if (_host) { if (now >= _nextMarket && _node.IsConnected) { _nextMarket = now + 2.0; try { HostMarket(); } catch (Exception ex) { _log.Error("SHOP market poll", ex); _nextMarket = now + 30; } } return; }
             foreach (var kv in _pend) if (now - kv.Value.At > 10) { _log.Info("SHOP " + kv.Value.Req + " #" + kv.Key + " timed out: nothing bought"); _pendPrefs.Remove(kv.Value.Req.Pref); if (kv.Value.Req.Kind == ShopKind.CarPaint) RevertPaint(kv.Value.Req.Pref); _pend.Remove(kv.Key); break; }
             var reg = _world.Registry;
-            if (reg.HeadRev == _head && (_retryAt < 0 || now < _retryAt)) return;
-            _head = reg.HeadRev; _retryAt = -1;
+            if (reg.Epoch != _epoch) { _epoch = reg.Epoch; _force = true; }   // another host session: page revisions start again
+            bool force = _force || _retryAt >= 0 && now >= _retryAt; object scene = _world.GameManagerObject; int region = _world.LocalRegion;
+            if (!_gate.Due(reg.HeadRev, _pageRev, region, scene, force, now)) return;
+            _force = false; _retryAt = -1;
             _rx.Clear();
             for (int p = 0; p < ShopBook.MaxPages; p++)
             {
                 var e = reg.Get(StateScope.Session, 0, ShopBook.PageKey(p));
                 if (e != null && !ShopBook.TryDecodeAppend(e.Value, _rx)) { _log.Warn("SHOP published page " + p + " malformed: ignored"); return; }
             }
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); _passes++; _pass.Clear(); _inPass = true;
+            try { ApplyPass(now); }
+            finally { _inPass = false; _pass.Clear(); long dt = System.Diagnostics.Stopwatch.GetTimestamp() - t0; _passTicks += dt; if (dt > _passMax) _passMax = dt; }
+        }
+
+        void ApplyPass(double now)
+        {
             foreach (var x in _rx.Entries)
             {
                 if (_pendPrefs.Contains(x.Pref)) continue;
@@ -477,7 +502,7 @@ namespace TS2MP.Plugin
             }
         }
 
-        internal string Stats { get { return "SHOP_STATS requests " + _requests + " accepted " + _accepted + " refused " + _refused + " charged " + _charged + " applied " + _applied + " published " + _published + " book " + (_host ? _book.Count : _rx.Count); } }
+        internal string Stats { get { return "SHOP_STATS passes " + _passes + " avg " + (_passes > 0 ? (_passTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / _passes).ToString("0.00") : "-") + " ms max " + (_passMax * 1000.0 / System.Diagnostics.Stopwatch.Frequency).ToString("0.00") + " ms searches " + _searches + " requests " + _requests + " accepted " + _accepted + " refused " + _refused + " charged " + _charged + " applied " + _applied + " published " + _published + " book " + (_host ? _book.Count : _rx.Count); } }
 
         public void Dispose()
         {

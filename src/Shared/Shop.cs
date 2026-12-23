@@ -111,6 +111,24 @@ namespace TS2MP.Shared
     }
 
     // Published campaign values (pref -> value) of shop purchases, host-committed as "w114shop" (Session scope, arg 0).
+    // 0.1.9: when Player 2 applies the published purchases to its loaded objects. Until 0.1.8 every registry revision (clock, doors, loot, about
+    // 2,100 in a logged session) started a complete pass, and each pass searched all loaded Unity objects once per entry. A changed page,
+    // a new region / scene and a requested pass act at once as before; other revisions only repeat the idempotent pass every SelfHeal seconds.
+    public sealed class ShopGate
+    {
+        public const double SelfHeal = 10;
+        readonly uint[] _rev = new uint[ShopBook.MaxPages]; uint _head = uint.MaxValue, _seen = uint.MaxValue; int _region = int.MinValue; object _scene; double _next;
+        public bool Due(uint head, Func<int, uint> pageRev, int region, object scene, bool force, double now)
+        {
+            if (!force && region == _region && ReferenceEquals(scene, _scene) && head == _seen && (head == _head || now < _next)) return false;
+            bool due = force || region != _region || !ReferenceEquals(scene, _scene) || now >= _next;
+            for (int p = 0; p < _rev.Length; p++) { uint r = pageRev(p); if (r != _rev[p]) { _rev[p] = r; due = true; } }
+            _region = region; _scene = scene; _seen = head;
+            if (!due) return false;   // _head stays behind: the first frame after SelfHeal repeats the pass
+            _head = head; _next = now + SelfHeal; return true;
+        }
+    }
+
     public sealed class ShopBook
     {
         public sealed class Entry { public ShopKind Kind; public string Pref; public int Value; }

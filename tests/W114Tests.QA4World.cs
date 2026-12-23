@@ -73,7 +73,7 @@ static partial class W114Tests
             }
         }
         string src = Src("Plugin", "InteractSync.cs");
-        Expect(Method(src, "static bool PuzzlePre(").Contains("InteractOp.Reserve") && Method(src, "bool Apply(InteractEntry").Contains("_checkMail.Invoke") && !Method(src, "bool Apply(InteractEntry").Contains("_retrieve.Invoke"), "reservation and inventory-free replica");
+        Expect(Method(src, "static bool PuzzlePre(").Contains("InteractOp.Reserve") && Method(Src("Plugin", "InteractSync.Mail.cs"), "void MailShow(").Contains("_checkMail.Invoke") && !Method(src, "bool Apply(InteractEntry").Contains("_retrieve.Invoke"), "reservation and inventory-free replica");
     }
 
     static void WorldTransfer()

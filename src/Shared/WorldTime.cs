@@ -566,9 +566,38 @@ namespace TS2MP.Shared
             bool? known = InteractionCatalog == null ? null : InteractionCatalog(r.Kind, r.Ns, r.Hash);
             if (known != true) { why = "interaction missing from host catalog"; InteractBook.Refused++; return known.HasValue ? ProposalCode.Invalid : ProposalCode.Busy; }
             if (InteractBook.SetEpoch(r.Ns, rr.Epoch)) CommitInteractAll(r.Ns);
-            var code = InteractBook.Handle(slot, r, RegionOfSlot(slot) == r.Ns, now, out why);
-            if (code == ProposalCode.Accepted) CommitInteract(r.Ns, r.Kind);
+            why = null; int mailbox = r.Due; bool present = RegionOfSlot(slot) == r.Ns;
+            if (r.Kind == ObjectKind.MailBox)
+            {
+                // 0.1.9: Due of a mailbox request = the residence number; the hours are the host's
+                if (Mail == null || !Mail.Ready) { why = "host hours unknown"; InteractBook.Refused++; return ProposalCode.Busy; }
+                if (!MailRules.ValidNumber(mailbox)) { why = "residence number"; InteractBook.Refused++; return ProposalCode.Invalid; }
+                int due = Mail.Due(mailbox);
+                if (r.Op == InteractOp.Progress)   // 24 hours have passed for the requester
+                {
+                    if (!present || r.Epoch != rr.Epoch) { why = "other region or epoch"; InteractBook.Refused++; return ProposalCode.Stale; }
+                    if (!Mail.Mature(mailbox)) return ProposalCode.Unchanged;
+                    CommitMail(); return ProposalCode.Accepted;
+                }
+                if (r.Op == InteractOp.Reserve) { r.Due = due; InteractBook.SeedMailbox(r.Ns, r.Hash, due); }
+                else if (r.Op == InteractOp.Set) { r.Due = r.State == InteractRules.On ? MailRules.Due(Mail.Hours, Math.Max(1, Math.Min((int)r.Aux, MailRules.Hours))) : 0; r.Aux = 0; }
+            }
+            var code = InteractBook.Handle(slot, r, present, now, out why);
+            if (code == ProposalCode.Accepted)
+            {
+                if (r.Kind == ObjectKind.MailBox && r.Op == InteractOp.Set) { Mail.Set(mailbox, r.Due); CommitMail(); }
+                CommitInteract(r.Ns, r.Kind);
+            }
             return code;
+        }
+        public MailHost Mail;   // 0.1.9 host plugin: the original mailbox keys
+        public bool CommitMail()
+        {
+            if (Mail == null || !Mail.Ready) return false;
+            var bytes = Mail.Publish(); var cur = Reg.Get(StateScope.Session, 0, MailRules.Key);
+            if (cur != null && cur.Value != null && Equal(cur.Value, bytes)) return false;
+            var e = Reg.Commit(StateScope.Session, 0, MailRules.Key, bytes); if (e == null) return false;
+            Outbox.Add(e); return true;
         }
         // The holder left the region or disconnected: its reservations end.
         public int InteractReleaseAbsent(byte slot, bool connected)

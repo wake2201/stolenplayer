@@ -26,7 +26,7 @@ using UnityEngine;
 
 namespace TS2MP.Plugin
 {
-    internal sealed class InteractSync : IDisposable
+    internal sealed partial class InteractSync : IDisposable
     {
         public static InteractSync Instance;
         static Harmony _h;
@@ -105,6 +105,8 @@ namespace TS2MP.Plugin
                 _checkMail = AccessTools.Method(mail, "CheckIfPlaced");
                 _setPref = AccessTools.Method(AccessTools.TypeByName("SPrefs"), "SetInt", new[] { typeof(string), typeof(int) });
                 _mailDue = Fast.Getter<int>(mail, "reqTime"); _mailPref = Fast.Getter<string>(mail, "thisPref"); _canPlace = Fast.Getter<bool>(mail, "canPlace");
+                _mailNumber = Fast.Getter<int>(mail, "residence_number"); _mailHours = Fast.Getter<int>(player, "totalHoursPassed"); _mailGmPs = Fast.Getter<object>(AccessTools.TypeByName("GameManager"), "PS");
+                _getPref = AccessTools.Method(AccessTools.TypeByName("SPrefs"), "GetInt", new[] { typeof(string) });
                 _hackGarage = AccessTools.Method(_gswT, "HackedOpen"); _hacked = Fast.Getter<bool>(_gswT, "wasHacked");
                 _panelTimer = Fast.Setter<float>(_panelT, "reenableTime"); _fuseTimer = Fast.Setter<float>(_fuseT, "timeUp");
                 _elockT = AccessTools.TypeByName("ElectricLock"); _weldT = AccessTools.TypeByName("WeldDoor");
@@ -143,6 +145,7 @@ namespace TS2MP.Plugin
                 foreach (var t in targets)
                     _h.Patch((MethodBase)t[0], prefix: t[1] != null ? new HarmonyMethod(typeof(InteractSync), (string)t[1]) : null, postfix: t[2] != null ? new HarmonyMethod(typeof(InteractSync), (string)t[2]) : null);
                 if (_host) world.Host.InteractionCatalog = HostLootCatalogs.InteractionKnown;
+                MailInit();
                 world.ProposalResultHook18 = OnProposalResult;
                 node.RemoteDisconnected += OnDisconnected;
                 _ok = true; Instance = this;
@@ -161,7 +164,7 @@ namespace TS2MP.Plugin
             var l = new List<string>();
             if (_panelT == null || _miniT == null || _lightT == null || _fuseT == null || _gswT == null || _gdoorT == null || _safeT == null || _masterT == null) l.Add("types");
             if (_laptop == null || _currentHack == null || _laptopPanel == null) l.Add("HackingLaptop");
-            if (_mailDue == null || _mailPref == null || _canPlace == null || _checkMail == null || _setPref == null) l.Add("MailBox");
+            if (_mailDue == null || _mailPref == null || _canPlace == null || _checkMail == null || _setPref == null || _getPref == null || _mailNumber == null || _mailHours == null || _mailGmPs == null) l.Add("MailBox");
             if (_hacked == null || _panelTimer == null || _fuseTimer == null) l.Add("garage and timers");
             if (_working == null || _complete == null || _advance == null || _setComplete == null || _setAdvance == null) l.Add("SecurityPanel fields");
             if (_won == null || _miniPanel == null || _beginMini == null || _closeMini == null || _panelDeactivate == null) l.Add("panel minigame");
@@ -258,7 +261,7 @@ namespace TS2MP.Plugin
 
         void OnDisconnected(string why)
         {
-            _appliedRev.Clear(); _pages.Clear(); _seenHead = uint.MaxValue;
+            _appliedRev.Clear(); _pages.Clear(); _seenHead = uint.MaxValue; MailReset();
             if (_host && _world.Host != null) { _world.Host.InteractReleaseAbsent(2, false); _world.FlushOutbox(); }
             foreach (var p in _pend.Values) if (p.No != null) Safe(p.No);
             _pend.Clear(); _pendKeys.Clear();
@@ -278,7 +281,7 @@ namespace TS2MP.Plugin
             if ((place && !_canPlace(c)) || i._pendKeys.Contains(Key(r.Kind, r.Hash))) return false;
             bool sync;
             i.Local(c, r.Kind, InteractOp.Reserve, place ? (byte)1 : (byte)0, 0,
-                () => i.MailGranted(c, place), null, out sync, _mailDue(c));
+                () => i.MailGranted(c, place), null, out sync, _mailNumber(c));
             return false;
         }
 
@@ -289,7 +292,7 @@ namespace TS2MP.Plugin
             if (DeathSync.LocalDown || !c.gameObject.activeInHierarchy ||
                 (place ? !_canPlace(c) || before != 0 || c.tag != "MailBox" : before <= 0 || c.tag != "MailBox_Retrieve"))
             {
-                Local(c, ObjectKind.MailBox, InteractOp.Release, 0, 0, null, null, out sync);
+                Local(c, ObjectKind.MailBox, InteractOp.Release, 0, 0, null, null, out sync, _mailNumber(c));
                 return;
             }
             _applying++;
@@ -297,7 +300,7 @@ namespace TS2MP.Plugin
             finally { _applying--; }
             int due = _mailDue(c);
             Local(c, ObjectKind.MailBox, due == before ? InteractOp.Release : InteractOp.Set,
-                due > 0 ? (byte)1 : (byte)0, 0, null, null, out sync, due);
+                due > 0 ? (byte)1 : (byte)0, due > 0 ? (byte)Mathf.Clamp(due - OwnHours(), 1, MailRules.Hours) : (byte)0, null, null, out sync, _mailNumber(c));
         }
 
         // ---- security panel ----
@@ -589,7 +592,7 @@ namespace TS2MP.Plugin
                 _ready = ready; _region = ns; _epoch = ep; _committed.Clear(); _seenHead = uint.MaxValue; _map = null; _appliedRev.Clear(); _pages.Clear(); _byKey.Clear(); _mapCount = 0; _pend.Clear(); _pendKeys.Clear(); _owed.Clear();
                 if (ready) _log.Info("INTERACT region " + Regions.Name(ns) + " epoch " + ep + " shared");
             }
-            if (_host && now >= _nextPoll) { HostReleaseAbsent(); if (!ready) _nextPoll = now + 1; }
+            if (now >= _nextPoll) { if (_host) HostReleaseAbsent(); MailTick(); if (!ready) _nextPoll = now + 1; }
             if (!ready) return;
             var census = WorldCensus.Instance;
             var map = census == null ? null : census.Interactions(_region);
@@ -600,7 +603,7 @@ namespace TS2MP.Plugin
             if (now >= _nextPoll)
             {
                 _nextPoll = now + 1.0;
-                OfferOwed();
+                OfferOwed(); MailShow();
                 var ner = NerWorld.Instance;
                 if (ner == null ? _host : ner.SimulatesLocalRegion) HostRearm();
             }
@@ -612,6 +615,7 @@ namespace TS2MP.Plugin
             _byKey.Clear(); _map = map; _mapCount = 0;
             _appliedRev.Clear(); _pages.Clear(); _seenHead = uint.MaxValue;
             if (map == null) return;
+            if (_host) _mailHost.Discover();   // another save may have been loaded
             foreach (var o in map.Items) if (InteractRules.Supported(o.Kind) && o.Comp != null) { _byKey[Key(o.Kind, o.Id.Hash)] = o.Comp; _mapCount++; }
             _log.Info("INTERACT " + Regions.Name(_region) + ": " + _mapCount + " shared interactables (panels, light switches, fuse boxes, garages, safes)");
         }
@@ -655,13 +659,7 @@ namespace TS2MP.Plugin
                 switch (x.Kind)
                 {
                     case ObjectKind.MailBox:
-                        if (_mailDue(c) == x.Due) return true;
-                        string pref = _mailPref(c);
-                        if (string.IsNullOrEmpty(pref)) return false;
-                        _setPref.Invoke(null, new object[] { pref, x.Due });
-                        _checkMail.Invoke(c, null);
-                        Applied(x, c, "original CheckIfPlaced, due hour " + x.Due);
-                        return true;
+                        return true;   // reservation only; the camera itself is the region independent "wmail" record (MailShow)
                     case ObjectKind.SecurityPanel:
                         if (x.State == InteractRules.PanelArmed && !_working(c) && x.Holder == 0) _panelTimer(c, 0f);
                         if (x.State == InteractRules.PanelDisarmed && _working(c)) { _panelDeactivate.Invoke(c, null); Applied(x, c, "original PanelDeactivate (cameras / alarms / locks / lasers / garages off" + (_host ? "; host story / mission step" : "") + ")"); }
@@ -753,7 +751,7 @@ namespace TS2MP.Plugin
         {
             if (Instance == this) Instance = null;
             try { _node.RemoteDisconnected -= OnDisconnected; } catch { }
-            if (_host && _world.Host != null) _world.Host.InteractionCatalog = null;
+            if (_host && _world.Host != null) { _world.Host.InteractionCatalog = null; _world.Host.Mail = null; }
             if (_world.ProposalResultHook18 == (Func<uint, ProposalCode, bool>)OnProposalResult) _world.ProposalResultHook18 = null;
             try { if (_h != null) _h.UnpatchSelf(); } catch { }
             _h = null; _ok = false;

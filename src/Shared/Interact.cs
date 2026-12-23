@@ -194,6 +194,12 @@ namespace TS2MP.Shared
             foreach (var k in drop) _e.Remove(k);
             return true;
         }
+        // 0.1.9: the original key decides whether a camera is inside (it survives region epochs); a running reservation stays.
+        public void SeedMailbox(int ns, uint hash, int due)
+        {
+            Slot s; if (!_e.TryGetValue(K(ns, ObjectKind.MailBox, hash), out s)) return;
+            s.E.State = due > 0 ? InteractRules.On : InteractRules.Off; s.E.Due = due;
+        }
         public ushort EpochOf(int ns) { ushort e; return _epoch.TryGetValue(ns, out e) ? e : (ushort)0; }
 
         public ProposalCode Handle(byte sender, InteractRequest r, bool present, double now, out string why)

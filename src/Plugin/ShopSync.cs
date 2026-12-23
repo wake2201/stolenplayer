@@ -34,7 +34,7 @@ namespace TS2MP.Plugin
         static Func<object, bool> _itemColor, _dUpAdvance; static Func<object, string> _dUpStory;
         static Func<object, System.Collections.IList> _itemCosts;
         static Func<string, int> _getInt; static Action<string, int> _setInt;
-        static MethodInfo _refreshOnCar, _setColorRenderer, _setPricesZero;
+        static MethodInfo _refreshOnCar, _setColorRenderer, _setPricesZero; static Func<object, object> _cuController;
 
         sealed class Pending { public ShopRequest Req; public object Instance; public MethodInfo Method; public double At; }
         readonly Dictionary<uint, Pending> _pend = new Dictionary<uint, Pending>();
@@ -43,7 +43,7 @@ namespace TS2MP.Plugin
         readonly ShopBook _book = new ShopBook(), _rx = new ShopBook();
         readonly byte[][] _pubPages = new byte[ShopBook.MaxPages][];
         static bool Same(byte[] a, byte[] b) { if (a.Length != b.Length) return false; for (int k = 0; k < a.Length; k++) if (a[k] != b[k]) return false; return true; }
-        uint _nonce, _head = uint.MaxValue; double _nextMarket;
+        uint _nonce, _head = uint.MaxValue; double _nextMarket, _retryAt = -1; string _failed;
         long _requests, _accepted, _refused, _charged, _applied, _published;
         static double Now { get { return Time.realtimeSinceStartup; } }
         public bool Ready { get { return _ok; } }
@@ -103,7 +103,7 @@ namespace TS2MP.Plugin
             _cuMaxE = Fast.Getter<int>(_cuT, "maxEngineUpgrades"); _cuMaxT = Fast.Getter<int>(_cuT, "maxTractionUpgrades"); _cuMaxB = Fast.Getter<int>(_cuT, "maxBrakeUpgrades");
             _cuPriceE = Fast.Getter<int>(_cuT, "engineUpgradePrice"); _cuPriceT = Fast.Getter<int>(_cuT, "tractionUpgradePrice"); _cuPriceB = Fast.Getter<int>(_cuT, "brakeUpgradePrice");
             _cuPrefE = Fast.Getter<string>(_cuT, "engineUpgradePref"); _cuPrefT = Fast.Getter<string>(_cuT, "tractionUpgradePref"); _cuPrefB = Fast.Getter<string>(_cuT, "brakeUpgradePref");
-            _refreshOnCar = AccessTools.Method(_cuT, "RefreshUpgradesOnCar");
+            _refreshOnCar = AccessTools.Method(_cuT, "RefreshUpgradesOnCar"); _cuController = Fast.Getter<object>(_cuT, "carController");
             _paintPref = Fast.Getter<string>(_paintT, "colorPref"); _paintSave = Fast.Getter<int>(_paintT, "saveColorPref"); _setPaintSave = Fast.Setter<int>(_paintT, "saveColorPref"); _setColorRenderer = AccessTools.Method(_paintT, "SetColorRenderer", new[] { typeof(int) });
             _upItems = Fast.Getter<object>(_upItT, "upgradeItems"); _upCurrent = Fast.Getter<int>(_upItT, "current");
             _itemCur = Fast.Getter<int>(_upItemT, "currentUpgrade"); _setItemCur = Fast.Setter<int>(_upItemT, "currentUpgrade"); _itemAmount = Fast.Getter<int>(_upItemT, "upgradesAmount");
@@ -117,7 +117,7 @@ namespace TS2MP.Plugin
             var miss = new List<string>();
             if (_gmPs == null || _money == null || _setMoney == null || _getInt == null || _setInt == null) miss.Add("PlayerScript / SPrefs");
             if (_whipUs == null || _whipPaint == null || _whipEngineCost == null || _whipTractionCost == null || _whipBrakeCost == null || _whipDeduct == null || _setWhipDeduct == null) miss.Add("Whiplist");
-            if (_cuEngine == null || _cuTraction == null || _cuBrake == null || _setCuEngine == null || _setCuTraction == null || _setCuBrake == null || _cuMaxE == null || _cuMaxT == null || _cuMaxB == null || _cuPriceE == null || _cuPriceT == null || _cuPriceB == null || _cuPrefE == null || _cuPrefT == null || _cuPrefB == null || _refreshOnCar == null) miss.Add("CarUpgrades");
+            if (_cuEngine == null || _cuTraction == null || _cuBrake == null || _setCuEngine == null || _setCuTraction == null || _setCuBrake == null || _cuMaxE == null || _cuMaxT == null || _cuMaxB == null || _cuPriceE == null || _cuPriceT == null || _cuPriceB == null || _cuPrefE == null || _cuPrefT == null || _cuPrefB == null || _refreshOnCar == null || _cuController == null) miss.Add("CarUpgrades");
             if (_paintPref == null || _paintSave == null || _setPaintSave == null || _setColorRenderer == null) miss.Add("CarPaint");
             if (_upItems == null || _upCurrent == null || _itemCur == null || _setItemCur == null || _itemAmount == null || _itemPref == null || _itemColor == null || _itemCosts == null || _setPricesZero == null) miss.Add("UpgradeIt / UpgradeItem");
             if (_dPanelUp == null || _dUpCost == null || _dUpPref == null || _dTechList == null || _dTechNr == null || _dShopCost == null || _dShopUps == null || _dUpAdvance == null || _dUpStory == null) miss.Add("drone shop");
@@ -355,7 +355,10 @@ namespace TS2MP.Plugin
             if (k == ShopKind.CarEngine) { _setCuEngine(cu, v); _setInt(_cuPrefE(cu), v); }
             else if (k == ShopKind.CarTraction) { _setCuTraction(cu, v); _setInt(_cuPrefT(cu), v); }
             else { _setCuBrake(cu, v); _setInt(_cuPrefB(cu), v); }
-            _refreshOnCar.Invoke(cu, null);   // CarUpgrades.RefreshUpgradesOnCar: EVP drive force / friction / brakes from the levels
+            // 0.1.9: CarUpgrades.Start assigns carController and the unmodified drive force / friction / brakes, then reads these keys and refreshes
+            // itself. Before that (inactive car, scene still loading) the refresh dereferences null, and there is nothing to refresh yet.
+            if (_cuController(cu) as UnityEngine.Object != null) _refreshOnCar.Invoke(cu, null);   // EVP drive force / friction / brakes from the levels
+            else _log.Info("SHOP " + k + " = " + v + " stored for a car that has not started yet (its original Start applies it)");
         }
 
         void ApplyTool(object item, string pref, int v, bool wrapped)
@@ -433,15 +436,20 @@ namespace TS2MP.Plugin
             if (_host) { if (now >= _nextMarket && _node.IsConnected) { _nextMarket = now + 2.0; try { HostMarket(); } catch (Exception ex) { _log.Error("SHOP market poll", ex); _nextMarket = now + 30; } } return; }
             foreach (var kv in _pend) if (now - kv.Value.At > 10) { _log.Info("SHOP " + kv.Value.Req + " #" + kv.Key + " timed out: nothing bought"); _pendPrefs.Remove(kv.Value.Req.Pref); if (kv.Value.Req.Kind == ShopKind.CarPaint) RevertPaint(kv.Value.Req.Pref); _pend.Remove(kv.Key); break; }
             var reg = _world.Registry;
-            if (reg.HeadRev == _head) return;
-            _head = reg.HeadRev;
+            if (reg.HeadRev == _head && (_retryAt < 0 || now < _retryAt)) return;
+            _head = reg.HeadRev; _retryAt = -1;
             _rx.Clear();
             for (int p = 0; p < ShopBook.MaxPages; p++)
             {
                 var e = reg.Get(StateScope.Session, 0, ShopBook.PageKey(p));
                 if (e != null && !ShopBook.TryDecodeAppend(e.Value, _rx)) { _log.Warn("SHOP published page " + p + " malformed: ignored"); return; }
             }
-            foreach (var x in _rx.Entries) if (!_pendPrefs.Contains(x.Pref)) ApplyClient(x);
+            foreach (var x in _rx.Entries)
+            {
+                if (_pendPrefs.Contains(x.Pref)) continue;
+                try { ApplyClient(x); }   // one object that is not ready must not stop the other entries or the shop itself
+                catch (Exception ex) { _retryAt = now + 2; if (_failed != x.Pref) { _failed = x.Pref; _log.Error("SHOP " + x.Kind + " '" + x.Pref + "' = " + x.Value + " could not be applied yet: retried", ex); } }
+            }
         }
 
         // Player 2: the published value on the original key + live components (never a money change)

@@ -120,7 +120,7 @@ namespace TS2MP.Shared
             new KeyFamily(0, "Saved_Pos", true, KeyOwner.InstanceLocal, false, "-", "travel vs save-point spawn", null),
             new KeyFamily(0, "MadisonPoint", true, KeyOwner.InstanceLocal, false, "-", "GameManager.SetClosestPointSpawn", null),
             new KeyFamily(0, "HillvillePoint", true, KeyOwner.InstanceLocal, false, "-", "GameManager.SetClosestPointSpawn", null),
-            new KeyFamily(0, "RandomVan", true, KeyOwner.InstanceLocal, false, "-", "random per travel", null),
+            new KeyFamily(0, "RandomVan", true, KeyOwner.InstanceLocal, false, "-", "random per travel; 0.1.9: the van itself is the host's choice per region epoch (\"wvan\", src/Shared/Vans.cs)", null),
             new KeyFamily(0, "Medkit", true, KeyOwner.InstanceLocal, false, "vehicle (future)", "single-use car medkit", null),
         };
 

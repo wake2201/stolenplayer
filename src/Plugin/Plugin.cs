@@ -228,6 +228,7 @@ namespace TS2MP.Plugin
         HeavySync _heavy;    // H1 heavy-object leases (needs WorldLootSync: its PickUpHeavy hook + host catalogs)
         MedkitSync _medkit;      // V1.4.1 shared single-use car medkit
         ParcelSync _parcels;     // W2B shared parcel-locker codes
+        VanSync _vans;           // 0.1.9 one parked robbable van per town for both players
         InteractSync _interact;  // W11.4 shared security panels, light switches, fuse boxes, garages, safes
         GasSync _gas;            // W11.4 teammate sleeping gas (original particle + fog clouds)
         ShopSync _shop;          // W11.4 host shop transactions (car / tool / drone upgrades, paint, drone restore, shares)
@@ -383,6 +384,8 @@ namespace TS2MP.Plugin
             catch (Exception ex) { log.Error("MEDKIT init failed (shared medkit disabled)", ex); _medkit = null; }
             try { _parcels = new ParcelSync(node, log, _world); if (!_parcels.Ready) { _parcels.Dispose(); _parcels = null; } }
             catch (Exception ex) { log.Error("PARCEL init failed (shared parcel codes disabled)", ex); _parcels = null; }
+            try { _vans = new VanSync(node, log, _world); if (!_vans.Ready) { _vans.Dispose(); _vans = null; } }
+            catch (Exception ex) { log.Error("VAN init failed (parked vans stay different per PC)", ex); _vans = null; }
             try { _interact = new InteractSync(node, log, _world); if (!_interact.Ready) { _interact.Dispose(); _interact = null; } }
             catch (Exception ex) { log.Error("INTERACT init failed (shared interactables disabled)", ex); _interact = null; }
             try { _gas = new GasSync(node, log, _world); if (!_gas.Ready) { _gas.Dispose(); _gas = null; } }
@@ -483,7 +486,7 @@ namespace TS2MP.Plugin
         void DisposeSystems()
         {
             Release(ref _doors, "WOBJ"); Release(ref _campaign, "CAMPAIGN"); Release(ref _cargo, "CARGO"); Release(ref _heavy, "HEAVY"); Release(ref _loot, "WLOOT"); Release(ref _mirror, "MIRROR");
-            Release(ref _menuPause, "MENU"); Release(ref _counts, "COUNT"); Release(ref _process, "PROCESS"); Release(ref _liftSync, "LIFT"); Release(ref _theft, "THEFT"); Release(ref _cars, "CARS"); Release(ref _assoc, "ASSOCIATE"); Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _lootMarkers, "MARKER"); Release(ref _throw, "THROW"); Release(ref _ner, "NER"); Release(ref _camSweep, "CAMSWEEP"); Release(ref _damage, "VDAMAGE"); Release(ref _progress, "PROGRESS"); Release(ref _xpShare, "XP"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _interact, "INTERACT"); Release(ref _gas, "GAS"); Release(ref _shop, "SHOP"); Release(ref _recog, "RECOGNITION"); Release(ref _story, "STORY"); Release(ref _missions, "MISSION"); Release(ref _knowledge, "KNOW"); Release(ref _jail, "JAIL"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
+            Release(ref _vans, "VAN"); Release(ref _menuPause, "MENU"); Release(ref _counts, "COUNT"); Release(ref _process, "PROCESS"); Release(ref _liftSync, "LIFT"); Release(ref _theft, "THEFT"); Release(ref _cars, "CARS"); Release(ref _assoc, "ASSOCIATE"); Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _lootMarkers, "MARKER"); Release(ref _throw, "THROW"); Release(ref _ner, "NER"); Release(ref _camSweep, "CAMSWEEP"); Release(ref _damage, "VDAMAGE"); Release(ref _progress, "PROGRESS"); Release(ref _xpShare, "XP"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _interact, "INTERACT"); Release(ref _gas, "GAS"); Release(ref _shop, "SHOP"); Release(ref _recog, "RECOGNITION"); Release(ref _story, "STORY"); Release(ref _missions, "MISSION"); Release(ref _knowledge, "KNOW"); Release(ref _jail, "JAIL"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
             Release(ref _vehicles, "VEHICLE"); Release(ref _world, "WORLD"); Release(ref _sync, "SYNC");
         }
 
@@ -716,6 +719,11 @@ namespace TS2MP.Plugin
                 catch (Exception ex) { _log.Error("PARCEL update exception (shared parcel codes disabled)", ex); _parcels.Dispose(); _parcels = null; }
             }
             if (_menuPause != null) _menuPause.Update();
+            if (_vans != null)
+            {
+                try { _vans.Update(); }
+                catch (Exception ex) { _log.Error("VAN update exception (parked vans stay as they are)", ex); _vans.Dispose(); _vans = null; }
+            }
             if (_interact != null)
             {
                 try { _interact.Update(); }

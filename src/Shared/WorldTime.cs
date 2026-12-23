@@ -590,6 +590,7 @@ namespace TS2MP.Shared
             }
             return code;
         }
+        public bool CommitVan(int region, VanChoice c) { var e = Reg.Commit(StateScope.Region, region, VanRules.Key, VanRules.Write(c)); if (e == null) return false; Outbox.Add(e); return true; }   // 0.1.9 (VanSync)
         public MailHost Mail;   // 0.1.9 host plugin: the original mailbox keys
         public bool CommitMail()
         {

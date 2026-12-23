@@ -22,7 +22,7 @@ namespace TS2MP.Shared
     public struct GasMessage
     {
         public const byte KindState = 1, KindFog = 2;
-        public const byte Released = 1, RanOut = 2;
+        public const byte Released = 1, RanOut = 2, Inside = 4;   // Inside (0.1.9): the holder's PlayerScript.isInside
         public byte Kind, Slot, Flags; public int Region; public ushort Seq;
         public float X, Y, Z, Fx, Fy, Fz, Range;
         public bool IsReleased { get { return (Flags & Released) != 0 && (Flags & RanOut) == 0; } }
@@ -68,8 +68,18 @@ namespace TS2MP.Shared
         }
 
         // The tool sensor of the teammate affects an NPC on this PC only when this PC simulates it (an observed copy follows its
-        // simulator) and it is inside the sensor range; this PC's own player is never touched by the tool (the original tool only
-        // gasses its holder) - the fog clouds reach it.
+        // simulator) and it is inside the sensor range.
         public static bool ToolAffectsNpc(bool observed, float distance, float range, bool released) { return released && !observed && distance <= range; }
+
+        // 0.1.9: this PC's own player in the teammate's released gas. The tool sensor of the original filters "NPC" and "Gas_Detector" only
+        // (there is one player); the one player who stands in the gas, its holder, inhales 2 per second while isInside without a
+        // respirator (SleepingGas.Update IL_0195..IL_01b9). The same rule for the second player standing inside the gas (tool sensor
+        // range). Decay, dither effect, collapse above 5 (GotCaught(2)) and the respirator stay in the original PlayerScript.Update.
+        public const float InhalePerSecond = 2f;
+        public static float Inhale(bool released, double age, float distanceSqr, float range, bool gasInside, bool selfInside, bool respirator, bool inVehicle, bool down, float dt)
+        {
+            if (!released || age > StaleSeconds || !gasInside || !selfInside || respirator || inVehicle || down) return 0f;
+            return range > 0f && distanceSqr <= range * range && dt > 0f ? InhalePerSecond * dt : 0f;
+        }
     }
 }

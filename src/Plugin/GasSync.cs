@@ -35,6 +35,8 @@ namespace TS2MP.Plugin
         static Func<object, float> _sensorRange;
         static Action<object, bool> _setInhaling;
         static System.Reflection.MethodInfo _trigger;
+        static Func<object, object> _gmPs; static Func<object, bool> _psInside, _psMask, _psInVehicle, _psCaught; static Func<object, float> _psInhaled; static Action<object, float> _setInhaled;
+        bool _gasReleased, _gasInside, _inhaling; int _gasRegion; UnityEngine.Object _bodyOf; Collider _body; double _inhaledSeconds;
 
         Component _tool; double _nextFind;
         bool _wasReleased; double _nextSend, _lastOnAt; ushort _seq;
@@ -60,7 +62,11 @@ namespace TS2MP.Plugin
                 _gasPrefab = Fast.Getter<GameObject>(_gasT, "Gas_Prefab"); _fogPrefab = Fast.Getter<GameObject>(_gasT, "gas_fog_prefab"); _sensor = Fast.Getter<object>(_gasT, "gas_sensor");
                 _sensorRange = Fast.Getter<float>(rsT, "SensorRange"); _setInhaling = Fast.Setter<bool>(_aiT, "is_inhaling_gas"); _trigger = AccessTools.Method(_detT, "TriggerAlarm");
                 var cloudStart = AccessTools.Method(_cloudT, "Start");
-                if (_gasT == null || _cloudT == null || _released == null || _ranOut == null || _gasPos == null || _gasPrefab == null || _fogPrefab == null || _sensor == null || _sensorRange == null || _setInhaling == null || _trigger == null || cloudStart == null || _psPlay == null || _psStop == null)
+                var psT = AccessTools.TypeByName("PlayerScript"); _gmPs = Fast.Getter<object>(AccessTools.TypeByName("GameManager"), "PS");
+                _psInside = Fast.Getter<bool>(psT, "isInside"); _psMask = Fast.Getter<bool>(psT, "respirator_on"); _psInVehicle = Fast.Getter<bool>(psT, "is_in_vehicle"); _psCaught = Fast.Getter<bool>(psT, "caughtUp");
+                _psInhaled = Fast.Getter<float>(psT, "inhaled_gas"); _setInhaled = Fast.Setter<float>(psT, "inhaled_gas");
+                if (_gasT == null || _cloudT == null || _released == null || _ranOut == null || _gasPos == null || _gasPrefab == null || _fogPrefab == null || _sensor == null || _sensorRange == null || _setInhaling == null || _trigger == null || cloudStart == null || _psPlay == null || _psStop == null
+                    || _gmPs == null || _psInside == null || _psMask == null || _psInVehicle == null || _psCaught == null || _psInhaled == null || _setInhaled == null)
                 { _log.Error("GAS original SleepingGas / SleepGasCloud / AI / GasDetector members missing: the teammate's sleeping gas stays invisible on this PC"); return; }
                 _h = new Harmony("com.ts2mp.multiplayer.w114gas");
                 _h.Patch(cloudStart, postfix: new HarmonyMethod(typeof(GasSync), "CloudStartPost"));
@@ -104,7 +110,7 @@ namespace TS2MP.Plugin
                     _nextSend = now + 1.0 / GasRules.StateHz;
                     var p = _gasPos(tool); var pos = p != null ? p.position : tool.transform.position; var fwd = p != null ? p.forward : tool.transform.forward;
                     var s = _sensor(tool); float range = s != null ? _sensorRange(s) : 0f;
-                    var m = new GasMessage { Kind = GasMessage.KindState, Slot = _world.LocalSlot, Flags = (byte)((on ? GasMessage.Released : 0) | (_ranOut(tool) ? GasMessage.RanOut : 0)), Region = region, Seq = ++_seq, X = pos.x, Y = pos.y, Z = pos.z, Fx = fwd.x, Fy = fwd.y, Fz = fwd.z, Range = range };
+                    var m = new GasMessage { Kind = GasMessage.KindState, Slot = _world.LocalSlot, Flags = (byte)((on ? GasMessage.Released : 0) | (Inside() ? GasMessage.Inside : 0) | (_ranOut(tool) ? GasMessage.RanOut : 0)), Region = region, Seq = ++_seq, X = pos.x, Y = pos.y, Z = pos.z, Fx = fwd.x, Fy = fwd.y, Fz = fwd.z, Range = range };
                     _w.Reset(); m.Write(_w);
                     _node.Send(_w, on == _wasReleased ? DeliveryMethod.Unreliable : DeliveryMethod.ReliableOrdered, on == _wasReleased ? SessionNode.ChannelState : SessionNode.ChannelReliable);
                     _sent++;
@@ -112,8 +118,27 @@ namespace TS2MP.Plugin
                     _wasReleased = on;
                 }
             }
+            if (_gasReleased) InhaleTeammateGas(now, region);
             // receiver: the teammate's state goes stale (connection loss / region change) -> stop the particle
             if (_remoteOn && (now - _lastAt > GasRules.StaleSeconds || !_node.IsConnected)) { SetRemote(false); _log.Info("GAS teammate's gas stream stale: particle stopped"); }
+        }
+
+        UnityEngine.Object Ps() { var gm = _world.GameManagerObject; return gm != null ? _gmPs(gm) as UnityEngine.Object : null; }
+        bool Inside() { var ps = Ps(); return ps != null && _psInside(ps); }
+
+        // This PC's player in the teammate's released gas (GasRules.Inhale). Per frame only while that gas is released.
+        void InhaleTeammateGas(double now, int region)
+        {
+            float add = 0f; var ps = Ps();
+            if (now - _lastAt > GasRules.StaleSeconds || region != _gasRegion || !_node.IsConnected) _gasReleased = false;
+            else if (ps != null)
+            {
+                if (!ReferenceEquals(_bodyOf, ps)) { _bodyOf = ps; _body = ((Component)ps).GetComponent<CharacterController>(); }
+                float d = _body != null ? _body.bounds.SqrDistance(_remotePos) : (((Component)ps).transform.position - _remotePos).sqrMagnitude;
+                add = GasRules.Inhale(true, now - _lastAt, d, _remoteRange, _gasInside, _psInside(ps), _psMask(ps), _psInVehicle(ps), DeathSync.LocalDown || _psCaught(ps), Time.deltaTime);
+                if (add > 0f) { _setInhaled(ps, _psInhaled(ps) + add); _inhaledSeconds += Time.deltaTime; }
+            }
+            if (add > 0f != _inhaling) { _inhaling = add > 0f; _log.Info("GAS this player " + (_inhaling ? "inhales the teammate's gas (original rate, no respirator, range " + _remoteRange.ToString("0.0") + " m)" : "no longer inhales the teammate's gas")); }
         }
 
         static void CloudStartPost(object __instance)
@@ -153,6 +178,8 @@ namespace TS2MP.Plugin
             _lastSeq = m.Seq; _haveSeq = true; _lastAt = Now;
             _remotePos = new Vector3(m.X, m.Y, m.Z); _remoteRange = GasRules.ClampRange(m.Range);
             bool on = m.IsReleased;
+            _gasReleased = on; _gasInside = (m.Flags & GasMessage.Inside) != 0; _gasRegion = m.Region;
+            if (!on && _inhaling) { _inhaling = false; _log.Info("GAS this player no longer inhales the teammate's gas"); }
             var tool = Tool();
             if (_particle == null && on && tool != null)
             {
@@ -208,7 +235,7 @@ namespace TS2MP.Plugin
             _cloudsMade++;
         }
 
-        internal string Stats { get { return "GAS_STATS sent " + _sent + " cloudsSent " + _cloudsSent + " recv " + _recv + " cloudsMade " + _cloudsMade + " npcGassed " + _npcGassed + " detectors " + _detectors + " refused " + _refused + " malformed " + _malformed + (_tool == null ? " (own tool not found yet)" : ""); } }
+        internal string Stats { get { return "GAS_STATS sent " + _sent + " cloudsSent " + _cloudsSent + " recv " + _recv + " cloudsMade " + _cloudsMade + " npcGassed " + _npcGassed + " detectors " + _detectors + " inhaled " + _inhaledSeconds.ToString("0.0") + " s refused " + _refused + " malformed " + _malformed + (_tool == null ? " (own tool not found yet)" : ""); } }
 
         public void Dispose()
         {

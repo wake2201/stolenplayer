@@ -1444,7 +1444,7 @@ namespace TS2MP.Plugin
         {
             LocalCar lc = null;
             foreach (var l in _local) if (ReferenceEquals(l.Car, car)) lc = l;
-            if (lc == null) return true;                                   // stolen / NPC / mission cars: original behaviour
+            if (lc == null) return true;                                   // NPC / mission cars: original behaviour
             EnsureView();
             VehicleRecord seat;
             // A record that is still synchronizing cannot hold a passenger: fall through to the pre-QA3 decision below (a car
@@ -2875,7 +2875,7 @@ namespace TS2MP.Plugin
                     lc.PassengerRootRot = has[i * 3 + 1] ? rot[i * 3 + 1] : rot[i * 3];
                     Vec3 pd; if (passengerAdjust.TryGetValue(lc.Kind, out pd)) lc.PassengerRootPos = new Vec3(lc.PassengerRootPos.X + pd.X, lc.PassengerRootPos.Y + pd.Y, lc.PassengerRootPos.Z + pd.Z);
                 }
-                StolenPassengerSeat(lc, has[i * 3 + 1], pos[i * 3 + 1], rot[i * 3 + 1]);
+                StolenPassengerSeat(lc, has[i * 3 + 1], pos[i * 3 + 1], rot[i * 3 + 1], passengerAdjust);
                 if (_warned.Add(71000 + lc.Kind))
                     _log.Info("SEAT_PROBE " + CarName(lc.Id) + " passenger: remote avatar " + (lc.PassengerSeat.Valid ? lc.PassengerSeat.ToString() : "none") + " (original associateSitPos, Codename root)"
                         + "; local first-person root " + (lc.HasPassengerRoot ? lc.PassengerRootPos.ToString() : "none") + (passengerAdjust.ContainsKey(lc.Kind) ? " (manual adjust)" : " (derived, needs in-game calibration)"));

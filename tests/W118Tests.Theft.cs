@@ -225,6 +225,7 @@ static partial class W118Tests
     {
         Expect(!SeatRules.HasMirroredSeat(1, true, new Vec3(-0.4f, 1f, 0f)) && !SeatRules.HasMirroredSeat(0, true, new Vec3(0.05f, 1f, 0f)) && !SeatRules.HasMirroredSeat(0, false, default(Vec3)) && !SeatRules.HasMirroredSeat(-1, true, new Vec3(-0.4f, 1f, 0f)), "no second seat");
         var d = new SeatSpec { Source = SeatSource.TppCalibrated, Pos = new Vec3(-0.4f, 0.3f, 0.1f), Rot = new Quat(0f, 0.2f, 0f, 0.98f).Normalized(), CodenameRoot = true }; var m = SeatRules.Mirrored(d);
+        var adj = SeatRules.ParseAdjust("0:0.1,0,0;227:0,0.2,-0.9"); Expect(adj.Count == 2 && adj[VehicleIds.StolenKind(3)].Y == 0.2f && adj[VehicleIds.StolenKind(3)].Z == -0.5f, "seat calibration keys");
         Expect(SeatRules.HasMirroredSeat(3, true, d.Pos) && m.Valid && m.Pos.X == 0.4f && m.Pos.Y == d.Pos.Y && m.Pos.Z == d.Pos.Z && Math.Abs(m.Rot.Y + d.Rot.Y) < 1e-5f && m.CodenameRoot, "mirror image of the driver");
     }
 }

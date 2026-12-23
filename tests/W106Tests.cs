@@ -18,7 +18,7 @@ static class W106Tests
     {
         _managed = args.Length > 0 ? args[0] : null;
         Run("03 R3 repeated police calls: 0.37.5 accepts the 85-call 'NPC_Dog 2' burst (reproduced); gate accepts the escalation 1 -> 2 -> 3 immediately, equal repeats once per 2 s, other callers independent, bounded memory", CallGate);
-        Run("12 versions: protocol 73 / mod 0.1.7, message types unique", Versions);
+        Run("12 versions: protocol 74 / mod 0.1.8, message types unique", Versions);
         Console.WriteLine(_failed == 0 ? "W10.6 TESTS PASSED (" + _passed + ")" : "W10.6 TESTS FAILED: " + _failed + " of " + (_passed + _failed));
         return _failed == 0 ? 0 : 1;
     }
@@ -67,7 +67,7 @@ static class W106Tests
 
     static void Versions()
     {
-        Expect(ProtocolInfo.ProtocolVersion == 73 && ProtocolInfo.ModVersion == "0.1.7", "protocol 73 / mod 0.1.7");
+        Expect(ProtocolInfo.ProtocolVersion == 74 && ProtocolInfo.ModVersion == "0.1.8", "protocol 74 / mod 0.1.8");
         var values = Enum.GetValues(typeof(MsgType)).Cast<byte>().ToList();
         Expect(values.Count == values.Distinct().Count(), "message types unique");
     }

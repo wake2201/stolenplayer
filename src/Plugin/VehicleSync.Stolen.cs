@@ -63,11 +63,12 @@ namespace TS2MP.Plugin
         void StolenActive(LocalCar lc) { if (lc.Active) try { _startVoid(lc.Car); } catch (Exception ex) { _log.Warn("STOLEN StartVoid failed for " + CarName(lc.Id) + ": " + ex.Message); } }   // guarded by the original's startCalled
 
         // Passenger seat of a car without an original associate seat (seven of eight): the driver anchor mirrored to the other front seat.
-        void StolenPassengerSeat(LocalCar lc, bool hasSit, Vec3 sit, Quat sitRot)
+        void StolenPassengerSeat(LocalCar lc, bool hasSit, Vec3 sit, Quat sitRot, Dictionary<int, Vec3> adjust)
         {
             int index = VehicleIds.StolenIndex(lc.Id); if (index < 0 || lc.HasPassengerRoot || !SeatRules.HasMirroredSeat(index, hasSit, sit) || !lc.Seat.Valid) return;
             lc.PassengerSeat = SeatRules.Mirrored(lc.Seat); lc.HasPassengerRoot = true;
-            lc.PassengerRootPos = new Vec3(-sit.X, sit.Y, sit.Z); lc.PassengerRootRot = sitRot;
+            Vec3 d; adjust.TryGetValue(lc.Kind, out d);                             // config PassengerSeatAdjust, key 224 + catalog index
+            lc.PassengerRootPos = new Vec3(-sit.X + d.X, sit.Y + d.Y, sit.Z + d.Z); lc.PassengerRootRot = sitRot;
         }
 
         void ReconcileStolen(LocalCar lc, VehicleRecord r, int region, UnityEngine.Object ps, Component cur)

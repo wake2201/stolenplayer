@@ -1,4 +1,4 @@
-# StolenPlayer v0.1.7 · Direktverbindung
+# StolenPlayer v0.1.8 · Direktverbindung
 
 Beide Spieler brauchen dieselbe Spiel- und Mod-Version. Der Host lädt die Kampagne. Spieler 2 bleibt bis zum Beitritt im Hauptmenü. Die Einladung enthält Adresse, Port und Beitrittscode. Teilt sie nur privat. Der Spielverkehr ist **nicht verschlüsselt**.
 

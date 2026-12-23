@@ -210,7 +210,7 @@ static class CarBoxTests
         Expect(wh.HandleProposal("cli", 2, ++_pid, new StateEntry { Scope = StateScope.Session, ScopeArg = 5, Key = WorldKeys.CarBoxReq, Value = CarBoxRequest.Encode(CarBoxOp.Open, 0) }, 1, out rev, out sr, out sh) == ProposalCode.Invalid, "wrong scope arg");
         Expect(wh.HandleProposal("cli", 2, ++_pid, new StateEntry { Scope = StateScope.Session, ScopeArg = 0, Key = WorldKeys.CarBox, Value = new CarBoxLeaseState { Owner = 2, Session = 1 }.ToBytes() }, 1, out rev, out sr, out sh) == ProposalCode.NotAuthorized, "the client can never write the lease itself");
         Expect(wh.HandleProposal("cli", 2, ++_pid, new StateEntry { Scope = StateScope.Session, ScopeArg = 0, Key = WorldKeys.CarBoxItems, Value = new byte[6] }, 1, out rev, out sr, out sh) == ProposalCode.NotAuthorized, "the client can never write storage contents");
-        Expect(ProtocolInfo.ProtocolVersion == 73 && ProtocolInfo.ModVersion == "0.1.7", "protocol 73 / mod 0.1.7");
+        Expect(ProtocolInfo.ProtocolVersion == 74 && ProtocolInfo.ModVersion == "0.1.8", "protocol 74 / mod 0.1.8");
     }
 
     static void SnapshotLimits()

@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.1.8
+
+Stealing cars together. Both players must use v0.1.8 (protocol 74); v0.1.7 cannot join.
+
+- **Stealable cars are shared:** both players see the same car. Locks, alarms and ignitions opened by one player are open for the other, and different parts can be worked on at the same time.
+- **Drive and ride:** either player can drive a stolen car, ride along or take over the wheel, with the same wanted rules as in your own cars. When it is delivered, the passenger comes along to the hideout.
+- **Garage lift:** the car on the lift and the lift position are the same for both players. Both can dismantle one car at the same time.
+- **Jewelry and electronics:** a processed item can no longer exist twice after the host reloads an older save. If the item is gone when the work ends, there is no result.
+- **Menus no longer pause the game** in multiplayer (inventory, TAB and similar). Your own controls stay blocked while a menu is open. Single player still pauses.
+- **Carrying while crouched** is now visible to the other player.
+
+Known limits: only the golf cart has an original passenger seat; in the other cars (not the forklift) the passenger sits mirrored to the driver. Unfinished drilling and gem cutting starts again, as in the original game. The associate can disappear after a jail attempt resets; the mission can still be completed.
+
 ## v0.1.7
 
 Update check cleanup. Both players must use v0.1.7 (protocol 73); v0.1.6 cannot join.

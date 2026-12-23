@@ -5,7 +5,7 @@
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $protocolSrc = Get-Content (Join-Path $repo 'src\Shared\Protocol.cs') -Raw
-$ver = '0.1.7'
+$ver = '0.1.8'
 $proto = [regex]::Match($protocolSrc, 'ProtocolVersion = (\d+);').Groups[1].Value
 $name = "StolenPlayer-v$ver"
 $zip = Join-Path $repo "build\test-release\$name.zip"   # W9.3.2: tests never touch the published build\release
@@ -38,12 +38,12 @@ try {
     $bad = @($files | Where-Object { -not $m.ContainsKey($_) -or $m[$_] -ne (Sha "$x\$_") })
     Check "ZIP content = manifest ($($files.Count) files, all SHA-256 match, none extra)" ($bad.Count -eq 0 -and $files.Count -eq $m.Count)
     $hdr = Get-Content "$x\BepInEx\plugins\TS2MP\manifest.sha256" -TotalCount 1
-    Check "versions pinned: manifest $ver / protocol $proto, plugin $ver / 73" ($hdr -match "version=$([regex]::Escape($ver)) protocol=$proto " -and $proto -eq '73')
+    Check "versions pinned: manifest $ver / protocol $proto, plugin $ver / 74" ($hdr -match "version=$([regex]::Escape($ver)) protocol=$proto " -and $proto -eq '74')
     foreach ($binary in @("$x\BepInEx\plugins\TS2MP\TS2MP.Plugin.dll", "$repo\build\TS2-Multiplayer-Launcher.exe")) {
         $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($binary)
         Check "numeric assembly/file version and public product version in $binary" (
-            [Reflection.AssemblyName]::GetAssemblyName($binary).Version.ToString() -eq '0.1.7.0' -and
-            $info.FileVersion -eq '0.1.7.0' -and $info.ProductVersion -ceq $ver)
+            [Reflection.AssemblyName]::GetAssemblyName($binary).Version.ToString() -eq '0.1.8.0' -and
+            $info.FileVersion -eq '0.1.8.0' -and $info.ProductVersion -ceq $ver)
     }
     $english = Get-Content "$x\StolenPlayer-README.txt" -Raw -Encoding UTF8
     Check 'English quick start matches the release and menu' ($english.Contains("v$ver") -and $english.Contains('Prepare Session') -and $english.Contains('Join Game'))

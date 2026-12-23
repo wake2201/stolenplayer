@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.1.9
+
+Bug fixes. Both players must use v0.1.9 (protocol 74); v0.1.8 cannot join.
+
+- **Parked vans:** both players see the same van in Madison Street and Hillville, with the same locks, doors and items.
+- **Keypad doors:** a hacked keypad opens the door for both players. Welded doors are shared too.
+- **Micro cameras in mailboxes:** either player can take a camera that the other one placed. It is ready after 24 hours and goes to the player who takes it.
+- **Sleeping gas** now also affects the other player, indoors and without a respirator.
+- **Camera in cars:** the view can be turned again after an arrest.
+- **Shop:** a car that is not fully loaded no longer switches off the shared shop for the second player. The second player's PC also searches for shop objects far less often.
+
+Known limits: the driving courier van does not appear, because its route is switched off in the original game.
+
 ## v0.1.8
 
 Stealing cars together. Both players must use v0.1.8 (protocol 74); v0.1.7 cannot join.

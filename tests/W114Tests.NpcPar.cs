@@ -237,6 +237,6 @@ static partial class W114Tests
 
     static void NpcParVersions()
     {
-        Expect(ProtocolInfo.ProtocolVersion == 74 && ProtocolInfo.ModVersion == "0.1.8", "protocol 74 / mod 0.1.8");
+        Expect(ProtocolInfo.ProtocolVersion == 74 && ProtocolInfo.ModVersion == "0.1.9", "protocol 74 / mod 0.1.9");
     }
 }

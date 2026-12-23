@@ -22,6 +22,8 @@
 //   SelectJail IL_0001 / LoadCheckpoint); IL_00c9 / IL_00d9 MainCanvas / StoryObject alpha 0 -> remembered; IL_00e9 / IL_00fa
 //   PMB / PCB disabled -> enabled; IL_010b cursorLock false -> remembered; IL_0116 AudioListener 0.4 -> remembered;
 //   GetTazed IL_0057..IL_00a8 tazed_timer / caughtUp / hideHands / canAttack / enemyT / lookAtEnemy -> scene-start values;
+//   TPP_Camera_Controller.Update (while lookAtEnemy): standard_cam_script off, camCaught (JCGCameraControl) on the officer, whose
+//   OnEnable detaches the camera from "TPP Holder" -> camera back under its holder, camCaught off, standard script on (0.1.9);
 //   health -> the original PlayerScript.Heal(); carried heavy object -> the original GetTazed drop (DropHeavy, HeavySync
 //   commits the rest pose); personal pursuit -> PS.isPoliceChase = false FIRST (so End_Chase returns at its IL_000b guard:
 //   no escape achievement / story escape check / autosave), Police_Manager.policeOnScene / detection_on off, the original
@@ -56,6 +58,7 @@ namespace TS2MP.Plugin
         readonly PlayerSync _players; readonly VehicleSync _vehicles;
         Harmony _h; bool _ok;
         static Func<object, bool> _gmCaught, _gmDisableSound; static Func<object, object> _gmCaughtObj, _gmPS; static Func<object, string> _gmMap;
+        static Func<object, object> _gmTpp, _tppStandard, _tppCaught, _tppHolder; static Action<object, GameObject> _jcgSetTarget;
         static Func<object, bool> _psInVehicle, _psCarrying; static MethodInfo _selectHideout, _getText; static Func<string, int> _prefInt;
         // W7 bridge accessors (resolved once; a missing one disables only the in-place respawn, never the W6C.1 protection)
         Action<object, bool> _gmSetCaught, _psSetCaughtUp, _psSetHideHands, _psSetLookAtEnemy, _psSetCanAttack, _psSetCursorLock, _psSetChase, _psSetFollowed, _psSetCarrying;
@@ -192,6 +195,10 @@ namespace TS2MP.Plugin
             _pickT = AccessTools.TypeByName("Pickupable");
             _gmSetCaught = Fast.Setter<bool>(gm, "caught"); _gmMainCanvas = Fast.Getter<object>(gm, "MainCanvas"); _gmStoryObj = Fast.Getter<object>(gm, "StoryObject");
             _psCaughtUp = Fast.Getter<bool>(ps, "caughtUp"); _psSetCaughtUp = Fast.Setter<bool>(ps, "caughtUp"); _psSetTazed = Fast.Setter<float>(ps, "tazed_timer");
+            var tpp = AccessTools.TypeByName("TPP_Camera_Controller"); _gmTpp = Fast.Getter<object>(gm, "tppScript");
+            _tppStandard = Fast.Getter<object>(tpp, "standard_cam_script"); _tppCaught = Fast.Getter<object>(tpp, "camCaught"); _tppHolder = Fast.Getter<object>(tpp, "objActivate");
+            _jcgSetTarget = Fast.Setter<GameObject>(AccessTools.TypeByName("JCGCameraControl"), "Target");
+            if (_gmTpp == null || _tppStandard == null || _tppCaught == null || _tppHolder == null || _jcgSetTarget == null) _log.Error("RESPAWN car camera members missing: the caught camera is not undone after an arrest");
             _psSetHideHands = Fast.Setter<bool>(ps, "hideHands"); _psSetLookAtEnemy = Fast.Setter<bool>(ps, "lookAtEnemy"); _psSetCanAttack = Fast.Setter<bool>(ps, "canAttack");
             _psSetEnemy = Fast.Setter<Transform>(ps, "enemyT"); _psCursorLock = Fast.Getter<bool>(ps, "cursorLock"); _psSetCursorLock = Fast.Setter<bool>(ps, "cursorLock");
             _psChase = Fast.Getter<bool>(ps, "isPoliceChase"); _psSetChase = Fast.Setter<bool>(ps, "isPoliceChase"); _psSetFollowed = Fast.Setter<bool>(ps, "isActivelyFollowedByCops");
@@ -736,6 +743,7 @@ namespace TS2MP.Plugin
             _psSetCursorLock(ps, interrupted || !_haveCaughtPre || _preCursor);
             // taze / gas state (GetTazed IL_0057..IL_00a8)
             _psSetTazed(ps, 0f); _psSetCaughtUp(ps, false); _psSetHideHands(ps, false); _psSetCanAttack(ps, true); _psSetEnemy(ps, null); _psSetLookAtEnemy(ps, false);
+            string camera = RestoreCarCamera(gm);
             // controls (GotCaught IL_00e9 / IL_00fa; PlayerScript.Update re-disables them only while caughtUp)
             var pmb = _psPMB(ps) as Behaviour; if (pmb != null) pmb.enabled = true;
             var pcb = _psPCB(ps) as Behaviour; if (pcb != null) pcb.enabled = true;
@@ -746,7 +754,7 @@ namespace TS2MP.Plugin
             string flags = RepairPlayerFlags(ps);
             string open = (_psLockpicking(ps) ? " lockpicking" : "") + (_psHacking(ps) ? " hacking" : "") + (_psHiding(ps) ? " hiding" : "");
             _log.Info("RESPAWN " + Slot + " state restored: caught / caughtUp cleared, timeScale " + Time.timeScale.ToString("0.##") + ", HUD alpha " + (mc != null ? mc.alpha.ToString("0.##") : "-")
-                + ", controls on, healed" + (status != null ? ", " + status : "") + (carried != null ? ", " + carried : "") + (chase != null ? ", " + chase : "") + (flags != null ? ", " + flags : "") + (open.Length > 0 ? "; still open:" + open : ""));
+                + ", controls on, healed" + (status != null ? ", " + status : "") + (carried != null ? ", " + carried : "") + (chase != null ? ", " + chase : "") + (flags != null ? ", " + flags : "") + (camera != null ? ", " + camera : "") + (open.Length > 0 ? "; still open:" + open : ""));
         }
 
         // W9 (WP7): the caught screen pauses the game (timeScale 0), so the original 30 s pepper-spray timer (PlayerScript.Update
@@ -886,6 +894,28 @@ namespace TS2MP.Plugin
         }
 
         // Player-side flags a taze / interrupted original sequence leaves behind (scene-start values; see ResolveRepair).
+        // 0.1.9: the original ends an arrest by loading a scene, so nothing in it ever takes the caught camera back. Left on, it re-aims the
+        // shared TPP camera at the officer every frame before RHC_HovercraftCamera.LateUpdate (which accumulates the mouse look in that same
+        // rotation), so the next car could not be looked around in; and the detached camera stayed on after leaving the car. Once per respawn,
+        // after lookAtEnemy is cleared (TPP_Camera_Controller.Update would switch it on again). Drivers and passengers use the same camera.
+        string RestoreCarCamera(object gm)
+        {
+            if (_gmTpp == null || _tppStandard == null || _tppCaught == null || _tppHolder == null || _jcgSetTarget == null) return null;
+            try
+            {
+                var ctl = _gmTpp(gm) as Component; if (ctl == null) return null;
+                var caught = _tppCaught(ctl) as Behaviour; var standard = _tppStandard(ctl) as Behaviour; var holder = _tppHolder(ctl) as GameObject;
+                if (caught == null || standard == null || holder == null) return null;
+                bool was = caught.enabled, detached = caught.transform.parent != holder.transform;
+                if (!was && !detached && standard.enabled) return null;
+                caught.enabled = false; _jcgSetTarget(caught, null);
+                if (detached) caught.transform.SetParent(holder.transform, true);
+                standard.enabled = true;
+                return "car camera restored (caught camera " + (was ? "off" : "was off") + (detached ? ", back under " + holder.name : "") + ")";
+            }
+            catch (Exception ex) { _log.Error("RESPAWN car camera not restored", ex); return null; }
+        }
+
         string RepairPlayerFlags(object ps)
         {
             var sb = new System.Text.StringBuilder();

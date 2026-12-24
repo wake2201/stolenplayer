@@ -372,7 +372,7 @@ namespace TS2MP.Plugin
             var log = _log; var world = _settings.World;
             try { _sync = new PlayerSync(node, log, _settings.Sync); }
             catch (Exception ex) { log.Error("SYNC init failed", ex); _sync = null; }
-            try { _world = new WorldSync(node, log, world); }
+            try { _world = new WorldSync(node, log, world) { StatusText = ShowDebugOverlay }; }
             catch (Exception ex) { log.Error("WORLD init failed", ex); _world = null; }
             if (_world == null) return;
             try { _vehicles = new VehicleSync(node, log, _world, _sync, _settings.DataDir, _settings.Vehicles); }

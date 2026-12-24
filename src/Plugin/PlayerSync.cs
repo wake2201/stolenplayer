@@ -36,7 +36,8 @@ namespace TS2MP.Plugin
         Type _psType, _pmbType;
         Component _ps, _pmb;
         CharacterController _cc;
-        FieldInfo _fCC, _fPMB, _fCam, _fInVehicle, _fHiding, _fGrounded, _fMoving, _fRunning, _fCrouching;
+        FieldInfo _fCC, _fPMB;
+        Func<object, Camera> _fCam; Func<object, bool> _fInVehicle, _fHiding, _fGrounded, _fMoving, _fRunning, _fCrouching;   // 0.1.10: read 20 times per second, compiled (no boxing)
         float _walkRef = 2.5f, _runRef = 5f, _crouchRef = 1.5f;
         // W3C/W3D local presentation state (compiled accessors, read at the send rate only)
         Func<object, bool> _torch, _carrying; Func<object, int> _held, _pickItemId, _itemAmount; Func<object, object> _carryItem, _psItems2; Type _pickT;
@@ -108,13 +109,13 @@ namespace TS2MP.Plugin
             if (_psType == null || _pmbType == null) { _log.Error("SYNC PlayerScript/PlayerMotorBehavior type not found; local state cannot be read"); return; }
             _fCC = AccessTools.Field(_psType, "CC");
             _fPMB = AccessTools.Field(_psType, "PMB");
-            _fCam = AccessTools.Field(_psType, "MainCam");
-            _fInVehicle = AccessTools.Field(_psType, "is_in_vehicle");
-            _fHiding = AccessTools.Field(_psType, "isHiding");
-            _fGrounded = AccessTools.Field(_pmbType, "isGrounded");
-            _fMoving = AccessTools.Field(_pmbType, "isMoving");
-            _fRunning = AccessTools.Field(_pmbType, "isRunning");
-            _fCrouching = AccessTools.Field(_pmbType, "isCrouching");
+            _fCam = Fast.Getter<Camera>(_psType, "MainCam");
+            _fInVehicle = Fast.Getter<bool>(_psType, "is_in_vehicle");
+            _fHiding = Fast.Getter<bool>(_psType, "isHiding");
+            _fGrounded = Fast.Getter<bool>(_pmbType, "isGrounded");
+            _fMoving = Fast.Getter<bool>(_pmbType, "isMoving");
+            _fRunning = Fast.Getter<bool>(_pmbType, "isRunning");
+            _fCrouching = Fast.Getter<bool>(_pmbType, "isCrouching");
             _torch = Fast.Getter<bool>(_psType, "torch"); _carrying = Fast.Getter<bool>(_psType, "isCarrying"); _held = Fast.Getter<int>(_psType, "currentItem");
             _carryItem = Fast.Getter<object>(_psType, "CarryItem"); _pickT = AccessTools.TypeByName("Pickupable"); _pickItemId = Fast.Getter<int>(_pickT, "item_ID");
             if (_torch == null || _carrying == null || _held == null || _carryItem == null || _pickItemId == null) _log.Warn("SYNC gear fields not found (held tool / carry / flashlight presentation degraded)");
@@ -139,7 +140,7 @@ namespace TS2MP.Plugin
             catch (Exception ex) { _log.Error("SYNC attack hook failed (remote swing not shown)", ex); }
             try { _gear = new RemoteGear(_log); } catch (Exception ex) { _log.Error("AVATAR_GEAR init failed (held/carried objects not shown)", ex); _gear = null; }
             var missing = new[] { "CC", "PMB", "MainCam", "is_in_vehicle", "isHiding", "isGrounded", "isMoving", "isRunning", "isCrouching" }
-                .Where((n, i) => new[] { _fCC, _fPMB, _fCam, _fInVehicle, _fHiding, _fGrounded, _fMoving, _fRunning, _fCrouching }[i] == null).ToArray();
+                .Where((n, i) => new object[] { _fCC, _fPMB, _fCam, _fInVehicle, _fHiding, _fGrounded, _fMoving, _fRunning, _fCrouching }[i] == null).ToArray();
             if (missing.Length > 0) _log.Warn("SYNC fields not found (state degraded): " + string.Join(",", missing));
         }
 
@@ -213,7 +214,7 @@ namespace TS2MP.Plugin
             return (float)f.GetValue(o);
         }
 
-        static bool ReadBool(FieldInfo f, object o) { return f != null && o != null && (bool)f.GetValue(o); }
+        static bool ReadBool(Func<object, bool> f, object o) { return f != null && o != null && f(o); }
 
         void RecomputeSceneKey()
         {
@@ -258,7 +259,7 @@ namespace TS2MP.Plugin
                     feet = new Vector3(b.center.x, b.min.y, b.center.z);
                 }
                 else feet = _ps.transform.position;
-                Camera cam = _fCam != null ? _fCam.GetValue(_ps) as Camera : null;
+                Camera cam = _fCam != null ? _fCam(_ps) : null;
                 float yaw = cam != null ? cam.transform.eulerAngles.y : _ps.transform.eulerAngles.y;
                 if (ReadBool(_fGrounded, _pmb)) flags |= MoveFlags.Grounded;
                 if (ReadBool(_fMoving, _pmb)) flags |= MoveFlags.Moving;

@@ -526,7 +526,6 @@ namespace TS2MP.Plugin
                 _log.Info("VEHICLE_SLOW_FRAME " + (cost * f).ToString("0.0") + " ms: bind+view=" + ((t1 - t0) * f).ToString("0.0") + " reconcile=" + ((t2 - t1) * f).ToString("0.0")
                     + " fuel+entry+placement=" + ((t3 - t2) * f).ToString("0.0") + " stream+collision+pushout+wheels+doors+seat=" + ((t4 - t3) * f).ToString("0.0"));
             }
-            if (now >= _nextStatus) { _nextStatus = now + 0.5; BuildStatus(); }
             if (now >= _nextStats) { _nextStats = now + 30; LogStats(); }
         }
 
@@ -3593,7 +3592,7 @@ namespace TS2MP.Plugin
                 + (noCar ? " | " + _cfg.TravelMenuKey + ": travel menu" : "");
         }
 
-        public string StatusLine { get { return _status; } }
+        public string StatusLine { get { double now = Now; if (now >= _nextStatus) { _nextStatus = now + 0.5; BuildStatus(); } return _status; } }   // 0.1.10: built only while the debug overlay reads it
 
         void LogStats()
         {

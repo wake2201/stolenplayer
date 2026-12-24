@@ -194,11 +194,13 @@ namespace TS2MP.Plugin
             if (_presenter != null && _presenter.Active && _presenter.Frame(local)) { _sampler.Reset(); if (!_host) _adoptPending = _region != Regions.None; }
             if (_presenter != null && !_host) ClientShowFrame(gm);
 
-            _textDue = now >= _nextStatus;   // 0.1.4: the diagnostic time text is built 4 times per second (as it is read), not every frame
+            // 0.1.4: the diagnostic time text is built 4 times per second (as it is read), not every frame. 0.1.10: with the overlay off its only
+            // reader is the WORLD_STATS line, so it is built during the last half second before that line (as fresh there as before).
+            _textDue = now >= _nextStatus && (StatusText || now >= _nextStats - 0.5);
             if (_host) HostFrame(now, gm, enviro, hasClock, local, sleeping);
             else ClientFrame(now, dt, gm, enviro, hasClock, local, sleeping);
 
-            if (now >= _nextStatus) { _nextStatus = now + 0.25; BuildStatus(); }
+            if (now >= _nextStatus) { _nextStatus = now + 0.25; if (StatusText) BuildStatus(); }
             long cost = Stopwatch.GetTimestamp() - t0;
             _costTicks += cost; _frames++; if (cost > _costMax) _costMax = cost;
             if (now >= _nextStats) { _nextStats = now + 30; LogStats(); }
@@ -836,6 +838,7 @@ namespace TS2MP.Plugin
             _maxErr = 0; _costTicks = 0; _costMax = 0; _frames = 0;
         }
 
+        public bool StatusText;   // Debug.ShowOverlay: the status line is drawn
         public string StatusLine { get { return _status; } }
 
         // M4.1 VehicleSync access (same main thread): cached GameManager, confirmed local region, registry, host logic.

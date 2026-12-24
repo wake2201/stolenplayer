@@ -179,7 +179,7 @@ namespace TS2MP.Plugin
             if (!ReferenceEquals(ctrl, _ctrl)) { _ctrl = ctrl; _wpsBuilt = false; _wps.Clear(); _rank.Clear(); }
             _pooled = _usePooling(ctrl);
             var list = _carList(ctrl) as IList; if (list == null) return;
-            if (!_pooled) Ranks(list);
+            bool ranked = false;   // 0.1.10: route paths are hashed only for a scan that finds an unregistered car (registered cars keep their id)
             for (int i = 0; i < list.Count; i++)
             {
                 var car = list[i] as Component; if (car == null) continue;
@@ -191,6 +191,7 @@ namespace TS2MP.Plugin
                     RegisterPooled(ctrl, car);
                     continue;
                 }
+                if (!ranked) { Ranks(list); ranked = true; }
                 uint fid; if (!_rank.TryGetValue(car, out fid) || fid == 0) continue;
                 e = W.Register(this, NerKind.TrafficCar, fid, car);
                 if (e != null) { Bind(e, car, false, i); _fleet++; }

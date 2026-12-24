@@ -483,6 +483,20 @@ namespace TS2MP.Shared
         // W11.2: the transport latency LiteNetLib measured (its ping = half the round trip), 0 before the first measurement
         public int LatencyMs { get { return _lastLatency < 0 ? 0 : _lastLatency; } }
 
+        // 0.1.10: LiteNetLib only queues in Send; its own thread sends at its next 15 ms cycle. Plugin.LateUpdate calls Flush once per frame:
+        // a frame that queued something wakes that thread at once (AutoResetEvent.Set, any thread), so the same NetPeer.Update merges, orders,
+        // acknowledges and resends as before. Without a call the 15 ms cycle still sends everything. Main thread only, like Tick.
+        bool _queued;
+        public long Flushes { get; private set; }
+        public void Flush()
+        {
+            if (!_queued) return;
+            _queued = false;
+            var net = _net; if (net == null || !net.IsRunning) return;   // stopped or never started: nothing to wake
+            net.TriggerUpdate(); Flushes++;
+        }
+        void SendHandshake(NetPeer peer, NetDataWriter w) { peer.Send(w, ChannelReliable, DeliveryMethod.ReliableOrdered); _queued = true; }
+
         // Sends to the connected remote (client: the host; host: the authenticated client).
         public void Send(NetDataWriter w, DeliveryMethod method, byte channel) { TrySend(w, method, channel); }
 
@@ -496,7 +510,7 @@ namespace TS2MP.Shared
             if (!IsConnected) return false;
             int max = MaxSinglePacket(method);
             if (!Fragmentable(method) && w.Length > max) { Oversize(w, method, channel, max, null); return false; }
-            try { _peer.Send(w, channel, method); return true; }
+            try { _peer.Send(w, channel, method); _queued = true; return true; }
             catch (TooBigPacketException ex) { Oversize(w, method, channel, max, ex.Message); return false; }
         }
 
@@ -621,7 +635,7 @@ namespace TS2MP.Shared
             _joining = peer; _joiningInstance = clientInstance; _joiningSince = Now;
             var w = new NetDataWriter();
             new Welcome { SessionId = SessionId, HostInstanceId = InstanceId, GameVersion = GameVersion, PlayerSlot = 2, HostProof = hostProof ?? new byte[0], TestCampaign = TestCampaign, DevOptions = TestCampaign ? TestOptions : null }.Write(w);
-            peer.Send(w, ChannelReliable, DeliveryMethod.ReliableOrdered);
+            SendHandshake(peer, w);
             _log.Info("WELCOME sent to " + clientInstance + " (slot 2" + (hostProof != null ? ", join code verified" : "") + "), waiting for ClientReady");
         }
 
@@ -648,7 +662,7 @@ namespace TS2MP.Shared
                 {
                     var w = new NetDataWriter();
                     AuthMessages.WriteChallenge(w, p.ServerNonce);
-                    peer.Send(w, ChannelReliable, DeliveryMethod.ReliableOrdered);
+                    SendHandshake(peer, w);
                     p.Since = Now;
                     _log.Info("AUTH_CHALLENGE sent to " + peer + " instance=" + p.ClientInstance);
                     return;
@@ -739,7 +753,7 @@ namespace TS2MP.Shared
             if (AuthResponseHook != null) proof = AuthResponseHook(proof);
             var w = new NetDataWriter();
             AuthMessages.WriteResponse(w, proof);
-            peer.Send(w, ChannelReliable, DeliveryMethod.ReliableOrdered);
+            SendHandshake(peer, w);
             _log.Info("AUTH_RESPONSE sent");
         }
 
@@ -784,7 +798,7 @@ namespace TS2MP.Shared
         {
             var w = new NetDataWriter();
             w.Put((byte)MsgType.ClientReady);
-            _peer.Send(w, ChannelReliable, DeliveryMethod.ReliableOrdered);
+            SendHandshake(_peer, w);
             HandshakesCompleted++;
             SetState(ConnState.Connected, "host " + RemoteInstanceId);
             _log.Info("HANDSHAKE_OK client side: ClientReady sent to host=" + RemoteInstanceId);

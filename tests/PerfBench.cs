@@ -1,8 +1,14 @@
 // 0.1.4 micro-measurements of shared hot paths (not a pass / fail suite; .NET Framework x64, not the game's Mono runtime: compare
-// before / after, do not read the numbers as in-game cost). Usage: TS2MP.PerfBench.exe
+// before / after, do not read the numbers as in-game cost). Usage: TS2MP.PerfBench.exe [net]
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Threading;
+using LiteNetLib;
+using LiteNetLib.Utils;
 using TS2MP.Shared;
 
 static class PerfBench
@@ -28,8 +34,35 @@ static class PerfBench
         void Init() { string why; _wh.ObjectInit(1, new ObjectInitChunk { Ns = 93, Epoch = _wh.Objects.EpochOf(93), Index = 0, Count = 1 }, _now, out why); }
         public void Reset(ref ushort at) { string why; _now += 1; if (_wh.JailCaught(1, at, _now, out why) != ProposalCode.Accepted) throw new Exception(why); at = _wh.JailAttemptNow.Attempt; Enter(1); Init(); Enter(2); _wh.JailReady(1, at, out why); _wh.JailReady(2, at, out why); if (_wh.JailAttemptNow.Phase != JailPhase.Active) throw new Exception(why); _wh.Outbox.Clear(); }
     }
-    static void Main()
+    // 0.1.10: one-way delay Send -> receiving SessionNode over loopback, without (0.1.9) and with one Flush per frame. Streams of one driving
+    // player: 39 B snapshot + 71 B vehicle at 20 Hz, 360 B NPC states at 10 Hz. The receiver polls in a tight loop (its frame wait is not included).
+    static void Net(int fps, bool flush, int seconds)
     {
+        string dir = Path.Combine(Path.GetTempPath(), "ts2mp-bench-" + Guid.NewGuid().ToString("N")); int port;
+        using (var s = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp)) { s.Bind(new IPEndPoint(IPAddress.Loopback, 0)); port = ((IPEndPoint)s.LocalEndPoint).Port; }
+        var h = new SessionNode(Role.Host, "s", "h", "1.27c", port, new InstanceLog(Path.Combine(dir, "h.log"), "T", "h", "s")); var c = new SessionNode(Role.Client, "s", "c", "1.27c", port, new InstanceLog(Path.Combine(dir, "c.log"), "T", "c", "s"));
+        h.Start(); c.Start(); while (!h.IsConnected || !c.IsConnected) { h.Tick(); c.Tick(); Thread.Sleep(5); }
+        var lat = new System.Collections.Generic.List<double>(200 * seconds); bool stop = false;
+        c.MessageReceived += (p, t, r) => { if (t == 200) lat.Add((Stopwatch.GetTimestamp() - r.GetLong()) * 1000.0 / Stopwatch.Frequency); };
+        var rx = new Thread(() => { while (!Volatile.Read(ref stop)) { c.Tick(); Thread.SpinWait(200); } }) { IsBackground = true }; rx.Start(); Thread.Sleep(300);
+        var w = new NetDataWriter(); Action<int, DeliveryMethod, byte> put = (n, m, ch) => { w.Reset(); w.Put((byte)200); w.Put(Stopwatch.GetTimestamp()); while (w.Length < n) w.Put((byte)1); h.TrySend(w, m, ch); };
+        long p0 = h.PacketsOut, b0 = h.BytesSent, f0 = h.Flushes, ft = 0; double n1 = 0, n2 = 0; var sw = Stopwatch.StartNew();
+        for (int k = 1; sw.ElapsedMilliseconds < seconds * 1000; k++)
+        {
+            double now = sw.Elapsed.TotalMilliseconds; h.Tick();
+            if (now >= n1) { n1 = now + 50; put(39, DeliveryMethod.Sequenced, 1); put(71, DeliveryMethod.Sequenced, 2); }
+            if (now >= n2) { n2 = now + 100; put(360, DeliveryMethod.Unreliable, 1); }
+            if (flush) { long t0 = Stopwatch.GetTimestamp(); h.Flush(); ft += Stopwatch.GetTimestamp() - t0; }
+            while (sw.Elapsed.TotalMilliseconds < k * 1000.0 / fps) Thread.SpinWait(50);
+        }
+        long fl = h.Flushes - f0; double pps = (h.PacketsOut - p0) / (double)seconds, bps = (h.BytesSent - b0) / (double)seconds; Thread.Sleep(100); Volatile.Write(ref stop, true); rx.Join(); lat.Sort();
+        Console.WriteLine(("transport delay " + fps + " fps " + (flush ? "one Flush per frame" : "0.1.9, no Flush")).PadRight(46) + " n=" + lat.Count + " mean=" + lat.Average().ToString("0.00") + " p50=" + lat[lat.Count / 2].ToString("0.00") + " p95=" + lat[(int)(lat.Count * .95)].ToString("0.00") + " max=" + lat[lat.Count - 1].ToString("0.0")
+            + " ms | " + pps.ToString("0.0") + " datagrams/s " + bps.ToString("0") + " B/s" + (fl > 0 ? " | " + (fl / (double)seconds).ToString("0.0") + " wake-ups/s, " + (ft * 1e6 / Stopwatch.Frequency / fl).ToString("0.0") + " us each" : ""));
+        h.Dispose(); c.Dispose(); try { Directory.Delete(dir, true); } catch { }
+    }
+    static void Main(string[] args)
+    {
+        if (args.Length > 0 && args[0] == "net") { foreach (int fps in new[] { 30, 60, 110, 144 }) foreach (bool f in new[] { false, true }) Net(fps, f, 10); return; }
         AppDomain.MonitoringIsEnabled = true;
         var wh = new WorldHost(5) { FallbackHours = 8f }; wh.SetPlayerRegion(1, 99, 0); wh.SetPlayerRegion(2, 93, 0);
         for (int i = 0; i < 55; i++) wh.Reg.Commit(StateScope.Session, i, "bench" + i % 7, new byte[] { (byte)i, 1, 2, 3 });

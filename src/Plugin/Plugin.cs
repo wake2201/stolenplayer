@@ -842,11 +842,15 @@ namespace TS2MP.Plugin
         // M4.2: client proposals are applied here, after this frame's UI events (host's own travel click wins a same-frame tie).
         void LateUpdate()
         {
-            if (_world == null || LoadGate.Suspended) return;
+            if (_world == null || LoadGate.Suspended) { FlushNode(); return; }   // handshake, campaign bootstrap and join messages while loading
             long t0 = _frameStats != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             LateBody();
+            FlushNode();
             if (_frameStats != null) _frameTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
         }
+
+        // 0.1.10: at most one transport wake-up per frame, only when this frame queued a packet (SessionNode.Flush).
+        void FlushNode() { if (_node != null) _node.Flush(); }
 
         void LateBody()
         {

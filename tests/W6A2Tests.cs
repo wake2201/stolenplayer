@@ -187,7 +187,7 @@ static class W6A2Tests
         int a = dev.IndexOf("void DevStorySelector()", StringComparison.Ordinal);
         string sel = dev.Substring(a, dev.IndexOf("void DevJoinSection(", a, StringComparison.Ordinal) - a);
         foreach (var bad in new[] { "_spSet(", "SaveGuard.", "Learn_Skill", "StartHost(", "moneyAm" }) Expect(sel.IndexOf(bad, StringComparison.Ordinal) < 0, "the selector itself writes nothing: " + bad);
-        Expect(StoryCatalog.Steps.Length == 81 && ProtocolInfo.ProtocolVersion == 74 && ProtocolInfo.ModVersion == "0.1.9", "protocol 74 / mod 0.1.9");
+        Expect(StoryCatalog.Steps.Length == 81 && ProtocolInfo.ProtocolVersion == 74 && ProtocolInfo.ModVersion == "0.1.10", "protocol 74 / mod 0.1.10");
     }
 
     // ---------------------------------------------------------------- helpers

@@ -280,7 +280,7 @@ static class W1Tests
         int hi = p.IndexOf("_hideout = new HideoutSync(node, log, _world, _sync)", StringComparison.Ordinal), wi = p.IndexOf("_wallet = new WalletSync(node, log, _world)", StringComparison.Ordinal);
         Expect(hi > 0 && wi > hi, "HideoutSync built before WalletSync (claims exist when the wallet policy installs)");
         Expect(Src("Plugin", "WorldSync.cs").Contains("ProposalResultHook9 != null && ProposalResultHook9(id, code)"), "proposal results routed");
-        Expect(WorldKeys.HideoutBuy == "hbuy" && WorldKeys.Hideout == "hideout" && ProtocolInfo.ProtocolVersion == 74 && ProtocolInfo.ModVersion == "0.1.9", "protocol 74 / mod 0.1.9");
+        Expect(WorldKeys.HideoutBuy == "hbuy" && WorldKeys.Hideout == "hideout" && ProtocolInfo.ProtocolVersion == 74 && ProtocolInfo.ModVersion == "0.1.10", "protocol 74 / mod 0.1.10");
     }
 
     static void Regressions()

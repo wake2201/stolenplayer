@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.1.10
+
+Performance and network update, no new gameplay. Both players must use v0.1.10 (protocol 74); v0.1.9 cannot join.
+
+- **Shorter delay:** actions and movement leave the PC at the end of the frame instead of waiting up to 15 ms.
+- **Steadier movement:** players and cars are sent 20 times per second at any frame rate. At 30 FPS it was only 15 times. This uses about 3 to 10 % more data.
+- **Travel:** from the second visit to a region in one session, the search for shared objects runs once instead of once per object type.
+- **Hacking minigame:** the job list is no longer rebuilt when the minigame opens.
+- **Less background work** while the F8 menu is closed.
+
+The effect on the frame rate has not been measured yet.
+
 ## v0.1.9
 
 Bug fixes. Both players must use v0.1.9 (protocol 74); v0.1.8 cannot join.

@@ -272,7 +272,7 @@ static class W6C1Tests
         Expect(d.Contains("_h.UnpatchSelf()") && d.Contains("if (ReferenceEquals(_inst, this)) _inst = null;"), "single-player after the session: patches removed");
         Expect(!th.Contains("\"GotCaught\"") && !th.Contains("\"LoadCheckpoint\"") && th.Contains("\"LoadMenu\""), "TravelHooks no longer patches GotCaught / LoadCheckpoint");
         Expect(!th.Contains("\"SelectJail\""), "SelectJail stays out of the travel menu hooks");
-        Expect(ProtocolInfo.ProtocolVersion == 74 && ProtocolInfo.ModVersion == "0.1.9", "protocol 74 / mod 0.1.9");
+        Expect(ProtocolInfo.ProtocolVersion == 74 && ProtocolInfo.ModVersion == "0.1.10", "protocol 74 / mod 0.1.10");
     }
 
     // ---------------------------------------------------------------- helpers

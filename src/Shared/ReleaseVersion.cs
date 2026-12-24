@@ -10,8 +10,8 @@ namespace TS2MP.Shared
 {
     internal static class ReleaseVersion
     {
-        public const string Public = "0.1.9";
-        public const string Numeric = "0.1.9.0";
+        public const string Public = "0.1.10";
+        public const string Numeric = "0.1.10.0";
         public const string Game = "1.27c";   // supported game version (manifest header, automatic update check)
     }
 }

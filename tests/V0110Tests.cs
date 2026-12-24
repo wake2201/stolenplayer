@@ -20,7 +20,7 @@ static partial class V0110Tests
     {
         _managed = args.Length > 0 ? args[0] : null;
         _logDir = Path.Combine(Path.GetTempPath(), "ts2mp-v0110-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(_logDir);
-        RegisterNet(); RegisterCensus(); RegisterMission(); RegisterGui(); RegisterRate(); RegisterAlloc();
+        RegisterNet(); RegisterCensus(); RegisterMission(); RegisterGui(); RegisterRate(); RegisterAlloc(); RegisterVersion();
         try { Directory.Delete(_logDir, true); } catch { }
         Console.WriteLine();
         Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
@@ -31,7 +31,7 @@ static partial class V0110Tests
     static partial void RegisterMission();
     static partial void RegisterGui();
     static partial void RegisterRate();
-    static partial void RegisterAlloc();
+    static partial void RegisterAlloc(); static partial void RegisterVersion();
     static void Run(string name, Action t)
     {
         try { t(); _passed++; Console.WriteLine("PASS  " + name); }

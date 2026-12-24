@@ -1,7 +1,8 @@
 ﻿// M5 W1: world object identity census (design + rules: src/Shared/WorldIdentity.cs). Read-only observer of the original scene:
 // it never enables, moves, renames or destroys anything. Runs once per loaded scene instance inside
 // SceneManager.sceneLoaded (after Awake/OnEnable, before any Start of that scene, so the hierarchy is the pristine serialized
-// asset on every instance). Work: one GetComponentsInChildren(type, includeInactive) per census kind and scene root, one
+// asset on every instance). Work: one GetComponentsInChildren(type, includeInactive) per census kind and scene root (0.1.10: one pass per
+// root for all kinds once src/Shared/CensusPass.cs proved the same component sequence for that scene in this session), one
 // name read per visited transform (memoized), no per-frame code, no network traffic. The registry keeps 32-bit ids and
 // component references per namespace; tables are dropped on scene unload / single scene load; references to destroyed
 // objects are released on lookup. Optional full export (World.CensusExport) is written on a worker thread.
@@ -34,6 +35,7 @@ namespace TS2MP.Plugin
         readonly IdentityRegistry _registry = new IdentityRegistry();
         readonly CensusGate _gate = new CensusGate();
         readonly Type[] _types = new Type[ObjectKinds.All.Length];
+        CensusPass _pass; readonly CensusProof _proof = new CensusProof(); readonly List<MonoBehaviour> _scripts = new List<MonoBehaviour>(); long _single;
         Func<object, bool> _wasDropped;
         // W4.1 loot flags (serialized Pickupable fields)
         Func<object, int> _pItem, _pMoney; Func<object, string> _pStory;   // _pMoney: Pickupable.add_money (W4.1B)
@@ -62,6 +64,7 @@ namespace TS2MP.Plugin
                 _types[i] = AccessTools.TypeByName(ObjectKinds.All[i].TypeName);
                 if (_types[i] != null) found++; else _log.Warn("CENSUS type not found: " + ObjectKinds.All[i].TypeName + " (kind skipped)");
             }
+            _pass = new CensusPass(_types);
             var pick = AccessTools.TypeByName("Pickupable");
             _wasDropped = pick != null ? Fast.Getter<bool>(pick, "wasDropped") : null;
             if (pick != null) InitLootFlags(pick);
@@ -82,7 +85,7 @@ namespace TS2MP.Plugin
                 Run(s, ns, false);
             }
             catch (Exception ex) { _log.Error("CENSUS failed for scene " + s.name + " (no gameplay effect)", ex); }
-            finally { _roots.Clear(); _paths.Clear(); _siblings.Clear(); _occurrence.Clear(); _rootNames = null; _cabinet.Clear(); }
+            finally { _roots.Clear(); _paths.Clear(); _siblings.Clear(); _occurrence.Clear(); _rootNames = null; _cabinet.Clear(); _pass.Clear(); _scripts.Clear(); }
         }
 
         void OnSceneUnloaded(Scene s)
@@ -241,7 +244,7 @@ namespace TS2MP.Plugin
                 if (ns == IdentityNamespace.None || ns == IdentityNamespace.MainScene || !_gate.TryBegin(s.handle, ns)) continue;
                 try { Run(s, ns, true); }
                 catch (Exception ex) { _log.Error("CENSUS late run failed for scene " + s.name + " (no gameplay effect)", ex); }
-                finally { _roots.Clear(); _paths.Clear(); _siblings.Clear(); _occurrence.Clear(); _rootNames = null; _cabinet.Clear(); }
+                finally { _roots.Clear(); _paths.Clear(); _siblings.Clear(); _occurrence.Clear(); _rootNames = null; _cabinet.Clear(); _pass.Clear(); _scripts.Clear(); }
             }
         }
 
@@ -368,6 +371,27 @@ namespace TS2MP.Plugin
             if (c == null) return;
             foreach (var d in c.GetComponentsInChildren(doorT, true)) { if (set.Add(d.GetInstanceID()) && list != null) list.Add(d); }
         }
+        // Old search: every component of one kind, root by root.
+        List<object> Search(Type type)
+        {
+            var l = new List<object>();
+            for (int r = 0; r < _roots.Count; r++) l.AddRange(_roots[r].GetComponentsInChildren(type, true));
+            return l;
+        }
+        // 0.1.10: every script of every root once, sorted into the kinds. Milliseconds, or -1 = failed (the old search decides).
+        double SinglePass()
+        {
+            long t0 = Stopwatch.GetTimestamp();
+            try
+            {
+                _pass.Clear();
+                for (int r = 0; r < _roots.Count; r++) { _roots[r].GetComponentsInChildren<MonoBehaviour>(true, _scripts); for (int i = 0; i < _scripts.Count; i++) _pass.Add(_scripts[i]); }
+            }
+            catch (Exception ex) { _log.Error("CENSUS single pass failed (old search stays in use)", ex); return -1; }
+            return Ms(t0);
+        }
+        static double Ms(long since) { return (Stopwatch.GetTimestamp() - since) * 1000.0 / Stopwatch.Frequency; }
+
         void Run(Scene scene, int ns, bool late)
         {
             long t0 = Stopwatch.GetTimestamp();
@@ -384,58 +408,66 @@ namespace TS2MP.Plugin
             PersonalJailObjects(scene);
             List<string> lines = _export ? new List<string>(4096) : null;
             int visitedComponents = 0;
+            double searchMs = 0; bool single = !late && _proof.Proven(ns);
+            if (single) { searchMs = SinglePass(); if (searchMs < 0) { _proof.Refuse(ns); single = false; searchMs = 0; } }
+            var reference = !late && !single && _proof.Unknown(ns) ? new List<object>[_types.Length] : null;   // first load of this scene: compared below
 
             for (int k = 0; k < _types.Length; k++)
             {
                 var type = _types[k]; if (type == null) continue;
                 var info = ObjectKinds.All[k];
                 if (late && !Shared(info.Kind)) continue;
-                for (int r = 0; r < _roots.Count; r++)
+                List<object> comps;
+                if (single) comps = _pass.Of(k); else { long s0 = Stopwatch.GetTimestamp(); comps = Search(type); searchMs += Ms(s0); if (reference != null) reference[k] = comps; }
+                for (int c = 0; c < comps.Count; c++)
                 {
-                    var comps = _roots[r].GetComponentsInChildren(type, true);
-                    for (int c = 0; c < comps.Length; c++)
+                    var comp = comps[c] as Component; if (comp == null) continue;
+                    visitedComponents++;
+                    var t = comp.transform;
+                    string path = PathOf(t);
+                    long occKey = ((long)t.GetInstanceID() << 8) | (byte)info.Kind;
+                    int occ; _occurrence.TryGetValue(occKey, out occ); _occurrence[occKey] = occ + 1;
+                    path = IdentityPath.WithOccurrence(path, occ);
+                    var cat = info.Category;
+                    if (info.Kind == ObjectKind.Pickupable)
                     {
-                        var comp = comps[c]; if (comp == null) continue;
-                        visitedComponents++;
-                        var t = comp.transform;
-                        string path = PathOf(t);
-                        long occKey = ((long)t.GetInstanceID() << 8) | (byte)info.Kind;
-                        int occ; _occurrence.TryGetValue(occKey, out occ); _occurrence[occKey] = occ + 1;
-                        path = IdentityPath.WithOccurrence(path, occ);
-                        var cat = info.Category;
-                        if (info.Kind == ObjectKind.Pickupable)
-                        {
-                            string name = t.name;
-                            bool dropped = _wasDropped != null && _wasDropped(comp);
-                            cat = ObjectKinds.PickupableCategory(name, dropped);
-                            if (cat == IdentityCategory.Persistent) loot.Add(name);
-                        }
-                        uint hash = IdentityHash.ForObject(scene.name, path, info.Kind);
-                        var res = table.Add(hash, path, info.Kind, cat, comp);
-                        if (info.Kind == ObjectKind.FileCabinet && res == AddResult.Added) _cabinetIds[comp.GetInstanceID()] = hash;   // W4.2D cabinet roll seed
-                        if (info.Kind == ObjectKind.Resident && res == AddResult.Added && comp.GetType().Name == "AI")   // W9.1 (WP11) NPC hearing bridge identity
-                        { var nid = new WorldObjectId(ns, hash); _npcIds[comp.GetInstanceID()] = nid; _npcByHash[NK(ns, hash)] = comp; }
-                        if (info.Kind == ObjectKind.Pedestrian && res == AddResult.Added && comp.GetType().Name == "SidewalkAI")   // W10.3 pedestrian identity
-                        { var pid = new WorldObjectId(ns, hash); _pedIds[comp.GetInstanceID()] = pid; _pedByHash[NK(ns, hash)] = comp; }
-                        if (Shared(info.Kind) && res == AddResult.Added && !_personal.Contains(comp.GetInstanceID()))
-                        {
-                            var oref = new ObjectRef { Id = new WorldObjectId(ns, hash), Kind = info.Kind, Comp = comp };
-                            objs.Add(oref);
-                            if (info.Kind == ObjectKind.LockedWindow) windowsByTransform[t] = oref.Id;
-                            var prot = Protection(info.Kind, comp);   // W9.3.4: story locks vs residence-mission targets
-                            if (prot == ObjectProtection.Story) restricted.Add(hash); else if (prot == ObjectProtection.Mission) missionObjs.Add(hash);
-                        }
-                        if (info.Kind == ObjectKind.Pickupable && catalog != null)
-                        {
-                            string lname = t.name;
-                            catalog.Add(hash, lname, _pItem(comp), FlagsOf(comp, cat == IdentityCategory.Dynamic), comp, comp.GetInstanceID(), _pMoney(comp));
-                        }
-                        if (lines != null) lines.Add(hash.ToString("X8") + "\t" + info.Kind + "\t" + cat + "\t" + res + "\t" + path);
+                        string name = t.name;
+                        bool dropped = _wasDropped != null && _wasDropped(comp);
+                        cat = ObjectKinds.PickupableCategory(name, dropped);
+                        if (cat == IdentityCategory.Persistent) loot.Add(name);
                     }
+                    uint hash = IdentityHash.ForObject(scene.name, path, info.Kind);
+                    var res = table.Add(hash, path, info.Kind, cat, comp);
+                    if (info.Kind == ObjectKind.FileCabinet && res == AddResult.Added) _cabinetIds[comp.GetInstanceID()] = hash;   // W4.2D cabinet roll seed
+                    if (info.Kind == ObjectKind.Resident && res == AddResult.Added && comp.GetType().Name == "AI")   // W9.1 (WP11) NPC hearing bridge identity
+                    { var nid = new WorldObjectId(ns, hash); _npcIds[comp.GetInstanceID()] = nid; _npcByHash[NK(ns, hash)] = comp; }
+                    if (info.Kind == ObjectKind.Pedestrian && res == AddResult.Added && comp.GetType().Name == "SidewalkAI")   // W10.3 pedestrian identity
+                    { var pid = new WorldObjectId(ns, hash); _pedIds[comp.GetInstanceID()] = pid; _pedByHash[NK(ns, hash)] = comp; }
+                    if (Shared(info.Kind) && res == AddResult.Added && !_personal.Contains(comp.GetInstanceID()))
+                    {
+                        var oref = new ObjectRef { Id = new WorldObjectId(ns, hash), Kind = info.Kind, Comp = comp };
+                        objs.Add(oref);
+                        if (info.Kind == ObjectKind.LockedWindow) windowsByTransform[t] = oref.Id;
+                        var prot = Protection(info.Kind, comp);   // W9.3.4: story locks vs residence-mission targets
+                        if (prot == ObjectProtection.Story) restricted.Add(hash); else if (prot == ObjectProtection.Mission) missionObjs.Add(hash);
+                    }
+                    if (info.Kind == ObjectKind.Pickupable && catalog != null)
+                    {
+                        string lname = t.name;
+                        catalog.Add(hash, lname, _pItem(comp), FlagsOf(comp, cat == IdentityCategory.Dynamic), comp, comp.GetInstanceID(), _pMoney(comp));
+                    }
+                    if (lines != null) lines.Add(hash.ToString("X8") + "\t" + info.Kind + "\t" + cat + "\t" + res + "\t" + path);
                 }
             }
             var stable = late ? null : _registry.Finish(table);
             if (late) table.Seal();
+            if (single && stable == false)
+            {   // the ids differ from the last load: never trust the single pass for this scene again, take the census with the old search
+                _proof.Refuse(ns); _log.Warn("WORLD_CENSUS_PASS " + IdentityNamespace.Name(ns) + ": digest " + table.Digest.ToString("X8") + " differs from the previous load; repeated with the old search");
+                _roots.Clear(); _paths.Clear(); _siblings.Clear(); _occurrence.Clear(); _cabinet.Clear();
+                Run(scene, ns, late); return;
+            }
+            if (single) _single++;
             FinishObjects(ns, table, objs, windowsByTransform, restricted, missionObjs, late);
             if (catalog != null)
             {
@@ -454,8 +486,14 @@ namespace TS2MP.Plugin
               .Append(" loot=").Append(table.CountOf(ObjectKind.Pickupable)).Append(" lootSharedNames=").Append(loot.SharedNames).Append("/").Append(loot.Names)
               .Append(" (").Append(loot.ObjectsWithSharedNames).Append(" objects share an ItemDay_ key)")
               .Append(" stable=").Append(stable == null ? "first" : stable.Value ? "yes" : "NO")
-              .Append(" time=").Append(ms.ToString("0.0")).Append("ms heapDelta~").Append(alloc / 1024).Append("KB gc0+").Append(gcs);
+              .Append(" time=").Append(ms.ToString("0.0")).Append("ms search=").Append(searchMs.ToString("0.0")).Append(single ? "ms(single pass)" : "ms(per kind)").Append(" heapDelta~").Append(alloc / 1024).Append("KB gc0+").Append(gcs);
             _log.Info(sb.ToString());
+            if (reference != null)
+            {
+                double one = SinglePass(); string diff = one < 0 ? "failed" : _pass.Difference(reference); _proof.Compared(ns, diff == null);
+                _log.Info("WORLD_CENSUS_PASS " + IdentityNamespace.Name(ns) + (diff == null ? ": single pass identical for every kind, used from the next load" : ": single pass NOT identical (" + diff + "), old search stays in use")
+                    + "; " + visitedComponents + " components of " + _pass.Seen + " scripts, search per kind " + searchMs.ToString("0.0") + " ms, single pass " + one.ToString("0.0") + " ms");
+            }
             var perKind = new StringBuilder("WORLD_CENSUS_KINDS ").Append(IdentityNamespace.Name(ns));
             foreach (var info in ObjectKinds.All) { int n = table.CountOf(info.Kind); if (n > 0) perKind.Append(' ').Append(info.Kind).Append('=').Append(n); }
             _log.Info(perKind.ToString());
@@ -571,7 +609,7 @@ namespace TS2MP.Plugin
         {
             get
             {
-                return "CENSUS_STATS runs=" + _runs + " refused=" + _gate.Refused + " avg=" + (_runs > 0 ? (_totalMs / _runs).ToString("0.0") : "0") + "ms max=" + _maxMs.ToString("0.0")
+                return "CENSUS_STATS runs=" + _runs + " singlePass=" + _single + " provenScenes=" + _proof.Text + " refused=" + _gate.Refused + " avg=" + (_runs > 0 ? (_totalMs / _runs).ToString("0.0") : "0") + "ms max=" + _maxMs.ToString("0.0")
                     + "ms namespaces=" + _registry.Count + " mem~" + (_registry.EstimatedBytes / 1024) + "KB";
             }
         }

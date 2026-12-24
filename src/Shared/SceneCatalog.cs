@@ -489,7 +489,7 @@ namespace TS2MP.Shared
             return vals;
         }
 
-        static Type ScriptType(SerializedAssetFile f, PPtr sp, Dictionary<string, Dictionary<long, Type>> files, string dataDir, Func<string, Type> typeByName)
+        internal static Type ScriptType(SerializedAssetFile f, PPtr sp, Dictionary<string, Dictionary<long, Type>> files, string dataDir, Func<string, Type> typeByName)
         {
             if (sp.IsNull) return null;
             string file = sp.FileId == 0 ? f.Path : (sp.FileId - 1 < f.Externals.Count ? Path.Combine(dataDir, Path.GetFileName(f.Externals[sp.FileId - 1])) : null);

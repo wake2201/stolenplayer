@@ -103,7 +103,7 @@ namespace TS2MP.Plugin
         sealed class LocalCar
         {
             public ushort Id; public byte Kind; public string Field; public Component Car; public GameObject Go; public Transform T; public Rigidbody Rb; public bool Unlocked;
-            public readonly VehicleSendPolicy Policy = new VehicleSendPolicy();
+            public readonly VehicleSendPolicy Policy = new VehicleSendPolicy { Accumulate = true };
             public readonly ParkPolicy Park = new ParkPolicy();
             public bool Mine, LastEngine, IsProxy, ExitRequested, FuelLoaded; public byte LastDriver; public double ClaimDeadline; public uint DriverClaim, StopGeneration; public readonly ClaimRetry Claim = new ClaimRetry(); public readonly ExitStopGate StopGate = new ExitStopGate(); public bool StopFlagSent;
             public RigidbodyConstraints SavedConstraints; public float Fuel = -1f;

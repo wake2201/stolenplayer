@@ -694,6 +694,8 @@ namespace TS2MP.Shared
     {
         public double RateHz = 20, HeartbeatSeconds = 2;
         public float MoveEpsilon = 0.02f, AngleEpsilon = 0.5f;
+        public bool Accumulate;   // 0.1.10 car snapshots: SendSchedule slots; off (heavy, thrown and dropped objects) = RateHz is a minimum distance
+        double _planned;
         double _lastSend = -1; Vec3 _lastPos; Quat _lastRot; VehicleStateFlags _lastFlags; int _lastRegion = int.MinValue; VehicleAudioState _lastAudio;
         public long AudioSends;   // W9.3: sends caused only by an audio change (revving while parked)
 
@@ -702,12 +704,13 @@ namespace TS2MP.Shared
         // W9.3: an audible change of the original sources (playing set, pitch >= ~0.01, volume >= ~1.2 %) is a change too.
         public bool ShouldSend(double now, Vec3 pos, Quat rot, VehicleStateFlags flags, int region, VehicleAudioState audio)
         {
-            if (_lastSend >= 0 && now - _lastSend < 1.0 / RateHz - 0.002) return false;   // tolerance: 60 fps frames sum to just under 50 ms
+            if (_lastSend >= 0 && (Accumulate ? now < _planned - 0.002 : now - _lastSend < 1.0 / RateHz - 0.002)) return false;   // tolerance: 60 fps frames sum to just under 50 ms
             bool changed = _lastSend < 0 || region != _lastRegion || flags != _lastFlags
                 || Vec3.Distance(pos, _lastPos) > MoveEpsilon || Quat.AngleDegrees(rot, _lastRot) > AngleEpsilon;
             bool audible = !changed && VehicleAudioState.Changed(audio, _lastAudio);
             if (!changed && !audible && now - _lastSend < HeartbeatSeconds) return false;
             if (audible) AudioSends++;
+            _planned = SendSchedule.Next(_lastSend < 0 ? now : _planned, now, 1.0 / RateHz);
             _lastSend = now; _lastPos = pos; _lastRot = rot; _lastFlags = flags; _lastRegion = region; _lastAudio = audio;
             return true;
         }

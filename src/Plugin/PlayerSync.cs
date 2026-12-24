@@ -154,7 +154,7 @@ namespace TS2MP.Plugin
                 double interval = _localPresent ? 1.0 / Math.Max(1, _cfg.SendRateHz) : 0.5;
                 if (now >= _nextSend)
                 {
-                    _nextSend = now + interval;
+                    _nextSend = SendSchedule.Next(_nextSend, now, interval);
                     SendSnapshot();
                 }
             }

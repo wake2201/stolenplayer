@@ -53,12 +53,13 @@ static partial class V0110Tests
         foreach (var t in Types().Values) foreach (var m in t.Methods) if (m.HasBody) foreach (var i in m.Body.Instructions)
             if (i.Operand is MemberReference && ((MemberReference)i.Operand).Name == member) yield return new KeyValuePair<MethodDefinition, Instruction>(m, i);
     }
-    static string Src(string file)
+    static string RepoSrc()
     {
         var d = AppDomain.CurrentDomain.BaseDirectory;
-        for (int i = 0; i < 6 && d != null; i++) { var p = Path.Combine(d, "src"); if (Directory.Exists(Path.Combine(p, "Plugin"))) return File.ReadAllText(Path.Combine(p, file)).Replace("\r\n", "\n"); d = Path.GetDirectoryName(d.TrimEnd('\\', '/')); }
+        for (int i = 0; i < 6 && d != null; i++) { var p = Path.Combine(d, "src"); if (Directory.Exists(Path.Combine(p, "Plugin"))) return p; d = Path.GetDirectoryName(d.TrimEnd('\\', '/')); }
         throw new Exception("repository root not found");
     }
+    static string Src(string file) { return File.ReadAllText(Path.Combine(RepoSrc(), file)).Replace("\r\n", "\n"); }
     // Text of one member: from its declaration to the next line that closes it at the same indentation.
     static string Member(string src, string decl)
     {

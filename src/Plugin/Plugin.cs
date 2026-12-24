@@ -585,6 +585,7 @@ namespace TS2MP.Plugin
         {
             if (_quitRequested) { _quitRequested = false; Application.Quit(); return; }
             if (_menu != null) _menu.Update();
+            SyncLayout();
             if (SaveGuard.Armed && Time.unscaledTime >= _nextSaveCheck)
             {
                 _nextSaveCheck = Time.unscaledTime + 2f;
@@ -876,9 +877,19 @@ namespace TS2MP.Plugin
         PlayerLabels _labels;    // W7.2 name tag + minimap blip of the other player
         DroneRecovery _drone;    // W7.2 crashed-drone recovery (Player 2 own drop object, exactly once)
 
+        // 0.1.10: only the F8 / F10 panels use GUILayout. With useGUILayout on, Unity sends a Layout event every frame and allocates two
+        // GUILayoutGroups for it (IL GUIUtility.BeginGUI IL_0019, GUILayoutUtility.Begin IL_001b..IL_0070). Notices, name tag, hearts and
+        // the status lines draw into fixed rectangles. Set in Update, before the GUI events of the same frame.
+        bool _layout = true;
+        void SyncLayout()
+        {
+            bool want = _menu != null && _menu.PanelOpen;
+            if (want != _layout) { _layout = want; useGUILayout = want; }
+        }
+
         void OnGUI()
         {
-            if (_menu != null) _menu.OnGUI();
+            if (_menu != null && (_layout || !_menu.PanelOpen)) _menu.OnGUI();   // a panel opened after Update waits one frame for its layout pass
             if (LoadGate.Suspended) return;   // W9.3.1: no HUD drawing over the original loading screen
             // W7.2 name tag (UI.ShowPlayerNames): requested player-facing label, game font, Repaint only
             if (_labels != null && _world != null && Event.current.type == EventType.Repaint)

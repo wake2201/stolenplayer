@@ -57,7 +57,7 @@ namespace TS2MP.Plugin
         FieldInfo _fbppConfig; MethodInfo _fbppExists;
 
         // windows (main menu only)
-        MenuPanel _panel; bool _open { get { return _panel != MenuPanel.None; } }
+        MenuPanel _panel; bool _open { get { return _panel != MenuPanel.None; } } internal bool PanelOpen { get { return _open; } }
         readonly bool _devAllowed; JoinKind _joinKind = JoinKind.Public;
         double _nextIgnoredLog;
 

@@ -74,7 +74,7 @@ namespace TS2MP.Plugin
         readonly Queue<Mis> _announce = new Queue<Mis>();
         long _announced;
 
-        sealed class Mis { public int House, Mission; public object Inv; public string Pref; }
+        sealed class Mis { public Component R; public int House, Mission; public object Inv; public string Pref; }
         readonly List<Mis> _catalog = new List<Mis>(64);
         double _nextCatalog, _nextPoll;
         MissionBook _book = new MissionBook();                 // host: authoritative; client: last committed
@@ -190,7 +190,7 @@ namespace TS2MP.Plugin
         {
             if (_catalog.Count > 0) return true;
             if (now < _nextCatalog || Gm() == null) return false;
-            _nextCatalog = now + 5.0;
+            _nextCatalog = now + 5.0; long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             try
             {
                 foreach (var go in GameObject.FindGameObjectsWithTag("Residence_Script"))   // Mission_Item.LoadAll's own lookup (once)
@@ -200,18 +200,28 @@ namespace TS2MP.Plugin
                     for (int i = 0; i < list.Count; i++)
                     {
                         var inv = list[i]; if (inv == null) continue;
-                        _catalog.Add(new Mis { House = _resHouse(r), Mission = i, Inv = inv, Pref = _misPref(inv) });
+                        _catalog.Add(new Mis { R = r, House = _resHouse(r), Mission = i, Inv = inv, Pref = _misPref(inv) });
                     }
                 }
             }
             catch (Exception ex) { _catalog.Clear(); _log.Error("MISSION catalog read failed", ex); return false; }
-            if (_catalog.Count > 0) _log.Info("MISSION catalog: " + _catalog.Count + " original residence mission(s) shared");
+            double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; _builds++; if (ms > _buildMax) _buildMax = ms;
+            if (_catalog.Count > 0) _log.Info("MISSION catalog: " + _catalog.Count + " original residence mission(s) shared, read in " + ms.ToString("0.0") + " ms");
             return _catalog.Count > 0;
         }
 
         Mis Find(int house, int mission) { foreach (var m in _catalog) if (m.House == house && m.Mission == mission) return m; return null; }
 
-        void OnSceneLoaded(UnityEngine.SceneManagement.Scene s, UnityEngine.SceneManagement.LoadSceneMode m) { _catalog.Clear(); if (_board != null) _board.SceneChanged(); _nextCatalog = 0; _head = uint.MaxValue; _book = _host ? _book : new MissionBook(); _live = false; }   // queued popups survive the load (shown once the new world UI exists)
+        // 0.1.10: the hacking minigame is loaded on top of the world and unloads nothing: the catalogue and the job rows stay valid. Every
+        // other scene load reads them again. The rest of the reset is the same for every scene.
+        int _builds, _keptCatalogs; double _buildMax;
+        void OnSceneLoaded(UnityEngine.SceneManagement.Scene s, UnityEngine.SceneManagement.LoadSceneMode m)
+        {
+            int alive = 0; foreach (var x in _catalog) if (x.R != null) alive++;
+            if (MissionBoardRules.KeepCatalog(m == UnityEngine.SceneManagement.LoadSceneMode.Additive, s.name, _catalog.Count, alive)) _keptCatalogs++;
+            else { _catalog.Clear(); if (_board != null) _board.SceneChanged(); _nextCatalog = 0; }
+            _head = uint.MaxValue; _book = _host ? _book : new MissionBook(); _live = false;   // queued popups survive the load (shown once the new world UI exists)
+        }
 
         // ---------------------------------------------------------------- hooks
         static void PlantedPre(object __instance) { _ctxPlant = __instance; }
@@ -637,7 +647,7 @@ namespace TS2MP.Plugin
         {
             get
             {
-                return "MISSION_STATS catalog=" + _catalog.Count + " steps=" + _steps + " accepts=" + _accepts + " counted=" + _counted + " completed=" + _completed + " duplicates=" + _dups
+                return "MISSION_STATS catalog=" + _catalog.Count + " builds=" + _builds + " kept=" + _keptCatalogs + " buildMax=" + _buildMax.ToString("0.0") + "ms" + " steps=" + _steps + " accepts=" + _accepts + " counted=" + _counted + " completed=" + _completed + " duplicates=" + _dups
                     + " refused=" + _refused + " hostSteps=" + _hostSteps + " followed=" + _followed + " stars=" + _stars + " presented=" + _presented + " popups=" + _announced + " timeouts=" + _timeouts
                     + (_board != null ? " " + _board.Stats : "") + " pending=" + _pending.Count + " awaiting=" + _awaiting.Count + " | " + _book.Summary();
             }

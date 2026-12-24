@@ -156,6 +156,10 @@ namespace TS2MP.Shared
     public enum MissionRow : byte { Hidden = 0, Offer = 1, Accepted = 2 }
     public static class MissionBoardRules
     {
+        // 0.1.10: scenes the original loads additively over the running world without replacing anything (GameManager.LoadHackingPuzzle).
+        public const string OverlayScene = "HackingPuzzle";
+        // Keep the catalogue only for that scene and only while every residence it was read from still exists.
+        public static bool KeepCatalog(bool additive, string scene, int entries, int alive) { return additive && scene == OverlayScene && entries > 0 && alive == entries; }
         public static MissionRow Want(int level, int required, int key) { return level < required || key >= 2 ? MissionRow.Hidden : key == 1 ? MissionRow.Accepted : MissionRow.Offer; }
         public static bool Differs(MissionRow want, bool rowOn, bool rowAccepted) { return want == MissionRow.Hidden ? rowOn : !rowOn || rowAccepted != (want == MissionRow.Accepted); }
     }

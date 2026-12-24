@@ -54,7 +54,7 @@ namespace TS2MP.Plugin
         // Once per MainScene, together with the mission catalogue (the computer canvas is still closed).
         void Bind()
         {
-            _bound = true;
+            _bound = true; long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             foreach (var o in Resources.FindObjectsOfTypeAll(_uiT))
             {
                 var c = o as Component; if (c == null || !c.gameObject.scene.IsValid() || !c.gameObject.activeSelf) continue;   // off in the scene = never offered by the original
@@ -63,7 +63,7 @@ namespace TS2MP.Plugin
                 _rows.Add(new Row { C = c, Pref = _pref(list[j]), Level = _required(list[j]) });
             }
             if (_tutT != null) foreach (var o in Resources.FindObjectsOfTypeAll(_tutT)) { var c = o as Component; if (c != null && c.gameObject.scene.IsValid()) { _tut = c; break; } }
-            _log.Info("MISSION board: " + _rows.Count + " original job row(s) follow the shared level and mission keys");
+            _log.Info("MISSION board: " + _rows.Count + " original job row(s) follow the shared level and mission keys, read in " + ((System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency).ToString("0.0") + " ms");
         }
 
         // 1 Hz, only with the mission catalogue loaded. ps = the local PlayerScript.

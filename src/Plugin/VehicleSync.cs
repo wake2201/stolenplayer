@@ -3197,6 +3197,10 @@ namespace TS2MP.Plugin
             Vector3 remoteFeet = Vector3.zero; bool remoteInCar = false; float remoteSpeed = 0f;
             bool remote = otherHere && _players != null && _players.TryGetRemote(out remoteFeet, out remoteInCar, out remoteSpeed);
             if (otherHere && !remote && now - _regionAt < 3.0) return;            // give the remote position a moment to arrive
+            LocalCar obs = null;
+            if (ctx.Car != VehicleIds.None) foreach (var l in _local) if (l.Id == ctx.Car && l.Observed && l.Active) obs = l;
+            // 0.1.11 D: the teammate's car stands at its scene default until its first pose (snapshot or committed parking pose) is here
+            if (otherHere && ctx.Car != VehicleIds.None && now - _regionAt < 3.0 && (obs == null || obs.FollowRecv <= 0)) { ParkRecord wait; if (!(_view.TryGetPark(ctx.Car, out wait) && wait.HasPose && wait.Region == region)) return; }
             _placed = true;
             _ctx = null;
             var psc = ps as Component;
@@ -3219,9 +3223,7 @@ namespace TS2MP.Plugin
             var playerT = psc.transform;
             var cc = _psCC(ps) as CharacterController;
             Vector3 here = cc != null && cc.enabled ? new Vector3(playerT.position.x, cc.bounds.min.y, playerT.position.z) : playerT.position;
-            LocalCar obs = null;
-            if (ctx.Car != VehicleIds.None) foreach (var l in _local) if (l.Id == ctx.Car && l.Observed && l.Active) obs = l;
-            Vector3? carPos = mineCar != null ? mineCar.T.position : obs != null ? obs.T.position : (Vector3?)null;
+            Vector3? carPos = mineCar != null ? mineCar.T.position : obs != null && obs.FollowRecv > 0 ? obs.T.position : (Vector3?)null;
             if (carPos == null && ctx.Car != VehicleIds.None) { ParkRecord p; if (_view.TryGetPark(ctx.Car, out p) && p.HasPose && p.Region == region) carPos = new Vector3(p.Pos.X, p.Pos.Y, p.Pos.Z); }
             Vector3? leave = LeavePoint(gm, region);
             Vector3? avoid = remote ? remoteFeet : (Vector3?)null;
@@ -3230,22 +3232,23 @@ namespace TS2MP.Plugin
             if (fixedSpawn && (avoid == null || Flat(here, avoid.Value) >= 1.2f) && (avoidCar == null || Flat(here, avoidCar.Value) >= 3.2f))
             { _log.Info("ARRIVAL " + Regions.Name(region) + " (" + ctx.Outcome + "): original spawn kept (clear of the other player and cars)"); return; }
 
-            var anchors = new List<KeyValuePair<string, Vector3>>();
-            if (remote && !remoteInCar && remoteSpeed < 3f) anchors.Add(new KeyValuePair<string, Vector3>("other player", remoteFeet));
-            if (carPos != null) anchors.Add(new KeyValuePair<string, Vector3>("region car", carPos.Value));
-            if (fixedSpawn) anchors.Add(new KeyValuePair<string, Vector3>("original spawn", here));
-            if (leave != null) anchors.Add(new KeyValuePair<string, Vector3>("leave point", leave.Value));
+            // 0.1.11 D: region car -> original arrival point -> teammate (ArrivalOrder), never on a property
+            var order = new List<ArrivalAnchor>(4); var anchors = new List<KeyValuePair<string, Vector3>>(4);
+            ArrivalOrder.Fill(order, fixedSpawn, ArrivalOrder.CarUsable(carPos != null, remote && remoteInCar, remoteSpeed), leave != null, remote && !remoteInCar && remoteSpeed < 3f);
+            foreach (var a in order)
+                anchors.Add(a == ArrivalAnchor.RegionCar ? new KeyValuePair<string, Vector3>("region car", carPos.Value) : a == ArrivalAnchor.LeavePoint ? new KeyValuePair<string, Vector3>("leave point", leave.Value)
+                    : a == ArrivalAnchor.OriginalSpawn ? new KeyValuePair<string, Vector3>("original spawn", here) : new KeyValuePair<string, Vector3>("other player", remoteFeet));
             long t0 = Stopwatch.GetTimestamp(); int tested = 0;
             foreach (var a in anchors)
             {
                 _cand.Clear();
                 if (a.Key == "leave point" || a.Key == "original spawn") _cand.Add(new Vec3(a.Value.x, a.Value.y, a.Value.z));
-                SpawnPlanner.Ring(new Vec3(a.Value.x, a.Value.y, a.Value.z), 180f, _cand);
+                SpawnPlanner.Ring(new Vec3(a.Value.x, a.Value.y, a.Value.z), ArrivalOrder.StartAngle(_host ? (byte)1 : (byte)2), _cand);
                 for (int i = 0; i < _cand.Count; i++)
                 {
                     tested++;
                     Vector3 feet;
-                    if (!IsSafe(new Vector3(_cand[i].X, _cand[i].Y, _cand[i].Z), a.Value, playerT, avoid, avoidCar, out feet)) continue;
+                    if (!IsSafe(new Vector3(_cand[i].X, _cand[i].Y, _cand[i].Z), a.Value, playerT, avoid, avoidCar, out feet) || (!fixedSpawn && OnProperty(feet))) continue;
                     Place(playerT, cc, feet, ps);
                     _placements++; if (ctx.Recovery) _loadPlacements++;
                     _log.Info("ARRIVAL " + Regions.Name(region) + " (" + (ctx.Recovery ? "load without travel" : ctx.Outcome.ToString()) + "): placed near " + a.Key + " at " + Fmt(feet) + " after " + tested + " candidate(s) in "
@@ -3450,6 +3453,14 @@ namespace TS2MP.Plugin
             n = Physics.OverlapSphereNonAlloc(feet, 6f, _cols, ~0, QueryTriggerInteraction.Ignore);
             for (int i = 0; i < n; i++) if (_cols[i] != null && IsTraffic(_cols[i])) return false;                     // traffic nearby
             return true;
+        }
+
+        // 0.1.11 D: inside an original possession trigger (OnPossesion.Start tags it PossesionTrigger): standing there is an offence
+        bool OnProperty(Vector3 feet)
+        {
+            int n = Physics.OverlapSphereNonAlloc(feet + Vector3.up, 0.4f, _cols, ~0, QueryTriggerInteraction.Collide);
+            for (int i = 0; i < n; i++) if (_cols[i] != null && _cols[i].isTrigger && _cols[i].CompareTag("PossesionTrigger")) return true;
+            return false;
         }
 
         bool IsVehicle(Collider c)

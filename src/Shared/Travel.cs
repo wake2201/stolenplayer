@@ -1175,6 +1175,25 @@ namespace TS2MP.Shared
             return -1;
         }
     }
+    // Where a player who arrives without a driver's seat is placed, best first.
+    public enum ArrivalAnchor : byte { OriginalSpawn = 1, RegionCar = 2, LeavePoint = 3, Teammate = 4 }
+    public static class ArrivalOrder
+    {
+        // 0.1.10 tried the teammate first: Player 1 landed beside Player 2 on a victim's property (seen there 2.6 s later: a star)
+        // although the region car stood elsewhere. Now the original arrival comes first, the teammate is the last resort.
+        public static void Fill(List<ArrivalAnchor> o, bool fixedSpawn, bool car, bool leave, bool mate)
+        {
+            o.Clear();
+            if (fixedSpawn) o.Add(ArrivalAnchor.OriginalSpawn);
+            if (car) o.Add(ArrivalAnchor.RegionCar);
+            if (leave) o.Add(ArrivalAnchor.LeavePoint);
+            if (mate) o.Add(ArrivalAnchor.Teammate);
+        }
+        // a car being driven is no place to stand; parked with somebody in it is
+        public static bool CarUsable(bool poseKnown, bool driven, float speed) { return poseKnown && !(driven && speed > 1f); }
+        // both players arriving together start on opposite sides of the car
+        public static float StartAngle(byte slot) { return slot == 2 ? 0f : 180f; }
+    }
     // V1.4: hideout parking layout of the original car objects (pure). The hideout is the one region where both player cars
     // can be present. The original VehiclesManager.InitiateMainCar + GameManager.Start put THIS save's CurrentCar at
     // GameManager.SpawnHideoutCar and the other car at VehiclesManager.secondCarHideoutPos - each PC from its own CurrentCar,

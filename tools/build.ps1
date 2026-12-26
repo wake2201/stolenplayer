@@ -32,10 +32,14 @@ function Invoke-Csc([string]$name, [string[]]$cscArgs) {
 }
 
 # Plugin: compiled against the game's own Mono class libraries (Unity 2020.3, .NET 4.x profile).
+# Embedded: the changelog (What's New screen) and Discord's unmodified white symbol (assets\discord\SOURCE.txt).
+$symbol = Join-Path $RepoRoot 'assets\discord\discord-symbol-white.png'
+$discordSymbol = if (Test-Path $symbol) { @("/resource:$symbol,TS2MP.discord-symbol.png") } else { Write-Warning 'Discord symbol missing: the buttons show text only'; @() }
 Invoke-Csc 'TS2MP.Plugin.dll' (@('/target:library', '/noconfig', '/nostdlib+', "/out:$outPlugin\TS2MP.Plugin.dll",
     "/r:$managed\mscorlib.dll", "/r:$managed\System.dll", "/r:$managed\System.Core.dll",
     "/r:$managed\UnityEngine.dll", "/r:$managed\UnityEngine.CoreModule.dll", "/r:$managed\UnityEngine.IMGUIModule.dll",
-    "/r:$managed\UnityEngine.AnimationModule.dll", "/r:$managed\UnityEngine.PhysicsModule.dll", "/r:$managed\UnityEngine.VehiclesModule.dll", "/r:$managed\UnityEngine.InputLegacyModule.dll", "/r:$managed\UnityEngine.TextRenderingModule.dll", "/r:$managed\UnityEngine.UIModule.dll", "/r:$managed\UnityEngine.UnityWebRequestModule.dll", "/r:$managed\UnityEngine.AudioModule.dll",
+    "/r:$managed\UnityEngine.AnimationModule.dll", "/r:$managed\UnityEngine.PhysicsModule.dll", "/r:$managed\UnityEngine.VehiclesModule.dll", "/r:$managed\UnityEngine.InputLegacyModule.dll", "/r:$managed\UnityEngine.TextRenderingModule.dll", "/r:$managed\UnityEngine.UIModule.dll", "/r:$managed\UnityEngine.UnityWebRequestModule.dll", "/r:$managed\UnityEngine.AudioModule.dll", "/r:$managed\UnityEngine.ImageConversionModule.dll",
+    "/resource:$RepoRoot\CHANGELOG.md,TS2MP.CHANGELOG.md") + $discordSymbol + @(
     "/r:$core\BepInEx.dll", "/r:$core\0Harmony.dll", "/r:$lnl") + $shared + @(Get-ChildItem "$src\Plugin\*.cs" | ForEach-Object FullName))
 Copy-Item $lnl $outPlugin -Force
 
@@ -114,6 +118,7 @@ $suites = @(
     @('TS2MP.W117Tests', 'W117Tests*.cs', 'W11.7 (0.1.4) cooperative Jail attempts, penalty-free Jail deaths (five logged transactions), update check, package verification, installation and rollback'),
     @('TS2MP.W118Tests', 'W118Tests*.cs', 'W11.8 (0.1.8) crouched carry, menus without a pause, vehicle theft, workshop, jewelry'),
     @('TS2MP.W119Tests', 'W119Tests*.cs', '0.1.9 shop refresh, keypad and weld locks, mailbox cameras, gas between players, caught camera, parked vans'),
+    @('TS2MP.WhatsNewTests', 'WhatsNewTests.cs', 'What''s New screen: release notes, once per version, opening rule, embedded files; Discord link; F8 controls'),
     @('TS2MP.V0111Tests', 'V0111Tests*.cs', '0.1.11 skill purchase transaction, cooperative heists, region-entry stars, arrival position, NPC recovery, log audit; 0.1.12 shared getaway cars'),
     @('TS2MP.V0110Tests', 'V0110Tests*.cs', '0.1.10 performance: transport flush, single-pass census, mission catalogue, menu layout, send schedule, allocations'),
     @('TS2MP.W116Tests', 'W116Tests*.cs', 'W11.6 (0.1.3) full campaign mission parity and gameplay integrity: stage coverage table, host-validated Player-2 triggers, jail life-cycle, shop transactions, practice locks, excavation, HellNeighbour availability, stolen vehicles (original IL via Mono.Cecil)'),
@@ -134,7 +139,7 @@ $suites = @(
     @('TS2MP.W9Tests', 'W9Tests.cs', 'W9 hearts + shared bank: exactly-once death penalty (5 % / 10 %), sequential regeneration on eligible time, hideout refill, durable ledger + bank journal replay, bank host transactions, exactly-once XP, progression record, stale police rule, heart HUD, glue')
 )
 foreach ($s in $suites) {
-    $cecil = if ($s[0] -eq 'TS2MP.V0111Tests' -or $s[0] -eq 'TS2MP.V0110Tests' -or $s[0] -eq 'TS2MP.W119Tests' -or $s[0] -eq 'TS2MP.W118Tests' -or $s[0] -eq 'TS2MP.W932Tests' -or $s[0] -eq 'TS2MP.W933Tests' -or $s[0] -eq 'TS2MP.W934Tests' -or $s[0] -eq 'TS2MP.W10Tests' -or $s[0] -eq 'TS2MP.W104Tests' -or $s[0] -eq 'TS2MP.W105Tests' -or $s[0] -eq 'TS2MP.W106Tests' -or $s[0] -eq 'TS2MP.W11Tests' -or $s[0] -eq 'TS2MP.W111Tests' -or $s[0] -eq 'TS2MP.W112Tests' -or $s[0] -eq 'TS2MP.W113Tests' -or $s[0] -eq 'TS2MP.W114Tests' -or $s[0] -eq 'TS2MP.W115Tests' -or $s[0] -eq 'TS2MP.W116Tests' -or $s[0] -eq 'TS2MP.W117Tests') { @("/r:$core\Mono.Cecil.dll") } else { @() }   # W9.3.2: original IL facts
+    $cecil = if ($s[0] -eq 'TS2MP.WhatsNewTests' -or $s[0] -eq 'TS2MP.V0111Tests' -or $s[0] -eq 'TS2MP.V0110Tests' -or $s[0] -eq 'TS2MP.W119Tests' -or $s[0] -eq 'TS2MP.W118Tests' -or $s[0] -eq 'TS2MP.W932Tests' -or $s[0] -eq 'TS2MP.W933Tests' -or $s[0] -eq 'TS2MP.W934Tests' -or $s[0] -eq 'TS2MP.W10Tests' -or $s[0] -eq 'TS2MP.W104Tests' -or $s[0] -eq 'TS2MP.W105Tests' -or $s[0] -eq 'TS2MP.W106Tests' -or $s[0] -eq 'TS2MP.W11Tests' -or $s[0] -eq 'TS2MP.W111Tests' -or $s[0] -eq 'TS2MP.W112Tests' -or $s[0] -eq 'TS2MP.W113Tests' -or $s[0] -eq 'TS2MP.W114Tests' -or $s[0] -eq 'TS2MP.W115Tests' -or $s[0] -eq 'TS2MP.W116Tests' -or $s[0] -eq 'TS2MP.W117Tests') { @("/r:$core\Mono.Cecil.dll") } else { @() }   # W9.3.2: original IL facts
     Invoke-Csc "$($s[0]).exe" (@('/target:exe', "/out:$outTests\$($s[0]).exe", "/r:$lnl") + $cecil + $shared + @("$RepoRoot\tests\$($s[1])"))
 }
 Copy-Item $lnl $outTests -Force

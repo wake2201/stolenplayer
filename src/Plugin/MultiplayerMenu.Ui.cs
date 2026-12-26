@@ -156,10 +156,11 @@ namespace TS2MP.Plugin
         {
             _menuHint = false;
             if (_panel == MenuPanel.Update && p != MenuPanel.Update && _updates != null) _updates.Dismiss();   // seen: the window does not open again by itself
-            _panel = p; _hint = null; _openedAt = Time.realtimeSinceStartup; _blockTried = false;
+            if (_panel == MenuPanel.WhatsNew && p != MenuPanel.WhatsNew) AcknowledgeNews();
+            _panel = p; _hint = null; _notesScroll = 0; _openedAt = Time.realtimeSinceStartup; _blockTried = false;
             GUIUtility.keyboardControl = 0;
             if (!_assetsTried) FindGameAssets();
-            _log.Info("MENU " + (p == MenuPanel.Developer ? "developer menu (" + _settings.DevMenuKey + ")" : "multiplayer menu (" + _settings.MenuKey + ")") + " opened");
+            _log.Info("MENU " + (p == MenuPanel.Developer ? "developer menu (" + _settings.DevMenuKey + ")" : p == MenuPanel.WhatsNew ? "What's New" : "multiplayer menu (" + _settings.MenuKey + ")") + " opened");
         }
 
         // Only a user dismissal cancels a pending join. Continue and scene changes use CloseMenu directly.
@@ -175,6 +176,7 @@ namespace TS2MP.Plugin
         {
             if (_lc.WaitingForPrologue) _lc.ClearError();
             if (_panel == MenuPanel.Update) { _menuHint = _menuSceneLoaded && !_legacy; if (_updates != null) _updates.Dismiss(); }
+            if (_panel == MenuPanel.WhatsNew) _menuHint = _menuSceneLoaded && !_legacy;
             _panel = MenuPanel.None;
             GUIUtility.keyboardControl = 0;
             ReleaseInputBlock();
@@ -239,14 +241,16 @@ namespace TS2MP.Plugin
         // ---------------------------------------------------------------- styles
         sealed class Styles
         {
-            public GUIStyle Panel, Overline, Title, Body, Muted, Label, Field, Primary, Secondary, Close, Tab, TabOn, Code, Error, Info, Chip, ChipWarn, Footer;
-            public Texture2D Backdrop, Accent, Line, Dot, DotOk, DotWarn;
+            public GUIStyle Panel, Overline, Title, Body, Muted, Label, Field, Primary, Secondary, Close, Tab, TabOn, Code, Error, Info, Chip, ChipWarn, Footer,
+                Choice, ChoiceOn, Discord, DiscordText, DiscordCard, DiscordTile, CardTitle, Lead, NoteText, Aside, Inset;
+            public Texture2D Backdrop, Accent, Line, Dot, DotOk, DotWarn, Fade;
         }
         Styles _styles; readonly System.Collections.Generic.List<Texture2D> _textures = new System.Collections.Generic.List<Texture2D>();
 
         static readonly Color CPanel = Hex(0x18191B), CInset = Hex(0x0F1012), CBorder = Hex(0x2C2E33), CText = Hex(0xE9E4DB), CMuted = Hex(0x8E9198),
             CAmber = Hex(0xE0922F), CAmberHi = Hex(0xF0A646), CAmberLo = Hex(0xBF7A22), CDark = Hex(0x141414), CSec = Hex(0x25272B), CSecHi = Hex(0x30333A),
-            CErrBg = Hex(0x2B1816), CErr = Hex(0xF0A398), CInfoBg = Hex(0x1F2125), COk = Hex(0x7FB37A);
+            CErrBg = Hex(0x2B1816), CErr = Hex(0xF0A398), CInfoBg = Hex(0x1F2125), COk = Hex(0x7FB37A),
+            CEdge = Hex(0x3A3D44), CSoft = Hex(0xC4C1BA), CBlurple = Hex(0x5865F2), CBlurpleHi = Hex(0x6B77F5), CBlurpleLo = Hex(0x4752C4);   // 5865F2 = Discord's brand colour
 
         static Color Hex(int rgb, float a = 1f) { return new Color(((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f, a); }
 
@@ -254,6 +258,28 @@ namespace TS2MP.Plugin
         {
             var t = new Texture2D(1, 1, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave };
             t.SetPixel(0, 0, c); t.Apply(); _textures.Add(t); return t;
+        }
+
+        // Rounded box with a one-pixel edge, stretched from its corners (GUIStyle.border); drawn once per style.
+        const int Corner = 5;
+        Texture2D Round(Color fill, Color edge)
+        {
+            const int n = 2 * Corner + 4; var t = new Texture2D(n, n, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave, wrapMode = TextureWrapMode.Clamp };
+            for (int y = 0; y < n; y++) for (int x = 0; x < n; x++)
+            {
+                float dx = Mathf.Max(0, Mathf.Abs(x + 0.5f - n / 2f) - (n / 2f - Corner)), dy = Mathf.Max(0, Mathf.Abs(y + 0.5f - n / 2f) - (n / 2f - Corner));
+                float d = Mathf.Max(Mathf.Sqrt(dx * dx + dy * dy) - Corner, Mathf.Max(Mathf.Abs(x + 0.5f - n / 2f), Mathf.Abs(y + 0.5f - n / 2f)) - n / 2f);
+                var c = Color.Lerp(edge, fill, Mathf.Clamp01(-0.5f - d)); c.a *= Mathf.Clamp01(0.5f - d); t.SetPixel(x, y, c);
+            }
+            t.Apply(); _textures.Add(t); return t;
+        }
+        static GUIStyle Cornered(GUIStyle s) { s.border = new RectOffset(Corner + 1, Corner + 1, Corner + 1, Corner + 1); return s; }
+
+        Texture2D FadeTo(Color c)
+        {
+            var t = new Texture2D(1, 16, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave, wrapMode = TextureWrapMode.Clamp };
+            for (int y = 0; y < 16; y++) t.SetPixel(0, y, new Color(c.r, c.g, c.b, 1f - y / 15f));
+            t.Apply(); _textures.Add(t); return t;
         }
 
         GUIStyle Box(Color bg, Color fg, int size, FontStyle fs, TextAnchor a, int padH, int padV)
@@ -264,11 +290,11 @@ namespace TS2MP.Plugin
             return s;
         }
 
-        GUIStyle Button(Color bg, Color hi, Color lo, Color fg, int size)
+        GUIStyle Button(Color bg, Color hi, Color lo, Color fg, int size, Color edge = default(Color))
         {
-            var s = Box(bg, fg, size, FontStyle.Bold, TextAnchor.MiddleCenter, 18, 10);
-            s.wordWrap = false;
-            s.hover.background = Tex(hi); s.hover.textColor = fg; s.active.background = Tex(lo); s.active.textColor = fg;
+            var s = Cornered(Box(Color.clear, fg, size, FontStyle.Bold, TextAnchor.MiddleCenter, 18, 10));
+            s.wordWrap = false; if (bg.a > 0) s.normal.background = Round(bg, edge.a > 0 ? edge : bg);
+            s.hover.background = Round(hi, edge.a > 0 ? edge : hi); s.hover.textColor = fg; s.active.background = Round(lo, edge.a > 0 ? edge : lo); s.active.textColor = fg;
             s.focused.background = s.normal.background; s.focused.textColor = fg;
             return s;
         }
@@ -283,27 +309,38 @@ namespace TS2MP.Plugin
             st.Title = Box(Color.clear, CText, 27, FontStyle.Bold, TextAnchor.MiddleLeft, 0, 0);
             st.Body = Box(Color.clear, CText, 15, FontStyle.Normal, TextAnchor.UpperLeft, 0, 2);
             st.Muted = Box(Color.clear, CMuted, 13, FontStyle.Normal, TextAnchor.UpperLeft, 0, 2);
-            st.Label = Box(Color.clear, CMuted, 12, FontStyle.Bold, TextAnchor.MiddleLeft, 0, 2);
-            st.Field = Box(CInset, CText, 16, FontStyle.Normal, TextAnchor.MiddleLeft, 12, 10);
-            st.Field.wordWrap = false; st.Field.border = new RectOffset(1, 1, 1, 1);
-            st.Field.focused.background = Tex(Hex(0x15161A)); st.Field.focused.textColor = CText; st.Field.hover.background = Tex(Hex(0x131417)); st.Field.hover.textColor = CText;
+            st.Label = Box(Color.clear, CMuted, 12, FontStyle.Bold, TextAnchor.MiddleLeft, 0, 0); st.Label.padding = new RectOffset(0, 0, 2, 6);
+            st.Field = Cornered(Box(Color.clear, CText, 16, FontStyle.Normal, TextAnchor.MiddleLeft, 12, 10)); st.Field.normal.background = Round(CInset, CBorder);
+            st.Field.wordWrap = false;
+            st.Field.focused.background = Round(Hex(0x15161A), CAmberLo); st.Field.focused.textColor = CText; st.Field.hover.background = Round(Hex(0x131417), CEdge); st.Field.hover.textColor = CText;
             st.Primary = Button(CAmber, CAmberHi, CAmberLo, CDark, 16);
-            st.Secondary = Button(CSec, CSecHi, CInset, CText, 14);
-            st.Close = Button(Color.clear, CSec, CInset, CMuted, 13); st.Close.padding = new RectOffset(8, 8, 0, 0);
+            st.Secondary = Button(CSec, CSecHi, CInset, CText, 14, CEdge);
+            st.Close = Button(CPanel, CSec, CInset, CMuted, 13, CBorder); st.Close.padding = new RectOffset(8, 8, 0, 0);
             st.Tab = Box(Color.clear, CMuted, 15, FontStyle.Bold, TextAnchor.MiddleCenter, 8, 10); st.Tab.hover.textColor = CText;
             st.TabOn = Box(Color.clear, CText, 15, FontStyle.Bold, TextAnchor.MiddleCenter, 8, 10);
-            st.Code = Box(CInset, CAmber, 26, FontStyle.Bold, TextAnchor.MiddleCenter, 10, 10); st.Code.wordWrap = false; st.Code.clipping = TextClipping.Clip;
+            st.Choice = Button(CInset, CSec, CInset, CMuted, 13, CBorder); st.Choice.padding = new RectOffset(12, 12, 4, 4);
+            st.ChoiceOn = Button(Hex(0x2D2416), Hex(0x2D2416), Hex(0x2D2416), CText, 13, CAmberLo); st.ChoiceOn.padding = st.Choice.padding;
+            st.Code = Cornered(Box(Color.clear, CAmber, 26, FontStyle.Bold, TextAnchor.MiddleCenter, 10, 10)); st.Code.normal.background = Round(CInset, CBorder); st.Code.wordWrap = false; st.Code.clipping = TextClipping.Clip;
             st.Code.focused.background = st.Code.hover.background = st.Code.normal.background; st.Code.focused.textColor = st.Code.hover.textColor = CAmber;
-            st.Error = Box(CErrBg, CErr, 14, FontStyle.Normal, TextAnchor.MiddleLeft, 14, 10);
-            st.Info = Box(CInfoBg, CText, 14, FontStyle.Normal, TextAnchor.MiddleLeft, 14, 10);
-            st.Chip = Box(Hex(0x1E2A1E), COk, 12, FontStyle.Bold, TextAnchor.MiddleLeft, 10, 5); st.Chip.wordWrap = false;
-            st.ChipWarn = Box(Hex(0x2D2416), CAmber, 12, FontStyle.Bold, TextAnchor.MiddleLeft, 10, 5); st.ChipWarn.wordWrap = false;
+            st.Error = Cornered(Box(Color.clear, CErr, 14, FontStyle.Normal, TextAnchor.MiddleLeft, 14, 10)); st.Error.normal.background = Round(CErrBg, Hex(0x5A2E28));
+            st.Info = Cornered(Box(Color.clear, CText, 14, FontStyle.Normal, TextAnchor.MiddleLeft, 14, 10)); st.Info.normal.background = Round(CInfoBg, CBorder);
+            st.Chip = Cornered(Box(Color.clear, COk, 12, FontStyle.Bold, TextAnchor.MiddleLeft, 10, 5)); st.Chip.normal.background = Round(Hex(0x1E2A1E), Hex(0x35503A)); st.Chip.wordWrap = false;
+            st.ChipWarn = Cornered(Box(Color.clear, CAmber, 12, FontStyle.Bold, TextAnchor.MiddleLeft, 10, 5)); st.ChipWarn.normal.background = Round(Hex(0x2D2416), Hex(0x5C4420)); st.ChipWarn.wordWrap = false;
             st.Footer = Box(Color.clear, CMuted, 12, FontStyle.Normal, TextAnchor.MiddleLeft, 0, 0);
+            // Discord button / card and the What's New text
+            st.Discord = Button(CBlurple, CBlurpleHi, CBlurpleLo, Color.white, 15);
+            st.DiscordText = Box(Color.clear, Color.white, 15, FontStyle.Bold, TextAnchor.MiddleLeft, 0, 0); st.DiscordText.wordWrap = false;
+            st.DiscordCard = Cornered(Box(Color.clear, CText, 15, FontStyle.Normal, TextAnchor.UpperLeft, 0, 0)); st.DiscordCard.normal.background = Round(Hex(0x1D1F31), Hex(0x3B4287));
+            st.DiscordTile = Cornered(Box(Color.clear, CText, 15, FontStyle.Normal, TextAnchor.UpperLeft, 0, 0)); st.DiscordTile.normal.background = Round(CBlurple, CBlurple);
+            st.Inset = Cornered(Box(Color.clear, CText, 15, FontStyle.Normal, TextAnchor.UpperLeft, 0, 0)); st.Inset.normal.background = Round(CInset, CBorder); st.Fade = FadeTo(CInset);
+            st.CardTitle = Box(Color.clear, CText, 18, FontStyle.Bold, TextAnchor.MiddleLeft, 0, 0);
+            st.Lead = Box(Color.clear, CText, 17, FontStyle.Normal, TextAnchor.UpperLeft, 0, 0); st.NoteText = Box(Color.clear, CSoft, 15, FontStyle.Normal, TextAnchor.UpperLeft, 0, 0);
+            st.Aside = Box(Color.clear, CMuted, 14, FontStyle.Normal, TextAnchor.UpperLeft, 0, 0); st.Lead.richText = st.NoteText.richText = st.Aside.richText = st.CardTitle.richText = true;
             return st;
         }
 
         // ---------------------------------------------------------------- drawing
-        const float PanelW = 600, PanelH = 760;   // W9.3.5: + invitation address section on the host panel
+        const float PanelW = 680, PanelH = 800, PanelTabsH = 640;   // W9.3.5: + invitation address section on the host panel; + Discord / What's New in the header
         internal const string CopiedText = "Join code copied. Share it privately with Player 2.";
 
         bool _menuHint;
@@ -367,29 +404,34 @@ namespace TS2MP.Plugin
         public void OnGUI()
         {
             if (!_open) { DrawNotice(); if (_devStatus) DrawDevStatus(); return; }
-            bool waiting = _lc.WaitingForPrologue; bool update = _panel == MenuPanel.Update && !waiting;
+            bool waiting = _lc.WaitingForPrologue; bool update = _panel == MenuPanel.Update && !waiting, news = _panel == MenuPanel.WhatsNew && !waiting;
             if (_panel == MenuPanel.Developer && !waiting) { DrawDeveloper(); DrawPointer(); return; }
             if (_styles == null) _styles = BuildStyles();
             var st = _styles;
             float scale = Mathf.Clamp(Screen.height / 1080f, 0.75f, 2.5f);
             scale = Mathf.Max(0.4f, Mathf.Min(scale, Screen.width / (PanelW + 24f), Screen.height / (PanelH + 24f)));   // W9.3.4: small / narrow windows keep the whole panel visible
+            if (news) scale = Mathf.Max(0.4f, Mathf.Min(scale, Screen.width / (NewsW + 24f)));
             float vw = Screen.width / scale, vh = Screen.height / scale;
             var old = GUI.matrix; var oldColor = GUI.color;
             GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f));
             float t = Mathf.Clamp01((Time.realtimeSinceStartup - _openedAt) / 0.14f);
             GUI.color = new Color(1, 1, 1, t);
             GUI.DrawTexture(new Rect(0, 0, vw, vh), st.Backdrop);
-            const float W = PanelW;
-            float H = waiting ? 224 : update ? 500 : PanelH;
+            float W = news ? NewsW : PanelW;
+            float H = waiting ? 224 : update ? 500 : news ? NewsHeight(st) : _hostCode != null ? PanelH : PanelTabsH;
             var r = new Rect(Mathf.Round((vw - W) / 2f), Mathf.Round((vh - H) / 2f + (1f - t) * 8f), W, H);
             GUI.Box(r, GUIContent.none, st.Panel);
             GUI.DrawTexture(new Rect(r.x, r.y, r.width, 3), st.Accent);
             DrawBorder(r, st.Line);
-            GUILayout.BeginArea(new Rect(r.x + 32, r.y + 26, W - 64, H - 46));
-            if (waiting) DrawPrologueWait(st);
-            else if (update) DrawUpdate(st);
-            else DrawPublic(st);
-            GUILayout.EndArea();
+            if (news) DrawWhatsNew(st, r);
+            else
+            {
+                GUILayout.BeginArea(new Rect(r.x + 32, r.y + 28, W - 64, H - 50));
+                if (waiting) DrawPrologueWait(st);
+                else if (update) DrawUpdate(st);
+                else DrawPublic(st);
+                GUILayout.EndArea();
+            }
             GUI.matrix = old; GUI.color = oldColor;
             DrawPointer();
         }
@@ -403,7 +445,9 @@ namespace TS2MP.Plugin
 
         void DrawPrologueWait(Styles st)
         {
-            GUILayout.Label("Waiting for the host", st.Title);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("Waiting for the host", st.Title, GUILayout.Height(36)); GUILayout.FlexibleSpace(); HeaderDiscord(st);
+            GUILayout.EndHorizontal();
             GUILayout.Space(12);
             GUILayout.Label(Lifecycle.PrologueJoinText, st.Body);
             GUILayout.FlexibleSpace();
@@ -423,11 +467,15 @@ namespace TS2MP.Plugin
         {
             GUILayout.BeginHorizontal();
             GUILayout.BeginVertical();
-            GUILayout.Label("TS2 MULTIPLAYER", st.Overline);
-            GUILayout.Label("Co-op Session", st.Title);
+            GUILayout.Label("STOLENPLAYER", st.Overline, GUILayout.Height(16));
+            GUILayout.Label("Co-op Session", st.Title, GUILayout.Height(40));
             GUILayout.EndVertical();
             GUILayout.FlexibleSpace();
-            if (GUILayout.Button("Close", st.Close, GUILayout.Width(110), GUILayout.Height(34))) { Click(); DismissPanel(); }
+            HeaderDiscord(st);
+            GUILayout.Space(8);
+            if (GUILayout.Button("What's New", st.Secondary, GUILayout.Width(128), GUILayout.Height(36))) { Click(); ShowWhatsNew(); }
+            GUILayout.Space(8);
+            if (GUILayout.Button("Close", st.Close, GUILayout.Width(72), GUILayout.Height(36))) { Click(); DismissPanel(); }
             GUILayout.EndHorizontal();
             GUILayout.Space(18);
 
@@ -452,6 +500,8 @@ namespace TS2MP.Plugin
             DrawUpdateLine(st);
             DrawFooter(st);
         }
+
+        void HeaderDiscord(Styles st) { DiscordButton(st, GUILayoutUtility.GetRect(128, 36, GUILayout.Width(128), GUILayout.Height(36)), "Discord", 22); }
 
         void DrawTabs(Styles st)
         {
@@ -567,18 +617,19 @@ namespace TS2MP.Plugin
             int shown = 0;
             foreach (var c in _endpoints)
             {
-                if (shown++ >= 3) break;
+                if (shown >= 3) break;
+                if (shown++ > 0) GUILayout.Space(8);
                 bool on = (_inviteText ?? "").Trim() == c.Address || (string.IsNullOrEmpty((_inviteText ?? "").Trim()) && InviteEndpoint.Address == c.Address);
-                if (GUILayout.Button(c.Label + "\n" + c.Address, on ? st.TabOn : st.Tab, GUILayout.Height(44)) && !on) { Click(); _inviteText = c.Address; GUIUtility.keyboardControl = 0; }
-                GUILayout.Space(6);
+                if (GUILayout.Button(c.Label + "\n" + c.Address, on ? st.ChoiceOn : st.Choice, GUILayout.Height(46)) && !on) { Click(); _inviteText = c.Address; GUIUtility.keyboardControl = 0; }
             }
             GUILayout.EndHorizontal();
-            GUILayout.Space(6);
+            GUILayout.Space(8);
             _inviteText = GUILayout.TextField(_inviteText ?? "", 253, st.Field, GUILayout.Height(36));
             var inv = InviteEndpoint; string typed = (_inviteText ?? "").Trim();
             string note = typed.Length > 0 && !NetConfig.ValidConnectAddress(typed) ? "Invalid address. Using " + inv.Address + "." : InviteScopeText(inv);
+            GUILayout.Space(4);
             GUILayout.Label(note, Endpoints.Classify(inv.Address) == AddressClass.Cloudflare ? st.Error : st.Muted);
-            if (_vpns.Count > 0) GUILayout.Label("VPN active (" + _vpns[0] + "). IP lookup sites may show the VPN address. Turn off the VPN for internet play.", st.Error);
+            if (_vpns.Count > 0) { GUILayout.Space(6); GUILayout.Label("VPN active (" + _vpns[0] + "). IP lookup sites may show the VPN address. Turn off the VPN for internet play.", st.Error); }
         }
 
         string InviteScopeText(EndpointCandidate inv)
@@ -615,7 +666,7 @@ namespace TS2MP.Plugin
             var lr = GUILayoutUtility.GetRect(1, 1, GUILayout.ExpandWidth(true));
             if (Event.current.type == EventType.Repaint) GUI.DrawTexture(new Rect(lr.x, lr.y, lr.width, 1), st.Line);
             GUILayout.Space(10);
-            if (_footer == null) _footer = "v" + ProtocolInfo.ModVersion + "  ·  Protocol " + ProtocolInfo.ProtocolVersion + "  ·  Versions must match";
+            if (_footer == null) _footer = "v" + ProtocolInfo.ModVersion + " " + ReleaseVersion.Stage + "  ·  Protocol " + ProtocolInfo.ProtocolVersion + "  ·  Versions must match";
             GUILayout.BeginHorizontal();
             GUILayout.Label(_footer, st.Footer);
             GUILayout.FlexibleSpace();

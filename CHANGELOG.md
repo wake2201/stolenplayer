@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.1.13
+
+StolenPlayer is now on Discord, with a What's New screen and a tidier F8 menu. Both players must use v0.1.13 (protocol 74); v0.1.12 cannot join.
+
+- **Discord community:** find other players, report bugs, share feedback and follow the development. The Discord button is always in the F8 menu, and your browser opens only when you select it.
+- **What's New screen:** after an update, the main menu shows once what the installed version changed. It never opens in a loaded world or during a session.
+- **Read it again:** What's New in the F8 menu opens the same notes at any time. They are part of the mod and need no internet connection.
+- **F8 menu:** clearer spacing, borders and highlights, and a slightly wider window. Hosting and joining work as before.
+- **After an automatic update** you see What's New instead of the short "Update installed" message.
+
+No gameplay changes. The known limits of v0.1.12 still apply.
+
 ## v0.1.12
 
 Shared getaway cars in heists. Both players must use v0.1.12 (protocol 74); v0.1.11 cannot join.

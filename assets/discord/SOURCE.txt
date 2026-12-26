@@ -1,0 +1,14 @@
+Discord symbol (white), official file, unmodified
+
+File:         discord-symbol-white.png
+              (in the download: Discord_Symbol_White/Discord-Symbol-White.png)
+Source page:  https://discord.com/branding
+Download:     https://cdn.discordapp.com/assets/content/80af2c38f13b4a7d2cb3572e1220f6e958d3c3aedccc7c7d3ddc9832f6b3d725.zip
+Downloaded:   2026-12-26
+ZIP SHA-256:  80af2c38f13b4a7d2cb3572e1220f6e958d3c3aedccc7c7d3ddc9832f6b3d725
+PNG SHA-256:  64dce9107da58318880721df9d0603c3cee3683a3322bf36f3dedb75edd1c81d
+
+Discord and the Discord logo are trademarks of Discord Inc. The symbol is used
+only to link to the StolenPlayer Discord server, following Discord's branding
+guidelines: do not redraw, recolour, stretch or otherwise change the file.
+StolenPlayer is not affiliated with, sponsored or endorsed by Discord Inc.

@@ -18,4 +18,8 @@ winhttp.dll, doorstop_config.ini, .doorstop_version, BepInEx\core\*.dll:
 BepInEx\plugins\TS2MP\LiteNetLib.dll  LiteNetLib 1.3.1, MIT, (c) Ruslan Pyrch   licenses\LiteNetLib-LICENSE.txt
                                https://github.com/RevenantX/LiteNetLib
 
+Discord symbol (inside TS2MP.Plugin.dll)  unmodified file from Discord's brand assets, https://discord.com/branding
+      Discord and the Discord logo are trademarks of Discord Inc. They are used under its brand guidelines and only point
+      to the StolenPlayer Discord server. StolenPlayer is not affiliated with, sponsored or endorsed by Discord.
+
 The license texts in BepInEx\plugins\TS2MP\licenses\ were taken from the upstream repositories.

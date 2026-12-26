@@ -1,4 +1,4 @@
-StolenPlayer v0.1.13 | Thief Simulator 2 | Two-player Public Alpha
+StolenPlayer v0.1.14 | Thief Simulator 2 | Two-player Public Alpha
 
 Before you play
 Close the game. Both players should back up the following folders if present.
@@ -34,5 +34,5 @@ Restart the game after joining before switching to single-player or hosting.
 To remove the mod, close the game and move BepInEx\plugins\TS2MP and
 BepInEx\patchers\TS2MP outside BepInEx.
 Third-party notices are in BepInEx\plugins\TS2MP\THIRD-PARTY-NOTICES.txt.
-Report problems at https://github.com/wake2201/stolenplayer/issues
+Report problems at https://github.com/wakeyet/stolenplayer/issues
 Redact addresses, invitations and personal information before sharing logs.

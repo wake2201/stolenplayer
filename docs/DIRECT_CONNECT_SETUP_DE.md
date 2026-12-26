@@ -1,4 +1,4 @@
-# StolenPlayer v0.1.13 · Direktverbindung
+# StolenPlayer v0.1.14 · Direktverbindung
 
 Beide Spieler brauchen dieselbe Spiel- und Mod-Version. Der Host lädt die Kampagne. Spieler 2 bleibt bis zum Beitritt im Hauptmenü. Die Einladung enthält Adresse, Port und Beitrittscode. Teilt sie nur privat. Der Spielverkehr ist **nicht verschlüsselt**.
 
@@ -35,4 +35,4 @@ Die Rückkehr ins Hauptmenü beendet die Sitzung. Nach einer Sitzung als Spieler
 | **Incorrect or expired join code** | Nach jedem Start mit **Copy Invitation** eine neue Einladung erstellen. |
 | Versionskonflikt | Dieselbe Spielversion und dasselbe Mod-ZIP auf beiden PCs verwenden. |
 
-Die Sitzungsprotokolle liegen unter `%LOCALAPPDATA%\TS2MP\logs`. Für eine [Fehlermeldung](https://github.com/wake2201/stolenplayer/issues/new/choose) helfen passende Auszüge aus beiden `plugin.log`-Dateien. Entfernt vorher Adressen, Einladungen, Benutzernamen und persönliche Pfade.
+Die Sitzungsprotokolle liegen unter `%LOCALAPPDATA%\TS2MP\logs`. Für eine [Fehlermeldung](https://github.com/wakeyet/stolenplayer/issues/new/choose) helfen passende Auszüge aus beiden `plugin.log`-Dateien. Entfernt vorher Adressen, Einladungen, Benutzernamen und persönliche Pfade.

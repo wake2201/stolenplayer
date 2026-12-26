@@ -86,8 +86,9 @@ namespace TS2MP.Shared
 
     public static class UpdateRules
     {
-        public const string Project = "https://github.com/wake2201/stolenplayer", ReleasesPage = Project + "/releases", Nexus = "https://www.nexusmods.com/thiefsimulator2/mods/10";
-        public const string Api = "https://api.github.com/repos/wake2201/stolenplayer/releases?per_page=20", AssetPrefix = Project + "/releases/download/";
+        public const string Project = "https://github.com/wakeyet/stolenplayer", ReleasesPage = Project + "/releases", Nexus = "https://www.nexusmods.com/thiefsimulator2/mods/10";
+        // The list is asked for by the fixed repository number: it stays valid when the account or the project is renamed. Downloads are accepted from Project only.
+        public const string Api = "https://api.github.com/repositories/1453557089/releases?per_page=20", AssetPrefix = Project + "/releases/download/";
         public const string UserAgent = "StolenPlayer-UpdateCheck";   // the program name only: no version, player, PC or account data is sent
         public const long MaxDownload = 64L << 20; public const int MaxList = 4 << 20, MaxTries = 3, RequestTimeout = 15;
         public static double RetryDelay(int failures) { return failures <= 1 ? 20 : 90; }

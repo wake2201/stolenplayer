@@ -1,4 +1,4 @@
-StolenPlayer v0.1.13 | Thief Simulator 2 | Öffentliche Alpha für zwei Spieler
+StolenPlayer v0.1.14 | Thief Simulator 2 | Öffentliche Alpha für zwei Spieler
 
 VOR DEM SPIEL
 Beendet das Spiel und sichert auf beiden PCs die folgenden Ordner, sofern vorhanden.
@@ -42,5 +42,5 @@ Vor einem Wechsel zum Einzelspieler oder zum Hosten das Spiel neu starten.
 
 Zum Deinstallieren das Spiel schließen und BepInEx\plugins\TS2MP sowie BepInEx\patchers\TS2MP aus BepInEx verschieben.
 Lizenzhinweise stehen in BepInEx\plugins\TS2MP\THIRD-PARTY-NOTICES.txt.
-Fehler bitte unter https://github.com/wake2201/stolenplayer/issues melden.
+Fehler bitte unter https://github.com/wakeyet/stolenplayer/issues melden.
 Adressen, Einladungen und persönliche Daten aus Logauszügen entfernen.

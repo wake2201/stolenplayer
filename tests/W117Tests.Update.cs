@@ -20,6 +20,7 @@ static partial class W117Tests
             Run("U1.03 selection: newest newer version; pre-releases only for pre-release players or on request; never a downgrade", Selection);
             Run("U1.04 protocol compatibility text, trusted download hosts, fixed project links, no credentials or player data in requests", Texts);
             Run("U1.05 malformed / truncated / hostile answers throw, never offer", BadJson);
+            Run("U1.06 project address: only wakeyet/stolenplayer is accepted; the old account, similar names and foreign addresses are refused; the list uses the repository number", ProjectAddress);
             Run("U2.01 path rules: only the mod folder and two text files are replaceable; traversal, drives, streams, device names refused", PathRules);
             Run("U2.02 package: interrupted download, wrong checksum, damaged data, foreign paths, duplicates, missing files refused", PackageRules);
             Run("U2.03 package: other game version, changed loader / updater -> manual download", ManualCases);
@@ -76,8 +77,22 @@ static partial class W117Tests
     {
         var r = F(Rel("v0.1.5", "", null, "protocol 74"))[0]; Expect(UpdateRules.Compatibility(r, 73).Contains("73 to 74") && UpdateRules.Compatibility(r, 74).StartsWith("Same") && UpdateRules.Compatibility(F(Rel("v0.1.5"))[0], 73).StartsWith("Both players"), "texts");
         Expect(UpdateRules.TrustedHost("https://release-assets.githubusercontent.com/x?y=1") && UpdateRules.TrustedHost(r.ZipUrl), "GitHub"); foreach (var bad in new[] { "http://github.com/x", "https://github.com.evil.com/x", "https://evilgithubusercontent.com/x", "https://github.com:8443/x", "https://a@github.com/x", "file:///c:/x", "" }) Expect(!UpdateRules.TrustedHost(bad), bad);
-        Expect(UpdateRules.Project == "https://github.com/wake2201/stolenplayer" && UpdateRules.Nexus == "https://www.nexusmods.com/thiefsimulator2/mods/10" && UpdateRules.MaxTries <= 3, "links and pacing");
+        Expect(UpdateRules.Project == "https://github.com/wakeyet/stolenplayer" && UpdateRules.Nexus == "https://www.nexusmods.com/thiefsimulator2/mods/10" && UpdateRules.MaxTries <= 3, "links and pacing");
         var s = Src("src", "Plugin", "UpdateService.cs"); Expect(!s.Contains("Authorization") && !s.Contains("token") && !s.Contains("UserName") && !s.Contains("InstanceId"), "request content");
+    }
+
+    // Addresses are written out here on purpose: a wrong constant in UpdateRules must not make its own test pass.
+    static void ProjectAddress()
+    {
+        const string file = "/releases/download/v0.1.15/StolenPlayer-v0.1.15.zip", good = "https://github.com/wakeyet/stolenplayer" + file;
+        Expect(UpdateRules.Api == "https://api.github.com/repositories/1453557089/releases?per_page=20", "list by repository number"); Expect(UpdateRules.AssetPrefix == "https://github.com/wakeyet/stolenplayer/releases/download/" && UpdateRules.ReleasesPage == "https://github.com/wakeyet/stolenplayer/releases", "links");
+        var ok = F(Rel("v0.1.15", "", null, "", "uploaded", null, good)); Expect(ok.Count == 1 && ok[0].ZipUrl == good && ok[0].Verifiable, "wakeyet accepted");
+        foreach (var bad in new[] { "https://github.com/wake2201/stolenplayer" + file, "https://github.com/wakeyet1/stolenplayer" + file, "https://github.com/wakeye/stolenplayer" + file, "https://github.com/wake-yet/stolenplayer" + file, "https://github.com/xwakeyet/stolenplayer" + file, "https://github.com/WakeYet/stolenplayer" + file,
+            "https://github.com/wakeyet/stolenplayer2" + file, "https://github.com/wakeyet/stolen-player" + file, "https://github.com/wakeyet/other" + file, "https://github.com/other/wakeyet/stolenplayer" + file, "https://github.com/wakeyet/stolenplayer/../../wake2201/stolenplayer" + file,
+            "http://github.com/wakeyet/stolenplayer" + file, "https://github.com.evil.com/wakeyet/stolenplayer" + file, "https://evil.com/wakeyet/stolenplayer" + file, "https://evil.com/?u=" + good, "https://github.com@evil.com/wakeyet/stolenplayer" + file, "https://github.com:8443/wakeyet/stolenplayer" + file,
+            "https://api.github.com/repositories/1453557089" + file, good + "?x=1", good + ".exe", " " + good, good.Replace("download/v0.1.15", "download/v0.1.14"), "https://github.com/wakeyet/stolenplayer/archive/refs/tags/v0.1.15.zip", "" }) Expect(F(Rel("v0.1.15", "", null, "", "uploaded", null, bad)).Count == 0, "accepted " + bad);
+        var mixed = F(Rel("v0.1.16", "", null, "", "uploaded", null, "https://github.com/wake2201/stolenplayer/releases/download/v0.1.16/StolenPlayer-v0.1.16.zip"), Rel("v0.1.15", "", null, "", "uploaded", null, good)); Expect(UpdateRules.Select(mixed, V("0.1.14"), false).ZipUrl == good, "a newer package of the old account is never offered");
+        foreach (var f in Directory.GetFiles(Path.Combine(RepoRoot(), "src"), "*.cs", SearchOption.AllDirectories)) Expect(File.ReadAllText(f).IndexOf("wake2201", StringComparison.OrdinalIgnoreCase) < 0, "old account in " + Path.GetFileName(f));
     }
 
     static void BadJson()

@@ -22,7 +22,7 @@ $MaturityNames  = @{ alpha = 'Public alpha'; beta = 'Public beta'; stable = 'Sta
 $Brand          = 'StolenPlayer'
 $FooterText     = 'StolenPlayer | Two-player co-op for Thief Simulator 2'
 $NexusUrl       = 'https://www.nexusmods.com/thiefsimulator2/mods/10'
-$Repository     = if ($env:GITHUB_REPOSITORY) { $env:GITHUB_REPOSITORY } else { 'wake2201/stolenplayer' }
+$Repository     = if ($env:GITHUB_REPOSITORY) { $env:GITHUB_REPOSITORY } else { 'wakeyet/stolenplayer' }
 $ProjectUrl     = "https://github.com/$Repository"
 $GitHubApi      = if ($env:GITHUB_API_URL) { $env:GITHUB_API_URL } else { 'https://api.github.com' }
 $ColorRelease   = 0xE0922F   # amber accent of the F8 menu (MultiplayerMenu.Ui.cs, CAmber)

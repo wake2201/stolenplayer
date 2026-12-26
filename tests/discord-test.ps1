@@ -123,7 +123,7 @@ try {
     $ok = Answer (Release $notes $false 'v1.0.0' @($zip, $sha))
     $r = Run 'announcements' 'send' @($ok); $j = $r.Posts[0].Body | ConvertFrom-Json
     Check 'send: one confirmed POST, UTF-8 intact' (-not $r.Error -and $r.Posts.Count -eq 1 -and $r.Posts[0].Url -eq "/api/webhooks/42/$token`?wait=true" -and $j.embeds[0].description.Contains("for$uml both $emoji") -and $j.username -eq 'StolenPlayer')
-    Check 'send: GitHub token goes to GitHub only' ($r.Seen[0].Url -eq '/repos/wake2201/stolenplayer/releases/tags/v1.0.0' -and $r.Seen[0].Auth -eq 'Bearer gh-secret' -and -not $r.Posts[0].Auth)
+    Check 'send: GitHub token goes to GitHub only' ($r.Seen[0].Url -eq '/repos/wakeyet/stolenplayer/releases/tags/v1.0.0' -and $r.Seen[0].Auth -eq 'Bearer gh-secret' -and -not $r.Posts[0].Auth)
     $env:NOTIFY_TITLE = 'T @here'; $env:NOTIFY_MESSAGE = 'M @everyone'; $bad = 0; $looks = @{}
     foreach ($c in 'announcements', 'changelog', 'downloads', 'development') {
         $q = Run $c 'send' $(if ($c -ne 'development') { @($ok) } else { @() })

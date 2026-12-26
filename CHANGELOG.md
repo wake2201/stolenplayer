@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.1.14
+
+StolenPlayer has moved to a new GitHub address: github.com/wakeyet/stolenplayer. Both players must use v0.1.14 (protocol 74); v0.1.13 cannot join.
+
+- **Update by hand once:** if you have v0.1.13 or older, download v0.1.14 yourself from GitHub or Nexus Mods and install it over your current version.
+- **Why:** older versions no longer find any updates, but still say that they are up to date.
+- **After that,** automatic updates work again as before.
+
+No gameplay changes. The known limits of v0.1.12 still apply.
+
 ## v0.1.13
 
 StolenPlayer is now on Discord, with a What's New screen and a tidier F8 menu. Both players must use v0.1.13 (protocol 74); v0.1.12 cannot join.

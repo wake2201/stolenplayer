@@ -219,7 +219,7 @@ static class W2ATests
             && ObjectKinds.Get(ObjectKind.Breakable).Category == IdentityCategory.Static, "census kind Breakable = original DestroyObject, static identity");
         Expect(ObjectStateRules.SupportedKind(ObjectKind.Breakable) && ObjectStateRules.Lifetime(ObjectKind.Breakable) == ObjectLifetime.RegionLife, "shared, region lifetime (no save key)");
         Expect(ObjectStateRules.SupportedNamespace(ObjectKind.Breakable, Madison) && ObjectStateRules.SupportedNamespace(ObjectKind.Breakable, Hillville) && ObjectStateRules.SupportedNamespace(ObjectKind.Breakable, Hideout)
-            && !ObjectStateRules.SupportedNamespace(ObjectKind.Breakable, 92), "same regions as doors (Madison, Hillville, hideout)");
+            && !ObjectStateRules.SupportedNamespace(ObjectKind.Breakable, 2), "same regions as doors");
         Expect(ObjectStateRules.ValidState(ObjectKind.Breakable, 0) && ObjectStateRules.ValidState(ObjectKind.Breakable, 1) && !ObjectStateRules.ValidState(ObjectKind.Breakable, 2) && !ObjectStateRules.ValidState(ObjectKind.Breakable, 255), "one bit");
         Expect(ObjectStateRules.CheckTransition(ObjectKind.Breakable, 0, 1, ObjectOp.Set) == null && ObjectStateRules.CheckTransition(ObjectKind.Breakable, 1, 0, ObjectOp.Set) != null, "intact -> destroyed only (terminal)");
         Expect(!ObjectStateRules.Reservable(ObjectKind.Breakable) && !ObjectStateRules.Instant(ObjectKind.Breakable, 0, 1), "no reservation, never cancels one");

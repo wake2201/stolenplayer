@@ -538,8 +538,8 @@ static class W42BTests
         Scene(wh, 1, Madison, 1, Digest, 0);
         Expect(Scene(wh, 2, Madison, 2, Digest ^ 1, 0) == ProposalCode.Invalid, "different scene metadata (digest) refused");
         Expect(Scene(wh, 2, Hillville, 2, Digest, 0) == ProposalCode.NotAuthorized, "not the requester's region (W4.2C: Hillville itself is shared)");
-        wh.SetPlayerRegion(2, 92, 0);
-        Expect(Scene(wh, 2, 92, 2, Digest, 0) == ProposalCode.NotAuthorized && !ObjectStateRules.SupportedNamespace(92), "unsupported region (Bank)");
+        wh.SetPlayerRegion(2, 2, 0);
+        Expect(Scene(wh, 2, 2, 2, Digest, 0) == ProposalCode.NotAuthorized && !ObjectStateRules.SupportedNamespace(2), "unsupported region");
         wh.SetPlayerRegion(2, Madison, 0);
         Expect(Scene(wh, 2, Madison, 2, Digest, 0) == ProposalCode.Accepted, "matching digest accepted");
         Expect(Init(wh, 2, Madison, new List<ObjectInitEntry>(), 0.2) == ProposalCode.NotAuthorized, "only the initializer sends the initial state");

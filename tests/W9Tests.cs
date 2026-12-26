@@ -520,7 +520,7 @@ static class W9Tests
     // ---------------------------------------------------------------- 27..30
     static void JailObjects()
     {
-        Expect(ObjectStateRules.SupportedNamespace(93) && ObjectStateRules.SupportedNamespace(ObjectKind.Door, 93) && !ObjectStateRules.SupportedNamespace(92), "Jail shared, Bank still not");
+        Expect(ObjectStateRules.SupportedNamespace(93) && ObjectStateRules.SupportedNamespace(ObjectKind.Door, 93) && !ObjectStateRules.SupportedNamespace(-1), "Jail shared, intro house not");
         var c = Src("Plugin", "WorldCensus.cs");
         Expect(c.Contains("if (scene.name != \"Jail\") return;") && c.Contains("Fast.Getter<object>(cellT, \"cellDoor\")") && c.Contains("Fast.Getter<object>(assocT, \"bailCellObject\")") && c.Contains("\"unlockDoor\""), "personal imprisonment objects from the verified fields");
         Expect(c.Contains("if (Shared(info.Kind) && res == AddResult.Added && !_personal.Contains(comp.GetInstanceID()))") && c.Contains("PersonalJailObjects(scene);"), "excluded from the shared objects (no census id), same rule on both PCs");

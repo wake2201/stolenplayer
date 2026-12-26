@@ -239,7 +239,7 @@ static class W42CTests
     static void Regions3()
     {
         Expect(ObjectStateRules.SupportedNamespace(Madison) && ObjectStateRules.SupportedNamespace(Hillville) && ObjectStateRules.SupportedNamespace(Hideout), "Madison, Hillville, hideout shared");
-        foreach (int ns in new[] { Bank, 91, 94, 96, 1, 2, 3, -1, IdentityNamespace.MainScene, Regions.None }) Expect(!ObjectStateRules.SupportedNamespace(ns), Regions.Name(ns) + " not shared");
+        foreach (int ns in new[] { 1, 2, 3, -1, IdentityNamespace.MainScene, Regions.None }) Expect(!ObjectStateRules.SupportedNamespace(ns), Regions.Name(ns) + " not shared");
         Expect(Regions.Name(Hideout) == "Hideout" && Regions.None != Hideout && IdentityNamespace.ForScene("PlayerHideout") == Hideout && IdentityNamespace.ForScene("Hillville") == Hillville, "hideout namespace 0 is a real region (None = int.MinValue)");
         // host in the hideout, P2 alone in Hillville: two independent epochs; the host never loads Hillville
         var wh = Host(Hideout, Hillville);

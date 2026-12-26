@@ -106,6 +106,7 @@ namespace TS2MP.Plugin
             Add("pedestrians", () => new NerPedestrians());
             Add("traffic", () => new NerTraffic());
             Add("police", () => new NerPolice());
+            Add("creatures", () => new NerCreatures());
             _node.MessageReceived += OnMessage;
             _log.Info("NER ready (protocol " + ProtocolInfo.ProtocolVersion + "): one replication system on the original entities - region lease (" + (_host ? "host decides" : "client follows") + ", first present player keeps it, freeze grace " + NerLeaseBook.FrozenGraceSeconds + " s, revoke / release / grant), complete baselines, ordered events, timestamped interpolation; adapters: " + AdapterNames());
         }

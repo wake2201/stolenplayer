@@ -11,15 +11,15 @@ using LiteNetLib.Utils;
 
 namespace TS2MP.Shared
 {
-    public enum NerKind : byte { None = 0, Resident = 1, Dog = 2, Pedestrian = 3, TrafficCar = 4, Officer = 5, PoliceCar = 6, Helicopter = 7 }
+    public enum NerKind : byte { None = 0, Resident = 1, Dog = 2, Pedestrian = 3, TrafficCar = 4, Officer = 5, PoliceCar = 6, Helicopter = 7, Creature = 8 }
 
     public static class NerKinds
     {
-        public const int Count = 8;
+        public const int Count = 9;
         // Region entities follow the region lease; pursuit entities belong to the PC whose original Police_Manager spawned them.
-        public static bool Regional(NerKind k) { return k == NerKind.Resident || k == NerKind.Dog || k == NerKind.Pedestrian || k == NerKind.TrafficCar; }
+        public static bool Regional(NerKind k) { return k == NerKind.Resident || k == NerKind.Dog || k == NerKind.Pedestrian || k == NerKind.TrafficCar || k == NerKind.Creature; }
         public static bool Police(NerKind k) { return k == NerKind.Officer || k == NerKind.PoliceCar || k == NerKind.Helicopter; }
-        public static bool Valid(byte k) { return k >= 1 && k <= 7; }
+        public static bool Valid(byte k) { return k >= 1 && k <= 8; }
         public static ulong Key(NerKind k, uint id) { return ((ulong)(byte)k << 32) | id; }
         public static NerKind KindOf(ulong key) { return (NerKind)(byte)(key >> 32); }
         public static uint IdOf(ulong key) { return (uint)key; }

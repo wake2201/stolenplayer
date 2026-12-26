@@ -1,10 +1,10 @@
 # StolenPlayer
 
-**Two-player co-op for Thief Simulator 2 · Public Alpha · v0.1.0-alpha.1 · Windows x64**
+**Two-player co-op for Thief Simulator 2 · Public Alpha · Windows x64**
 
 Scout a house together, split up to collect loot, then meet at the car for the getaway. StolenPlayer lets a second player join the host’s campaign over a direct connection. It’s an unofficial mod, and some actions can still leave the two players seeing different things.
 
-[Download](https://github.com/wake2201/stolenplayer/releases) · [Watch Gameplay](https://streamable.com/rjtx5x) · [What's changed](CHANGELOG.md) · [Report a bug](https://github.com/wake2201/stolenplayer/issues/new/choose) · [Support on Ko-fi](https://ko-fi.com/wakee)
+[Download the latest version](https://github.com/wake2201/stolenplayer/releases/latest) · [Join our Discord](https://discord.gg/gkaJA4qNeU) · [Watch Gameplay](https://streamable.com/rjtx5x) · [What's changed](CHANGELOG.md) · [Report a bug](https://github.com/wake2201/stolenplayer/issues/new/choose) · [Support on Ko-fi](https://ko-fi.com/wakee)
 
 > **Back up your saves before playing.** Co-op can change the host’s campaign. With the game closed, both players should copy `%USERPROFILE%\AppData\LocalLow\CookieDev\Thief Simulator 2` and, if present, `%LOCALAPPDATA%\TS2MP` to a separate location. Use a campaign you can afford to lose.
 
@@ -13,26 +13,35 @@ Scout a house together, split up to collect loot, then meet at the car for the g
 - Explore on foot, follow your partner on the minimap and ride together as driver and passenger.
 - Pick locks, open doors and windows, collect loot and move heavy items into a vehicle.
 - Share money, experience and skills while keeping separate inventories. The host stores the campaign and Player 2’s multiplayer inventory.
-- Work on supported story objectives and neighborhood jobs together.
+- Play the campaign together: either player can do the story objectives between the prologue and the ending.
+- Break into all seven heist places as a team and share the getaway car where the original heist has one.
+- Steal cars together, then dismantle or sell them in the hideout.
 
 Two hearts beside the minimap show recovery and the next bank penalty. To hide them, set `ShowHearts = false` under `[UI]` in `BepInEx\config\com.ts2mp.multiplayer.cfg` (`UI.ShowHearts`).
 
 ## Known limitations
 
-The prologue is solo. Player 2 can join once the host reaches the first story task after the intro. Garage doors can get out of sync. Vehicle theft, jewelry processing and some later mission interactions may fail or update on only one PC. Vehicle seats, collisions and NPC behavior still need testing across two PCs. A full co-op playthrough hasn’t been verified.
+This is a public alpha. Most features pass automated tests but haven’t been confirmed in a full two-PC playthrough, so expect bugs.
+
+- The prologue and the ending are host-only. Player 2 can join once the host reaches the first story task after the intro.
+- The endless contract, payphone missions, Hire!Me jobs and hidden items reward only Player 1.
+- Garage doors can get out of sync. Vehicle seats, collisions and NPC behavior still need more testing across two PCs.
+- After a lost connection during a heist, Player 2 comes back in the hideout and starts the heist again from the board.
+
+The [changelog](CHANGELOG.md) lists the known limits of each version.
 
 ## Download and install
 
 Both players need a Windows x64 PC, their own copy of **Thief Simulator 2** and the same game and mod versions. The game build used for development is **1.27c**. Compatibility with other builds and other mods is unconfirmed.
 
-1. Open [GitHub Releases](https://github.com/wake2201/stolenplayer/releases) and look for **StolenPlayer-v0.1.0-alpha.1.zip** under Assets. GitHub’s automatic source archives lack the compiled mod. If the ZIP is missing, the alpha package hasn’t been posted there yet.
+1. Open the [latest release](https://github.com/wake2201/stolenplayer/releases/latest) and download **StolenPlayer-v** followed by the version number and **.zip** under Assets. GitHub’s automatic source archives lack the compiled mod.
 2. Close the game. In Steam, right-click **Thief Simulator 2 → Manage → Browse local files**.
 3. On a clean installation, extract the ZIP contents directly beside `Thief Simulator 2.exe`. You should see `winhttp.dll` beside the game and `BepInEx\plugins\TS2MP\TS2MP.Plugin.dll` beneath it. The ZIP includes BepInEx 5.4.23.5.
 4. Launch through Steam. At the **main menu**, press **F8** to open **Co-op Session**. The shortcut in the upper right reflects your `Network.MenuKey` setting and disappears when you open the menu.
 
 Already using BepInEx 5.4.23.5 x64? Back up the existing installation and copy only `BepInEx\plugins\TS2MP` and `BepInEx\patchers\TS2MP`, replacing any previous TS2MP folders as a unit. Avoid mixing loader versions. To uninstall the mod, close the game and move both TS2MP folders out of `BepInEx`. Keep any loader files used by other mods.
 
-From v0.1.4 on, the main menu tells you when a newer release is available. **Update** downloads it from GitHub after you confirm, checks it and installs it the next time the game starts. Choose **Restart Now** to do that at once or **Later** to keep playing; **Download** opens the release page. To switch the check off, set `CheckForUpdates = false` under `[Updates]` in the mod's file in `BepInEx\config`.
+From v0.1.4 on, the main menu tells you when a newer release is available. **Update** downloads it from GitHub after you confirm, checks it and installs it the next time the game starts. Choose **Restart Now** to do that at once or **Later** to keep playing; **Download** opens the release page. To switch the check off, set `CheckForUpdates = false` under `[Updates]` in the mod's file in `BepInEx\config`. After an update, **What's New** opens once in the main menu and shows what changed. You can read it again from the F8 menu.
 
 ## Start a session
 
@@ -57,7 +66,7 @@ Returning to the main menu ends the session. After joining as Player 2, restart 
 
 If F8 does nothing, check the extraction path and look for the plugin in `BepInEx\LogOutput.log`. If joining fails, check both versions, the host’s campaign progress and the address in a fresh invitation. A loopback address (`127.0.0.1`) won’t reach another PC.
 
-[Open an issue](https://github.com/wake2201/stolenplayer/issues/new/choose) with steps to reproduce, the region or mission, who performed the action and what each player saw. Relevant excerpts from both players’ `plugin.log` files in `%LOCALAPPDATA%\TS2MP\logs` are useful. Remove addresses, invite codes, usernames and personal paths before posting.
+Ask questions and find other players on [Discord](https://discord.gg/gkaJA4qNeU). For bugs, [open an issue](https://github.com/wake2201/stolenplayer/issues/new/choose) with steps to reproduce, the region or mission, who performed the action and what each player saw. Relevant excerpts from both players’ `plugin.log` files in `%LOCALAPPDATA%\TS2MP\logs` are useful. Remove addresses, invite codes, usernames and personal paths before posting.
 
 Future work will focus on reproducible sync problems, vehicle interactions and gaps in mission coverage. If you’d like to support development, [buy wakee a coffee](https://ko-fi.com/wakee).
 

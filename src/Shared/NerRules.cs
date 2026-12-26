@@ -236,6 +236,7 @@ namespace TS2MP.Shared
                 case "Player_Out_Hear_Range": return NerActionKind.OutHear;
                 case "HeardSoundAction": return NerActionKind.Heard;
                 case "FallAsleep": return NerActionKind.Knockout;
+                case "EscapeHomeAndCallCops": return NerActionKind.Escape;   // 0.1.11: only player-side alarms call it on an observed copy (laser, gas detector)
                 default: return null;   // decided by the simulating PC's own AI (break-in, alerts, warnings, dog range)
             }
         }

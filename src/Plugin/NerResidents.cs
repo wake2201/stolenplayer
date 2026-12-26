@@ -88,7 +88,7 @@ namespace TS2MP.Plugin
         Func<object, bool> _psVeh, _psHide, _psMove, _psSeen, _psIllegal, _gmStealth;
         Action<object, bool> _psSetVeh, _psSetHide, _psSetMove, _psSetSeen, _psSetIllegal, _gmSetStealth;
         Action<object> _seenCall, _lostCall, _inHearCall, _outHearCall;
-        MethodInfo _heardM, _asleepM, _psStart, _psTaze, _psSpotted, _psDetection;
+        MethodInfo _escapeM, _heardM, _asleepM, _psStart, _psTaze, _psSpotted, _psDetection;
         bool _actorsOk; TeammateView _rv; double _nextActorPoll;
         Func<object, float> _below70; Action<object, float> _setBelow70; Func<object, int> _disturb; Action<object, int> _setDisturb; Func<object, bool> _calledCops; Action<object, bool> _setCalledCops; static string W0Warn;   // NPCQA2
         GameObject _savPlayer; object _ctxPs, _ctxGm; bool _savVeh, _savHide, _savMove, _savSeen, _savIllegal, _savStealth, _savPoss, _savPossRange, _savInvis, _ctxPerc; object _ctxNpc; long _ctxDeferred, _lifeEndResets;   // NPCQA2
@@ -170,6 +170,7 @@ namespace TS2MP.Plugin
             _psSetVeh = Fast.Setter<bool>(ps, "is_in_vehicle"); _psSetHide = Fast.Setter<bool>(ps, "isHiding"); _psSetMove = Fast.Setter<bool>(ps, "isMoving");
             _psSetSeen = Fast.Setter<bool>(ps, "isSeenByNPC"); _psSetIllegal = Fast.Setter<bool>(ps, "wasSeenIllegal"); _gmSetStealth = Fast.Setter<bool>(gm, "was_seen_stealth");
             _seenCall = Fast.Call0(ai, "Player_Is_Seen"); _lostCall = Fast.Call0(ai, "Player_Lost"); _inHearCall = Fast.Call0(ai, "Player_In_Hear_Range"); _outHearCall = Fast.Call0(ai, "Player_Out_Hear_Range");
+            _escapeM = AccessTools.Method(ai, "EscapeHomeAndCallCops", Type.EmptyTypes); InstallCaptures(ai);
             _heardM = AccessTools.Method(ai, "HeardSoundAction", new[] { typeof(Vector3), typeof(bool), typeof(float) }); _asleepM = AccessTools.Method(ai, "FallAsleep", new[] { typeof(float), typeof(bool) });
             _psStart = AccessTools.Method(ps, "StartPoliceChase", new[] { typeof(int), ai }); _psTaze = AccessTools.Method(ps, "GetTazed", new[] { typeof(Transform), typeof(int) });
             _psSpotted = AccessTools.Method(ps, "PlaySpotted", Type.EmptyTypes); _psDetection = AccessTools.Method(ps, "Detection", Type.EmptyTypes);
@@ -428,13 +429,14 @@ namespace TS2MP.Plugin
                 // IL_0000..IL_0007): they run on the observer too, so a takeover and the contact refresh start from the true state
                 return s._parityOk && (__originalMethod.Name == "Player_In_Hear_Range" || __originalMethod.Name == "Player_Out_Hear_Range");
             }
+            if (s._actorsOk && s.W.Live && s.W.Role == NerRole.Owner && __originalMethod.Name == "HeardSoundAction") try { s.DisturbTurn(__instance, s.NoiseBy(__instance, __args)); } catch { }   // 0.1.11 C
             return s.SimulatorAllows(__instance, __originalMethod.Name);
         }
 
         // ---- scan / registry ----
         public override void LeaveRegion()
         {
-            _byIid.Clear(); _eng.Clear(); _bySource.Clear(); NpcVis.Reset();
+            _byIid.Clear(); _eng.Clear(); _bySource.Clear(); NpcVis.Reset(); Disturbed.Clear(); NerCaptures.Reset();
         }
 
         public override void Scan(int region, double now)
@@ -517,6 +519,9 @@ namespace TS2MP.Plugin
             x.VisKey = -1;
             if (x.Agent == null) return;
             x.Agent.enabled = NerTransfer.Restore(e.HasState ? e.Rx.Flags : (ushort)0, x.AgentWas || x.Agent.enabled);
+            // 0.1.11 E: an agent the previous simulator had off for a reason that does not exist here restarts through the original LOD exit
+            if (_visOk && _decOk && e.HasState && ResidentResume.HandToLod(x.Agent.enabled, _lodOff(e.Native), _sleeping(e.Native), _isSitting(e.Native) || _sitting(e.Native), _outDisabled(e.Native) || _outHouse(e.Native), _asleep(e.Native)))
+            { _setLodOff(e.Native, true); x.LodOff = true; _lodHandovers++; }
             try
             {
                 if (_teleport == null) _teleport = AccessTools.Method(x.Agent.GetType(), "Teleport", new[] { typeof(Vector3), typeof(bool) });
@@ -732,7 +737,7 @@ namespace TS2MP.Plugin
         bool SimulatorAllows(object ai, string method)
         {
             if (_applying || !W.Live || W.Role != NerRole.Owner || !_actorsOk) return true;
-            var k = NerPerception.ActionOf(method); if (k == null) return true;
+            var k = NerPerception.ActionOf(method); if (k == null || k.Value == NerActionKind.Escape) return true;
             var u = ai as Component; if (u == null) return true;
             Eng g; int iid = u.GetInstanceID(); double now = Now;
             if (!_eng.TryGetValue(iid, out g))
@@ -918,6 +923,7 @@ namespace TS2MP.Plugin
                 W.Log.Info("NPCACTOR '" + o.name + "' target " + (prev == 0 ? "-" : "P" + prev) + " -> " + (sel == 0 ? "-" : "P" + sel) + " (" + why + "; threat "
                     + (prev == 0 ? "-" : g.T.Threat(prev, now).ToString()) + " / " + (sel == 0 ? "-" : g.T.Threat(sel, now).ToString()) + ")");
             if (sel != 0) NpcVis.Mark(g.E.Key, o != null ? o.name : "?", sel, WantedGate.Life(sel), NerVisStage.Target, "target " + (prev == 0 ? "-" : "P" + prev) + " -> P" + sel + " (" + why + ", threat " + g.T.Threat(sel, now) + ")");   // NPCVIS
+            if (sel != 0) try { DisturbTurn(o, sel); } catch { }   // 0.1.11 C: disturbance memory per player and life
             if (retrigger && sel != 0) Retrigger(g, sel);
         }
 
@@ -1005,6 +1011,12 @@ namespace TS2MP.Plugin
                         g.T.Attacked(a.Sender, now);   // the attacker becomes the highest threat for this NPC (after it wakes up)
                         WantedGate.Offence(o, a.Sender, "knockout");   // W11.3 (G3): the alarm after waking up is the attacker's
                         _asleepM.Invoke(o, new object[] { a.F, (a.Flags & 1) != 0 });   // original FallAsleep(timerr, callCops)
+                    }
+                    else if (a.Kind == NerActionKind.Escape)
+                    {
+                        // 0.1.11 B: laser / gas detector / explosion / pickpocket alarm of the other player (both PCs may run the same trigger: once)
+                        if (_esc(o) || _escapeM == null) return;
+                        WantedGate.Offence(o, a.Sender, "alarm triggered"); _escapeM.Invoke(o, null);
                     }
                     else return;
                 }
@@ -1226,7 +1238,7 @@ namespace TS2MP.Plugin
             get
             {
                 return "registered " + _registered + " updateSkipped " + _skipped + " refused " + _refused + " (" + Features + ") actions sent " + _actionsSent + " applied " + _actionsApplied + " ignored " + _actionsIgnored
-                    + " targets " + _eng.Count + " (engaged " + _engaged + " / switches " + _switches + " / released " + _released + " / recordedOnly " + _recorded + " / reapplied " + _retriggers + " / lostGone " + _lostGone + ") ctxRuns " + _ctxRuns + " psRedirects " + NerContext.Redirects + " consequences queued " + _consQueued + " applied " + _consApplied + " callsRouted " + _delayedRouted + " delayedCaptured " + _delayCaptured + " callsDropped " + _delayDropped + " ownSensorRecordedOnly " + _localIgnored + " ownSensorInRemoteCtx " + _ctxDeferred + " voices " + (_voiceF == null ? "off" : "sites " + _voiceSites + " sent " + _voicesSent + " played " + _voicesPlayed + " missing " + _voicesMissing) + " lifeEndResets " + _lifeEndResets + " inputSwaps " + NerContext.InputSwaps + " ctxDenied " + _ctxDenied + " fwdDropped " + _fwdDropped + " mateWhy " + (_mateWhy == 255 ? "-" : MateWhy(_mateWhy)) + " mateChanges " + _mateChanges
+                    + " targets " + _eng.Count + " (engaged " + _engaged + " / switches " + _switches + " / released " + _released + " / recordedOnly " + _recorded + " / reapplied " + _retriggers + " / lostGone " + _lostGone + ") ctxRuns " + _ctxRuns + " psRedirects " + NerContext.Redirects + " consequences queued " + _consQueued + " applied " + _consApplied + " callsRouted " + _delayedRouted + " delayedCaptured " + _delayCaptured + " callsDropped " + _delayDropped + " ownSensorRecordedOnly " + _localIgnored + " ownSensorInRemoteCtx " + _ctxDeferred + " voices " + (_voiceF == null ? "off" : "sites " + _voiceSites + " sent " + _voicesSent + " played " + _voicesPlayed + " missing " + _voicesMissing) + " lifeEndResets " + _lifeEndResets + " " + NerCaptures.Stats + " disturbTurns " + _disturbTurns + " lodHandovers " + _lodHandovers + " inputSwaps " + NerContext.InputSwaps + " ctxDenied " + _ctxDenied + " fwdDropped " + _fwdDropped + " mateWhy " + (_mateWhy == 255 ? "-" : MateWhy(_mateWhy)) + " mateChanges " + _mateChanges
                     + " takeovers " + _takeovers + " failed " + _takeoverFailed + " snaps " + _snaps + " crossfades " + _crossfades + " pulses ray " + _pulsesRay + " hear " + _pulsesHear + " failed " + _pulseFailed + " indicatorWrites " + _exclWrites + " knockdownFrozen " + _knockFrozen
                     + " marks sent " + _marksSent + " applied " + _marksApplied + " | agentGate coroutine " + _coroutineGates + " frame " + _regates + " visibility evals " + _lodEvals + " writes " + _visWrites + " simulatorLodForTeammate " + _lodForMate + SprayStats + ParityStats + SightStats;
             }

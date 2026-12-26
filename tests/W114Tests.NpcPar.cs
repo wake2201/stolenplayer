@@ -142,9 +142,9 @@ static partial class W114Tests
             Expect(NerAction.TryRead(rd, out a) && a.Kind == k && a.Flags == (R | O) && a.F == 150f && a.Arg == NerAlert.Landing, k + " round trip");
             Expect(!NerAction.Perception(k), k + " is not a sensor contact");
         }
-        var bad = new NetDataWriter(); new NerAction { Region = 3, Sender = 2, Kind = (NerActionKind)12, Key = NerKinds.Key(NerKind.Resident, 77) }.Write(bad);
+        var bad = new NetDataWriter(); new NerAction { Region = 3, Sender = 2, Kind = (NerActionKind)13, Key = NerKinds.Key(NerKind.Resident, 77) }.Write(bad);
         var br = new NetDataReader(bad.Data, 0, bad.Length); br.GetByte(); NerAction b;
-        Expect(!NerAction.TryRead(br, out b), "kind 12 refused");
+        Expect(!NerAction.TryRead(br, out b), "kind 13 refused");
         var par = Src("Plugin", "NerResidents.Parity.cs");
         Expect(Method(par, "void ObserverParity(").Contains("NerParity.GateDue(x.GateSent, g)") && Method(par, "void ObserverParity(").Contains("NerActionKind.Gate"), "observer sends on change");
         var ag = Method(par, "void ApplyGate(");

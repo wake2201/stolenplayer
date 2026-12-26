@@ -189,9 +189,27 @@ namespace TS2MP.Plugin
         }
         static void StartFinalizer() { WantedGate.Handling = false; WantedGate.Reason = null; }
 
+        // 0.1.11 C: a call without an NPC names its original source (camera, laser, lockpick, story stage) - police calls only, never per frame
+        static string Origin()
+        {
+            try
+            {
+                var f = new System.Diagnostics.StackTrace(1, false).GetFrames(); if (f == null) return "";
+                foreach (var x in f)
+                {
+                    var m = x.GetMethod(); if (m == null) continue; var t = m.DeclaringType; string n = (t != null ? t.Name + "." : "") + m.Name;
+                    if (t != null ? t.Assembly != PlayerAssembly : !n.StartsWith("DMD<", StringComparison.Ordinal)) continue;
+                    if (n.IndexOf("StartPoliceChase", StringComparison.Ordinal) < 0) return " (" + n + ")";
+                }
+            }
+            catch { }
+            return "";
+        }
+        static readonly Assembly PlayerAssembly = AccessTools.TypeByName("PlayerScript") != null ? AccessTools.TypeByName("PlayerScript").Assembly : null;
+
         bool Decide(int stars, object ai)
         {
-            var u = ai as UnityEngine.Object; string src = u != null ? "'" + u.name + "'" : "a non-NPC caller";
+            var u = ai as UnityEngine.Object; string src = u != null ? "'" + u.name + "'" : "a non-NPC caller" + (NerContext.Depth > 0 ? "" : Origin());
             var w = NerWorld.Instance; byte me = WantedGate.Me;
             if (NerContext.Depth > 0) { NerContext.QueueCall(stars, ai); return false; }   // the encounter owner's PC runs it (or this PC after the context)
             if (NerHits.Active) { NerHits.Skipped++; return false; }                        // replayed ragdoll: the hitter's PC made its call

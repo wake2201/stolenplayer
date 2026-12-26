@@ -107,6 +107,7 @@ namespace TS2MP.Plugin
             Add("traffic", () => new NerTraffic());
             Add("police", () => new NerPolice());
             Add("creatures", () => new NerCreatures());
+            NerCaptures.Install(_log);
             _node.MessageReceived += OnMessage;
             _log.Info("NER ready (protocol " + ProtocolInfo.ProtocolVersion + "): one replication system on the original entities - region lease (" + (_host ? "host decides" : "client follows") + ", first present player keeps it, freeze grace " + NerLeaseBook.FrozenGraceSeconds + " s, revoke / release / grant), complete baselines, ordered events, timestamped interpolation; adapters: " + AdapterNames());
         }
@@ -185,6 +186,7 @@ namespace TS2MP.Plugin
             double now = Now;
             if (_mark != null) { try { _mark.Update(); } catch (Exception ex) { _log.Error("MARK update exception (diagnostics off)", ex); _mark = null; } }
             try { Enc.Update(now); } catch (Exception ex) { _log.Warn("ENCOUNTER update failed (" + ex.Message + ")"); }
+            try { NerCaptures.Poll(this, now); } catch (Exception ex) { _log.Warn("NPC capture release failed (" + ex.Message + ")"); }
             try { WantedGate.Flush(this); } catch (Exception ex) { _log.Warn("WANTED alarm flush failed (" + ex.Message + ")"); }
             bool conn = _node.IsConnected;
             if (conn != _wasConnected)
@@ -1019,7 +1021,8 @@ namespace TS2MP.Plugin
                     if (active && e.Go.activeInHierarchy)
                     {
                         if (!AnyRenderer(e.Go) && e.A.ExpectVisible(e)) problems.Add(e + " has no enabled renderer (invisible)");
-                        if (e.Go.GetComponentInChildren<Collider>() == null) problems.Add(e + " has no collider (not interactive)");
+                        if (e.Kind != NerKind.Helicopter && e.Go.GetComponentInChildren<Collider>() == null)   // 0.1.11: the original Eurocopter prefab has none
+                            problems.Add(e + " has no collider (not interactive)");
                         // W11.1 (B6): compared at the SAME owner time. 0.38.0 measured against the newest state while the native is
                         // presented one interpolation delay + transit behind it (a 25 m/s car: about 3.5 m by design). Now: the native vs
                         // the stream at the time it presents (a gap = something else moves it: navigation, physics), and the measured
@@ -1087,7 +1090,7 @@ namespace TS2MP.Plugin
             _ents.Clear(); _list.Clear(); _observedIds.Clear();
             foreach (var a in _adapters) { try { a.Dispose(); } catch { } }
             _adapters.Clear(); _byKind.Clear();
-            NerHits.Uninstall();
+            NerHits.Uninstall(); NerCaptures.Uninstall();
             if (_host && _world.Host != null) _world.Host.Objects.NpcOwner = null;
         }
     }

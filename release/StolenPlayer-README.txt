@@ -1,4 +1,4 @@
-StolenPlayer v0.1.10 | Thief Simulator 2 | Two-player Public Alpha
+StolenPlayer v0.1.11 | Thief Simulator 2 | Two-player Public Alpha
 
 Before you play
 Close the game. Both players should back up the following folders if present.

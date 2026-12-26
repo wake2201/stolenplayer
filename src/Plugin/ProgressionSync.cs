@@ -1,6 +1,8 @@
 // W9.2 (WP1) shared skill purchases on the ONE shared progression (rules: src/Shared/Progression.cs).
-//   Host (Player 1): the original SkillPage.LearnSkill / LearnSkillExtra run unchanged on the canonical state; a postfix
-//     publishes the new canonical state at once. Player-2 proposal "w9skill" {nonce, kind, index}: validated against the
+//   Both players' purchases are decided by one SkillDesk (0.1.11, src/Shared/Progression.cs) on the host main thread.
+//   Host (Player 1): the original SkillPage.LearnSkill / LearnSkillExtra check nothing themselves, so a prefix decides the click with
+//     the same gates (a refused click only refreshes the stale page); an accepted click runs the original unchanged on the canonical
+//     state and a postfix publishes the new state at once. Player-2 proposal "w9skill" {nonce, kind, index}: validated against the
 //     CANONICAL state with the original gates (SkillRules.Check: level, points, SkillConnection prerequisites incl.
 //     garageRequired, extra: upgrade cap / extra points / rounded thief rating), then the original effect is applied once
 //     (SkillRules.Apply -> PersonalSaveSync.ApplyXp: Skill_Manager keys / isLearned / currentUpgrade, the point fields and
@@ -35,7 +37,7 @@ namespace TS2MP.Plugin
         Func<object, int> _siPoints, _siMaxUp, _siRating, _siExtraPts, _siLevel;
         Func<object, object> _connScripts, _connNext; Func<object, bool> _connGarage;
         Action<object> _selCheck, _selText, _connCheck; MethodInfo _pageSelect;
-        readonly NonceSet _nonces = new NonceSet(256);
+        readonly SkillDesk _desk = new SkillDesk(); Func<object, object> _selMgr;
         uint _pendingId; double _pendingAt; object _pendingPage; string _pendingWhat;
         long _requests, _accepted, _refused, _hostLearned, _refreshes; bool _noConnWarned;
         static double Now { get { return Time.realtimeSinceStartup; } }
@@ -52,7 +54,7 @@ namespace TS2MP.Plugin
                 _pageScr = Fast.Getter<object>(_pageT, "skillScr"); _pageClick = Fast.Getter<object>(_pageT, "clickSound"); _pageLearnSound = Fast.Getter<object>(_pageT, "learnSound");
                 _pageConns = Fast.Getter<object>(_pageT, "skillConnections"); _pageSelected = Fast.Getter<bool>(_pageT, "skillSelected");
                 _pageRemain = Fast.Getter<object>(_pageT, "remainingSkillPoints"); _pageSpecial = Fast.Getter<object>(_pageT, "specialPointsTxt"); _pageExtra = Fast.Getter<object>(_pageT, "extraSkillPointsTxt");
-                _selIdx = Fast.Getter<int>(_selT, "array_skill"); _selCheck = Fast.Call0(_selT, "CheckIfLearned"); _selText = Fast.Call0(_selT, "CheckText");
+                _selIdx = Fast.Getter<int>(_selT, "array_skill"); _selMgr = Fast.Getter<object>(_selT, "skillMgr"); _selCheck = Fast.Call0(_selT, "CheckIfLearned"); _selText = Fast.Call0(_selT, "CheckText");
                 _connScripts = Fast.Getter<object>(_connT, "skillScript"); _connNext = Fast.Getter<object>(_connT, "nextSkill"); _connGarage = Fast.Getter<bool>(_connT, "garageRequired"); _connCheck = Fast.Call0(_connT, "CheckIf");
                 _pageSelect = _pageT != null && _selT != null ? AccessTools.Method(_pageT, "SelectSkill", new[] { _selT }) : null;
                 _gmPs = Fast.Getter<object>(gm, "PS"); _psSkillMgr = Fast.Getter<object>(ps, "skill_manager"); _smSkills = Fast.Getter<object>(sm, "skills");
@@ -68,7 +70,8 @@ namespace TS2MP.Plugin
                 if (_host)
                 {
                     var post = new HarmonyMethod(AccessTools.Method(typeof(ProgressionSync), "HostLearnPostfix"));
-                    _h.Patch(learn, postfix: post); _h.Patch(extra, postfix: post);
+                    _h.Patch(learn, new HarmonyMethod(AccessTools.Method(typeof(ProgressionSync), "HostLearnPrefix")), post);
+                    _h.Patch(extra, new HarmonyMethod(AccessTools.Method(typeof(ProgressionSync), "HostExtraPrefix")), post);
                     SharedXpSync.SkillHook = HostSkill;
                 }
                 else
@@ -85,9 +88,32 @@ namespace TS2MP.Plugin
         }
 
         // ---- host ----
-        static void HostLearnPostfix(object __instance)
+        static bool HostLearnPrefix(object __instance, out bool __state) { var i = _inst; return __state = i == null || i.HostOwn(__instance, SkillOpKind.Learn); }
+        static bool HostExtraPrefix(object __instance, out bool __state) { var i = _inst; return __state = i == null || i.HostOwn(__instance, SkillOpKind.Extra); }
+
+        // Player 1's click: same decision as a Player-2 request, at the moment of the click. true = the original purchase runs.
+        bool HostOwn(object page, SkillOpKind kind)
         {
-            var i = _inst; if (i == null) return;
+            int idx = -1; SkillDef d = default(SkillDef); SkillTicket t; PersonalXp cur;
+            try { var scr = _pageScr(page); if (scr != null) idx = _selIdx(scr); t = Decide(0, kind, idx, out d, out cur); }
+            catch (Exception ex) { _log.Warn("PROGRESS P1 purchase could not be checked (" + ex.Message + "): not executed"); return false; }
+            if (t.Ok) return true;
+            _refused++;
+            _log.Info("PROGRESS P1 " + kind + " skill " + idx + " (" + d.Name + ") refused by the original gate: " + (t.Retry ? "no valid shared state" : t.Verdict.ToString()) + " (stale page: the purchase does not run) | shared " + cur);
+            SafeRefresh();
+            return false;
+        }
+
+        SkillTicket Decide(uint nonce, SkillOpKind kind, int index, out SkillDef d, out PersonalXp cur)
+        {
+            var pss = PersonalSaveSync.Instance; cur = pss != null ? pss.CaptureXp() : null;
+            bool known = TryDef(index, out d);
+            return _desk.Decide(nonce, kind, cur, known, d, cur != null && (kind == SkillOpKind.Extra || Prerequisites(index, cur)), Rating());
+        }
+
+        static void HostLearnPostfix(object __instance, bool __state)
+        {
+            var i = _inst; if (i == null || !__state) return;
             i._hostLearned++;
             var pss = PersonalSaveSync.Instance; if (pss != null) pss.PublishSoon();
             try { var scr = i._pageScr(__instance); i._log.Info("PROGRESS P1 learned / upgraded skill " + (scr != null ? i._selIdx(scr).ToString() : "?") + " with the original purchase: shared with Player 2 (one shared progression)"); } catch { }
@@ -97,24 +123,19 @@ namespace TS2MP.Plugin
         {
             SkillOp op;
             if (!SkillOp.TryParse(v, out op) || op.Origin != slot) { _refused++; return ProposalCode.Invalid; }
-            bool prev;
-            if (_nonces.TryGet(op.Nonce, out prev)) return prev ? ProposalCode.Accepted : ProposalCode.Stale;   // replay: stored answer
-            var pss = PersonalSaveSync.Instance; var cur = pss != null ? pss.CaptureXp() : null;
-            if (cur == null) return ProposalCode.Busy;   // no loaded host world: Player 2 may click again later
-            SkillDef d;
-            if (!TryDef(op.Index, out d)) { _nonces.Add(op.Nonce, false); _refused++; _log.Warn("PROGRESS P2 skill request " + op.Index + " refused: no such original skill"); return ProposalCode.Invalid; }
-            bool pre = op.Kind == SkillOpKind.Extra || Prerequisites(op.Index, cur);
-            var verdict = SkillRules.Check(cur, d, op.Kind, pre, Rating());
-            if (verdict != SkillVerdict.Ok)
+            SkillDef d; PersonalXp cur; var t = Decide(op.Nonce, op.Kind, op.Index, out d, out cur);
+            if (t.Replayed) return t.Ok ? ProposalCode.Accepted : ProposalCode.Stale;   // stored answer
+            if (t.Retry) return ProposalCode.Busy;   // no loaded host world: Player 2 may click again later
+            if (!t.Ok)
             {
-                _nonces.Add(op.Nonce, false); _refused++;
-                _log.Info("PROGRESS P2 " + op.Kind + " skill " + op.Index + " (" + d.Name + ") refused by the original gate: " + verdict + " | shared " + cur);
+                _refused++;
+                _log.Info("PROGRESS P2 " + op.Kind + " skill " + op.Index + " (" + d.Name + ") refused by the original gate: " + t.Verdict + " | shared " + cur);
                 return ProposalCode.Stale;
             }
-            var next = SkillRules.Apply(cur, d, op.Kind);
+            var pss = PersonalSaveSync.Instance; var next = t.Next;
             if (!pss.ApplyXp(next, "Player 2 " + (op.Kind == SkillOpKind.Extra ? "upgraded" : "learned") + " skill " + op.Index + " (" + d.Name + ") for both players")) return ProposalCode.Busy;
             pss.AfterApply(true); pss.PublishSoon();
-            _nonces.Add(op.Nonce, true); _accepted++;
+            _desk.Close(op.Nonce, true); _accepted++;
             _log.Info("PROGRESS P2 " + op.Kind + " skill " + op.Index + " (" + d.Name + ") accepted: cost charged once to the shared points, both players have it | shared " + next);
             return ProposalCode.Accepted;
         }
@@ -199,18 +220,25 @@ namespace TS2MP.Plugin
                 try { var a = _pendingPage != null ? _pageLearnSound(_pendingPage) as Component : null; if (a != null) a.GetType().GetMethod("Play", Type.EmptyTypes).Invoke(a, null); } catch { }
                 _log.Info("PROGRESS P2 " + _pendingWhat + " accepted by the host: shared by both players (state follows with the shared progression)");
             }
-            else { _refused++; _log.Info("PROGRESS P2 " + _pendingWhat + " -> " + code + " (original gate on the shared state or busy host): nothing changed"); }
+            else { _refused++; _log.Info("PROGRESS P2 " + _pendingWhat + " -> " + code + " (original gate on the shared state or busy host): nothing changed"); SafeRefresh(); }
             return true;
         }
 
         // ---- both: open original skill page ----
+        void SafeRefresh() { try { RefreshPage(); } catch (Exception ex) { _log.Warn("PROGRESS skill page refresh failed (" + ex.Message + ")"); } }
+
+        // SelectSkill.skillMgr is set by its OnEnable: a row of a tab that was never opened has none and CheckIfLearned / CheckText throw
+        // on it (0.1.10 logs: the refresh ended there and left the page with a Learn button of a skill both players already had). Such a
+        // row reads the state itself when its tab opens.
+        bool RowReady(object row) { return _selMgr != null ? _selMgr(row) as UnityEngine.Object != null : ((Component)row).gameObject.activeInHierarchy; }
+
         void RefreshPage()
         {
             if (_pageT == null) return;
             var page = UnityEngine.Object.FindObjectOfType(_pageT) as Component;
             if (page == null || !page.gameObject.activeInHierarchy) return;   // closed: SkillPage.OnEnable reads the state when opened
             _refreshes++;
-            foreach (var c in page.GetComponentsInChildren(_selT, true)) { if (_selCheck != null) _selCheck(c); if (_selText != null) _selText(c); }
+            foreach (var c in page.GetComponentsInChildren(_selT, true)) { if (!RowReady(c)) continue; if (_selCheck != null) _selCheck(c); if (_selText != null) _selText(c); }
             var conns = _pageConns != null ? _pageConns(page) as IList : null;
             if (conns != null && _connCheck != null) foreach (var c in conns) if (c != null) _connCheck(c);
             var x = PersonalSaveSync.Instance != null ? PersonalSaveSync.Instance.CaptureXp() : null;

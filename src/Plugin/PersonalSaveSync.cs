@@ -116,7 +116,9 @@ namespace TS2MP.Plugin
         bool SceneLoaded() { var gm = _world.GameManagerObject; return gm != null && _gmLoaded != null && _gmLoaded(gm); }
 
         // ======================================================================== XP
-        internal PersonalXp CaptureXp()
+        internal PersonalXp CaptureXp() { var x = CaptureRaw(); string why; return x != null && x.Valid(out why) ? x : null; }
+
+        PersonalXp CaptureRaw()
         {
             if (!_xpOk) return null;
             var ps = Ps(); if (ps == null) return null;
@@ -132,7 +134,7 @@ namespace TS2MP.Plugin
                     if (_siExtra(s)) { string n = _siName(s); if (!string.IsNullOrEmpty(n) && n.Length <= PersonalXp.MaxNameLen && x.Upgrades.Count < PersonalXp.MaxUpgrades) x.Upgrades[n] = Math.Max(0, Math.Min(100, _siUpgrade(s))); }
                 }
             }
-            string why; return x.Valid(out why) ? x : null;
+            return x;
         }
 
         IList Skills(object ps) { var sm = _psSkillMgr(ps); return sm != null ? _smSkills(sm) as IList : null; }
@@ -249,6 +251,7 @@ namespace TS2MP.Plugin
                     continue;
                 }
                 _prog = r;
+                RefundOvercharge(r.Xp);
                 var live = CaptureXp();
                 if (ProgressRecord.ShouldApply(r.Rev, mark) && !P2Book.Older(r.Xp, live))
                 {
@@ -258,7 +261,16 @@ namespace TS2MP.Plugin
                 else _log.Info("PERSONAL P1 progression record rev " + r.Rev + " (loaded save watermark " + mark + "): the save is current, nothing applied");
                 return;
             }
+            RefundOvercharge(null);
             _log.Info("PERSONAL P1 progression record: none yet for profile " + _progProfile + " (created on the next change)");
+        }
+
+        // 0.1.11: a save written while a double skill purchase (0.1.10 and older) had left negative points
+        void RefundOvercharge(PersonalXp record)
+        {
+            var raw = CaptureRaw(); var fixedXp = SkillRepair.Refund(raw, record);
+            if (fixedXp == null) return;
+            ApplyXp(fixedXp, "skill points charged twice by an earlier version given back: " + raw.XPPoints + " / " + raw.SpecialPoints + " / " + raw.ExtraPoints + " -> " + fixedXp.XPPoints + " / " + fixedXp.SpecialPoints + " / " + fixedXp.ExtraPoints);
         }
 
         // W7.2 hook kept for its callers (Player2Sync / WorldItemSync shared moves): checkpoints are gone, nothing to note.

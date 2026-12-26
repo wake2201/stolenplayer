@@ -89,6 +89,51 @@ namespace TS2MP.Shared
         }
     }
 
+    // 0.1.11: the ONE purchase transaction of the session (host main thread). SkillPage.LearnSkill / LearnSkillExtra check nothing: the
+    // original relies on its Learn button, and a button drawn before the other player's purchase is stale. Both players' clicks are
+    // therefore decided here against the canonical state of this moment. A nonce (Player-2 request) is answered once and then replayed.
+    public struct SkillTicket { public SkillVerdict Verdict; public bool Replayed, Retry; public PersonalXp Next; public bool Ok { get { return Verdict == SkillVerdict.Ok && !Retry; } } }
+
+    public sealed class SkillDesk
+    {
+        readonly NonceSet _nonces = new NonceSet(256);
+
+        // known = the original skill exists; cur null = no loaded host world (nothing is stored: the request may come again).
+        // nonce 0 = the host's own click: it is never repeated by a transport.
+        public SkillTicket Decide(uint nonce, SkillOpKind kind, PersonalXp cur, bool known, SkillDef d, bool prerequisitesLearned, int roundedRating)
+        {
+            var t = new SkillTicket(); bool was;
+            if (nonce != 0 && _nonces.TryGet(nonce, out was)) { t.Replayed = true; t.Verdict = was ? SkillVerdict.Ok : SkillVerdict.Invalid; return t; }
+            if (cur == null) { t.Retry = true; t.Verdict = SkillVerdict.Invalid; return t; }
+            t.Verdict = known ? SkillRules.Check(cur, d, kind, prerequisitesLearned, roundedRating) : SkillVerdict.Invalid;
+            if (t.Verdict == SkillVerdict.Ok) t.Next = SkillRules.Apply(cur, d, kind); else Close(nonce, false);
+            return t;
+        }
+
+        // The accepted effect is in place (or failed: not stored, the request may come again).
+        public void Close(uint nonce, bool accepted) { if (nonce != 0) _nonces.Add(nonce, accepted); }
+    }
+
+    // 0.1.10 and older let the host pay a second time for a skill Player 2 had just bought: a negative balance the original can never
+    // produce. Such a state was invalid for every record and for "w9prog", so the shared progression stood still until the next level.
+    // The overcharge is given back from the last durable record with the same level and skills (its balance is the one before the second
+    // charge); without such a record the balance is 0, the least the original allows. Other values are never touched.
+    public static class SkillRepair
+    {
+        public static bool Overcharged(PersonalXp x) { return x != null && (x.XPPoints < 0 || x.SpecialPoints < 0 || x.ExtraPoints < 0); }
+
+        public static PersonalXp Refund(PersonalXp live, PersonalXp record)
+        {
+            if (!Overcharged(live)) return null;
+            bool same = record != null && !Overcharged(record) && record.Lvl == live.Lvl && record.Learned.SetEquals(live.Learned);
+            var n = live.Clone();
+            if (n.XPPoints < 0) n.XPPoints = same ? record.XPPoints : 0;
+            if (n.SpecialPoints < 0) n.SpecialPoints = same ? record.SpecialPoints : 0;
+            if (n.ExtraPoints < 0) n.ExtraPoints = same ? record.ExtraPoints : 0;
+            return n;
+        }
+    }
+
     // Registry "w9prog" (Session scope, arg 0), host-committed: the canonical progression. "TSPG" v1 + PersonalXp.
     public sealed class SharedProgress
     {

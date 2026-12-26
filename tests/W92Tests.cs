@@ -196,8 +196,8 @@ static class W92Tests
         Expect(pss.Contains("_checkSkills(inv)") && pss.Contains("_updBars(ps)") && pss.Contains("SkillsChanged()"), "original consequences after an apply");
         var pr = Src("Plugin", "ProgressionSync.cs");
         Expect(pr.Contains("\"LearnSkill\"") && pr.Contains("\"LearnSkillExtra\"") && pr.Contains("ClientLearnPrefix") && pr.Contains("HostLearnPostfix"), "original skill page hooked on both roles");
-        Expect(pr.Contains("SkillRules.Check(cur, d, op.Kind, pre, Rating())") && pr.Contains("_nonces.TryGet(op.Nonce, out prev)"), "host validates on the canonical state, replay-safe");
-        Expect(pr.Contains("Prerequisites(op.Index, cur)") && pr.Contains("_connGarage"), "SkillConnection prerequisites + garage");
+        Expect(pr.Contains("Decide(op.Nonce, op.Kind, op.Index, out d, out cur)") && pr.Contains("if (t.Replayed) return"), "host validates on the canonical state, replay-safe");
+        Expect(pr.Contains("Prerequisites(index, cur)") && pr.Contains("_connGarage"), "SkillConnection prerequisites + garage");
         Expect(pr.Contains("RefreshPage") && pr.Contains("_selCheck") && pr.Contains("_connCheck"), "open skill page refreshed");
         var xs = Src("Plugin", "SharedXpSync.cs");
         Expect(xs.Contains("if (Ps() == null) return ProposalCode.Busy;") && xs.Contains("_led.Ack(_led.P2Seq);"), "P2 report waits for a host world (never decided and lost), no queue");

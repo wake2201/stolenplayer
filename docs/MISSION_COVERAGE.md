@@ -186,7 +186,7 @@ All use one path: accept (`w93acc`) and step (`w93step`) are host transactions, 
 | Contracts 1–24 | yes | yes | IMPLEMENTED, automated C8.09–10. The accepted contract is personal; each contract pays once. |
 | Endless contract | yes | not counted, no money | INCOMPLETE: its goal uses personal statistics the host cannot check |
 | Stolen cars (8), garage dismantling, sale | yes | yes | IMPLEMENTED, automated C8.01–08 |
-| Heists (stages 34, 38, 72) | yes | yes | trigger to host, original travel; since 0.1.11 all seven heist places are shared regions (guards, objects, loot, objectives); getaway car per player |
+| Heists (stages 34, 38, 72) | yes | yes | trigger to host, original travel; since 0.1.11 all seven heist places are shared regions (guards, objects, loot, objectives) with one shared getaway car (none in Warehouse and Bank, as in the original) |
 | Blackbay sales | yes | yes | from the seller's own backpack (existing) |
 | Payphone missions (17) | yes | no reward | INCOMPLETE: not synchronized, not part of the campaign |
 | Hire!Me job offers | yes | no reward | INCOMPLETE: not synchronized, not part of the campaign |

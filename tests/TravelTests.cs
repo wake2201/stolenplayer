@@ -71,7 +71,7 @@ static class TravelTests
         Expect(FallRules.MayRecover(0, 100) && !FallRules.MayRecover(1, 5) && FallRules.MayRecover(2, 10) && !FallRules.MayRecover(3, 100), "max 3 per region, 10 s apart (no loop)");
     }
 
-    const int Hideout = 0, Hillville = 97, Madison = 99, Museum = 96, Jail = 93;
+    const int Hideout = 0, Hillville = 97, Madison = 99, Bank = 92, Jail = 93;
     static readonly ushort Ranger = VehicleIds.FromCarNr(0), GT = VehicleIds.FromCarNr(1);
     static uint _cid = 100;
 
@@ -476,7 +476,7 @@ static class TravelTests
     {
         Expect(!TravelRules.FastTravelAllowed(Hillville, false), "no own car in Hillville: blocked (no charge)");
         Expect(TravelRules.FastTravelAllowed(Hillville, true), "own active car: allowed");
-        Expect(TravelRules.FastTravelAllowed(Museum, false), "heist region: original behaviour");
+        Expect(TravelRules.FastTravelAllowed(Bank, false), "heist region: original behaviour");
         Expect(!TravelRules.FastTravelAllowed(Hideout, false), "hideout with only frozen access copies: blocked");
     }
 
@@ -635,7 +635,7 @@ static class TravelTests
         wh.Fleet.Register(GT, 1, false, wh.Outbox);
         Expect(P(wh, GT, Hideout, 2) == CarPresentation.Hidden && P(wh, GT, Hideout, 1) == CarPresentation.Hidden, "unbought GT hidden on both");
         Expect(P(wh, Ranger, Madison, 2) == CarPresentation.RemoteVisual, "outside the hideout: other player's car = visual only");
-        Expect(P(wh, Ranger, Hillville, 2) == CarPresentation.Hidden && P(wh, Ranger, Museum, 1) == CarPresentation.Hidden, "elsewhere / mission region: not shown");
+        Expect(P(wh, Ranger, Hillville, 2) == CarPresentation.Hidden && P(wh, Ranger, Bank, 1) == CarPresentation.Hidden, "elsewhere / mission region: not shown");
     }
 
     static void SequenceRestart()
@@ -712,8 +712,8 @@ static class TravelTests
     static void SpecialAndCodecs()
     {
         var wh = Setup(Madison, Hillville, Madison, Hillville);
-        var g = HostTravel(wh, Museum, Ranger);
-        Expect(g.Outcome == TravelOutcome.Special && R(wh, Ranger).Region == Madison && wh.Travel.Pending == 0, "heist: original behaviour, fleet untouched: " + g);
+        var g = HostTravel(wh, Bank, Ranger);
+        Expect(g.Outcome == TravelOutcome.Special && R(wh, Ranger).Region == Madison && wh.Travel.Pending == 0, "heist without a car: original behaviour, fleet untouched: " + g);
         var req = new TravelRequest { Dest = Hillville, Car = GT, Pose = Pose(Hillville, 1.5f, 9f) };
         TravelRequest rq; Expect(TravelRequest.TryParse(req.ToBytes(), out rq) && rq.Dest == Hillville && rq.Car == GT && rq.Pose.HasPose && rq.Pose.Fuel == 9f && req.ToBytes().Length == 35, "request 35 B");
         var gr = new TravelGrant { Id = 77, Dest = Madison, Outcome = TravelOutcome.Parked, Car = Ranger };

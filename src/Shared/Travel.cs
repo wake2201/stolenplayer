@@ -28,9 +28,12 @@ namespace TS2MP.Shared
         public const float MaxFuel = 100f;                 // SaveGame.Update refills an empty tank to 60
         public const double ReservationTimeout = 180;      // safety net only; normal end = arrival / failure event
 
-        // Regions where the mod controls player-car activation. Heists, Warehouse, Bank, Jail, SwatRange, IntroHouse and
-        // PawnShop (no own scene in 1.27c, never confirmed) keep the original behaviour (mission-specific transport).
-        public static bool IsFleetRegion(int r) { return r == Hideout || r == 1 || r == 3 || r == 97 || r == 99; }
+        // 0.1.11: heists whose original arrival puts the current car at Heist.carSpawn (GameManager.Start: SetActive(true) + position).
+        // Warehouse and Bank switch the player car off there and have no carSpawn: nothing to share but the forklift (a stealable car).
+        public static bool HeistCarRegion(int r) { return r == HeistRegions.DrugFarm || r == HeistRegions.Forestside || r == HeistRegions.Mansion || r == HeistRegions.Museum || r == HeistRegions.GunRange; }
+        // Regions where the mod controls player-car activation. Warehouse, Bank, Jail, IntroHouse and PawnShop (no own scene in
+        // 1.27c, never confirmed) keep the original behaviour (mission-specific transport).
+        public static bool IsFleetRegion(int r) { return r == Hideout || r == 1 || r == 3 || r == 97 || r == 99 || HeistCarRegion(r); }
         public static bool OneCarRegion(int r) { return IsFleetRegion(r) && r != Hideout; }   // the hideout garage stores both
         // 0.1.8: regions whose scene holds a stealable campaign car (StolenCarCatalog)
         public static bool StealRegion(int r) { return r == 91 || r == 94 || r == 97 || r == 99; }
@@ -506,6 +509,23 @@ namespace TS2MP.Shared
             return !TravelRules.OneCarRegion(origin) || regionOf(other) != origin;   // rule B: on foot, the region car stays with the player who stays
         }
 
+        // 0.1.11: HeistManager.StartHeist runs on foot at the board in the hideout and the original brings the current car. The
+        // requested car, else any garage car nobody sits in; the garage's simulation holder does not matter (the heist needs the car, and
+        // the player who stays sees it as every car that is elsewhere).
+        public ushort HeistCar(ushort wanted, int origin, int dest)
+        {
+            if (origin != TravelRules.Hideout || !TravelRules.HeistCarRegion(dest)) return VehicleIds.None;
+            if (InGarage(wanted)) return wanted;
+            ushort best = VehicleIds.None;
+            foreach (var id in _fleet.VehiclesIn(origin)) if (InGarage(id) && (best == VehicleIds.None || id < best)) best = id;
+            return best;
+        }
+        bool InGarage(ushort id)
+        {
+            VehicleRecord r;
+            return id != VehicleIds.None && !VehicleIds.IsStolen(id) && _fleet.TryGet(id, out r) && r.Region == TravelRules.Hideout && r.Unlocked && !r.Reserved && r.Driver == 0 && r.Passenger == 0;
+        }
+
         // M4.2.3 travel intent (host side, for the log and tests). The intent is the host-committed driver lease, which the
         // traveller's instance claims from the original CarController.is_sitting_inside + PlayerScript.current_vehicle and
         // releases on exit; client lease/release proposals share the travel request's ordered id sequence, so the lease seen
@@ -540,6 +560,7 @@ namespace TS2MP.Shared
                     else { Reserve(slot, id, req.Dest, origin, TravelOutcome.Parked, x, now, outbox); g.Outcome = TravelOutcome.Parked; g.Car = x; why = "destination car parked there"; }
                 }
                 else if (Carriable(req.Car, slot, origin, regionOf)) { Reserve(slot, id, req.Dest, origin, TravelOutcome.Carry, req.Car, now, outbox); g.Outcome = TravelOutcome.Carry; g.Car = req.Car; why = "empty destination"; }
+                else if (HeistCar(req.Car, origin, req.Dest) != VehicleIds.None) { g.Car = HeistCar(req.Car, origin, req.Dest); g.Outcome = TravelOutcome.Carry; Reserve(slot, id, req.Dest, origin, TravelOutcome.Carry, g.Car, now, outbox); why = "getaway car from the garage"; }
                 else if (StarterCarriable(req.Car, slot, origin)) { Reserve(slot, id, req.Dest, origin, TravelOutcome.Carry, req.Car, now, outbox); g.Outcome = TravelOutcome.Carry; g.Car = req.Car; why = "original prologue starter car (InitiateMainCar activates CurrentCar at the arrival)"; }
                 else why = req.Car == VehicleIds.None ? "empty destination, no car" : "empty destination, car #" + req.Car + " stays (not available to carry)";
             }

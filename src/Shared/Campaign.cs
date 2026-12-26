@@ -123,7 +123,7 @@ namespace TS2MP.Shared
     {
         // Free-roam regions whose original arrival is a normal map spawn (TravelRules.IsFleetRegion: hideout, Verwood, Auto
         // Shop, Hillville, Madison). Everything else (heists 90-98, jail 93, intro -1) is a mission / scripted scene.
-        public static bool IsFreeRoam(int region) { return TravelRules.IsFleetRegion(region); }
+        public static bool IsFreeRoam(int region) { return TravelRules.IsFleetRegion(region) && !HeistRegions.Is(region); }
         public const int Fallback = TravelRules.Hideout;   // verified safe fallback: the hideout's original spawn (GameManager.SpawnHideoutPlayer)
         public const int Madison = 99, Hillville = 97;
         // GameManager.Start IL_03f4-0435 (Madison, only Story > 3) / IL_049b-04cc (Hillville): the only regions whose load uses

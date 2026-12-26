@@ -232,7 +232,7 @@ static class W1Tests
         // the host outside the hideout decides a Player-2 purchase
         FakeHost h; var wh = Host(Madison, Hideout, out h);
         Expect(Buy(wh, Repairs()) == ProposalCode.Accepted && Committed(wh).Repairs, "Scenario D: host in Madison, Player 2 renovates");
-        Expect(Body(Src("Plugin", "VehicleSync.cs"), "public bool OnSelect(object gm, MethodBase method, int dest)").Contains("Code-driven travel (arrest, heist start, stolen-car delivery, hideout repairs): original behaviour"), "the rebuild is the original scripted SelectHideout (no travel request, no car carried)");
+        Expect(Body(Src("Plugin", "VehicleSync.cs"), "public bool OnSelect(object gm, MethodBase method, int dest)").Contains("Code-driven travel (arrest, heist without a car, stolen-car delivery, hideout repairs): original behaviour"), "the rebuild is the original scripted SelectHideout (no travel request, no car carried)");
     }
 
     static void CoordinatedReload()

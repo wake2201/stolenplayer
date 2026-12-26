@@ -32,7 +32,7 @@ static partial class V0111Tests
         {
             Expect(HeistRegions.Is(r) && ObjectStateRules.SupportedNamespace(r), Regions.Name(r) + " shared"); Expect(NerRegions.Known.Contains(r), Regions.Name(r) + " has a lease");
             Expect(LootRules.SupportedNamespace(r) && !string.IsNullOrEmpty(Regions.ExpectedScene(r)) && IdentityNamespace.ForScene(Regions.ExpectedScene(r)) == r, Regions.Name(r) + " scene identity");
-            Expect(!TravelRules.IsFleetRegion(r), Regions.Name(r) + " keeps the original arrival (no permanent car)");
+            Expect(TravelRules.IsFleetRegion(r) == TravelRules.HeistCarRegion(r) && !SpawnRegions.IsFreeRoam(r), Regions.Name(r) + ": getaway car only where the original has one; never a free-roam rejoin");
         }
         foreach (int r in new[] { -1, 1, 2, 3 }) Expect(!HeistRegions.Is(r), "not a heist: " + r);
     }

@@ -464,7 +464,9 @@ namespace TS2MP.Plugin
             if (_host) HostFleetFrame(now);
             else if (_gate.CheckTimeout(now))
             {
+                var hg = _pendingGm; var hm = _pendingMethod;
                 _denied++; _pendingGm = null; _pendingMethod = null; _travelStatus = "host did not answer";
+                if (_pendingHeist) HeistOnFoot(hg, hm, "the host did not answer");
                 _log.Warn("TRAVEL request timed out after " + _gate.ResultTimeout + " s: travel menu released (try again)");
                 Quiet("Multiplayer: the host did not answer, try again");
             }
@@ -499,7 +501,7 @@ namespace TS2MP.Plugin
                     if (_ride == null && _take == null && _jStage == JStage.None) { FootFrame(now, ps); footRan = true; }
                     _rideFootTicks += Stopwatch.GetTimestamp() - tr0 + _rideTicksFrame; _rideTicksFrame = 0;
                     if (fleetRegion && !_placed && ps != null && !JointWaiting) TryPlace(now, gm, ps, region);
-                    if (fleetRegion && _placed && ps != null && _ride == null && _take == null && _jStage == JStage.None) FallGuard(now, gm, ps, region);
+                    if (fleetRegion && !HeistRegions.Is(region) && _placed && ps != null && _ride == null && _take == null && _jStage == JStage.None) FallGuard(now, gm, ps, region);
                     t3 = Stopwatch.GetTimestamp();
                     if (fleetRegion && Input.GetKeyDown(_cfg.TravelMenuKey)) TravelMenuKey(ps, region);
                 }
@@ -795,9 +797,11 @@ namespace TS2MP.Plugin
         public bool OnSelect(object gm, MethodBase method, int dest)
         {
             if (_resume.TryConsume(method)) { _resumed++; return true; }   // our own continuation: run the original once
-            if (!MenuOpen(gm))
+            // 0.1.11: a heist with a getaway car starts through the same host decision as a menu click (HeistManager.StartHeist, no menu)
+            bool heist = TravelRules.HeistCarRegion(dest) && _region == TravelRules.Hideout && (_host || _world.Synced) && SeatTravelBlock() == null;
+            if (!heist && !MenuOpen(gm))
             {
-                // Code-driven travel (arrest, heist start, stolen-car delivery, hideout repairs): original behaviour, no car
+                // Code-driven travel (arrest, heist without a car, stolen-car delivery, hideout repairs): original behaviour, no car
                 // is carried; arrival follows the registry.
                 _ctx = null;
                 _log.Info("TRAVEL " + method.Name + " -> " + Regions.Name(dest) + " (scripted transition: original behaviour, no car carried)");
@@ -812,7 +816,7 @@ namespace TS2MP.Plugin
             }
             int origin = _region;
             ushort car; ParkRecord pose;
-            Candidate(gm, origin, out car, out pose);
+            Candidate(gm, origin, heist, out car, out pose);
             var req = new TravelRequest { Dest = dest, Car = car, Pose = pose };
             if (_host)
             {
@@ -821,6 +825,7 @@ namespace TS2MP.Plugin
                 var g = _world.Host.HostTravel(++_hostTravelId, req, _world.Clock, out refused);   // host clock: the same one WorldHost.Tick expires with
                 if (refused != null)
                 {
+                    if (heist) { _ctx = null; _log.Info("TRAVEL " + method.Name + ": no getaway car (" + refused + "); the heist starts on foot"); _world.DrainTravelNotes(); return true; }
                     _denied++; _travelStatus = "refused (" + refused + ")";
                     _log.Info("TRAVEL " + method.Name + " -> " + Regions.Name(dest) + " refused by the host rules: " + refused + " (travel menu stays open)");
                     _world.DrainTravelNotes();
@@ -843,14 +848,14 @@ namespace TS2MP.Plugin
             var e = new StateEntry { Scope = StateScope.Player, ScopeArg = _me, Key = WorldKeys.Travel, Value = req.ToBytes() };
             uint id = _world.SendProposal(e);
             _gate.Begin(id, dest, Now);
-            _pendingGm = gm; _pendingMethod = method; _held++;
+            _pendingGm = gm; _pendingMethod = method; _pendingHeist = heist; _held++;
             _travelStatus = "waiting for host (" + Regions.Name(dest) + ")";
             _log.Info("TRAVEL request #" + id + " " + method.Name + " -> " + Regions.Name(dest) + " from " + Regions.Name(origin) + " car=" + CarName(car) + (pose.HasPose ? " pose " + pose : "") + " (original travel held)");
             return false;
         }
 
         // The car this traveller would bring: the player car they sit in, else the car they hold in this region.
-        void Candidate(object gm, int origin, out ushort car, out ParkRecord pose)
+        void Candidate(object gm, int origin, bool heist, out ushort car, out ParkRecord pose)
         {
             car = VehicleIds.None; pose = new ParkRecord { Region = origin, Fuel = -1f };
             var ps = _gmPS(gm);
@@ -859,6 +864,7 @@ namespace TS2MP.Plugin
             foreach (var lc in _local) if (cur != null && ReferenceEquals(lc.Car, cur) && _sitting(lc.Car) && !VehicleIds.IsStolen(lc.Id)) pick = lc;
             if (pick == null && TravelRules.OneCarRegion(origin)) foreach (var lc in _local) if (lc.Mine && lc.Active && !VehicleIds.IsStolen(lc.Id)) pick = lc;
             if (pick == null && origin == TravelRules.Hideout && cur != null) foreach (var lc in _local) if (ReferenceEquals(lc.Car, cur) && lc.Mine) pick = lc;
+            if (pick == null && heist) { var cg = _gmCar(gm) as GameObject; foreach (var lc in _local) if (cg != null && lc.Go == cg && !VehicleIds.IsStolen(lc.Id)) pick = lc; }   // the original brings the current car; the host checks it
             if (pick == null) return;
             car = pick.Id;
             if (pick.Mine && pick.Active && !pick.IsProxy)
@@ -867,6 +873,19 @@ namespace TS2MP.Plugin
                 var p = pick.T.position; var r = pick.T.rotation;
                 pose = new ParkRecord { Region = origin, HasPose = true, Pos = new Vec3(p.x, p.y, p.z), Rot = new Quat(r.x, r.y, r.z, r.w), Fuel = pick.Fuel >= 0 ? Math.Min(pick.Fuel, TravelRules.MaxFuel) : -1f };
             }
+        }
+
+        // 0.1.11: the board is closed and the story step proposed when the host cannot give a car: the original start continues without one
+        bool _pendingHeist;
+        void HeistOnFoot(object gm, MethodBase method, string why)
+        {
+            _pendingHeist = false;
+            var o = gm as UnityEngine.Object;
+            if (o == null || method == null || !ReferenceEquals(o, _world.GameManagerObject) || _region != TravelRules.Hideout) return;
+            _ctx = null; _log.Info("TRAVEL " + method.Name + ": " + why + "; the heist starts on foot");
+            _resume.Arm(method);
+            try { method.Invoke(gm, null); } catch (Exception ex) { _log.Error("TRAVEL heist start " + method.Name + " failed", ex); }
+            finally { if (_resume.Armed) _resume.Disarm(); }
         }
 
         void SetContext(TravelGrant g, bool client)
@@ -938,6 +957,7 @@ namespace TS2MP.Plugin
                     SendCancel(id);
                     return true;
                 case GateAction.Denied:
+                    if (_pendingHeist) { var hg = _pendingGm; var hm = _pendingMethod; _denied++; _pendingGm = null; _pendingMethod = null; HeistOnFoot(hg, hm, "no getaway car (" + code + ")"); return true; }
                     _denied++; _pendingGm = null; _pendingMethod = null; _travelStatus = "refused (" + code + ")";
                     _log.Warn("TRAVEL request #" + id + " refused by the host: " + code + " (travel menu stays open)");
                     Quiet("Multiplayer: travel refused by the host (" + code + ")");
@@ -950,15 +970,16 @@ namespace TS2MP.Plugin
             if (ge == null || !TravelGrant.TryParse(ge.Value, out g) || g.Id != id)
             {
                 _denied++; _log.Error("TRAVEL request #" + id + " accepted but no matching grant in the registry: cancelling");
-                SendCancel(id); return true;
+                SendCancel(id); if (_pendingHeist) HeistOnFoot(gm, method, "no grant"); return true;
             }
             var gmo = gm as UnityEngine.Object;
-            if (gmo == null || method == null || !ReferenceEquals(gmo, _world.GameManagerObject) || !MenuOpen(gm))
+            if (gmo == null || method == null || !ReferenceEquals(gmo, _world.GameManagerObject) || (!_pendingHeist && !MenuOpen(gm)))
             {
                 _travelStatus = "cancelled (menu closed)";
                 _log.Info("TRAVEL grant #" + id + " arrived after the travel menu was closed: cancelled");
                 SendCancel(id); return true;
             }
+            _pendingHeist = false;
             SetContext(g, true);
             _resume.Arm(method);
             try { method.Invoke(gm, null); }
@@ -3571,7 +3592,7 @@ namespace TS2MP.Plugin
         // ---- hideout / Auto Shop / Verwood without a car of one's own: open the original travel menu on foot ----
         void TravelMenuKey(UnityEngine.Object ps, int region)
         {
-            if (ps == null || TravelRules.SeatsOnArrival(region)) return;   // Madison/Hillville: the map borders open the menu on foot
+            if (ps == null || TravelRules.SeatsOnArrival(region) || HeistRegions.Is(region)) return;   // a heist ends only through its original exits (map border, getaway car); Madison/Hillville: the map borders open the menu on foot
             if (_psInVehicle(ps) || _psChase(ps)) return;
             foreach (var lc in _local) if (lc.Mine && lc.Active && !lc.IsProxy && !VehicleIds.IsStolen(lc.Id)) return;   // own car here: original way (engine start)
             var cur = _psVehicle(ps) as Component;

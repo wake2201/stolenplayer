@@ -12,7 +12,7 @@ static class JointTravelTests
 {
     static int _passed, _failed;
     static uint _pid;
-    const int Hideout = 0, Verwood = 1, Hillville = 97, Museum = 96, Madison = 99;
+    const int Hideout = 0, Verwood = 1, Hillville = 97, Bank = 92, Madison = 99;
     static readonly ushort Ranger = VehicleIds.FromCarNr(0), GT = VehicleIds.FromCarNr(1);
 
     static int Main()
@@ -249,7 +249,7 @@ static class JointTravelTests
         var t = Trip(wh.Reg);
         JointTrip back; Expect(JointTrip.TryParse(t.ToBytes(), out back) && back.Id == t.Id && back.Dest == Hillville && t.ToBytes().Length == JointTrip.WireSize, "18-byte codec round trip");
         var bad = t; bad.Driver = bad.Passenger; Expect(!JointTrip.TryParse(bad.ToBytes(), out back), "driver == passenger rejected");
-        bad = t; bad.Dest = Museum; Expect(!JointTrip.TryParse(bad.ToBytes(), out back), "non-fleet destination rejected");
+        bad = t; bad.Dest = Bank; Expect(!JointTrip.TryParse(bad.ToBytes(), out back), "non-fleet destination rejected");
         bad = t; bad.Dest = bad.Origin; Expect(!JointTrip.TryParse(bad.ToBytes(), out back), "origin == destination rejected");
         bad = t; bad.Id = 0; Expect(!JointTrip.TryParse(bad.ToBytes(), out back), "id 0 rejected");
         bad = t; bad.Progress = (JointProgress)0x40; Expect(!JointTrip.TryParse(bad.ToBytes(), out back), "unknown progress bits rejected");
@@ -261,7 +261,7 @@ static class JointTravelTests
         string why;
         var wh = Pair(Madison, 1);
         Expect(!Travel(wh, 1, Madison, Ranger, 1, out why) && !HasTrip(wh.Reg), "same region refused: " + why);
-        Expect(!Travel(wh, 1, Museum, Ranger, 1, out why) && R(wh, Ranger).Region == Madison && !R(wh, Ranger).Reserved, "special destination refused, nothing moved: " + why);
+        Expect(!Travel(wh, 1, Bank, Ranger, 1, out why) && R(wh, Ranger).Region == Madison && !R(wh, Ranger).Reserved, "special destination refused, nothing moved: " + why);
         var w2 = Pair(Madison, 1, Ranger, true);
         w2.Fleet.Place(GT, Hillville, w2.Outbox);                       // the Shadowhawk parked in Hillville (one-car region)
         Expect(!Travel(w2, 1, Hillville, Ranger, 1, out why) && R(w2, Ranger).Region == Madison && R(w2, GT).Region == Hillville, "occupied destination refused (no overlap, no swap): " + why);

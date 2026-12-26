@@ -259,7 +259,7 @@ static class V12Tests
         Expect(R(w2, Ranger).Region == Hillville && !R(w2, Ranger).Reserved, "forged car in the request: the car elsewhere is not moved");
         var v = Src("Plugin", "VehicleSync.cs");
         Expect(Body(v, "void OpenTravelMenu(LocalCar lc)").Contains("_showTown(ps, 0f)") && Body(v, "public bool AllowEnterVehicle(object car)").Contains("case EnterAction.TravelMenu: OpenTravelMenu(lc); return false;"), "proxy E -> original ShowTownSelection (same path as the hideout proxy)");
-        Expect(Body(v, "void Candidate(object gm, int origin, out ushort car, out ParkRecord pose)").Contains("lc.Mine && lc.Active"), "a proxy (not Mine) is never the travel candidate");
+        Expect(Body(v, "void Candidate(object gm, int origin, bool heist, out ushort car, out ParkRecord pose)").Contains("lc.Mine && lc.Active"), "a proxy (not Mine) is never the travel candidate");
     }
 
     static void Roles()

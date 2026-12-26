@@ -479,8 +479,30 @@ namespace TS2MP.Shared
         public int LastRegionOf(byte slot) { return slot < _lastRegion.Length ? _lastRegion[slot] : Regions.None; }
         public int RegionOf(byte slot) { return RegionOfSlot(slot); }   // W4.2D: loot occupancy seeding (plugin)
 
+        // 0.1.11: a heist nobody is in ends: its getaway car is back in the garage, as in the original (the single current car is wherever
+        // the player loads next), so an arrest or a lost connection never strands a car where no travel menu leads. A player who is only
+        // loading (region None, last region = this heist: checkpoint reload) still belongs to it.
+        readonly bool[] _offline = new bool[3];
+        void ReturnHeistCars()
+        {
+            if (RegionOfSlot(HostSlot) == Regions.None) return;   // the host's save is still loading: its own region is not known yet
+            foreach (int region in HeistRegions.All)
+            {
+                if (!TravelRules.HeistCarRegion(region)) continue;
+                ushort id = Fleet.AssignedTo(region); VehicleRecord r;
+                if (id == VehicleIds.None || !Fleet.TryGet(id, out r) || r.Reserved) continue;
+                bool used = false;
+                for (byte s = 1; s <= 2; s++) { int at = RegionOfSlot(s); if (at == region || (at == Regions.None && LastRegionOf(s) == region && !_offline[s])) used = true; }
+                if (used) continue;
+                ParkRecord p; float fuel = Fleet.TryGetPark(id, out p) ? p.Fuel : -1f;
+                Fleet.Place(id, TravelRules.Hideout, Outbox); Fleet.SetPark(id, new ParkRecord { Region = TravelRules.Hideout, Fuel = fuel }, Outbox); Motion.Forget(id);
+                if (Travel.Notes.Count < 32) Travel.Notes.Add("HEIST " + Regions.Name(region) + " is empty: getaway car#" + id + " is back in the hideout");
+            }
+        }
+
         void AfterFleetChange()
         {
+            ReturnHeistCars();
             Fleet.ReassignHolders(RegionOfSlot, Outbox);
             ResetDoorsOfMovedCars();
         }
@@ -954,7 +976,7 @@ namespace TS2MP.Shared
 
         public void PlayerDisconnected(byte slot, double now)
         {
-            _now = now;
+            _now = now; if (slot < _offline.Length) _offline[slot] = true;
             Joint.OnDisconnect(slot, now, Outbox);
             Travel.Abort(slot, "P" + slot + " disconnected", Outbox);
             SetPlayerRegion(slot, Regions.None, now);
@@ -1347,7 +1369,7 @@ namespace TS2MP.Shared
         {
             int prev = RegionDirectory.RegionOf(Reg, slot);
             bool exists = Reg.Get(StateScope.Player, slot, WorldKeys.Region) != null;
-            if (region != Regions.None && slot < _lastRegion.Length) _lastRegion[slot] = region;
+            if (region != Regions.None && slot < _lastRegion.Length) { _lastRegion[slot] = region; _offline[slot] = false; }
             if (prev == region && exists) return false;
             var e = Reg.Commit(StateScope.Player, slot, WorldKeys.Region, WorldKeys.Int(region));
             if (e != null) Outbox.Add(e);

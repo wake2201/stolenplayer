@@ -172,7 +172,7 @@ namespace TS2MP.Plugin
             if (paused) an.Add("EVP controller paused");
             if (d.HasBase && rb != null)
             {
-                if (Math.Abs(rb.mass - d.BaseMass) > 0.5f || Math.Abs(rb.drag - d.BaseDrag) > 1e-3f || Math.Abs(rb.angularDrag - d.BaseAngDrag) > 1e-3f) an.Add("rigidbody mass / drag changed (base " + d.BaseMass.ToString("0") + " / " + d.BaseDrag.ToString("0.###") + " / " + d.BaseAngDrag.ToString("0.###") + ")");
+                if (rb.mass < d.BaseMass - 0.5f ||   /* 0.1.11: more mass is the original cargo weight (VanHeavyItems: item_weight * 10) */ Math.Abs(rb.drag - d.BaseDrag) > 1e-3f || Math.Abs(rb.angularDrag - d.BaseAngDrag) > 1e-3f) an.Add("rigidbody mass / drag changed (base " + d.BaseMass.ToString("0") + " / " + d.BaseDrag.ToString("0.###") + " / " + d.BaseAngDrag.ToString("0.###") + ")");
                 if (d.BaseForce >= 0 && force < d.BaseForce * 0.75f) an.Add("drive force " + force.ToString("0") + " below the base " + d.BaseForce.ToString("0"));
                 if (d.BaseMaxSpeed >= 0 && vmax < d.BaseMaxSpeed * 0.75f) an.Add("max speed " + vmax.ToString("0.0") + " below the base " + d.BaseMaxSpeed.ToString("0.0"));
             }

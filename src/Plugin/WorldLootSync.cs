@@ -391,6 +391,7 @@ namespace TS2MP.Plugin
                 }
                 if (inv == null) { why = "host scene loading"; return ProposalCode.Busy; }
                 bool money = cls == LootClass.Money;
+                bool special = facts.Special && _get(LootKeys.Picked(e.Name)) == 0;   // original Pickupable.<Start> specialAdd: first pickup of that object
                 var take = new LootTake { Ns = t.Ns, Hash = t.Hash, ItemId = e.ItemId, Day = LootRules.TakeDay(cls, _invDays(inv), facts.Value), ItemFlag = true, Name = e.Name };
                 code = money ? p2.HostMoneyTake(t.Txn, take, e.Money, out why) : p2.HostLootTake(t.Txn, take, out why);
                 if (code == ProposalCode.Accepted)
@@ -398,7 +399,7 @@ namespace TS2MP.Plugin
                     _hostDecided++; if (money) _moneyTakes++; else if (cls == LootClass.UniqueValuable) _uniqueTakes++; else if (cls == LootClass.LiveOnly) _liveOnlyTakes++;
                     bool family = (e.Flags & LootFlags.SharedName) != 0; if (family) _sharedNameTakes++;
                     book.Cabinets.Take(t.Ns, e.Group, e.Outcome); if (e.Group != 0) _cabinetTakes++;
-                    string side = HostSideEffects(e) + HostMissionEffects(e, facts);
+                    string side = HostSideEffects(e) + HostMissionEffects(e, facts) + (special && PersonalSaveSync.HostSpecialPoint() ? ", special skill point +1" : "");
                     var live = WorldCensus.Instance != null ? WorldCensus.Instance.Loot(t.Ns) : null; LootEntry le = null;
                     var obj = live != null && live.TryGet(t.Hash, out le) ? le.Target as Component : null;
                     _log.Info("WLOOT Player-2 pickup #" + t.Txn + " of '" + e.Name + "' (" + IdentityNamespace.Name(t.Ns) + ":" + t.Hash.ToString("X8") + ", " + cls + (family ? ", shared-name family" : "") + (e.Group != 0 ? ", cabinet outcome " + e.Outcome : "") + ") ACCEPTED by the host: "

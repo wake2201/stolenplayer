@@ -139,6 +139,16 @@ namespace TS2MP.Plugin
 
         IList Skills(object ps) { var sm = _psSkillMgr(ps); return sm != null ? _smSkills(sm) as IList : null; }
 
+        // 0.1.11 (host): Player 2 took a special item: the original ItemID.Item_Picked step specialSkillXP++ on the shared balance, once
+        // per accepted loot transaction. Published by the normal progression revision, saved by the original save.
+        internal static bool HostSpecialPoint()
+        {
+            var i = Instance; if (i == null || !i._xpOk) return false;
+            var ps = i.Ps(); if (ps == null) return false;
+            i._setSpecial(ps, i._special(ps) + 1);
+            return true;
+        }
+
         // Live fields + the original keys (Save_XP_And_Level / Learn_Skill / Skill_Manager.Start) - allowlisted keys only.
         internal bool ApplyXp(PersonalXp x, string why)
         {

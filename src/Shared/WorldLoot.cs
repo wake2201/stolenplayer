@@ -76,6 +76,7 @@ namespace TS2MP.Shared
         // belongs to (Group 0 = none; Outcome 0 = the slot's default contents "<x>CabinetDisable", k + 1 = list element k).
         public string Pref; public uint Group; public int Outcome;
         public string Story;    // 0.1.2: Pickupable.story_name (host catalog; compared with the host's current story_description)
+        public int Ns;          // 0.1.11: namespace of the catalog this entry belongs to
     }
 
     // Shared-loot classes (LootRules.Classify).
@@ -138,7 +139,7 @@ namespace TS2MP.Shared
                 if (e.Money <= 0 || e.Money > WalletRules.MaxLootMoney) { why = "money amount " + e.Money; return LootClass.Excluded; }
                 return LootClass.Money;   // SetDayRespawn writes the money key regardless of XP (IL_0000-0061)
             }
-            why = Exclusion(it, MissionItems.IsMission(e));
+            why = Exclusion(it, MissionItems.IsMission(e), HeistRegions.Is(e.Ns));
             if (why != null) return LootClass.Excluded;
             if ((e.Flags & LootFlags.DestroyIfPicked) != 0) return LootClass.UniqueValuable;   // removal by Item_<name>, independent of XP / value
             if ((e.Flags & (LootFlags.NoXp | LootFlags.NoDays | LootFlags.NeverDestroy)) != 0 || it.Tool || RespawnDays(it.Value, false) <= 0 || XpAdd(it.AddXp) < 1)
@@ -200,15 +201,21 @@ namespace TS2MP.Shared
         // 0.1.2: a mission pickup (story-flagged scene object) is by nature a drone / story / mission item type: those types are
         // shared for it (the picker's own original pickup equips a drone through DroneManager.DronePickedUp). Heavy, car and
         // special-skill item types stay excluded for every object.
-        public static string Exclusion(ItemFacts it, bool mission)
+        public static string Exclusion(ItemFacts it, bool mission) { return Exclusion(it, mission, false); }
+
+        // 0.1.11: a heist is stolen together: its objectives are story / special / drone item types (gold bars, diamond earrings,
+        // forklift key, ouija board, skyeye drone) and Player 2 was refused every one of them. There the taker keeps the one unit;
+        // the special-skill point of a special item is added once on the host (HostSpecialPoint), as for Player 1's own pickup.
+        public static string Exclusion(ItemFacts it, bool mission, bool heist)
         {
+            if (heist) mission = true;
             if (!it.Known) return "unknown item type";
             if (it.Heavy) return "heavy item type";
             if (it.Car) return "car item";
             if (!mission && it.Drone) return "drone (DroneManager.DronePickedUp equips the picker's drone)";
             if (!mission && it.Story) return "story item";
             if (!mission && it.Mission) return "mission item";
-            if (it.Special) return "special item (special-skill reward)";
+            if (it.Special && !heist) return "special item (special-skill reward)";
             return null;
         }
 
@@ -245,7 +252,7 @@ namespace TS2MP.Shared
             if (_byHash.ContainsKey(hash)) { _byHash[hash].Flags |= LootFlags.Ambiguous; return false; }
             if (name == null || name.Length > LootRules.MaxNameChars) flags |= LootFlags.LongName;
             if (LootRules.IsNumeric(name)) flags |= LootFlags.NumericName;
-            _byHash[hash] = new LootEntry { Hash = hash, Name = name ?? "", ItemId = itemId, Flags = flags, Target = target, Money = money };
+            _byHash[hash] = new LootEntry { Hash = hash, Name = name ?? "", ItemId = itemId, Flags = flags, Target = target, Money = money, Ns = Namespace };
             if (target != null) { _byInstance[instanceId] = hash; Live = true; }
             return true;
         }

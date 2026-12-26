@@ -309,8 +309,8 @@ static class W42DTests
         var parcels = Real("MadisonSt").Loot.Entries.Where(e => (e.Flags & LootFlags.Parcel) != 0).ToList();
         Expect(parcels.Count == 10 && parcels.All(e => !string.IsNullOrEmpty(e.Pref)), "all 10 Madison parcels carry their parcel_pref from the scene file");
         var s = Src("Plugin", "WorldLootSync.cs");
-        Expect(s.Contains("mission.Add(e.Pref); parcels.Remove(e.Pref);") && s.Contains("string side = HostSideEffects(e) + HostMissionEffects(e, facts);"), "host applies the original list mutation for the accepted take only");
-        int dec = s.IndexOf("ProposalCode HostDecide(", StringComparison.Ordinal), side = s.IndexOf("string side = HostSideEffects(e) + HostMissionEffects(e, facts);", StringComparison.Ordinal), take = s.IndexOf("p2.HostLootTake(t.Txn, take, out why)", StringComparison.Ordinal);
+        Expect(s.Contains("mission.Add(e.Pref); parcels.Remove(e.Pref);") && s.Contains("string side = HostSideEffects(e) + HostMissionEffects(e, facts)"), "host applies the original list mutation for the accepted take only");
+        int dec = s.IndexOf("ProposalCode HostDecide(", StringComparison.Ordinal), side = s.IndexOf("string side = HostSideEffects(e) + HostMissionEffects(e, facts)", StringComparison.Ordinal), take = s.IndexOf("p2.HostLootTake(t.Txn, take, out why)", StringComparison.Ordinal);
         Expect(dec > 0 && take > dec && side > take, "side effect after the durable take succeeded");
     }
 

@@ -667,7 +667,7 @@ static class W11Tests
     // ------------------------------------------------------------------ 12
     static void Versions()
     {
-        Expect(ProtocolInfo.ProtocolVersion == 74 && ProtocolInfo.ModVersion == "0.1.10", "protocol " + ProtocolInfo.ProtocolVersion + " mod " + ProtocolInfo.ModVersion);
+        Expect(ProtocolInfo.ProtocolVersion == 74 && ProtocolInfo.ModVersion == "0.1.11", "protocol " + ProtocolInfo.ProtocolVersion + " mod " + ProtocolInfo.ModVersion);
         Expect(SessionNode.ChannelEntity == 3, "entity channel 3");
         Expect((byte)MsgType.NerLease == 37 && (byte)MsgType.NerRelease == 44, "MsgType 37..44");
         foreach (var n in new[] { "NpcState", "NpcAuthority", "NpcBehaviour", "PoliceState", "EntityLife", "EntityHit", "NpcResync" })

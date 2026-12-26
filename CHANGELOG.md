@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.1.11
+
+Heists together, plus bug fixes. Both players must use v0.1.11 (protocol 74); v0.1.10 cannot join.
+
+- **Heists:** all seven heist places are now shared. Guards, doors, locks, loot and alarms are the same for both players, and the creatures in the Haunted Mansion are too.
+- **Heist objectives:** Player 2 can now take gold bars, the diamond earrings, the forklift key, the ouija board and the SkyEye drone.
+- **Alarms:** a laser or gas detector set off by either player now alerts the residents once for both.
+- **Skills:** when both players buy a skill at the same moment, it is paid once. Points can no longer go negative, and a save that already has negative points is repaired.
+- **Wanted stars:** a resident no longer calls the police on you because of noise your partner made earlier.
+- **Arrival:** you arrive at the car, not beside your partner, and never on a victim's property.
+- **Residents** go back to their routine after they caught a player. They also no longer freeze when the other PC takes over the region.
+
+Known limits: in a heist each player has their own getaway car and does not see the other one's. You cannot ride there together in one car.
+
 ## v0.1.10
 
 Performance and network update, no new gameplay. Both players must use v0.1.10 (protocol 74); v0.1.9 cannot join.

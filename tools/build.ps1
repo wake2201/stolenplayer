@@ -114,7 +114,7 @@ $suites = @(
     @('TS2MP.W117Tests', 'W117Tests*.cs', 'W11.7 (0.1.4) cooperative Jail attempts, penalty-free Jail deaths (five logged transactions), update check, package verification, installation and rollback'),
     @('TS2MP.W118Tests', 'W118Tests*.cs', 'W11.8 (0.1.8) crouched carry, menus without a pause, vehicle theft, workshop, jewelry'),
     @('TS2MP.W119Tests', 'W119Tests*.cs', '0.1.9 shop refresh, keypad and weld locks, mailbox cameras, gas between players, caught camera, parked vans'),
-    @('TS2MP.V0111Tests', 'V0111Tests*.cs', '0.1.11 skill purchase transaction, cooperative heists, region-entry stars, arrival position, NPC recovery, log audit'),
+    @('TS2MP.V0111Tests', 'V0111Tests*.cs', '0.1.11 skill purchase transaction, cooperative heists, region-entry stars, arrival position, NPC recovery, log audit; 0.1.12 shared getaway cars'),
     @('TS2MP.V0110Tests', 'V0110Tests*.cs', '0.1.10 performance: transport flush, single-pass census, mission catalogue, menu layout, send schedule, allocations'),
     @('TS2MP.W116Tests', 'W116Tests*.cs', 'W11.6 (0.1.3) full campaign mission parity and gameplay integrity: stage coverage table, host-validated Player-2 triggers, jail life-cycle, shop transactions, practice locks, excavation, HellNeighbour availability, stolen vehicles (original IL via Mono.Cecil)'),
     @('TS2MP.W115Tests', 'W115Tests*.cs', 'W11.5 (0.1.2) campaign progression + multiplayer integrity: prologue starter car / Player-2 starter items, first hideout journey, shared mission items, heavy cargo sale integrity, wanted-poster recognition, cooperative jail mission, jail recapture, hearts audit (original IL via Mono.Cecil)'),

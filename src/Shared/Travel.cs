@@ -28,7 +28,7 @@ namespace TS2MP.Shared
         public const float MaxFuel = 100f;                 // SaveGame.Update refills an empty tank to 60
         public const double ReservationTimeout = 180;      // safety net only; normal end = arrival / failure event
 
-        // 0.1.11: heists whose original arrival puts the current car at Heist.carSpawn (GameManager.Start: SetActive(true) + position).
+        // 0.1.12: heists whose original arrival puts the current car at Heist.carSpawn (GameManager.Start: SetActive(true) + position).
         // Warehouse and Bank switch the player car off there and have no carSpawn: nothing to share but the forklift (a stealable car).
         public static bool HeistCarRegion(int r) { return r == HeistRegions.DrugFarm || r == HeistRegions.Forestside || r == HeistRegions.Mansion || r == HeistRegions.Museum || r == HeistRegions.GunRange; }
         // Regions where the mod controls player-car activation. Warehouse, Bank, Jail, IntroHouse and PawnShop (no own scene in
@@ -509,7 +509,7 @@ namespace TS2MP.Shared
             return !TravelRules.OneCarRegion(origin) || regionOf(other) != origin;   // rule B: on foot, the region car stays with the player who stays
         }
 
-        // 0.1.11: HeistManager.StartHeist runs on foot at the board in the hideout and the original brings the current car. The
+        // 0.1.12: HeistManager.StartHeist runs on foot at the board in the hideout and the original brings the current car. The
         // requested car, else any garage car nobody sits in; the garage's simulation holder does not matter (the heist needs the car, and
         // the player who stays sees it as every car that is elsewhere).
         public ushort HeistCar(ushort wanted, int origin, int dest)

@@ -797,7 +797,7 @@ namespace TS2MP.Plugin
         public bool OnSelect(object gm, MethodBase method, int dest)
         {
             if (_resume.TryConsume(method)) { _resumed++; return true; }   // our own continuation: run the original once
-            // 0.1.11: a heist with a getaway car starts through the same host decision as a menu click (HeistManager.StartHeist, no menu)
+            // 0.1.12: a heist with a getaway car starts through the same host decision as a menu click (HeistManager.StartHeist, no menu)
             bool heist = TravelRules.HeistCarRegion(dest) && _region == TravelRules.Hideout && (_host || _world.Synced) && SeatTravelBlock() == null;
             if (!heist && !MenuOpen(gm))
             {
@@ -875,7 +875,7 @@ namespace TS2MP.Plugin
             }
         }
 
-        // 0.1.11: the board is closed and the story step proposed when the host cannot give a car: the original start continues without one
+        // 0.1.12: the board is closed and the story step proposed when the host cannot give a car: the original start continues without one
         bool _pendingHeist;
         void HeistOnFoot(object gm, MethodBase method, string why)
         {

@@ -1,11 +1,21 @@
 # Changelog
 
+## v0.1.12
+
+Shared getaway cars in heists. Both players must use v0.1.12 (protocol 74); v0.1.11 cannot join.
+
+- **Same car for both:** in the Drug Farm, Forestside, the Haunted Mansion, the Museum and the gun range, both players see the same getaway car.
+- **Drive and escape together:** either player can drive it, and you can leave as driver and passenger. The usual rules apply: nobody gets in together during a pursuit.
+- **The car never gets lost:** when nobody is left in the heist, it is back in the garage.
+- **The other garage car** stays in the hideout. If no car is free, the heist starts on foot.
+
+Known limits: Warehouse and Central Bank have no getaway car, as in the original game. You arrive at a heist on foot, also as in the original. After a lost connection Player 2 comes back in the hideout and starts the heist again from the board.
+
 ## v0.1.11
 
 Heists together, plus bug fixes. Both players must use v0.1.11 (protocol 74); v0.1.10 cannot join.
 
 - **Heists:** all seven heist places are now shared. Guards, doors, locks, loot and alarms are the same for both players, and the creatures in the Haunted Mansion are too.
-- **Getaway cars:** both players see the same car in a heist. Either can drive it, and you can escape together as driver and passenger. If nobody is left in the heist, the car is back in the garage.
 - **Heist objectives:** Player 2 can now take gold bars, the diamond earrings, the forklift key, the ouija board and the SkyEye drone.
 - **Alarms:** a laser or gas detector set off by either player now alerts the residents once for both.
 - **Skills:** when both players buy a skill at the same moment, it is paid once. Points can no longer go negative, and a save that already has negative points is repaired.
@@ -13,7 +23,7 @@ Heists together, plus bug fixes. Both players must use v0.1.11 (protocol 74); v0
 - **Arrival:** you arrive at the car, not beside your partner, and never on a victim's property.
 - **Residents** go back to their routine after they caught a player. They also no longer freeze when the other PC takes over the region.
 
-Known limits: Warehouse and Central Bank have no getaway car, as in the original game. You arrive at a heist on foot, also as in the original. After a lost connection Player 2 comes back in the hideout and starts the heist again from the board.
+Known limits: in a heist each player has their own getaway car and does not see the other one's. You cannot ride there together in one car.
 
 ## v0.1.10
 

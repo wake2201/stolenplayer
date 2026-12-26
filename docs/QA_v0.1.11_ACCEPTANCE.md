@@ -38,31 +38,11 @@ Log words: `NER`, `WOBJ`, `WLOOT`, `NPCACTOR`, `MISSION`.
 | 2.9 | Haunted Mansion: priest and other creatures | same position and behaviour on both PCs | | |
 | 2.10 | One player is caught or dies, the other stays | the other player's heist goes on; the caught player can return | | |
 | 2.11 | One leaves the heist and comes back; then both leave and start again | first case: state kept. Second case: original new state | | |
-| 2.12 | P2 disconnects inside a heist and joins again | P2 is in the hideout and can start the same heist again; no item or reward twice | | |
+| 2.12 | P2 disconnects inside a heist and joins again | returns correctly, no item or reward twice | | |
 | 2.13 | Finish the heist and hand in the objective | story advances once, reward once | | |
 | 2.14 | Jobs inside heist places (vault photo, resort photos, warehouse package) | complete once, status the same for both | | |
 
-### Getaway cars
-
-Log words: `TRAVEL`, `ARRIVAL`, `VEHICLE`, `JOINT`, `HEIST ... is empty`.
-Drug Farm, Forestside, Haunted Mansion, Museum and gun range have a getaway car. Warehouse and Central Bank have none in the original game: you leave the warehouse with the forklift and the bank on foot.
-
-| # | Do | Expect | P1 acts | P2 acts |
-|---|---|---|---|---|
-| 2.15 | In all five car heists: one starts at the board, the other starts the same heist afterwards | one car at the original spot, the same on both PCs; the other garage car stays home | | |
-| 2.16 | Both click Start at almost the same moment | one car, both arrive, neither inside the other or the car | | |
-| 2.17 | The player who did not bring the car starts the heist first the next time | works even if the other player used that car last | | |
-| 2.18 | One drives, the other watches; then swap the driver | smooth, same place, doors, lights and sound on both PCs | | |
-| 2.19 | Get in as passenger and leave across the map border (Forestside, Museum, gun range) | driver picks the destination, both arrive with the car | | |
-| 2.20 | Drug Farm and Haunted Mansion: the driver gets in, which opens the travel menu; the passenger gets in; then the driver picks the hideout | both and the car arrive in the hideout | | |
-| 2.21 | One is wanted: try to get in together. Then get wanted while riding together | no shared entry; the passenger is let out safely, as in Madison Street | | |
-| 2.22 | One leaves on foot, the other stays, then leaves | the car stays with the second player and comes home with them | | |
-| 2.23 | Both are arrested or leave without the car, then look in the hideout | the car is back in the garage, once | | |
-| 2.24 | P2 loses the connection in a heist, joins again and starts the same heist | P2 comes back in the hideout, finds the same car in the heist | | |
-| 2.25 | Restart a heist after a failed attempt | fresh heist, car at its original spot | | |
-| 2.26 | P1 saves and quits in a heist, then continues | the car is there | | |
-| 2.27 | Warehouse: steal the forklift. Forestside: take the golf cart | visible to both, delivered once, paid once | | |
-| 2.28 | Sit in the only free car in the hideout while the other starts a heist | the heist starts on foot, your car stays | | |
+Known limits: each player has their own getaway car in a heist and does not see the other one's. You cannot ride there together as driver and passenger.
 
 ## 3 · Wanted stars
 

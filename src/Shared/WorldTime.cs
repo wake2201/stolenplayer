@@ -479,7 +479,7 @@ namespace TS2MP.Shared
         public int LastRegionOf(byte slot) { return slot < _lastRegion.Length ? _lastRegion[slot] : Regions.None; }
         public int RegionOf(byte slot) { return RegionOfSlot(slot); }   // W4.2D: loot occupancy seeding (plugin)
 
-        // 0.1.11: a heist nobody is in ends: its getaway car is back in the garage, as in the original (the single current car is wherever
+        // 0.1.12: a heist nobody is in ends: its getaway car is back in the garage, as in the original (the single current car is wherever
         // the player loads next), so an arrest or a lost connection never strands a car where no travel menu leads. A player who is only
         // loading (region None, last region = this heist: checkpoint reload) still belongs to it.
         readonly bool[] _offline = new bool[3];

@@ -175,7 +175,7 @@ if ($Test) {
     & "$outTests\TS2MP.RedirectTest.exe" $managed
     if ($LASTEXITCODE -ne 0) { throw "redirect test failed" }
     $ran++
-    foreach ($t in @(@('launcher-test.ps1', 'launcher tests'), @('launcher-dev-test.ps1', 'developer launcher host/join tests (N1)'), @('package-test.ps1', 'drag-and-drop release package tests (N1.2)'), @('updater-test.ps1', 'update installation inside the real BepInEx preloader (0.1.4)'), @('n1-smoke.ps1', 'two-process join-code smoke test (N1)'))) {
+    foreach ($t in @(@('launcher-test.ps1', 'launcher tests'), @('launcher-dev-test.ps1', 'developer launcher host/join tests (N1)'), @('package-test.ps1', 'drag-and-drop release package tests (N1.2)'), @('updater-test.ps1', 'update installation inside the real BepInEx preloader (0.1.4)'), @('n1-smoke.ps1', 'two-process join-code smoke test (N1)'), @('discord-test.ps1', 'Discord notifications against a local stand-in'))) {
         Write-Host "== $($t[1])"
         & powershell -NoProfile -ExecutionPolicy Bypass -File "$RepoRoot\tests\$($t[0])"
         if ($LASTEXITCODE -ne 0) { throw "$($t[1]) failed" }

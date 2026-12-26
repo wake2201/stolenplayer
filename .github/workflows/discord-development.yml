@@ -1,0 +1,39 @@
+# Posts a hand-written development update to Discord. Manual only: commits never trigger it. See docs/DISCORD_NOTIFICATIONS.md
+name: Discord development update
+
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        description: Title (up to 200 characters)
+        type: string
+        required: true
+      message:
+        description: Message in Markdown; write \n for a new line
+        type: string
+        required: true
+      preview_only:
+        description: Preview only, Discord is not contacted
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  development:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tools
+      - name: Post development update
+        shell: pwsh
+        env:
+          DISCORD_WEBHOOK: ${{ !inputs.preview_only && secrets.DISCORD_DEVELOPMENT_WEBHOOK || '' }} # a preview gets no webhook
+          NOTIFY_TITLE: ${{ inputs.title }}
+          NOTIFY_MESSAGE: ${{ inputs.message }}
+          NOTIFY_MODE: ${{ inputs.preview_only && 'preview' || 'send' }}
+        run: ./tools/discord-notify.ps1 -Channel development -Mode $env:NOTIFY_MODE

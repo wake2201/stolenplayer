@@ -1,0 +1,111 @@
+# Posts a published GitHub release to Discord. Setup, test mode and troubleshooting: docs/DISCORD_NOTIFICATIONS.md
+name: Discord release notifications
+
+on:
+  release:
+    types: [published]   # releases and pre-releases; never drafts, edits, tags or commits
+  workflow_dispatch:     # test mode
+    inputs:
+      tag:
+        description: Existing release tag to test with, for example v0.1.12 (empty = latest release)
+        type: string
+        required: false
+      destination:
+        description: Where to post messages marked [TEST] ("none" = preview only, Discord is not contacted)
+        type: choice
+        options: [none, development, announcements, changelog, downloads]
+        default: none
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  # One job per channel: a failure does not stop the others, and "Re-run failed jobs" repeats only the failed channel.
+  announcements:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tools
+      - name: Post announcement
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_ANNOUNCEMENTS_WEBHOOK }}
+          DISCORD_RELEASE_ROLE_ID: ${{ vars.DISCORD_RELEASE_ROLE_ID }} # optional; the only place that may mention a role
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: ./tools/discord-notify.ps1 -Channel announcements -Mode send -Tag $env:RELEASE_TAG
+
+  changelog:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - name: Post changelog
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_CHANGELOG_WEBHOOK }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: ./tools/discord-notify.ps1 -Channel changelog -Mode send -Tag $env:RELEASE_TAG
+
+  downloads:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - name: Post downloads
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_DOWNLOADS_WEBHOOK }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: ./tools/discord-notify.ps1 -Channel downloads -Mode send -Tag $env:RELEASE_TAG
+
+  # The preview gets no webhook. After it, only the step of the chosen destination runs, with the webhook of that channel alone.
+  test:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - *checkout
+      - name: Preview all messages
+        run: |
+          foreach ($channel in 'announcements', 'changelog', 'downloads') {
+            ./tools/discord-notify.ps1 -Channel $channel -Mode preview -Tag $env:RELEASE_TAG
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Post all three test messages to development
+        if: inputs.destination == 'development'
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_DEVELOPMENT_WEBHOOK }}
+        run: |
+          foreach ($channel in 'announcements', 'changelog', 'downloads') {
+            ./tools/discord-notify.ps1 -Channel $channel -Mode test -Tag $env:RELEASE_TAG
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Post test message to announcements
+        if: inputs.destination == 'announcements'
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_ANNOUNCEMENTS_WEBHOOK }}
+        run: ./tools/discord-notify.ps1 -Channel announcements -Mode test -Tag $env:RELEASE_TAG
+      - name: Post test message to changelog
+        if: inputs.destination == 'changelog'
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_CHANGELOG_WEBHOOK }}
+        run: ./tools/discord-notify.ps1 -Channel changelog -Mode test -Tag $env:RELEASE_TAG
+      - name: Post test message to downloads
+        if: inputs.destination == 'downloads'
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_DOWNLOADS_WEBHOOK }}
+        run: ./tools/discord-notify.ps1 -Channel downloads -Mode test -Tag $env:RELEASE_TAG

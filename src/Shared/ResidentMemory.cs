@@ -60,6 +60,9 @@ namespace TS2MP.Shared
         // the new PC keeps it off. Only the original LOD exit (AI.Update: disabledOnDistance true -> false = agent on +
         // ChangeBehaviour) starts it again, so the resident is handed to that path. Bed / chair / work / knocked out: left alone.
         public static bool HandToLod(bool agentOn, bool lodOff, bool sleeping, bool sitting, bool away, bool knocked) { return !agentOn && !lodOff && !sleeping && !sitting && !away && !knocked; }
+        // Self-test on the simulator: is this agent off without an original reason? AI.Update keeps it off while the resident sleeps
+        // (IL_3a71), lies down (IL_3dd2) or sits (IL_3b14, IL_3be0), and for the far LOD (IL_0e7c); the next hour change starts it again.
+        public static bool StuckAgent(bool agentOn, bool lodOff, bool outDisabled, bool sleeping, bool lyingDown, bool sitting) { return !agentOn && !lodOff && !outDisabled && !sleeping && !lyingDown && !sitting; }
         // After a capture: does the resident keep the other player as its target (true) or return to its routine?
         public static bool KeepsOther(byte actor, byte caught, bool otherAvailable) { return actor != 0 && actor != caught && otherAvailable; }
     }

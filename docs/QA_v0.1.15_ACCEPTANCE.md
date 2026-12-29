@@ -61,5 +61,6 @@ Log words: `NER`, `creatures`.
 | 5.2 | Pick up the drone in the story | each player has one drone, as before | | |
 | 5.3 | Normal loot, storage, travel, getaway cars, police | as in v0.1.14 | | |
 | 5.4 | Single player: buy a plan, start a heist | as in the original | | |
+| 5.5 | Madison Street: P2 arrives first, P1 joins, P2 leaves. P1 stays near the houses for at least one game hour, then read P1's log | no `simulated here but its agent is disabled`; sleeping and seated residents get up at their next walking hour | | |
 
 The open rows of `docs/QA_v0.1.12_ACCEPTANCE.md` still apply.

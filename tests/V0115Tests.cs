@@ -37,6 +37,7 @@ static class V0115Tests
         Run("H3 original: SelectHeist reads the own backpack, Buy_Item checks no ownership", Originals);
         Run("H4 wiring: host decision, shop guard, open-page refresh, immediate claim", Wiring);
         Run("C1 original: maxSpeed is a field of AIBase, not a property of RichAI; the validation names missing members", MaxSpeed);
+        Run("R1 self-test: a sleeping or seated resident with its agent off is normal, any other one still fails", RestingResident);
         Run("C2 creature and heist plan adapters construct completely in the game's Mono runtime (all patches installed)", GameRuntime);
         Console.WriteLine(); Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
         return _failed == 0 ? 0 : 1;
@@ -257,6 +258,24 @@ static class V0115Tests
     {
         int a = s.IndexOf(decl, StringComparison.Ordinal); Expect(a >= 0, "source: " + decl); int line = s.LastIndexOf('\n', a) + 1; string pad = s.Substring(line, a - line); pad = pad.Substring(0, pad.Length - pad.TrimStart().Length);
         int b = s.IndexOf("\n" + pad + "}", a, StringComparison.Ordinal); Expect(b > a, "end of " + decl); return s.Substring(a, b - a);
+    }
+    static void RestingResident()
+    {
+        // agentOn, lodOff, outDisabled, sleeping, lyingDown, sitting
+        Expect(ResidentResume.StuckAgent(false, false, false, false, false, false), "near, awake, standing, agent off: reported");
+        Expect(!ResidentResume.StuckAgent(false, false, false, true, false, false) && !ResidentResume.StuckAgent(false, false, false, false, true, false) && !ResidentResume.StuckAgent(false, false, false, false, false, true), "asleep / lying down / seated");
+        Expect(!ResidentResume.StuckAgent(false, true, false, false, false, false) && !ResidentResume.StuckAgent(false, false, true, false, false, false) && !ResidentResume.StuckAgent(true, false, false, false, false, false), "far / out of the house / navigating");
+        // the original switches the agent off right after reading each of these states
+        var u = Il("Assembly-CSharp.dll", "AI", "Update").ToList(); Func<Instruction, OpCode, string, bool> fld = (i, op, n) => i.OpCode == op && ((FieldReference)i.Operand).Name == n;
+        foreach (var f in new[] { "isSleeping", "isSitting", "sitting" })
+            Expect(Enumerable.Range(0, u.Count - 8).Any(k => fld(u[k], OpCodes.Ldfld, f) && AgentOff(u, k + 1, 10)), "original: " + f + " -> agent off");
+        Expect(Enumerable.Range(0, u.Count - 8).Any(k => fld(u[k], OpCodes.Stfld, "lyingDown") && AgentOff(u, k + 1, 10)), "original: lyingDown -> agent off");
+        Expect(Member(Src("Plugin", "NerResidents.cs"), "public override int Check(").Contains("ResidentResume.StuckAgent("), "the self-test uses the rule");
+    }
+    static bool AgentOff(List<Instruction> il, int from, int n)
+    {
+        for (int i = Math.Max(from, 2); i < Math.Min(il.Count, from + n); i++) if (il[i].Operand is MethodReference && ((MethodReference)il[i].Operand).Name == "set_enabled" && il[i - 1].OpCode == OpCodes.Ldc_I4_0 && il[i - 2].Operand is FieldReference && ((FieldReference)il[i - 2].Operand).Name == "agent") return true;
+        return false;
     }
     static void Wiring()
     {

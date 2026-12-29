@@ -79,7 +79,7 @@ namespace TS2MP.Plugin
         // original members
         Func<object, bool> _esc, _sees, _calling, _asleep, _sitting, _check, _isDog; Func<object, float> _peace; Func<object, object> _agent; Func<object, Animation> _anim;
         Action<object, bool> _setEsc, _setSees, _setCalling, _setAsleep, _setCheck; Action<object, float> _setPeace;
-        Func<object, int> _hourBhv; Func<object, bool> _sleeping, _isSitting, _outHouse, _outDisabled, _explore, _located; Func<object, float> _sleepTimer;
+        Func<object, int> _hourBhv; Func<object, bool> _sleeping, _lyingDown, _isSitting, _outHouse, _outDisabled, _explore, _located; Func<object, float> _sleepTimer;
         Action<object, int> _setHour; Action<object, bool> _setSleeping, _setIsSitting, _setSitting, _setOutHouse, _setOutDisabled, _setExplore, _setLocated; Action<object, float> _setSleepTimer;
         bool _decOk;
         // actors (remote context)
@@ -130,7 +130,7 @@ namespace TS2MP.Plugin
             if (_esc == null || _sees == null || _calling == null || _asleep == null || _sitting == null || _check == null || _isDog == null || _peace == null || _agent == null || _anim == null
                 || _setEsc == null || _setSees == null || _setCalling == null || _setAsleep == null || _setCheck == null || _setPeace == null)
                 throw new Exception("original AI state fields incomplete");
-            _hourBhv = Fast.Getter<int>(ai, "hourBhv"); _sleeping = Fast.Getter<bool>(ai, "isSleeping"); _isSitting = Fast.Getter<bool>(ai, "isSitting");
+            _hourBhv = Fast.Getter<int>(ai, "hourBhv"); _sleeping = Fast.Getter<bool>(ai, "isSleeping"); _isSitting = Fast.Getter<bool>(ai, "isSitting"); _lyingDown = Fast.Getter<bool>(ai, "lyingDown");
             _armedWeapon = Fast.Getter<GameObject>(ai, "armed_weapon");   // W11.4 phase 5 (optional: missing -> no armed bit)
             _below70 = Fast.Getter<float>(ai, "peaceBelow70SecondsTime"); _setBelow70 = Fast.Setter<float>(ai, "peaceBelow70SecondsTime");   // NPCQA2 (optional: life-end reset)
             _disturb = Fast.Getter<int>(ai, "maxTimesDisturb"); _setDisturb = Fast.Setter<int>(ai, "maxTimesDisturb"); _calledCops = Fast.Getter<bool>(ai, "calledCops"); _setCalledCops = Fast.Setter<bool>(ai, "calledCops");
@@ -1219,12 +1219,13 @@ namespace TS2MP.Plugin
 
         public override bool ExpectVisible(NerEntity e) { return ExpectedVisible(e); }
 
+        static bool Is(Func<object, bool> f, object o) { return f != null && f(o); }
         public override int Check(NerEntity e, List<string> problems)
         {
             var x = Xof(e); if (x == null) { problems.Add(e + " has no adapter data"); return 1; }
             if (e.Observed && x.Agent != null && x.Agent.enabled) problems.Add(e + " observed but its RichAI agent is enabled (two simulations)");
-            // the original LOD disables the agent of a far NPC on the simulator (IL_0e6d): only an NPC near a player must navigate
-            if (e.Local && !e.Observed && x.Agent != null && !x.Agent.enabled && x.AgentWas && _lodOff != null && !_lodOff(e.Native) && !(_outDisabled != null && _outDisabled(e.Native))) problems.Add(e + " simulated here but its agent is disabled");
+            // the original disables the agent of a far, sleeping or seated NPC on the simulator: only an NPC with none of these reasons must navigate
+            if (e.Local && !e.Observed && x.Agent != null && x.AgentWas && _lodOff != null && ResidentResume.StuckAgent(x.Agent.enabled, _lodOff(e.Native), Is(_outDisabled, e.Native), Is(_sleeping, e.Native), Is(_lyingDown, e.Native), Is(_isSitting, e.Native) || Is(_sitting, e.Native))) problems.Add(e + " simulated here but its agent is disabled");
             if (e.Observed && e.HasState && _visOk && e.Go.activeInHierarchy && x.VisKey >= 0)
             {
                 var all = _allRend(e.Native); bool want = ExpectedVisible(e);

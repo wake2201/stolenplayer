@@ -221,6 +221,7 @@ namespace TS2MP.Plugin
         CarBoxSync _carbox;
         WorldItemSync _items;
         Player2Sync _p2;
+        HeistPlanSync _plans;     // 0.1.15 shared heist plans (shop guard, board / shop refresh; decisions in Player2Sync)
         WalletSync _wallet;       // W4.1B shared money (hooks + client mirror; host side lives in Player2Sync)
         WorldCensus _census;
         WorldKeyMirror _mirror;
@@ -415,6 +416,8 @@ namespace TS2MP.Plugin
             catch (Exception ex) { log.Error("WALLET init failed (shared money disabled)", ex); _wallet = null; }
             try { _p2 = new Player2Sync(node, log, _world, _settings.DataDir); }
             catch (Exception ex) { log.Error("P2INV init failed (Player-2 persistence disabled)", ex); _p2 = null; }
+            try { _plans = new HeistPlanSync(log, _world, node.Role == Role.Host); if (!_plans.Ready) { _plans.Dispose(); _plans = null; } }
+            catch (Exception ex) { log.Error("HEISTPLAN init failed (heist plans stay per player)", ex); _plans = null; }
             try { _personal = new PersonalSaveSync(node, log, _world); if (!_personal.Ready) { _personal.Dispose(); _personal = null; } }
             catch (Exception ex) { log.Error("PERSONAL init failed (personal checkpoints disabled; the death menu respawns without a rollback)", ex); _personal = null; }
             try { _carbox = new CarBoxSync(node, log, _world); }
@@ -486,7 +489,7 @@ namespace TS2MP.Plugin
         void DisposeSystems()
         {
             Release(ref _doors, "WOBJ"); Release(ref _campaign, "CAMPAIGN"); Release(ref _cargo, "CARGO"); Release(ref _heavy, "HEAVY"); Release(ref _loot, "WLOOT"); Release(ref _mirror, "MIRROR");
-            Release(ref _vans, "VAN"); Release(ref _menuPause, "MENU"); Release(ref _counts, "COUNT"); Release(ref _process, "PROCESS"); Release(ref _liftSync, "LIFT"); Release(ref _theft, "THEFT"); Release(ref _cars, "CARS"); Release(ref _assoc, "ASSOCIATE"); Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _lootMarkers, "MARKER"); Release(ref _throw, "THROW"); Release(ref _ner, "NER"); Release(ref _camSweep, "CAMSWEEP"); Release(ref _damage, "VDAMAGE"); Release(ref _progress, "PROGRESS"); Release(ref _xpShare, "XP"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _interact, "INTERACT"); Release(ref _gas, "GAS"); Release(ref _shop, "SHOP"); Release(ref _recog, "RECOGNITION"); Release(ref _story, "STORY"); Release(ref _missions, "MISSION"); Release(ref _knowledge, "KNOW"); Release(ref _jail, "JAIL"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
+            Release(ref _vans, "VAN"); Release(ref _menuPause, "MENU"); Release(ref _counts, "COUNT"); Release(ref _process, "PROCESS"); Release(ref _liftSync, "LIFT"); Release(ref _theft, "THEFT"); Release(ref _cars, "CARS"); Release(ref _assoc, "ASSOCIATE"); Release(ref _census, "CENSUS"); Release(ref _items, "WITEM"); Release(ref _carbox, "CARBOX"); Release(ref _personal, "PERSONAL"); Release(ref _plans, "HEISTPLAN"); Release(ref _hearts, "HEARTS"); Release(ref _cat, "CAT"); Release(ref _lootMarkers, "MARKER"); Release(ref _throw, "THROW"); Release(ref _ner, "NER"); Release(ref _camSweep, "CAMSWEEP"); Release(ref _damage, "VDAMAGE"); Release(ref _progress, "PROGRESS"); Release(ref _xpShare, "XP"); Release(ref _life, "LIFE"); Release(ref _p2, "P2INV"); Release(ref _wallet, "WALLET"); Release(ref _hideout, "HIDEOUT"); Release(ref _medkit, "MEDKIT"); Release(ref _parcels, "PARCEL"); Release(ref _interact, "INTERACT"); Release(ref _gas, "GAS"); Release(ref _shop, "SHOP"); Release(ref _recog, "RECOGNITION"); Release(ref _story, "STORY"); Release(ref _missions, "MISSION"); Release(ref _knowledge, "KNOW"); Release(ref _jail, "JAIL"); Release(ref _death, "DEATH"); Release(ref _labels, "LABELS"); Release(ref _drone, "DRONE");
             Release(ref _vehicles, "VEHICLE"); Release(ref _world, "WORLD"); Release(ref _sync, "SYNC");
         }
 
@@ -703,6 +706,11 @@ namespace TS2MP.Plugin
             {
                 try { _life.Update(); }
                 catch (Exception ex) { _log.Error("LIFE update exception (hearts disabled)", ex); _life.Dispose(); _life = null; }
+            }
+            if (_plans != null && _world != null)
+            {
+                try { _plans.Update(); }
+                catch (Exception ex) { _log.Error("HEISTPLAN update exception (heist plans stay per player)", ex); _plans.Dispose(); _plans = null; }
             }
             if (_wallet != null && _world != null)
             {

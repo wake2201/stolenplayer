@@ -119,6 +119,7 @@ $suites = @(
     @('TS2MP.W118Tests', 'W118Tests*.cs', 'W11.8 (0.1.8) crouched carry, menus without a pause, vehicle theft, workshop, jewelry'),
     @('TS2MP.W119Tests', 'W119Tests*.cs', '0.1.9 shop refresh, keypad and weld locks, mailbox cameras, gas between players, caught camera, parked vans'),
     @('TS2MP.WhatsNewTests', 'WhatsNewTests.cs', 'What''s New screen: release notes, once per version, opening rule, embedded files; Discord link; F8 controls'),
+    @('TS2MP.V0115Tests', 'V0115Tests.cs', '0.1.15 shared heist plans (either player acquires, one charge, repair, reconnect; seven heists from the scene files) + creature adapter constructed in the game Mono runtime (original IL via Mono.Cecil)'),
     @('TS2MP.V0111Tests', 'V0111Tests*.cs', '0.1.11 skill purchase transaction, cooperative heists, region-entry stars, arrival position, NPC recovery, log audit; 0.1.12 shared getaway cars'),
     @('TS2MP.V0110Tests', 'V0110Tests*.cs', '0.1.10 performance: transport flush, single-pass census, mission catalogue, menu layout, send schedule, allocations'),
     @('TS2MP.W116Tests', 'W116Tests*.cs', 'W11.6 (0.1.3) full campaign mission parity and gameplay integrity: stage coverage table, host-validated Player-2 triggers, jail life-cycle, shop transactions, practice locks, excavation, HellNeighbour availability, stolen vehicles (original IL via Mono.Cecil)'),
@@ -139,12 +140,14 @@ $suites = @(
     @('TS2MP.W9Tests', 'W9Tests.cs', 'W9 hearts + shared bank: exactly-once death penalty (5 % / 10 %), sequential regeneration on eligible time, hideout refill, durable ledger + bank journal replay, bank host transactions, exactly-once XP, progression record, stale police rule, heart HUD, glue')
 )
 foreach ($s in $suites) {
-    $cecil = if ($s[0] -eq 'TS2MP.WhatsNewTests' -or $s[0] -eq 'TS2MP.V0111Tests' -or $s[0] -eq 'TS2MP.V0110Tests' -or $s[0] -eq 'TS2MP.W119Tests' -or $s[0] -eq 'TS2MP.W118Tests' -or $s[0] -eq 'TS2MP.W932Tests' -or $s[0] -eq 'TS2MP.W933Tests' -or $s[0] -eq 'TS2MP.W934Tests' -or $s[0] -eq 'TS2MP.W10Tests' -or $s[0] -eq 'TS2MP.W104Tests' -or $s[0] -eq 'TS2MP.W105Tests' -or $s[0] -eq 'TS2MP.W106Tests' -or $s[0] -eq 'TS2MP.W11Tests' -or $s[0] -eq 'TS2MP.W111Tests' -or $s[0] -eq 'TS2MP.W112Tests' -or $s[0] -eq 'TS2MP.W113Tests' -or $s[0] -eq 'TS2MP.W114Tests' -or $s[0] -eq 'TS2MP.W115Tests' -or $s[0] -eq 'TS2MP.W116Tests' -or $s[0] -eq 'TS2MP.W117Tests') { @("/r:$core\Mono.Cecil.dll") } else { @() }   # W9.3.2: original IL facts
+    $cecil = if ($s[0] -eq 'TS2MP.WhatsNewTests' -or $s[0] -eq 'TS2MP.V0115Tests' -or $s[0] -eq 'TS2MP.V0111Tests' -or $s[0] -eq 'TS2MP.V0110Tests' -or $s[0] -eq 'TS2MP.W119Tests' -or $s[0] -eq 'TS2MP.W118Tests' -or $s[0] -eq 'TS2MP.W932Tests' -or $s[0] -eq 'TS2MP.W933Tests' -or $s[0] -eq 'TS2MP.W934Tests' -or $s[0] -eq 'TS2MP.W10Tests' -or $s[0] -eq 'TS2MP.W104Tests' -or $s[0] -eq 'TS2MP.W105Tests' -or $s[0] -eq 'TS2MP.W106Tests' -or $s[0] -eq 'TS2MP.W11Tests' -or $s[0] -eq 'TS2MP.W111Tests' -or $s[0] -eq 'TS2MP.W112Tests' -or $s[0] -eq 'TS2MP.W113Tests' -or $s[0] -eq 'TS2MP.W114Tests' -or $s[0] -eq 'TS2MP.W115Tests' -or $s[0] -eq 'TS2MP.W116Tests' -or $s[0] -eq 'TS2MP.W117Tests') { @("/r:$core\Mono.Cecil.dll") } else { @() }   # W9.3.2: original IL facts
     Invoke-Csc "$($s[0]).exe" (@('/target:exe', "/out:$outTests\$($s[0]).exe", "/r:$lnl") + $cecil + $shared + @("$RepoRoot\tests\$($s[1])"))
 }
 Copy-Item $lnl $outTests -Force
 Invoke-Csc 'TS2MP.NetSmoke.exe' (@('/target:exe', "/out:$outTests\TS2MP.NetSmoke.exe", "/r:$lnl") + $shared + @("$RepoRoot\tests\NetSmoke.cs"))
 Invoke-Csc 'TS2MP.PerfBench.exe' (@('/target:exe', "/out:$outTests\TS2MP.PerfBench.exe", "/r:$lnl") + $shared + @("$RepoRoot\tests\PerfBench.cs"))   # 0.1.4: run by hand, measurements only
+Invoke-Csc 'TS2MP.MonoHost.exe' @('/target:exe', '/platform:x64', "/out:$outTests\TS2MP.MonoHost.exe", "$RepoRoot\tests\MonoHost.cs")   # 0.1.15: game Mono runtime for V0115Tests
+Invoke-Csc 'TS2MP.MonoProbe.exe' @('/target:exe', "/out:$outTests\TS2MP.MonoProbe.exe", "$RepoRoot\tests\MonoProbe.cs")
 Invoke-Csc 'FakeGame.exe' @('/target:exe', "/out:$outTests\FakeGame.exe", "$RepoRoot\tests\FakeGame.cs")
 Invoke-Csc 'TS2MP.RedirectTest.exe' (@('/target:exe', '/platform:x64', "/out:$outTests\TS2MP.RedirectTest.exe", "/r:$core\0Harmony.dll", "/r:$lnl") + $shared + @("$src\Plugin\PathRedirect.cs", "$src\Plugin\MedkitIL.cs", "$src\Plugin\SleepControlIL.cs", "$RepoRoot\tests\RedirectTest.cs"))
 Copy-Item "$core\*.dll" $outTests -Force

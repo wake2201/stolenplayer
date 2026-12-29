@@ -139,7 +139,7 @@ namespace TS2MP.Shared
                 if (e.Money <= 0 || e.Money > WalletRules.MaxLootMoney) { why = "money amount " + e.Money; return LootClass.Excluded; }
                 return LootClass.Money;   // SetDayRespawn writes the money key regardless of XP (IL_0000-0061)
             }
-            why = Exclusion(it, MissionItems.IsMission(e), HeistRegions.Is(e.Ns));
+            why = Exclusion(it, MissionItems.IsMission(e) || HeistPlans.Is(e.ItemId), HeistRegions.Is(e.Ns));   // 0.1.15: either player picks up a heist plan
             if (why != null) return LootClass.Excluded;
             if ((e.Flags & LootFlags.DestroyIfPicked) != 0) return LootClass.UniqueValuable;   // removal by Item_<name>, independent of XP / value
             if ((e.Flags & (LootFlags.NoXp | LootFlags.NoDays | LootFlags.NeverDestroy)) != 0 || it.Tool || RespawnDays(it.Value, false) <= 0 || XpAdd(it.AddXp) < 1)

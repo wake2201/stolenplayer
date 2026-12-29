@@ -12,6 +12,42 @@ namespace TS2MP.Shared
         public static bool Is(int region) { return region == DrugFarm || region == Warehouse || region == Bank || region == Forestside || region == Mansion || region == Museum || region == GunRange; }
     }
 
+    // 0.1.15: the plans of the heists. HeistManager.SelectHeist reads item_amount of THIS player's own backpack: requiredItemIDs of every
+    // heist gates its Start button, itemID_unlocksTenants / Loot / Hints its information pages. Tools (lockpick, stethoscope, glass cutter,
+    // shovel ...) are each player's own equipment; the five plans are campaign progress that exists once in the original campaign
+    // (cant_sell, shop buttons allow_only_one, pickups in Madison St. / Hillville / Jail), so both players hold them together.
+    //   Warehouse 184 (pickup, required + pages), Central Bank 234 (pickup, required + pages),
+    //   Museum 407, Gun Range 437, Drug Farm 451 (stealgear.xyz or pickup, pages). Forestside and the Haunted Mansion have no plan.
+    // Nothing is unlocked from story or save flags: a player receives a plan only because the other one really holds it.
+    public enum PlanStep : byte { None, OfferP2, GrantP1, DropOwed }
+
+    public static class HeistPlans
+    {
+        public const int Warehouse = 184, Bank = 234, Museum = 407, GunRange = 437, DrugFarm = 451;
+        public static readonly int[] Ids = { Warehouse, Bank, Museum, GunRange, DrugFarm };
+        public static bool Is(int itemId) { return itemId == Warehouse || itemId == Bank || itemId == Museum || itemId == GunRange || itemId == DrugFarm; }
+
+        // Host. p1 / p2 = units in the backpacks, owed = a unit is already granted to Player 2 and not claimed yet, stored = units in the shared
+        // locker / car storage (taken out by whoever needs it, never multiplied).
+        public static PlanStep Decide(int p1, int p2, bool owed, int stored)
+        {
+            if (owed && p2 > 0) return PlanStep.DropOwed;
+            if (stored > 0) return PlanStep.None;
+            if (p1 > 0 && p2 <= 0 && !owed) return PlanStep.OfferP2;
+            if (p1 <= 0 && (p2 > 0 || owed)) return PlanStep.GrantP1;
+            return PlanStep.None;
+        }
+
+        public static bool Owned(int p1, int p2, bool owed, int stored) { return p1 > 0 || p2 > 0 || owed || stored > 0; }
+
+        // A Player-2 report that contains the purchase of this plan (count and purchase counter both grew on the current record).
+        public static bool Bought(P2Inventory rec, P2Inventory rep, int itemId)
+        {
+            return rec != null && rep != null && rep.Id == rec.Id && rep.AppliedTxn == rec.AppliedTxn && rep.Rev == rec.Rev
+                && rep.Spend > rec.Spend && rep.CountOf(itemId) > rec.CountOf(itemId);
+        }
+    }
+
     public static class CreatureBits
     {
         // NerState.Flags of a creature (0x0040 / 0x0080 are NerTransfer.Navigation)

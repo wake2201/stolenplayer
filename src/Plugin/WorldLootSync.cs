@@ -45,7 +45,7 @@ namespace TS2MP.Plugin
         Func<object, bool> _itemHeavy, _itemCar, _itemDrone, _itemStory, _itemMission, _itemTool, _itemSpecial, _itemKey, _pickPicking, _pickHeavy, _pickMoney, _pickDropped;
         Action<object> _pickUp, _destroyMarker; MethodInfo _itemPicked; Func<string, int> _get;
         Func<object, object> _psDrone; MethodInfo _dronePicked;   // 0.1.2 mission items: PlayerScript.droneManager, DroneManager.DronePickedUp(ItemID)
-        long _missionTakes, _missionStory, _grantOffers, _grantClaims, _p1Equipped; double _nextGrantTry; uint _grantTried;
+        long _missionTakes, _missionStory, _grantOffers, _grantClaims, _p1Equipped; double _nextGrantTry; uint _grantTried, _grantHead, _grantRev;
 
         // host: Player-1 claims pending until the original reached SetDayRespawn (key = Pickupable instance id)
         sealed class Claim { public int Ns; public uint Hash; public Component Pick; public string Name; public double At, InactiveSince; public bool Shadow, Family; public LootClass Cls; public uint Group; public int Outcome; }
@@ -493,15 +493,22 @@ namespace TS2MP.Plugin
         // same exactly-once LootTxn channel; on acceptance it is counted like a pickup whose object is gone and a drone is equipped.
         void ClaimGrants(double now)
         {
-            if (now < _nextGrantTry || !Live || _txn != null || Awaiting) return;
+            if (!Live || _txn != null || Awaiting) return;
+            var reg = _world.Registry;
+            if (reg.HeadRev != _grantHead)
+            {   // 0.1.15: a new grant is claimed at once, the 2 s step is only the retry
+                _grantHead = reg.HeadRev; var ge = reg.Get(StateScope.Session, 2, WorldKeys.P2Grants);
+                if (ge != null && ge.Rev != _grantRev) { _grantRev = ge.Rev; _nextGrantTry = 0; }
+            }
+            if (now < _nextGrantTry) return;
             _nextGrantTry = now + 2.0;
-            var e = _world.Registry.Get(StateScope.Session, 2, WorldKeys.P2Grants); List<MissionGrant> l;
+            var e = reg.Get(StateScope.Session, 2, WorldKeys.P2Grants); List<MissionGrant> l;
             if (e == null || !MissionItems.TryDecode(e.Value, out l) || l.Count == 0) return;
             var p2 = Player2Sync.Instance; var cb = CarBoxSync.Instance; var wi = WorldItemSync.Instance;
             if (p2 == null || !p2.Restored || (cb != null && cb.TransferPending) || (wi != null && wi.TxnPending)) return;
             var g = l[0]; var item = ItemOf(g.ItemId);
             if (item == null) return;                                  // scene loading: item list not there yet
-            if (!p2.PrepareTransfer()) return;
+            if (!p2.PrepareTransfer()) { _nextGrantTry = now + 0.25; return; }   // own report on its way first
             uint txn = p2.AppliedTxn + 1;
             var req = new LootTxnRequest { Txn = txn, Ns = MissionItems.GrantNamespace, Hash = g.Id, ItemId = g.ItemId, Digest = 0 };
             _txn = new Txn { Txn_ = txn, Ns = req.Ns, Hash = g.Id, Item = item, Gm = _world.GameManagerObject, Name = "TS2MP_mission_grant", At = now, Cls = LootClass.Valuable, Grant = true };

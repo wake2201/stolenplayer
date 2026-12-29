@@ -181,6 +181,7 @@ namespace TS2MP.Plugin
             if (_book != null && _dirtyFile && Now >= _nextWrite) { _dirtyFile = false; _nextWrite = Now + 1.0; QueueWrite(); }
             if (!ReferenceEquals(_walletGm, _bookGm)) BindWallet();
             PublishWallet(false);
+            if (_book != null) PlanFrame();
         }
 
         // ======================================================================== W4.1B shared money (host)
@@ -433,6 +434,13 @@ namespace TS2MP.Plugin
         ProposalCode HostReport(P2Inventory rep)
         {
             if (_book == null) return ProposalCode.Busy;
+            int dup = DuplicatePlan(rep);
+            if (dup != 0)
+            {
+                _book.ReportsStale++; _planRefused++;
+                _log.Info("HEISTPLAN Player-2 purchase of plan " + dup + " refused: the plan is already owned (bought at the same time): Player 2 restores its record, the money returns, its own unit follows");
+                return ProposalCode.Stale;
+            }
             var before = _book.Mark();
             // W4.1B: the money side is decided with the report (shared balance covers a purchase, else refused -> the client
             // restores this record: item and money return together); an accepted delta is journaled in the same durable write.
@@ -753,6 +761,95 @@ namespace TS2MP.Plugin
             _world.Host.CommitP2(_book.Rec); _world.Host.CommitP2Grants(_book.Grants);
             _log.Info("P2INV mission grant #" + id + " claimed by Player 2 (txn " + txn + "): item " + itemId + " -> Player 2 now " + _book.Rec.CountOf(itemId));
             return ProposalCode.Accepted;
+        }
+
+        // ======================================================================== 0.1.15 shared heist plans (host; rules: HeistPlans)
+        // One unit per player, decided here only: P1 = the live ItemID, P2 = the record + owed grants. Runs on the main thread, so of two
+        // purchases at the same moment the first one processed counts and the other finds the plan owned.
+        object[] _planItems; object _planPs; double _nextPlan; long _planOffers, _planP1, _planRefused, _planBlocked;
+        internal static Action<object, string> PlanToP1;   // HeistPlanSync: the original ItemID.Item_Picked on this PC's player
+
+        object PlanItem(int k)
+        {
+            var ps = LivePs(); if (ps == null) return null;
+            if (_planItems == null || !ReferenceEquals(ps, _planPs))
+            {
+                var items = Items(ps); if (items == null || items.Count == 0) return null;
+                var a = new object[HeistPlans.Ids.Length];
+                foreach (var o in items) if (o != null) { int n = Array.IndexOf(HeistPlans.Ids, _id(o)); if (n >= 0 && a[n] == null) a[n] = o; }
+                _planItems = a; _planPs = ps;
+            }
+            return _planItems[k];
+        }
+
+        // Is the plan held by somebody other than Player 2's backpack? While the host scene loads: the saved counts (travel saves first).
+        bool PlanElsewhere(int k)
+        {
+            int id = HeistPlans.Ids[k];
+            if (_book.Owed(id)) return true;
+            var o = HostWalletBound ? PlanItem(k) : null;
+            if (o != null) return _amt(o) + _lock(o) + _sto(o) > 0;
+            return _get("Item_" + id) + _get("Locker_Item_" + id) + _get("Storage_Item_" + id) > 0;
+        }
+
+        int DuplicatePlan(P2Inventory rep)
+        {
+            for (int k = 0; k < HeistPlans.Ids.Length; k++) if (HeistPlans.Bought(_book.Rec, rep, HeistPlans.Ids[k]) && PlanElsewhere(k)) return HeistPlans.Ids[k];
+            return 0;
+        }
+
+        // Shop_Manager.Buy_Item prefix, both PCs: may this player buy the plan now?
+        internal bool PlanOwned(int itemId)
+        {
+            int k = Array.IndexOf(HeistPlans.Ids, itemId); if (k < 0 || !_ok) return false;
+            bool owned;
+            if (_host) owned = _book != null && (_book.Rec.CountOf(itemId) > 0 || PlanElsewhere(k));
+            else
+            {
+                var o = PlanItem(k); owned = o != null && _amt(o) + _lock(o) + _sto(o) > 0;
+                List<MissionGrant> l; var e = _world.Registry.Get(StateScope.Session, 2, WorldKeys.P2Grants);
+                if (!owned && e != null && MissionItems.TryDecode(e.Value, out l)) foreach (var g in l) owned |= g.ItemId == itemId;
+            }
+            if (owned) { _planBlocked++; _log.Info("HEISTPLAN purchase of plan " + itemId + " not started: already owned by the team (nothing charged)"); }
+            return owned;
+        }
+
+        // Player 1's original purchase finished: grant + paid price in one durable write.
+        internal void HostPlanBought(int itemId, int price)
+        {
+            if (!_host || _book == null || !HostWalletBound) return;
+            var mark = _book.Mark(); uint seq;
+            if (!_book.PlanPurchase(itemId, price, out seq)) { _nextPlan = 0; return; }
+            if (!WriteNow()) { _book.Restore(mark); _log.Warn("HEISTPLAN Player 1's plan " + itemId + " not journaled (durable write failed): offered again by the next check"); return; }
+            _dirtyFile = false; _planOffers++;
+            if (seq != 0) _book.WalletApplied = seq;
+            _world.Host.CommitP2Grants(_book.Grants); PublishWallet(true); _world.FlushOutbox();
+            _log.Info("HEISTPLAN Player 1 bought plan " + itemId + " for " + price + " (wallet seq " + seq + "): Player 2 receives the same unlock without a second charge");
+        }
+
+        // 4x per second in a bound scene (5 int reads each); also repairs campaigns in which only one player holds a plan.
+        void PlanFrame()
+        {
+            if (Now < _nextPlan || !HostWalletBound) return;
+            _nextPlan = Now + 0.25;
+            for (int k = 0; k < HeistPlans.Ids.Length; k++)
+            {
+                var o = PlanItem(k); if (o == null) continue;
+                int id = HeistPlans.Ids[k], p1 = _amt(o), p2 = _book.Rec.CountOf(id);
+                switch (HeistPlans.Decide(p1, p2, _book.Owed(id), _lock(o) + _sto(o)))
+                {
+                    case PlanStep.OfferP2: _planOffers++; HostOfferGrant(id, "heist plan held by Player 1"); if (!_book.Owed(id)) _nextPlan = Now + 5; break;
+                    case PlanStep.DropOwed:
+                        var mark = _book.Mark(); _book.DropOwed(id);
+                        if (!WriteNow()) { _book.Restore(mark); _nextPlan = Now + 5; break; }
+                        _dirtyFile = false; _world.Host.CommitP2Grants(_book.Grants); _world.FlushOutbox(); break;
+                    case PlanStep.GrantP1:
+                        if (PlanToP1 == null) break;
+                        PlanToP1(o, "TS2MP_heist_plan"); _planP1++;
+                        if (_amt(o) < 1) _nextPlan = Now + 5;
+                        _log.Info("HEISTPLAN Player 1 receives plan " + id + " held by Player 2 (original Item_Picked, no charge): count " + _amt(o)); break;
+                }
+            }
         }
 
         public int P2Count(int itemId) { return _book != null ? _book.Rec.CountOf(itemId) : 0; }

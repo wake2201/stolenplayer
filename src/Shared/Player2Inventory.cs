@@ -291,6 +291,22 @@ namespace TS2MP.Shared
             return n;
         }
 
+        public bool Owed(int itemId) { for (int i = 0; i < Grants.Count; i++) if (Grants[i].ItemId == itemId) return true; return false; }
+
+        // 0.1.15 (host): Player 1 bought a heist plan. Player 2's unit and the price are one durable entry: a host that quits without
+        // saving keeps the plan through Player 2's side, and the replayed price keeps it paid exactly once. The original already took the
+        // price from the live balance, so the caller marks the entry as applied.
+        public bool PlanPurchase(int itemId, int price, out uint walletSeq)
+        {
+            walletSeq = 0;
+            if (!HeistPlans.Is(itemId) || price < 0 || price > WalletRules.MaxDelta || (price > 0 && WalletLog.Count >= MaxWallet)) return false;
+            if (OfferGrant(itemId).Id == 0) return false;
+            if (price > 0) { walletSeq = ++WalletSeq; WalletLog.Add(new WalletEntry { Seq = walletSeq, Delta = -price }); }
+            return true;
+        }
+        // Player 2 got the plan another way before it claimed the unit.
+        public bool DropOwed(int itemId) { return Grants.RemoveAll(g => g.ItemId == itemId) > 0; }
+
         // Host: Player 2 claims grant 'id' with its next transfer id. Exactly once: a retransmission (txn already applied) is
         // Unchanged, an unknown / already claimed grant is Stale; otherwise the unit is added (ItemTxn) and the grant removed.
         public ProposalCode ClaimGrant(uint txn, uint id, int itemId)

@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.1.15
+
+Heist plans now belong to both players, and the Haunted Mansion creatures are shared again. Both players must use v0.1.15 (protocol 74); v0.1.14 cannot join.
+
+- **Shared heist plans:** when one player finds or buys the plans for the Warehouse, Central Bank, Museum, gun range or Drug Farm, both players have them.
+- **Player 2 can pick them up:** the Warehouse and Central Bank plans no longer work for Player 1 only.
+- **Paid once:** if both players buy the same plan at the same moment, only one purchase counts.
+- **Existing campaigns:** if only one of you has a plan, the other one receives it after loading, free of charge.
+- **Open pages update:** the heist board and the shop page change as soon as the plan arrives.
+- **Haunted Mansion:** the priest and the other creatures are the same on both PCs again. The shared creatures did not start in earlier versions.
+
+Tools such as the lockpick, stethoscope or shovel stay personal: each player needs their own to start a heist from the board.
+
 ## v0.1.14
 
 StolenPlayer has moved to a new GitHub address: github.com/wakeyet/stolenplayer. Both players must use v0.1.14 (protocol 74); v0.1.13 cannot join.

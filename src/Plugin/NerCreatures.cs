@@ -42,7 +42,7 @@ namespace TS2MP.Plugin
         readonly Func<object, bool> _pCaught, _pChase, _pRage, _pSees, _pMuted, _psLit, _psInside, _pmbMove, _mCan; readonly Func<object, float> _pAnger, _mAngle;
         readonly Action<object, bool> _setCaught, _setMuted, _setPsLit, _setPmbMove, _setMCan, _setMSees, _setDoorDelay; readonly Action<object, float> _setAnger, _setAngered, _setSeesTimer;
         readonly Func<object, Transform> _mPlayer; readonly Action<object, Transform> _setMPlayer; readonly Func<object, object> _psPmb;
-        readonly Action<object> _explore, _normal, _muted, _attacked, _pulse, _ceilPulse; readonly MethodInfo _obstructed, _detected; readonly PropertyInfo _maxSpeed;
+        readonly Action<object> _explore, _normal, _muted, _attacked, _pulse, _ceilPulse; readonly MethodInfo _obstructed, _detected; readonly Action<object, float> _setMaxSpeed;
         readonly FieldInfo _aAnim, _aActivate; readonly MethodInfo _aMessage; readonly Action<object, float> _shake, _shakeTime;
         long _remoteRuns, _switches, _captures, _releases, _sights, _attacks, _altars, _takeovers;
         internal static int PsSites, SightSites;
@@ -72,12 +72,10 @@ namespace TS2MP.Plugin
             var sensorF = AccessTools.Field(_priest, "playerSensor"); var ceilF = AccessTools.Field(_priest, "ceilingSensor"); var agentF = AccessTools.Field(_priest, "myAI");
             _pulse = sensorF != null ? Fast.Call0(sensorF.FieldType, "Pulse") : null; _ceilPulse = ceilF != null ? Fast.Call0(ceilF.FieldType, "Pulse") : null;
             _obstructed = ceilF != null ? AccessTools.PropertyGetter(ceilF.FieldType, "IsObstructed") : null; _detected = sensorF != null ? AccessTools.PropertyGetter(sensorF.FieldType, "DetectedObjects") : null;
-            _maxSpeed = agentF != null ? AccessTools.Property(agentF.FieldType, "maxSpeed") : null;
+            _setMaxSpeed = agentF != null ? Fast.Setter<float>(agentF.FieldType, "maxSpeed") : null;   // public FIELD of Pathfinding.AIBase (MannequinAI.Update IL_0102 stfld); only IAstarAI.maxSpeed is a property
             _aAnim = AccessTools.Field(_masks, "animToPlay"); _aActivate = AccessTools.Field(_masks, "activateIfHas"); _aMessage = AccessTools.Method(_masks, "MessageSpawn");
-            foreach (var part in new object[] { _pAgent, _iAgent, _mAgent, _pAnim, _iAnim, _pRay, _pSensor, _pCeiling, _pRageSrc, _pPain, _pScare, _pCaught, _setCaught, _pChase, _pRage, _pSees, _pMuted, _setMuted, _pAnger, _setAnger, _setAngered,
-                _setSeesTimer, _setDoorDelay, _explore, _normal, _muted, _attacked, _mPlayer, _setMPlayer, _mAngle, _mCan, _setMCan, _setMSees, _psLit, _setPsLit, _psInside, _psPmb, _pmbMove, _setPmbMove, _shake, _shakeTime,
-                _pulse, _ceilPulse, _obstructed, _detected, _maxSpeed, _aAnim, _aActivate, _aMessage })
-                if (part == null) throw new Exception("original PriestAI / ImpAI / MannequinAI / CheckForMasks members incomplete");
+            string missing = MissingMembers();
+            if (missing != null) throw new Exception("original PriestAI / ImpAI / MannequinAI / CheckForMasks members incomplete: " + missing);
             _h = new Harmony("com.ts2mp.multiplayer.creatures");
             try
             {
@@ -94,6 +92,14 @@ namespace TS2MP.Plugin
                 _inst = this;
             }
             catch { _h.UnpatchSelf(); _h = null; throw; }
+        }
+        // Every binding of the constructor is a readonly delegate / reflection field of this class: an unbound one is null and named here.
+        string MissingMembers()
+        {
+            var l = new List<string>();
+            foreach (var f in typeof(NerCreatures).GetFields(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+                if (f.IsInitOnly && (typeof(Delegate).IsAssignableFrom(f.FieldType) || typeof(MemberInfo).IsAssignableFrom(f.FieldType)) && f.GetValue(this) == null) l.Add(f.Name);
+            return l.Count > 0 ? string.Join(", ", l.ToArray()) : null;
         }
         static Type Need(string n) { var t = AccessTools.TypeByName(n); if (t == null) throw new Exception(n + " not found"); return t; }
 
@@ -173,7 +179,7 @@ namespace TS2MP.Plugin
                 var viewer = remote ? NerContext.LocalPs(W) as Component : (Component)W.Players.AvatarTransform; if (viewer == null) return;
                 float limit = _mAngle(e.Native), a = Vector3.Angle(e.T.position - viewer.transform.position, viewer.transform.forward);
                 if (!CreatureRules.MannequinHeld(float.MaxValue, true, a, limit)) return;
-                _setMCan(e.Native, false); _setMSees(e.Native, true); if (x.Agent != null) _maxSpeed.SetValue(x.Agent, 0f, null);
+                _setMCan(e.Native, false); _setMSees(e.Native, true); if (x.Agent != null) _setMaxSpeed(x.Agent, 0f);
             }
         }
 
